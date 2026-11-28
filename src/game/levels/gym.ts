@@ -89,9 +89,11 @@ async function drawSlot(g: Game, id: GymSlotId, objective: [string, string], opt
 
 async function visit(g: Game, id: NpcId, x: number, z: number) {
   const c = g.cast[id];
+  // Reach the meeting spot before the visitor arrives. From the ball cart,
+  // the player's route crosses Ken's standing space and would push him aside.
+  await g.player.go(x + 0.9, z + 0.3);
   g.focus(VIEWS.door, true);
   await g.npcEnter(id, x, z, { frame: false, walkView: VIEWS.overview });
-  await g.player.go(x + 0.9, z + 0.3);
   c.faceTo(g.player.position.x, g.player.position.z);
   g.player.faceTo(c.position.x, c.position.z);
   const view = g.talkView(g.player, c);

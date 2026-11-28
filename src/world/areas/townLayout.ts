@@ -21,7 +21,7 @@ export interface P2 {
 }
 
 /** Where the player may walk. The far pavement is the southern edge. */
-export const BOUNDS: Rect = { minX: -17, maxX: 17, minZ: -13.5, maxZ: 9.9 };
+export const BOUNDS: Rect = { minX: -17, maxX: 17, minZ: -13.5, maxZ: 11.5 };
 
 // ---------------------------------------------------------------- streets
 export const STREET = { minZ: 6.2, maxZ: 9.0, z: 7.6 };
@@ -69,15 +69,36 @@ export const FAR_HOUSES: [number, number, number, number, string, string][] = [
   [9.6, 12.3, 3.8, 3.0, "#f3eadf", "#5c6b8a"],
   [15.0, 12.2, 3.4, 2.8, "#f6e9ef", "#7a5a6a"]
 ];
-export const BUS_STOP: P2 = { x: 3.6, z: 9.55 };
+/** Only this waiting pocket extends the walkable south pavement. */
+export const BUS_RECESS: Rect = { minX: 2, maxX: 6.4, minZ: 10, maxZ: 11.5 };
+export const BUS_STOP: P2 = { x: 3.6, z: 10.95 };
+export const BUS_SIGN: P2 = { x: 5.9, z: 10.5 };
+export const BUS_SIGN_RADIUS = 0.12;
+/** Uninterrupted pedestrian strips; furniture stays outside these. */
+export const SOUTH_PAVEMENT_ROUTE: Rect = { minX: -17, maxX: 17, minZ: 9, maxZ: 10 };
+export const SHOP_PAVEMENT_ROUTE: Rect = { minX: -17, maxX: 17, minZ: 4.95, maxZ: 5.85 };
+export const SHRINE: P2 = { x: LANE.x, z: -12.6 };
+export const TORII_POSTS: P2[] = [-0.75, 0.75].map((dx) => ({ x: SHRINE.x + dx, z: SHRINE.z + 0.6 }));
+export const TORII_APPROACH: Rect = { minX: LANE.x - 0.45, maxX: LANE.x + 0.45, minZ: -12.4, maxZ: -10.8 };
+/** World coordinates, converted to facade-local coordinates only by the builder. */
+export const ZOO_GIRAFFE: P2 = { x: -6.4, z: -10.5 };
+export const ZOO_GREENERY: [number, number, number][] = [
+  [-14.5, -11.2, 1.5], [-11.8, -12.6, 1.7], [-6.0, -14.0, 1.2], [-4.0, -10.8, 0.65], [-8.4, -14.8, 1.5]
+];
+/** Conservative plan-view sightline: the giraffe silhouette through the south forecourt.
+ * This ignores height/perspective; keeping foliage discs out also protects the elevated map view. */
+export const GIRAFFE_SIGHTLINE: Rect = { minX: -7.2, maxX: -5.0, minZ: -11.2, maxZ: -5.4 };
 
 // ---------------------------------------------------------------- street things
 /** Utility poles along the shop-row pavement, each with a street lamp. */
 export const POLES: number[] = [-16.4, -13.4, -4.9, 3.5, 13.6];
 export const POLE_Z = 6.0;
 export const VENDING: P2[] = [{ x: -6.3, z: 4.3 }, { x: -5.5, z: 4.3 }];
-export const BIKES: [number, number, number][] = [[-4.4, 4.3, 0.3], [-3.8, 4.25, 0.2], [10.0, 4.6, -0.2]];
-export const BENCHES: [number, number, number][] = [[-12.6, -0.6, 0], [-6.8, -3.6, Math.PI], [2.4, -1.2, 0], [12.0, -1.2, 0]];
+export const BIKES: [number, number, number][] = [[-4.35, 4.65, Math.PI / 2], [2.5, 4.65, Math.PI / 2], [12.8, 4.65, Math.PI / 2]];
+export const BENCHES: [number, number, number][] = [[-12.6, -0.6, Math.PI], [-6.8, -3.6, 0], [2.4, -1.2, Math.PI], [12.0, -1.2, Math.PI]];
+/** +z is south: the rear store bench's path is south of it. */
+export const BENCH_TARGETS: P2[] = [{ x: -12.6, z: -2.2 }, { x: -6.8, z: -2.2 }, { x: 2.4, z: -3 }, { x: 12, z: -3 }];
+export function benchFacing(r: number): P2 { return { x: Math.sin(r), z: Math.cos(r) }; }
 /** Flower beds: x, z, width, depth, district. */
 export const BEDS: [number, number, number, number, "shops" | "campus" | "zoo" | "park"][] = [
   [-11.4, 4.45, 1.2, 0.4, "shops"],
@@ -96,18 +117,18 @@ export const GOAL: P2 = { x: 15.8, z: -5.4 };
 export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
   // Park.
   [-16.0, -0.6, 1.0, "round"], [-16.2, -3.0, 1.1, "round"], [-6.0, -0.4, 0.9, "sakura"],
-  [-4.4, -4.5, 0.9, "round"], [-16.2, -4.8, 0.9, "pine"],
+  [-4.4, -4.0, 0.9, "round"], [-16.2, -4.8, 0.9, "pine"],
   // Zoo forecourt and fence.
   [-15.4, -7.4, 1.0, "round"], [-3.9, -8.4, 0.8, "pine"],
   // Campus edges (out of the schoolyard's middle).
-  [0.4, -11.8, 1.0, "sakura"], [0.4, -1.4, 0.8, "sakura"], [16.4, -8.4, 0.9, "sakura"], [16.6, -0.9, 0.8, "round"],
+  [0.0, -14.5, 0.85, "sakura"], [0.4, -1.4, 0.8, "sakura"], [17.6, -7.1, 0.8, "sakura"], [16.6, -0.9, 0.8, "round"],
   // The lane's top.
-  [-2.0, -12.6, 1.0, "round"]
+  [-4.5, -12.5, 0.65, "round"]
 ];
 /** Trees behind the zoo fence and the school (scenery, not walkable). */
 export const BACK_TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
-  [-16, -11, 1.4, "round"], [-12.6, -12.4, 1.6, "round"], [-6.4, -11.6, 1.5, "round"], [-4.6, -13.4, 1.2, "pine"],
-  [-14, -14.4, 1.3, "pine"], [-9.6, -13.8, 1.2, "round"], [2.2, -14.0, 1.2, "round"], [10.0, -13.6, 1.4, "round"],
+  [-16, -11, 1.4, "round"], [-12.6, -12.4, 1.6, "round"], [-6.5, -15.2, 1.1, "round"], [-4.6, -14.8, 1.2, "pine"],
+  [-14, -14.4, 1.3, "pine"], [-9.6, -13.8, 1.2, "round"], [2.2, -14.0, 1.2, "round"], [10.0, -14.8, 1.4, "round"],
   [17.0, -12.4, 1.3, "pine"], [-19.2, -2.0, 1.3, "round"], [19.4, -4.0, 1.3, "round"], [19.0, 3.4, 1.1, "pine"],
   [-19.4, 4.8, 1.1, "round"]
 ];
@@ -115,6 +136,27 @@ export const BACK_TREES: [number, number, number, "round" | "sakura" | "pine"][]
 // ---------------------------------------------------------------- walking map
 const rect = (cx: number, cz: number, w: number, d: number, pad = 0): Rect =>
   ({ minX: cx - w / 2 - pad, maxX: cx + w / 2 + pad, minZ: cz - d / 2 - pad, maxZ: cz + d / 2 + pad });
+
+export function shrineFootprint(): Rect { return rect(SHRINE.x, SHRINE.z - 0.4, 1.1, 0.9); }
+/** AABB of the entire rotated bicycle (wheel rims, basket and handlebars included).
+ * Parking headings are quarter-turns, so this fits exactly within NavMap's rectangle model. */
+export function bikeFootprint(x: number, z: number, r: number): Rect {
+  const c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r));
+  return rect(x, z, 0.4 * c + 1.46 * s, 0.4 * s + 1.46 * c);
+}
+
+/** Shared dimensions for large scenery, also used directly by navigation. */
+export function sceneryFootprints(): { name: string; rect: Rect }[] {
+  return [
+    ...VENDING.map((v, i) => ({ name: `vending ${i}`, rect: rect(v.x, v.z, 0.75, 0.6) })),
+    ...BEDS.map(([x, z, w, d], i) => ({ name: `bed ${i}`, rect: rect(x, z, w, d) })),
+    { name: "sandbox", rect: rect(SANDBOX.x, SANDBOX.z, 1.8, 1.8) },
+    { name: "slide", rect: rect(SLIDE.x, SLIDE.z, 0.7, 2.2) },
+    { name: "bars", rect: rect(BARS.x, BARS.z, 1.8, 0.3) },
+    { name: "goal", rect: { minX: GOAL.x - 0.1, maxX: GOAL.x + 0.65, minZ: GOAL.z - 1.1, maxZ: GOAL.z + 1.1 } },
+    { name: "bus stop", rect: rect(BUS_STOP.x, BUS_STOP.z, 1.6, 0.5) }
+  ];
+}
 
 /** Obstacles: buildings, fences, hedges and furniture. Paths stay wide (≥ 2 m). */
 export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
@@ -135,18 +177,18 @@ export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
   rects.push({ minX: -0.6, maxX: BOUNDS.maxX, minZ: -0.5, maxZ: 1.2 });
   // Park hedge behind the shop row (with gaps either side of the store).
   rects.push({ minX: BOUNDS.minX, maxX: -16.6, minZ: 0.6, maxZ: 1.2 });
-  for (const v of VENDING) rects.push(rect(v.x, v.z, 0.75, 0.6));
-  for (const [x, z] of BIKES) rects.push(rect(x, z, 0.35, 1.2));
+  rects.push(...sceneryFootprints().map((s) => s.rect));
+  for (const [x, z, r] of BIKES) rects.push(bikeFootprint(x, z, r));
   for (const [x, z, r] of BENCHES) rects.push(Math.abs(Math.sin(r)) > 0.5 ? rect(x, z, 0.5, 1.6) : rect(x, z, 1.6, 0.5));
-  for (const [x, z, w, d] of BEDS) rects.push(rect(x, z, w, d));
-  rects.push(rect(SANDBOX.x, SANDBOX.z, 1.8, 1.8));
-  rects.push(rect(SLIDE.x, SLIDE.z, 0.7, 2.2));
-  rects.push(rect(BARS.x, BARS.z, 1.8, 0.3));
-  rects.push(rect(GOAL.x, GOAL.z, 0.8, 2.2));
-  rects.push(rect(BUS_STOP.x, BUS_STOP.z, 1.8, 0.6));
+  // Retain the original southern limit everywhere except the waiting recess.
+  rects.push({ minX: BOUNDS.minX, maxX: BUS_RECESS.minX, minZ: BUS_RECESS.minZ, maxZ: BOUNDS.maxZ });
+  rects.push({ minX: BUS_RECESS.maxX, maxX: BOUNDS.maxX, minZ: BUS_RECESS.minZ, maxZ: BOUNDS.maxZ });
+  rects.push(shrineFootprint());
+  for (const post of TORII_POSTS) rects.push(rect(post.x, post.z, 0.18, 0.18));
   // The zoo gate's posts stand out of the fence.
   for (const sx of [-1, 1]) rects.push(rect(PLACES.zoo.at.x + sx * 1.6, PLACES.zoo.at.z, 0.7, 0.7));
   const ovals: Oval[] = [];
+  ovals.push({ ...BUS_SIGN, rx: BUS_SIGN_RADIUS, rz: BUS_SIGN_RADIUS });
   for (const [x, z, s] of TREES) ovals.push({ x, z, rx: 0.25 * s, rz: 0.25 * s });
   for (const x of POLES) ovals.push({ x, z: POLE_Z, rx: 0.14, rz: 0.14 });
   for (const [a, b] of BUNTING) for (const e of [a, b]) ovals.push({ x: e.x, z: e.z, rx: 0.1, rz: 0.1 });

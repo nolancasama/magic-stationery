@@ -88,6 +88,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   background: #eef0ff; font-size: 15px; font-weight: 800;
 }
 .door-bubble button:first-child { background: var(--pink); }
+.door-bubble[data-test="talk-taro"] button { padding: 6px 18px; }
 
 .place-label {
   position: absolute; transform: translate(-50%, -100%); padding: 6px 12px; border-radius: 12px; background: var(--panel);
@@ -116,6 +117,9 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .dialogue .en .hl { color: #e8467c; }
 .dialogue .ja { font-size: 15px; color: var(--ink-soft); margin-top: 6px; }
 .dialogue .controls { position: absolute; right: 16px; bottom: 14px; display: flex; gap: 8px; }
+.guide-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 50px; }
+.guide-choices .round-btn { height: auto; min-height: 50px; flex-direction: column; padding: 8px 16px; }
+.door-bubble button .ja { display: block; }
 .round-btn {
   height: 50px; min-width: 50px; padding: 0 16px; border-radius: 25px; border: none; font-size: 20px; font-weight: 800;
   background: #eef0ff; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; gap: 6px;

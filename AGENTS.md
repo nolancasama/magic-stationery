@@ -31,12 +31,13 @@ For an affected functional spec, use e.g. `npm run e2e -- tests/e2e/fixes.spec.t
 | `tests/e2e/store.spec.ts` | Level 1 speech playthrough, surprise drawing, mic-off tap rescue, restored displays, draw-call budget, saved drawings and reload | `src/game/levels/store.ts`, `src/game/save.ts`, `src/game/game.ts`, `src/world/areas/store.ts`, `src/recognition/`, `src/objects/`, `src/ui/`, `src/speech/` |
 | `tests/e2e/school.spec.ts` | Level 2 desks/chairs, real handwriting, wrong-letter/time recovery, clock/ABC/bell, draw-call budget and persistence | `src/game/levels/school.ts`, `src/game/save.ts`, `src/world/areas/classroom.ts`, `src/recognition/glyphs.ts`, `src/ui/`, `src/speech/`, `src/objects/` |
 | `tests/e2e/zoo.spec.ts` | Level 3 animals/food, recognition, favourite-animal answers, restoration and draw-call budget | `src/game/levels/zoo.ts`, `src/world/areas/zoo.ts`, `src/recognition/`, `src/objects/living.ts`, `src/game/game.ts`, `src/ui/`, `src/speech/` |
+| `tests/e2e/town.spec.ts` | Taro's start directions, optional middle suggestions, resumed wandering, WASD and map quick travel | `src/game/townGuide.ts`, `src/game/game.ts`, `src/ui/hud.ts`, `src/game/debug.ts` |
 | `tests/support/kit.selftest.mjs` | Lock serialization, stale recovery, waiting timeout, nesting, unavailable lock directory and server identity | `tests/support/test-lock.mjs`, `tests/support/server-identity.ts` |
 
 | `tests/e2e/market.spec.ts` | Level 4 supermarket: restoration, counting handoffs accepted on the first answer | `src/game/levels/market.ts`, `src/game/levels/counting.ts`, `src/world/areas/market.ts`, `src/objects/market.ts`, `src/ui/ask.ts`, `src/speech/` |
 | `tests/e2e/gym.spec.ts` | Level 5 gym: restoration and the sports festival start (visits the market first: Taro regression) | `src/game/levels/gym.ts`, `src/world/areas/gym.ts`, `src/objects/gym.ts`, `src/world/characters.ts`, `src/game/save.ts` |
 
-The town (`src/world/areas/townLayout.ts`, `town.ts`) and the debug panel have unit tests (`townLayout.test.ts`) but no dedicated e2e spec. Town changes run all of Tier 1 because every level starts from the town. `MS_SHOTS=<dir>` makes market.spec and the door test in fixes.spec save screenshots (evidence only, still functional tests).
+The town layout and debug presets have unit tests; `tests/e2e/town.spec.ts` covers the guide and town interactions. Town changes run all of Tier 1 because every level starts from the town. `MS_SHOTS=<dir>` makes market.spec and the door test in fixes.spec save screenshots (evidence only, still functional tests).
 
 The pen-width screenshot in `fixes.spec.ts` accompanies functional assertions for controls, stored widths and undo, so it remains in Tier 1. Triangle and draw-call checks also remain functional.
 

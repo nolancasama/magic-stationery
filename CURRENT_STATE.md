@@ -91,6 +91,24 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
+## Town polish + Taro guide (2026-11-28, committed and deployed 2026-11-29, reviewed and accepted by Claude)
+- Taro walks the town from the start; click him (player walks up) or the "Talk to Taro" bubble when near.
+  Lines from `game/townGuide.ts` (+ `townGuide.test.ts`): start → store, middle → tap choices of up to three
+  open places + "Bye!" (re-points the objective only), festival → gym, done → "We did it!". Conversation
+  state in `game.ts` (`taroTalk`, `holdPosition` on `Character` keeps him put while others walk round).
+- Scenery placements moved into `townLayout.ts` with clearance checks in `townLayout.test.ts`; benches face
+  their paths, bus bench in a paved recess, bikes parallel to the shop fronts (DESIGN_DECISIONS 2026-11-28).
+- Gym fix: in `levels/gym.ts` `visit()` the player now walks to the meeting spot *before* the visitor enters
+  (the route from the ball cart pushed Ken aside). Why gym.spec passed before this is unexplained.
+- New e2e `tests/e2e/town.spec.ts` (2 tests). Talk-bubble button padding added in `styles.css`.
+
+## Verification (exact — 2026-11-28, town polish + Taro; 2026-11-29 pre-deploy: build OK, 223 unit tests pass)
+- Full Tier 1 `npm run e2e`: 22/22 passed, 10.7 min, one worker, GTX 1080 ANGLE D3D11 (before the bubble
+  padding); after the padding, `town.spec.ts` 2/2 passed (41 s, GPU).
+- Taro screenshots judged (1366x768): start (bubble near him, click from a distance → walk up → "Hi! Let's
+  go to the stationery store!" / "You need a magic pen!"), middle ("Where do you want to go?" + Classroom /
+  Zoo / Supermarket / Bye!), no prompt right after a talk, no page errors.
+
 ## Verification (exact — 2026-11-28, town redesign + debug, commit e295bd2, deployed)
 - tsc clean; 203 unit tests pass (incl. `townLayout.test.ts`, `progression.test.ts`); build OK.
 - Full e2e 19/20 on the first build; the failure was fixes.spec WASD in the store (left-arrow glide 0.3 m
@@ -126,8 +144,8 @@ Working clone: ~/Projects/magic-stationery.
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
-- Town: real Chromebook performance unmeasured; townsfolk only stroll (no talking); the bus stop sign pole
-  leans into the bottom of the follow view at the crosswalk.
+- Town: real Chromebook performance unmeasured; only Taro talks (other townsfolk just stroll); the bus stop
+  sign pole still reads as leaning in the follow view (perspective, seen in the Taro start shot).
 - Counting camera: the crate and counter are in view but the customer's body hides their basket, so items are
   not seen landing. Fix idea: the customer holds the basket out toward the crate during counting (pose work).
 - Objective pill text overflows into the HUD buttons when long with Japanese (seen: "The shop is open!…").
@@ -143,11 +161,14 @@ Working clone: ~/Projects/magic-stationery.
 ## Codex / Delegated Work
 - Zoo rebuild 2026-11-28: world slice (Codex, SUCCESS) and life slice (Codex; its run stalled when Codex usage
   ran out, output was complete and passing) both reviewed and accepted by Claude; Claude added the penguin
-  rest reservation, panda-garden planting and the plaza camera. Nothing in flight.
+  rest reservation, panda-garden planting and the plaza camera.
+- Town polish 2026-11-28: scenery, Taro guide and the gym fix were routed (`.ai/order-*.json`), all
+  reviewed and accepted by Claude. Nothing in flight.
 
 ## Next Steps
 0. (Done 2026-11-28: town redesign + `?debug=1` committed e295bd2 and deployed; live site checked: town, map, debug panel, no page errors.)
 1. (Done 2026-11-28: zoo rebuild committed 3756b6b and deployed. `.ai/` is local delegation scratch — never commit.)
+1a. (Done 2026-11-29: town polish + Taro committed and pushed to main; Pages deploy via Actions.)
 2. On a real Chromebook: speak the short phrases ("Here you are.", "Do you have a pencil?", "Eight thirty.",
    "I like apples.") fluently and slowly; judge latency and the status line; turn mic off and finish a level.
 3. Counting camera / basket pose (Known Issues 1); objective pill overflow.

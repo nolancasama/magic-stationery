@@ -1,6 +1,7 @@
 /** The town layout is consistent: every door is reachable from everywhere, paths are wide, buildings have room. */
 import { describe, expect, it } from "vitest";
 import * as L from "./townLayout.ts";
+import type { Rect } from "../nav.ts";
 
 const nav = L.townNav();
 const ids = Object.keys(L.PLACES) as L.PlaceId[];
@@ -19,6 +20,51 @@ function length(a: L.P2, b: L.P2): number {
     p = { x, z };
   }
   return d;
+}
+
+const box = (x: number, z: number, w: number, d: number): Rect =>
+  ({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+const overlaps = (a: Rect, b: Rect): boolean =>
+  a.minX < b.maxX - 1e-8 && a.maxX > b.minX + 1e-8 && a.minZ < b.maxZ - 1e-8 && a.maxZ > b.minZ + 1e-8;
+const discClearance = (x: number, z: number, r: number, b: Rect): number =>
+  Math.hypot(x - Math.max(b.minX, Math.min(x, b.maxX)), z - Math.max(b.minZ, Math.min(z, b.maxZ))) - r;
+
+function buildings(): { name: string; rect: Rect }[] {
+  return [
+    ...ids.map((id) => ({ name: id, rect: box(L.PLACES[id].at.x, L.PLACES[id].at.z, L.PLACES[id].w, L.PLACES[id].d) })),
+    ...[...L.HOUSES, ...L.FAR_HOUSES].map(([x, z, w, d], i) => ({ name: `house ${i}`, rect: box(x, z, w, d) })),
+    { name: "shrine", rect: L.shrineFootprint() }
+  ];
+}
+
+function foliage(): { name: string; x: number; z: number; r: number }[] {
+  return [
+    ...[...L.TREES, ...L.BACK_TREES].map(([x, z, size, kind], i) => ({
+      name: `tree ${i} (${x},${z})`, x, z,
+      // tree(): round/sakura include the offset outer crown; pines use the cone base.
+      r: (kind === "pine" ? 0.95 : 0.95 + 0.45) * size
+    })),
+    ...L.ZOO_GREENERY.map(([x, z, r], i) => ({ name: `zoo greenery ${i}`, x, z, r }))
+  ];
+}
+
+function doorCorridors(): { name: string; rect: Rect }[] {
+  return [...ids.map((id) => {
+    const p = L.PLACES[id];
+    return { name: `${id} door`, rect: { minX: p.door.x - 0.8, maxX: p.door.x + 0.8, minZ: p.at.z + p.d / 2, maxZ: p.door.z + 0.6 } };
+  }), ...L.HOUSES.map(([x, z, w, d], i) => ({ name: `house ${i} door`, rect: {
+    minX: x - w * 0.25 - 0.8, maxX: x - w * 0.25 + 0.8, minZ: z + d / 2, maxZ: L.PAVEMENT.north.minZ + 0.6
+  } }))];
+}
+
+function expectRouteClear(route: Rect, name: string): void {
+  expect(route.maxZ - route.minZ, `${name} pedestrian width`).toBeGreaterThanOrEqual(0.9 - 1e-8);
+  const z = (route.minZ + route.maxZ) / 2;
+  // A 0.9 m walking envelope, including both edges, rather than only its centre.
+  for (let x = route.minX + 0.3; x <= route.maxX - 0.3; x += 0.2) {
+    for (const dz of [-0.15, 0, 0.15]) expect(nav.collides(x, z + dz, 0.3), `${name} ${x},${z + dz}`).toBe(false);
+  }
+  expect(reaches({ x: route.minX + 0.4, z }, { x: route.maxX - 0.4, z }), name).toBe(true);
 }
 
 describe("town layout", () => {
@@ -72,5 +118,121 @@ describe("town layout", () => {
 
   it("the schoolyard has room for the festival (an open 10 x 4 m area)", () => {
     for (let x = 2.4; x <= 12.4; x += 0.5) for (let z = -6.8; z <= -2.8; z += 0.5) expect(nav.collides(x, z, 0.3), `${x},${z}`).toBe(false);
+  });
+
+  it("tree trunks clear every building, house and shrine footprint", () => {
+    for (const [x, z, size] of [...L.TREES, ...L.BACK_TREES]) for (const b of buildings()) {
+      expect(discClearance(x, z, 0.25 * size, b.rect), `trunk ${x},${z} / ${b.name}`).toBeGreaterThanOrEqual(0);
+    }
+    const { ovals } = L.obstacles();
+    for (const [x, z, size] of L.TREES) expect(ovals).toContainEqual({ x, z, rx: 0.25 * size, rz: 0.25 * size });
+  });
+
+  it("canopies have visual clearance from buildings, houses and the shrine", () => {
+    // Separate from trunk collision: even a walkable tree can cover a wall or roof.
+    for (const t of foliage()) for (const b of buildings()) {
+      expect(discClearance(t.x, t.z, t.r, b.rect), `${t.name} / ${b.name}`).toBeGreaterThanOrEqual(0.05);
+    }
+  });
+
+  it("canopies leave doors, the torii approach and the lane centre open", () => {
+    const corridors = [...doorCorridors(), { name: "torii approach", rect: L.TORII_APPROACH },
+      { name: "lane centre", rect: { minX: L.LANE.x - 0.45, maxX: L.LANE.x + 0.45, minZ: L.LANE.minZ, maxZ: L.LANE.maxZ } }];
+    for (const t of foliage()) for (const c of corridors) {
+      expect(discClearance(t.x, t.z, t.r, c.rect), `${t.name} / ${c.name}`).toBeGreaterThanOrEqual(0);
+    }
+    for (const p of L.TORII_POSTS) expect(nav.collides(p.x, p.z, 0.01), "torii post collider").toBe(true);
+    const shrine = L.shrineFootprint();
+    expect(nav.collides((shrine.minX + shrine.maxX) / 2, (shrine.minZ + shrine.maxZ) / 2, 0.01)).toBe(true);
+    expect(nav.collides(L.LANE.x, L.TORII_APPROACH.maxZ - 0.4, nav.agentRadius)).toBe(false);
+    expect(reaches(L.SPAWN, { x: L.LANE.x, z: L.SHRINE.z + 0.4 }), "walk through torii").toBe(true);
+  });
+
+  it("keeps the giraffe's south-facing sightline free of tree canopies", () => {
+    // Deliberately cheap top-down approximation: reserve a box from the giraffe
+    // towards the south camera side. It protects the silhouette, not 3D visibility.
+    expect(L.GIRAFFE_SIGHTLINE.minX).toBeLessThan(L.ZOO_GIRAFFE.x);
+    expect(L.GIRAFFE_SIGHTLINE.maxX).toBeGreaterThan(L.ZOO_GIRAFFE.x);
+    expect(L.GIRAFFE_SIGHTLINE.minZ).toBeLessThanOrEqual(L.ZOO_GIRAFFE.z);
+    expect(L.GIRAFFE_SIGHTLINE.maxZ).toBeGreaterThan(L.ZOO_GIRAFFE.z);
+    for (const t of foliage()) expect(discClearance(t.x, t.z, t.r, L.GIRAFFE_SIGHTLINE), t.name).toBeGreaterThanOrEqual(0);
+  });
+
+  it("parks all bicycles clear of walls, doors and the shop pavement route", () => {
+    const parked = L.BIKES.map(([x, z, r]) => L.bikeFootprint(x, z, r));
+    const { rects } = L.obstacles();
+    for (let i = 0; i < parked.length; i++) {
+      const bike = parked[i];
+      const [x, z, heading] = L.BIKES[i];
+      expect(rects, `bike ${i} collider`).toContainEqual(bike);
+      expect((bike.minX + bike.maxX) / 2).toBeCloseTo(x);
+      expect((bike.minZ + bike.maxZ) / 2).toBeCloseTo(z);
+      // Rendered local extents are .4 x 1.46 m; heading rotates the complete bike.
+      expect(bike.maxX - bike.minX).toBeCloseTo(Math.abs(Math.cos(heading)) * 0.4 + Math.abs(Math.sin(heading)) * 1.46);
+      expect(bike.maxZ - bike.minZ).toBeCloseTo(Math.abs(Math.cos(heading)) * 1.46 + Math.abs(Math.sin(heading)) * 0.4);
+      for (const b of [...buildings(), ...doorCorridors()]) expect(overlaps(bike, b.rect), `bike ${i} / ${b.name}`).toBe(false);
+      expect(overlaps(bike, L.SHOP_PAVEMENT_ROUTE), `bike ${i} pedestrian route`).toBe(false);
+      for (let j = i + 1; j < parked.length; j++) expect(overlaps(bike, parked[j]), `bikes ${i}/${j}`).toBe(false);
+    }
+    expectRouteClear(L.SHOP_PAVEMENT_ROUTE, "shop pavement");
+  });
+
+  it("benches face their target paths and leave an approachable spot in front", () => {
+    expect(L.BENCH_TARGETS).toHaveLength(L.BENCHES.length);
+    for (const [i, [x, z, r]] of L.BENCHES.entries()) {
+      const facing = L.benchFacing(r);
+      expect(Math.hypot(facing.x, facing.z)).toBeCloseTo(1);
+      const target = L.BENCH_TARGETS[i];
+      const dx = target.x - x, dz = target.z - z;
+      expect((facing.x * dx + facing.z * dz) / Math.hypot(dx, dz), `bench ${i} facing`).toBeGreaterThan(0.95);
+      const footprint = box(x, z, Math.abs(Math.cos(r)) * 1.6 + Math.abs(Math.sin(r)) * 0.5, Math.abs(Math.cos(r)) * 0.5 + Math.abs(Math.sin(r)) * 1.6);
+      for (const route of [L.PARK_PATH, L.SHOP_PAVEMENT_ROUTE, L.SOUTH_PAVEMENT_ROUTE, L.LANE]) expect(overlaps(footprint, route), `bench ${i} route`).toBe(false);
+      for (const [bx, bz, w, d] of L.BEDS) expect(overlaps(footprint, box(bx, bz, w, d)), `bench ${i} bed`).toBe(false);
+      for (const [tx, tz, size] of L.TREES) expect(discClearance(tx, tz, 0.25 * size, footprint), `bench ${i} trunk`).toBeGreaterThanOrEqual(0);
+      const front = { x: x + facing.x * 0.8, z: z + facing.z * 0.8 };
+      expect(nav.collides(front.x, front.z, nav.agentRadius), `bench ${i} front`).toBe(false);
+      expect(reaches(L.SPAWN, front), `bench ${i} approach`).toBe(true);
+    }
+  });
+
+  it("provides a bus waiting recess, a separate sign collider and a clear pavement", () => {
+    const bench = box(L.BUS_STOP.x, L.BUS_STOP.z, 1.6, 0.5);
+    expect(L.BUS_RECESS.minZ).toBeGreaterThanOrEqual(L.PAVEMENT.south.maxZ);
+    expect(bench.minX).toBeGreaterThanOrEqual(L.BUS_RECESS.minX);
+    expect(bench.maxX).toBeLessThanOrEqual(L.BUS_RECESS.maxX);
+    expect(bench.minZ).toBeGreaterThanOrEqual(L.BUS_RECESS.minZ);
+    expect(bench.maxZ).toBeLessThanOrEqual(L.BUS_RECESS.maxZ);
+    expect(L.BOUNDS.maxZ).toBeGreaterThanOrEqual(L.BUS_RECESS.maxZ);
+    expect(L.obstacles().rects).toContainEqual(bench);
+    expect(L.BUS_SIGN_RADIUS).toBeCloseTo(0.12);
+    expect(L.obstacles().ovals).toContainEqual({ ...L.BUS_SIGN, rx: L.BUS_SIGN_RADIUS, rz: L.BUS_SIGN_RADIUS });
+    expect(nav.collides(L.BUS_SIGN.x, L.BUS_SIGN.z, 0.01)).toBe(true);
+    const before = { x: L.BUS_SIGN.x, z: L.BUS_SIGN.z - 0.55 };
+    const after = { x: L.BUS_SIGN.x, z: L.BUS_SIGN.z + 0.5 };
+    expect(nav.clearLine(before.x, before.z, after.x, after.z)).toBe(false);
+    let previous = before;
+    for (const [x, z] of nav.route(before.x, before.z, after.x, after.z)) {
+      expect(nav.clearLine(previous.x, previous.z, x, z), "route around sign").toBe(true);
+      previous = { x, z };
+    }
+    expect(previous.x).toBeCloseTo(after.x);
+    expect(previous.z).toBeCloseTo(after.z);
+    expect(overlaps(bench, L.SOUTH_PAVEMENT_ROUTE)).toBe(false);
+    expect(discClearance(L.BUS_SIGN.x, L.BUS_SIGN.z, L.BUS_SIGN_RADIUS, L.SOUTH_PAVEMENT_ROUTE)).toBeGreaterThanOrEqual(0);
+    expectRouteClear(L.SOUTH_PAVEMENT_ROUTE, "bus stop pavement");
+    expect(reaches(L.SPAWN, { x: L.BUS_STOP.x, z: bench.minZ - 0.4 }), "bus bench approach").toBe(true);
+    // Extending the bounds must not open the entire strip behind the pavement.
+    for (const x of [L.BOUNDS.minX + 0.5, L.BOUNDS.maxX - 0.5]) expect(nav.collides(x, L.BUS_RECESS.maxZ - 0.2, 0.1)).toBe(true);
+  });
+
+  it("large scenery has separate footprints clear of buildings and other scenery", () => {
+    const scenery = L.sceneryFootprints();
+    expect(scenery).toHaveLength(5 + L.VENDING.length + L.BEDS.length);
+    for (let i = 0; i < scenery.length; i++) {
+      const a = scenery[i];
+      expect(L.obstacles().rects, `${a.name} collider`).toContainEqual(a.rect);
+      for (const b of buildings()) expect(overlaps(a.rect, b.rect), `${a.name} / ${b.name}`).toBe(false);
+      for (let j = i + 1; j < scenery.length; j++) expect(overlaps(a.rect, scenery[j].rect), `${a.name} / ${scenery[j].name}`).toBe(false);
+    }
   });
 });

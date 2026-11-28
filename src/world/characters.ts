@@ -283,6 +283,8 @@ export class Character {
   private arrive: (() => void) | null = null;
   speed = 1.7;
   moving = false;
+  /** A conversation partner stays where clicked while others walk around them. */
+  holdPosition = false;
   collide: Collide | null = null;
   readonly radius: number;
   onStep: (() => void) | null = null;
@@ -564,7 +566,7 @@ export class Character {
 
   private separateStanding(dt: number) {
     // A seated character keeps their chair. Other NPCs make room around them.
-    if (!this.separates || this.basePose === "sit" || this.pose === "sit") return;
+    if (!this.separates || this.holdPosition || this.basePose === "sit" || this.pose === "sit") return;
     const p = this.position;
     let pushX = 0, pushZ = 0;
     for (let i = 0; i < liveCharacters.length; i++) {

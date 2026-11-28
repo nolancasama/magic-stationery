@@ -5,8 +5,14 @@ import fs from "node:fs";
 
 const [base, out, ...only] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const browser = await chromium.launch({ channel: "chromium", args: process.env.CB_SWIFTSHADER === "1"
+  ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] : [] });
 const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1 });
+console.log("[WebGL UNMASKED_RENDERER]", await page.evaluate(() => {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+  return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "not available";
+}));
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 
@@ -26,7 +32,11 @@ const STAGES = {
   done: { v: 1, started: true, store, school, zoo, market, gym: { steps: [...gymAll, "festival"], slots: gymSlots } }
 };
 
-const SPOTS = { street: [-2, 5.4], shops: [-8.1, 5.6], market: [8.4, 5.6], zoo: [-9, -7.4], yard: [6.5, -4.5], gym: [13, -6.6] };
+const SPOTS = {
+  street: [-2, 5.4], shops: [-8.1, 5.6], market: [8.4, 5.6], zoo: [-9, -7.4], yard: [6.5, -4.5], gym: [13, -6.6],
+  "shrine-approach": [-2, -10.7], "zoo-giraffe": [-6.2, -7.1], "bus-stop": [3.6, 9.5],
+  "store-rear-bench": [-6.8, -2.2], "school-west": [-2, -8.8], "bicycle-parking": [2.5, 5.5]
+};
 
 for (const [stage, save] of Object.entries(STAGES)) {
   if (only.length && !only.includes(stage)) continue;
@@ -35,14 +45,17 @@ for (const [stage, save] of Object.entries(STAGES)) {
   await page.reload();
   await page.click("[data-test=continue]");
   await page.waitForFunction(() => window.__ms?.state().waiting === "place", null, { timeout: 30000 });
+  // timed-mechanic: let the town arrival colour/camera transition settle.
   await page.waitForTimeout(1200);
   for (const [name, [x, z]] of Object.entries(SPOTS)) {
     if (stage !== "middle" && stage !== "festival" && !["street", "yard"].includes(name)) continue;
     await page.evaluate(([x, z]) => window.__ms.game.player.place(x, z, Math.PI), [x, z]);
+    // timed-mechanic: follow-camera damping after placing the player.
     await page.waitForTimeout(1300);
     await page.screenshot({ path: `${out}/${stage}-${name}.png` });
   }
   await page.click("[data-test=map]");
+  // timed-mechanic: map-camera transition before collecting evidence.
   await page.waitForTimeout(1800);
   await page.screenshot({ path: `${out}/${stage}-map.png` });
   const draws = await page.evaluate(() => window.__ms.game.engine.renderer.info.render.calls);

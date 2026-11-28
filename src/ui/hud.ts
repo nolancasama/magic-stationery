@@ -18,6 +18,7 @@ export class Hud {
   readonly soundBtn: HTMLButtonElement;
   readonly toast: HTMLDivElement;
   private readonly doorBubble: HTMLDivElement;
+  private readonly talkBubble: HTMLDivElement;
   private toastTimer = 0;
 
   constructor(parent: HTMLElement, private japanese: () => boolean) {
@@ -43,10 +44,21 @@ export class Hud {
         h("button", { type: "button", "data-test": "door-exit-no", onclick: () => this.onDoorExit?.(false) }, "No")
       )
     );
-    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble);
+    this.talkBubble = h("div", { class: "door-bubble", "data-test": "talk-taro", hidden: true },
+      h("button", { type: "button", onclick: () => this.onTalkTaro?.() },
+        "Talk to Taro", h("span", { class: "ja" }, "タロウと はなす")));
+    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble);
   }
 
   onDoorExit: ((yes: boolean) => void) | null = null;
+  onTalkTaro: (() => void) | null = null;
+
+  setTalkBubble(p: { x: number; y: number } | null) {
+    this.talkBubble.hidden = !p;
+    if (!p) return;
+    this.talkBubble.style.setProperty("--door-x", p.x + "px");
+    this.talkBubble.style.top = p.y + "px";
+  }
 
   showMap(on: boolean) {
     this.mapBtn.style.display = on ? "" : "none";

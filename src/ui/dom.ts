@@ -25,11 +25,12 @@ export function clear(el: HTMLElement) {
 }
 
 /** Resolve on the next click of an element (or a key in `keys`). */
-export function nextPress(el: HTMLElement, keys: string[] = []): Promise<void> {
+export function nextPress(el: HTMLElement, keys: string[] = [], signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       el.removeEventListener("click", onClick);
       window.removeEventListener("keydown", onKey);
+      signal?.removeEventListener("abort", done);
       resolve();
     };
     const onClick = (e: Event) => {
@@ -44,6 +45,8 @@ export function nextPress(el: HTMLElement, keys: string[] = []): Promise<void> {
     };
     el.addEventListener("click", onClick);
     window.addEventListener("keydown", onKey);
+    signal?.addEventListener("abort", done, { once: true });
+    if (signal?.aborted) done();
   });
 }
 

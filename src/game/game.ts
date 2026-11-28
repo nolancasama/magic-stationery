@@ -23,7 +23,7 @@ import { simplifyLikeQuickDraw } from "../recognition/strokes.ts";
 import type { PhraseId } from "../speech/phrases.ts";
 import { tts } from "../speech/tts.ts";
 import { AskPrompt, type AskSpec } from "../ui/ask.ts";
-import { Dialogue, type Speaker } from "../ui/dialogue.ts";
+import { Dialogue, plain, type Speaker } from "../ui/dialogue.ts";
 import { h } from "../ui/dom.ts";
 import { DrawPanel } from "../ui/drawPanel.ts";
 import { Hud } from "../ui/hud.ts";
@@ -45,6 +45,7 @@ import { animate, arc, ease, wait } from "../world/tween.ts";
 import { CAST, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
+import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import {
   festivalOpen,
   middleOpen,
@@ -416,6 +417,7 @@ export class Game {
       this.town.update(t);
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
       if (!this.townMap) this.updateTownFollow(false);
+      this.updateTaroBubble();
       for (const [id, el] of this.labels) {
         const p = this.engine.toScreen(this.town.places[id].label);
         // Hidden under the top HUD row and when off screen.
@@ -440,7 +442,7 @@ export class Game {
   /** Free walking is allowed whenever clicking the floor would be. */
   get canWalk(): boolean {
     if (!this.area || this.draw.isOpen || this.asker.open) return false;
-    if (this.area === "town") return !!this.placeWait;
+    if (this.area === "town") return !!this.placeWait && !this.taroTalk;
     return !this.scripting || !!this.slotWait;
   }
 
@@ -573,6 +575,7 @@ export class Game {
 
   private bindInput() {
     this.bindKeys();
+    this.hud.onTalkTaro = () => { void this.talkToTaro(); };
     this.hud.onDoorExit = (yes) => {
       if (!this.canUseDoor || this.doorExit !== "open") return;
       this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), true, "dismiss");
@@ -588,10 +591,15 @@ export class Game {
     });
     canvas.addEventListener("pointermove", (e) => {
       if (!this.area) return;
-      const objs = this.area === "town" ? this.town.pickables : this.roomPickables();
+      const objs = this.area === "town" ? this.townPickables() : this.roomPickables();
       const hit = this.engine.pick(e.clientX, e.clientY, objs);
+      if (hit && this.isTaroObject(hit.object) && this.canTalkTaro) {
+        this.taroHover = { x: e.clientX, y: e.clientY, at: performance.now() };
+      } else if (this.taroHover && (performance.now() - this.taroHover.at >= 300 ||
+        Math.hypot(e.clientX - this.taroHover.x, e.clientY - this.taroHover.y) >= 8)) this.taroHover = null;
       canvas.style.cursor = hit ? "pointer" : "default";
     });
+    canvas.addEventListener("pointerleave", () => { this.taroHover = null; });
   }
 
   private roomPickables() {
@@ -645,7 +653,17 @@ export class Game {
   }
 
   private clickTown(x: number, y: number) {
-    const hit = this.engine.pick(x, y, this.town.pickables);
+    if (this.taroTalk) return;
+    const hit = this.engine.pick(x, y, this.townPickables());
+    // Preserve the target confirmed by hover across the short move/down interval:
+    // the follow camera and a strolling NPC can both move between those events.
+    const hover = this.taroHover;
+    this.taroHover = null;
+    if ((hit && this.isTaroObject(hit.object)) || (hover && this.canTalkTaro &&
+      performance.now() - hover.at < 300 && Math.hypot(x - hover.x, y - hover.y) < 8)) {
+      void this.talkToTaro();
+      return;
+    }
     const id = hit?.object.userData.place as PlaceId | undefined;
     if (id && this.placeWait) {
       audio.click();
@@ -682,6 +700,131 @@ export class Game {
   /** Townsfolk strolling now (stopped on leaving the town). */
   private strollers = new Set<NpcId>();
   private strollToken = 0;
+  private taroTalk: AbortController | null = null;
+  private taroHover: { x: number; y: number; at: number } | null = null;
+  private taroPaused = false;
+  private taroPromptDismissed = false;
+  private taroPromptOpen = false;
+
+  /** Small read-only surface for semantic browser waits. */
+  get townGuideState() {
+    const c = this.cast.taro;
+    return { talk: this.taroTalk ? "talking" : "idle", position: { x: c.position.x, z: c.position.z }, moving: c.moving };
+  }
+
+  private get canTalkTaro(): boolean {
+    return this.area === "town" && !!this.placeWait && this.strollers.has("taro") &&
+      !this.taroPaused && !this.scripting && !this.townMap && !this.draw.isOpen && !this.asker.open &&
+      this.dialogue.el.classList.contains("hidden") && this.fade.style.opacity === "0";
+  }
+
+  private isTaroObject(object: THREE.Object3D): boolean {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (o === this.cast.taro.root) return true;
+    return false;
+  }
+
+  private townPickables(): THREE.Object3D[] {
+    return this.canTalkTaro ? [...this.town.pickables, this.cast.taro.root] : this.town.pickables;
+  }
+
+  private updateTaroBubble() {
+    const c = this.cast.taro;
+    const distance = this.player.position.distanceTo(c.position);
+    if (distance > 2.3) this.taroPromptDismissed = false;
+    const enabled = this.canTalkTaro && !this.taroPromptDismissed && !this.player.moving && !c.moving;
+    this.taroPromptOpen = enabled && distance <= (this.taroPromptOpen ? 2.3 : 1.8);
+    this.hud.setTalkBubble(this.taroPromptOpen ? this.engine.toScreen(c.position.clone().add(new THREE.Vector3(0, 1.65, 0))) : null);
+  }
+
+  private async talkToTaro() {
+    if (!this.canTalkTaro) return;
+    const talk = new AbortController();
+    this.taroTalk = talk;
+    this.taroPaused = true;
+    this.taroPromptDismissed = true;
+    this.scripting = true;
+    this.keys.clear();
+    this.player.drive.set(0, 0);
+    this.player.stop();
+    const c = this.cast.taro;
+    c.stop();
+    c.holdPosition = true;
+    this.hud.setTalkBubble(null);
+    const active = () => !talk.signal.aborted && this.area === "town";
+    try {
+      if (this.player.position.distanceTo(c.position) > 1.6) {
+        const direction = this.player.position.clone().sub(c.position).setY(0).normalize();
+        // Prefer the player's side; nearby angles handle a wall or a street prop.
+        const angles = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4, 2.8, -2.8, Math.PI];
+        approach: for (const radius of [1.1, 1.4, 0.85]) for (const angle of angles) {
+          const offset = direction.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle).multiplyScalar(radius);
+          const target = c.position.clone().add(offset);
+          if (this.town.nav.collides(target.x, target.z, this.player.radius)) continue;
+          if (Object.values(this.cast).some((other) => other !== c && other.root.parent === this.town.scene &&
+            Math.hypot(other.position.x - target.x, other.position.z - target.z) < this.player.radius + other.radius)) continue;
+          const ok = await this.player.go(target.x, target.z);
+          if (!active()) return;
+          if (ok && this.player.position.distanceTo(c.position) <= 1.6) break approach;
+        }
+        // Even if every approach is blocked, acknowledge the requested conversation
+        // from the closest reachable position instead of silently discarding it.
+      }
+      this.player.faceTo(c.position.x, c.position.z);
+      c.faceTo(this.player.position.x, this.player.position.z);
+      const guide = townGuide(this.save);
+      for (const line of guide.lines) {
+        if (!active()) return;
+        await this.say("taro", line.en, line.ja, talk.signal);
+      }
+      if (!active()) return;
+      if (guide.stage === "MIDDLE") {
+        const picked = await this.chooseGuidePlace(guide.places.slice(0, 3), talk.signal);
+        if (!active()) return;
+        if (picked) {
+          const line = townGuideSuggestion(picked);
+          const place = this.town.places[picked];
+          this.objective(plain(line.en), line.ja, place.label.clone().add(new THREE.Vector3(0, 0.9, 0)));
+          await this.say("taro", line.en, line.ja, talk.signal);
+        }
+      }
+    } finally {
+      if (this.taroTalk === talk) {
+        c.holdPosition = false;
+        this.dialogue.hide();
+        this.engine.setLensShift(0);
+        this.scripting = false;
+        this.taroTalk = null;
+        if (active()) {
+          c.emote("wave", 1.5);
+          const token = this.strollToken;
+          await wait(1.5);
+          if (token === this.strollToken) this.taroPaused = false;
+        } else this.taroPaused = false;
+      }
+    }
+  }
+
+  private chooseGuidePlace(places: PlaceId[], signal: AbortSignal): Promise<PlaceId | null> {
+    return new Promise((resolve) => {
+      const choices = h("div", { class: "guide-choices", "data-test": "guide-choices", role: "group", "aria-label": "Where do you want to go?" });
+      const done = (place: PlaceId | null) => {
+        choices.remove();
+        signal.removeEventListener("abort", cancel);
+        resolve(place);
+      };
+      const cancel = () => done(null);
+      for (const id of places) {
+        const p = this.town.places[id];
+        choices.append(h("button", { type: "button", class: "round-btn", "data-place": id, onclick: () => done(id) }, p.name,
+          this.save.settings.japanese ? h("span", { class: "ja" }, p.ja) : null));
+      }
+      choices.append(h("button", { type: "button", class: "round-btn", onclick: () => done(null) }, "Bye!",
+        this.save.settings.japanese ? h("span", { class: "ja" }, "またね！") : null));
+      this.dialogue.el.append(choices);
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) cancel();
+    });
+  }
 
   /** Go straight into a place (map quick travel; also the debug panel). False if the town is not waiting. */
   travelTo(id: PlaceId): boolean {
@@ -699,6 +842,7 @@ export class Game {
   }
 
   setTownMap(on: boolean) {
+    if (this.taroTalk && on) return;
     if (this.area !== "town") on = false;
     this.townMap = on;
     this.town.setMapMode(on);
@@ -723,7 +867,7 @@ export class Game {
     const token = ++this.strollToken;
     const p = (id: RoomPlace) => placeProgress(this.save, id);
     const who: [NpcId, keyof typeof TOWN_STROLL][] = [];
-    if (p("store") >= 1) who.push(["taro", "shops"]);
+    who.push(["taro", "shops"]);
     if (p("school") >= 1) who.push(["ken", "campus"], ["yui", "campus"]);
     if (p("zoo") >= 1) who.push(["oka", "zoo"]);
     if (p("market") >= 1) who.push(["green", "market"]);
@@ -746,17 +890,39 @@ export class Game {
     const alive = () => token === this.strollToken && this.area === "town";
     await wait(0.5 + Math.random() * 2);
     while (alive()) {
+      if (id === "taro" && this.taroPaused) { await wait(0.15); continue; }
       n = (n + 1 + Math.floor(Math.random() * (spots.length - 1))) % spots.length;
       const s = spots[n];
       const ok = await c.go(s.x + (Math.random() - 0.5) * 0.8, s.z + (Math.random() - 0.5) * 0.6);
-      if (!ok || !alive()) return;
+      if (!alive()) return;
+      if (id === "taro" && this.taroPaused) continue;
+      if (!ok) return;
       c.faceTo(this.player.position.x, this.player.position.z);
       if (Math.random() < 0.4) c.emote(Math.random() < 0.5 ? "wave" : "laugh", 1.2);
-      await wait(2.5 + Math.random() * 3.5);
+      // A conversation interrupts Taro's idle beat as well as his walk.
+      if (id === "taro") {
+        for (let left = 2.5 + Math.random() * 3.5; alive() && left > 0 && !this.taroPaused; left -= 0.15) await wait(0.15);
+      } else await wait(2.5 + Math.random() * 3.5);
     }
   }
 
   private stopStrollers() {
+    if (this.taroTalk) {
+      const talk = this.taroTalk;
+      this.taroTalk = null;
+      talk.abort();
+      tts.cancel();
+      this.dialogue.hide();
+      this.engine.setLensShift(0);
+      this.scripting = false;
+      this.player.stop();
+    }
+    this.taroPaused = false;
+    this.taroHover = null;
+    this.cast.taro.holdPosition = false;
+    this.taroPromptOpen = false;
+    this.taroPromptDismissed = false;
+    this.hud.setTalkBubble(null);
     this.strollToken++;
     for (const id of this.strollers) {
       const c = this.cast[id];
@@ -1101,14 +1267,14 @@ export class Game {
     return this.cast[who];
   }
 
-  async say(who: Speaker, en: string, ja?: string) {
+  async say(who: Speaker, en: string, ja?: string, signal?: AbortSignal) {
     const c = this.charOf(who);
     if (c && c !== this.player) {
       this.lastSpeaker = c;
       this.lastSpeakerAt = performance.now();
     }
     this.engine.setLensShift(0.11);
-    await this.dialogue.say(who, en, this.save.settings.japanese ? ja : undefined);
+    await this.dialogue.say(who, en, this.save.settings.japanese ? ja : undefined, signal);
   }
 
   async ask(spec: AskSpec): Promise<PhraseId> {

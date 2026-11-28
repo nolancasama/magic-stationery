@@ -180,13 +180,14 @@ const SPECS: PlaceSpec[] = [
         p.box(b - a, 0.1, 0.08, "#8d6e63", { p: [(a + b) / 2, 0.4, -0.1] });
       }
       // Greenery behind the fence, and a giraffe looking over it.
-      for (const [x, z, s] of [[-5.5, -2.0, 1.5], [-2.8, -3.4, 1.7], [3.2, -2.8, 1.6], [5.6, -1.8, 1.2], [0.6, -4.0, 1.9]] as const) {
+      for (const [wx, wz, s] of L.ZOO_GREENERY) {
+        const x = wx - L.PLACES.zoo.at.x, z = wz - L.PLACES.zoo.at.z;
         p.cyl(0.18, 0.22, 1.6, "#8d6e63", { p: [x, 0.8, z] }, 8);
         p.sphere(s, "#81c784", { p: [x, 2.3, z] }, 10, 8);
       }
       p.sphere(0.8, "#9e9e9e", { p: [-3.8, 0.4, -1.2] }, 9, 6);
-      const gx = 2.6;
-      const gz = -1.3;
+      const gx = L.ZOO_GIRAFFE.x - L.PLACES.zoo.at.x;
+      const gz = L.ZOO_GIRAFFE.z - L.PLACES.zoo.at.z;
       p.rbox(1.3, 0.8, 0.6, 0.2, "#f4c35a", { p: [gx, 1.6, gz - 0.2] });
       for (const [lx, lz] of [[-0.45, -0.4], [0.45, -0.4], [-0.45, 0.0], [0.45, 0.0]]) p.cyl(0.07, 0.07, 1.3, "#e8b04a", { p: [gx + lx, 0.65, gz + lz] }, 6);
       p.cyl(0.13, 0.18, 1.9, "#f4c35a", { p: [gx + 0.45, 2.75, gz + 0.05], r: [0.25, 0, -0.25] }, 8);
@@ -350,6 +351,7 @@ export class TownArea {
     for (let x = -40; x < 40; x += 2.4) street.box(1.3, 0.02, 0.12, "#f2f2ee", { p: [x, 0.035, L.STREET.z] });
     flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.north }), 0.03, "#e3dccd");
     flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.south }), 0.03, "#e3dccd");
+    flat(street, area(L.BUS_RECESS), 0.03, "#e3dccd");
     for (const z of [L.STREET.minZ, L.STREET.maxZ]) street.box(120, 0.1, 0.14, "#c9c2b4", { p: [0, 0.05, z] });
     // Crosswalk at the lane.
     for (let z = L.STREET.minZ + 0.35; z < L.STREET.maxZ - 0.2; z += 0.6) street.box(2.4, 0.02, 0.34, "#ffffff", { p: [L.LANE.x, 0.04, z] });
@@ -401,19 +403,22 @@ export class TownArea {
       for (let k = 0; k < 4; k++) shops.box(0.08, 0.18, 0.03, ["#ffd54f", "#ef5350", "#66bb6a", "#ffffff"][k], { p: [v.x - 0.18 + k * 0.12, 1.2, v.z + 0.31] });
     }
     for (const [x, z, r] of L.BIKES) {
-      for (const dz of [-0.42, 0.42]) shops.torus(0.28, 0.03, "#37474f", { p: [x, 0.3, z + dz], r: [0, Math.PI / 2 + r, 0] }, Math.PI * 2, 4, 14);
+      // Rotate every local offset with the frame, including wheel centres and fittings.
+      const at = (lx: number, y: number, lz: number): [number, number, number] => [x + Math.cos(r) * lx + Math.sin(r) * lz, y, z - Math.sin(r) * lx + Math.cos(r) * lz];
+      for (const dz of [-0.42, 0.42]) shops.torus(0.28, 0.03, "#37474f", { p: at(0, 0.3, dz), r: [0, Math.PI / 2 + r, 0] }, Math.PI * 2, 4, 14);
       shops.box(0.04, 0.04, 0.8, "#e53935", { p: [x, 0.5, z], r: [0, r, 0] });
-      shops.box(0.04, 0.4, 0.04, "#e53935", { p: [x, 0.6, z - 0.2] });
-      shops.box(0.16, 0.05, 0.22, "#263238", { p: [x, 0.82, z - 0.22] });
-      shops.box(0.4, 0.04, 0.04, "#90a4ae", { p: [x, 0.85, z + 0.36] });
-      shops.box(0.28, 0.18, 0.2, "#90a4ae", { p: [x, 0.7, z + 0.5] });
+      shops.box(0.04, 0.4, 0.04, "#e53935", { p: at(0, 0.6, -0.2), r: [0, r, 0] });
+      shops.box(0.16, 0.05, 0.22, "#263238", { p: at(0, 0.82, -0.22), r: [0, r, 0] });
+      shops.box(0.4, 0.04, 0.04, "#90a4ae", { p: at(0, 0.85, 0.36), r: [0, r, 0] });
+      shops.box(0.28, 0.18, 0.2, "#90a4ae", { p: at(0, 0.7, 0.5), r: [0, r, 0] });
     }
-    // Bus stop on the far pavement.
+    // Bus stop in its waiting recess, facing north towards the road.
     const s = L.BUS_STOP;
-    street.box(1.6, 0.08, 0.4, "#78909c", { p: [s.x, 0.42, s.z + 0.05] });
-    for (const dx of [-0.65, 0.65]) street.box(0.06, 0.42, 0.3, "#607d8b", { p: [s.x + dx, 0.21, s.z + 0.05] });
-    street.cyl(0.04, 0.04, 2.3, "#90a4ae", { p: [s.x + 1.1, 1.15, s.z - 0.15] }, 6);
-    street.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [s.x + 1.1, 2.3, s.z - 0.15], r: [Math.PI / 2, 0, 0] }, 16);
+    street.box(1.6, 0.08, 0.4, "#78909c", { p: [s.x, 0.42, s.z] });
+    street.box(1.6, 0.3, 0.06, "#78909c", { p: [s.x, 0.66, s.z + 0.22] });
+    for (const dx of [-0.65, 0.65]) street.box(0.06, 0.42, 0.3, "#607d8b", { p: [s.x + dx, 0.21, s.z] });
+    street.cyl(0.04, 0.04, 2.3, "#90a4ae", { p: [L.BUS_SIGN.x, 1.15, L.BUS_SIGN.z] }, 6);
+    street.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [L.BUS_SIGN.x, 2.3, L.BUS_SIGN.z], r: [Math.PI / 2, 0, 0] }, 16);
     // Shop-row hedge stubs between the houses and the park.
     street.box(0.4, 0.7, 0.6, "#5b9b56", { p: [-16.8, 0.35, 0.9] });
   }
@@ -422,8 +427,9 @@ export class TownArea {
     for (const [x, z, s, kind] of [...L.TREES, ...L.BACK_TREES]) tree(p, x, z, s, kind);
     for (const [x, z, r] of L.BENCHES) {
       p.box(1.5, 0.08, 0.42, "#a1887f", { p: [x, 0.42, z], r: [0, r, 0] });
-      const bx = x - Math.sin(r) * 0.2;
-      const bz = z - Math.cos(r) * 0.2;
+      const facing = L.benchFacing(r);
+      const bx = x - facing.x * 0.2;
+      const bz = z - facing.z * 0.2;
       p.box(1.5, 0.36, 0.06, "#a1887f", { p: [bx, 0.7, bz], r: [0, r, 0] });
       for (const s of [-0.62, 0.62]) p.box(0.06, 0.42, 0.36, "#6d4c41", { p: [x + Math.cos(r) * s, 0.21, z - Math.sin(r) * s], r: [0, r, 0] });
     }
@@ -435,9 +441,8 @@ export class TownArea {
     p.box(0.6, 1.4, 0.5, "#ef5350", { p: [sl.x, 0.7, sl.z - 0.8] });
     p.box(0.5, 0.06, 1.8, "#ffd54f", { p: [sl.x, 0.75, sl.z + 0.25], r: [0.62, 0, 0] });
     // A little shrine at the top of the lane.
-    const sx = L.LANE.x;
-    const sz = -12.6;
-    for (const dx of [-0.75, 0.75]) p.cyl(0.08, 0.09, 1.9, "#e0452b", { p: [sx + dx, 0.95, sz + 0.6] }, 8);
+    const { x: sx, z: sz } = L.SHRINE;
+    for (const post of L.TORII_POSTS) p.cyl(0.08, 0.09, 1.9, "#e0452b", { p: [post.x, 0.95, post.z] }, 8);
     p.box(2.1, 0.13, 0.18, "#e0452b", { p: [sx, 1.95, sz + 0.6] }).box(2.4, 0.1, 0.22, "#37302c", { p: [sx, 2.07, sz + 0.6] });
     p.box(1.7, 0.1, 0.12, "#e0452b", { p: [sx, 1.62, sz + 0.6] });
     p.box(1.1, 0.9, 0.9, "#c7a77f", { p: [sx, 0.65, sz - 0.4] });

@@ -494,3 +494,28 @@ pens. Accepted with these changes and additions:
 - **Why:** serialize heavy work across agents, fail quickly on the wrong preview server, and run only
   the tier a change needs. The self-contained `tests/support/` kit is intended to be copied unchanged to
   sibling games; machine-wide policy remains `C:/Users/nolan/.claude/testing/TESTING_WORKFLOW.md`.
+
+## 2026-11-28 — Town polish: scenery clearance and Taro as an optional guide
+
+- **Taro walks the town from the start** (previously only after the store was restored), so his
+  "Let's go to the stationery store!" directions can reach a new player. Click him (the player walks up
+  first if far) or use the "Talk to Taro" bubble when standing near him. His lines come from
+  `game/townGuide.ts`, derived only from `middleOpen` / `festivalOpen` / `placeProgress` / the gym's
+  `festival` step, the same stages as `Game.nextPlace()`: start → store; middle → "Where do you want to
+  go?" with tap buttons for up to three open, unfinished places plus "Bye!" (a pick only re-points the
+  objective pill/marker: a suggestion, never mandatory, no save field); festival → gym; done → "We did it!".
+  Tap-only choices: no speech, no wrong answers, so the town never becomes another quiz.
+  Rejected: a spoken place-name answer (adds a recognition step to an optional chat).
+- **Scenery positions live in `townLayout.ts`** (shrine, torii posts, zoo giraffe and greenery, bus sign,
+  bus recess) and `townLayout.test.ts` checks placement from that data alone: trunks vs footprints,
+  canopy discs vs buildings (visual clearance, separate from movement clearance), the torii approach and
+  a plan-view giraffe sightline, bikes vs houses and the pavement route, bench facing (`benchFacing`) vs
+  each bench's path, the bus-sign collider, overlaps between large scenery. Rejected: a general geometry
+  solver.
+- **Moves:** the tree standing in the shrine and the sakura on the school's west wall went to flanking /
+  behind-school spots; zoo greenery thinned around the giraffe. The bus-stop bench moved into a paved
+  recess south of the far pavement (the only place `BOUNDS` grows; the rest of the strip is blocked) and
+  faces the road; the sign post has its own 0.12 m collider. The three bikes park parallel to the
+  shop-row fronts (x -4.35, 2.5, 12.8) and their whole geometry now rotates with the heading, matching
+  the collider. All four benches face their path: the store-rear bench had faced away from it, and the
+  three others faced their hedges.

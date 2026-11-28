@@ -92,21 +92,33 @@ export class Dialogue {
   }
 
   /** Show a line, speak it, wait for Next (or Space/Enter). */
-  async say(who: Speaker, en: string, ja?: string): Promise<void> {
+  async say(who: Speaker, en: string, ja?: string, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
     this.show(who, en, ja);
     this.next.classList.add("ghost");
     const spoken = this.speak(who, en);
-    await Promise.race([spoken, new Promise((r) => window.setTimeout(r, 2600))]);
-    this.next.classList.remove("ghost");
-    if (this.autoNext) {
-      await spoken;
-      return;
+    let cancel: (() => void) | undefined;
+    const cancelled = new Promise<void>((resolve) => {
+      cancel = resolve;
+      signal?.addEventListener("abort", resolve as () => void, { once: true });
+    });
+    try {
+      await Promise.race([spoken, new Promise((r) => window.setTimeout(r, 2600)), cancelled]);
+      if (signal?.aborted) return;
+      this.next.classList.remove("ghost");
+      if (this.autoNext) {
+        await Promise.race([spoken, cancelled]);
+        return;
+      }
+      await nextPress(this.next, [" ", "Enter"], signal);
+      if (signal?.aborted) return;
+      // The line stays as context until the next one, but its Next is spent.
+      this.next.classList.add("ghost");
+      audio.click();
+      tts.cancel();
+    } finally {
+      signal?.removeEventListener("abort", cancel!);
     }
-    await nextPress(this.next, [" ", "Enter"]);
-    // The line stays as context until the next one, but its Next is spent.
-    this.next.classList.add("ghost");
-    audio.click();
-    tts.cancel();
   }
 
   /** Show and speak without waiting for Next (the caller moves on). */
