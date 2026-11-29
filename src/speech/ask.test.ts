@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRecognitionState } from "./recognition.ts";
 import { AskPrompt, markSpeechTiming, type SpeechTimings } from "../ui/ask.ts";
 import { Dialogue } from "../ui/dialogue.ts";
 import { tts } from "./tts.ts";
@@ -24,7 +25,13 @@ let sessions: FakeRecognition[];
 let audioDelay = 0;
 
 /** Replay the same result and stop timing as the scripted Playwright recogniser. */
+/** Chrome-like timing: abort() ends 600 ms later, and a start while another session is live dies at once. */
+let chromeLike = false;
+let clashes = 0;
+const liveSessions = new Set<FakeRecognition>();
+
 class FakeRecognition {
+  onerror?: (event: { error: string }) => void;
   onstart?: () => void;
   onresult?: (event: unknown) => void;
   onend?: () => void;
@@ -36,6 +43,15 @@ class FakeRecognition {
 
   start() {
     sessions.push(this);
+    if (chromeLike && liveSessions.size) {
+      clashes++;
+      window.setTimeout(() => {
+        this.onerror?.({ error: "aborted" });
+        this.onend?.();
+      }, 10);
+      return;
+    }
+    liveSessions.add(this);
     this.onstart?.();
     const results: ({ transcript: string }[] & { isFinal: boolean })[] = [];
     if (audioDelay) this.timers.push(window.setTimeout(() => this.onaudiostart?.(), audioDelay));
@@ -63,7 +79,12 @@ class FakeRecognition {
 
   abort() {
     for (const timer of this.timers) window.clearTimeout(timer);
-    this.onend?.();
+    const end = () => {
+      liveSessions.delete(this);
+      this.onend?.();
+    };
+    if (chromeLike) window.setTimeout(end, 600);
+    else end();
   }
 
   lateResult(text: string) {
@@ -76,6 +97,7 @@ let pressMic: () => void;
 let parent: HTMLElement;
 
 beforeEach(() => {
+  resetRecognitionState();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   vi.spyOn(console, "debug").mockImplementation(() => {});
   const events = new EventTarget();
@@ -88,6 +110,8 @@ beforeEach(() => {
   scripts = [];
   sessions = [];
   audioDelay = 0;
+  chromeLike = false;
+  liveSessions.clear();
 });
 
 afterEach(() => {
@@ -286,6 +310,28 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     expect(statusOf(prompt)).toBe("Get ready…");
     await vi.advanceTimersByTimeAsync(1);
     expect(statusOf(prompt)).toBe("Listening… Speak now!");
+  });
+
+  it("answers the next question with one press while the last recogniser is still closing", async () => {
+    chromeLike = true;
+    clashes = 0;
+    try {
+      scripts = [[{ at: 100, text: "Here you are." }], [{ at: 100, text: "Yes, I do." }]];
+      const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+      const first = prompt.ask({ kind: "command", options: ["hereYouAre"] });
+      pressMic();
+      await vi.advanceTimersByTimeAsync(320);
+      expect(await first).toBe("hereYouAre");
+      // The next question comes at once and the child presses straight away: one press is enough.
+      const second = prompt.ask({ kind: "choice", options: ["yesIDo", "noIDont"] });
+      pressMic();
+      await vi.advanceTimersByTimeAsync(1200);
+      expect(await second).toBe("yesIDo");
+      expect(clashes).toBe(0);
+    } finally {
+      chromeLike = false;
+      liveSessions.clear();
+    }
   });
 
   it("listens at once when the mic is pressed while the sentence is being read", async () => {

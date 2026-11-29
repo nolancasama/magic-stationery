@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
 import type { Art } from "../draw/art.ts";
-import { CAST, syncTaroBag, TARO_BAG } from "../game/cast.ts";
+import { CAST, FLAT_BAG_ON_BACK, syncTaroBag, TARO_BAG } from "../game/cast.ts";
 import { sanitize } from "../game/save.ts";
 import { Character } from "../world/characters.ts";
-import { BAG_HEIGHT, BAG_OPEN_ANGLE, buildDrawnSchoolbag, buildSchoolbag } from "./drawnBag.ts";
-import { textureOf } from "./living.ts";
+import { BAG_HEIGHT, BAG_OPEN_ANGLE, buildSchoolbag } from "./drawnBag.ts";
+import { made } from "./made.ts";
 
 vi.mock("../world/materials.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../world/materials.ts")>(),
@@ -26,8 +26,8 @@ const art: Art = {
 };
 
 describe("schoolbag shell", () => {
-  it.each(["drawing", "models"] as const)("opens around the fixed rear hinge in %s mode", (mode) => {
-    const bag = mode === "drawing" ? buildDrawnSchoolbag(art, null) : buildSchoolbag(null);
+  it("opens around the fixed rear hinge (models mode)", () => {
+    const bag = buildSchoolbag(null);
     const flap = bag.parts.flap;
     const edge = new THREE.Vector3(bag.width / 3, 0, 0);
     const closedEdge = flap.localToWorld(edge.clone());
@@ -47,36 +47,17 @@ describe("schoolbag shell", () => {
     expect(ray.intersectObject(flap, true)).toHaveLength(0);
     expect(ray.intersectObject(bag.parts.body, true)[0].point.y).toBeLessThan(0.05);
   });
-
-  it("shares the drawing texture and aligns the artwork across the closed seam", () => {
-    const bag = buildDrawnSchoolbag(art, null);
-    const copy = buildDrawnSchoolbag(art, new THREE.Color("#ff8888"), 1);
-    expect(bag.width / BAG_HEIGHT).toBeCloseTo(art.w / art.h);
-    expect(bag.depth / bag.width).toBeCloseTo(0.4);
-    expect(buildDrawnSchoolbag({ ...art, w: 5 }, null).width / BAG_HEIGHT).toBeCloseTo(0.62);
-    expect(buildDrawnSchoolbag({ ...art, w: 500 }, null).width / BAG_HEIGHT).toBeCloseTo(1.23);
-    const green = new THREE.Color("#347657");
-    const colors = (bag.parts.body as THREE.Mesh).geometry.getAttribute("color");
-    const sample = new THREE.Vector3();
-    expect(Array.from({ length: colors.count }, (_, i) => sample.fromBufferAttribute(colors, i).distanceTo(new THREE.Vector3(green.r, green.g, green.b)))
-      .some((distance) => distance < 0.000001)).toBe(true);
-    for (const name of ["schoolbag-front-art", "schoolbag-flap-art"]) {
-      const mesh = bag.root.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
-      const twin = copy.root.getObjectByName(name) as typeof mesh;
-      expect(mesh.geometry).toBe(twin.geometry);
-      expect(mesh.material).toBe(twin.material);
-      expect(mesh.material.map).toBe(textureOf(art));
-      const position = mesh.geometry.getAttribute("position");
-      const uv = mesh.geometry.getAttribute("uv");
-      for (let i = 0; i < position.count; i++) {
-        const point = mesh.localToWorld(new THREE.Vector3().fromBufferAttribute(position, i));
-        expect(point.x).toBeCloseTo((uv.getX(i) - 0.5) * bag.width);
-        expect(point.y).toBeCloseTo(uv.getY(i) * BAG_HEIGHT);
-        expect(point.z).toBeCloseTo(bag.depth / 2 + 0.001);
-      }
-    }
-  });
 });
+
+/** Stand-in for the game's flat living drawing (drawing mode). */
+const flat = (drawn: Art) => {
+  const m = made("schoolbag", 0.55, null);
+  const sprite = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.55));
+  sprite.name = "flat-art";
+  sprite.userData.art = drawn;
+  m.inner.add(sprite);
+  return m;
+};
 
 describe("Taro's schoolbag", () => {
   it("uses completed v1 store progress, updates changed art, and recognizes the classroom's old copy", () => {
@@ -86,21 +67,22 @@ describe("Taro's schoolbag", () => {
     old.name = "schoolbag";
     const accessory = new THREE.Group();
     back.add(old, accessory);
-    expect(syncTaroBag(back, saved.store, true)).toBeUndefined();
+    expect(syncTaroBag(back, saved.store, true, undefined, flat)).toBeUndefined();
     expect(back.children).toEqual([accessory]);
 
     saved.store.steps.push("taro");
     back.add(old);
-    const first = syncTaroBag(back, saved.store, true);
+    const first = syncTaroBag(back, saved.store, true, undefined, flat);
     expect(first?.name).toBe(TARO_BAG);
-    expect(first?.getObjectByName("schoolbag-front-art")).toBeTruthy();
-    expect(syncTaroBag(back, saved.store, true)).toBe(first);
+    expect(first?.getObjectByName("flat-art")).toBeTruthy();
+    expect(first?.position.toArray()).toEqual(FLAT_BAG_ON_BACK.toArray());
+    expect(syncTaroBag(back, saved.store, true, undefined, flat)).toBe(first);
     expect(back.children).toEqual([accessory, first]);
 
     const slot = saved.store.slots.schoolbags!;
     slot.arts!.push({ ...art, w: 114 });
     slot.src = [1];
-    const second = syncTaroBag(back, saved.store, true);
+    const second = syncTaroBag(back, saved.store, true, undefined, flat);
     expect(second).not.toBe(first);
     expect(back.children).toEqual([accessory, second]);
     expect(first?.parent).toBeNull();
@@ -109,8 +91,8 @@ describe("Taro's schoolbag", () => {
   it("restores a legacy drawing and follows Taro's back through walking, turning, jumping and idle", async () => {
     const old = sanitize({ v: 1, store: { steps: ["taro"], slots: { schoolbags: { tints: ["#a57743"], drawing: [[[10, 10], [40, 40]]] } } } });
     const taro = new Character(CAST.taro.look);
-    const bag = syncTaroBag(taro.back, old.store, true)!;
-    expect(bag.getObjectByName("schoolbag-front-art")).toBeTruthy();
+    const bag = syncTaroBag(taro.back, old.store, true, undefined, flat)!;
+    expect(bag.getObjectByName("flat-art")).toBeTruthy();
     const offset = bag.position.clone();
     const mounted = () => {
       expect(bag.parent).toBe(taro.back);
@@ -137,7 +119,8 @@ describe("Taro's schoolbag", () => {
     mounted();
 
     const model = syncTaroBag(taro.back, old.store, false);
-    expect(model?.getObjectByName("schoolbag-front-art")).toBeUndefined();
+    expect(model?.getObjectByName("flat-art")).toBeUndefined();
+    expect(model?.getObjectByName("schoolbag-flap")).toBeTruthy();
     expect(taro.back.children).toEqual([model]);
   });
 });

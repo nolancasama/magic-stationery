@@ -9,7 +9,6 @@ import { audio } from "../audio/audio.ts";
 import { music } from "../audio/music.ts";
 import { INK, dominantCrayon, strokesOf, type Crayon, type Drawing } from "../draw/drawing.ts";
 import { buildMagicPen } from "../objects/stationery.ts";
-import { buildDrawnSchoolbag } from "../objects/drawnBag.ts";
 import type { Made } from "../objects/made.ts";
 import { WORD_KINDS, buildSurprise } from "../objects/registry.ts";
 import { copyFrom, flySketch, materialize, poof } from "../objects/transform.ts";
@@ -50,7 +49,7 @@ import { CAST, syncTaroBag, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
-import { nextExchange, PLACE_REWARD } from "./afterTalk.ts";
+import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
 import {
   festivalOpen,
   middleOpen,
@@ -97,6 +96,8 @@ interface AfterTalkSession {
   phase: "approaching" | "line" | "answer" | "reward" | "thanks";
   seatedHeading: number | null;
   resumeFollow: boolean;
+  /** The place's host (turns back to the counter afterwards). */
+  host: boolean;
 }
 
 export interface WriteOutcome {
@@ -269,7 +270,7 @@ export class Game {
     this.hud = new Hud(this.ui, () => this.save.settings.japanese);
     this.wardrobe = new Wardrobe(this.ui, (id) => {
       toggleReward(this.save, id);
-      this.player.setAccessories(this.save.rewards?.worn ?? []);
+      this.player.setAccessories(rewardExtras(this.save.rewards?.worn ?? []), SHOP_APRON_COLOR);
       this.wardrobe.sync(this.save.rewards);
       this.persist();
     });
@@ -287,7 +288,7 @@ export class Game {
     this.fade = h("div", { class: "passthrough", style: { position: "absolute", inset: "0", background: "#fff", opacity: "0", transition: "opacity .45s" } });
     this.ui.appendChild(this.fade);
     this.player = new Character(CAST.player.look);
-    if (this.save.rewards?.worn.length) this.player.setAccessories(this.save.rewards.worn);
+    if (this.save.rewards?.worn.length) this.player.setAccessories(rewardExtras(this.save.rewards.worn), SHOP_APRON_COLOR);
     this.wardrobe.sync(this.save.rewards);
     this.cast = {
       penny: new Character(CAST.penny.look),
@@ -299,7 +300,8 @@ export class Game {
       yui: new Character(CAST.yui.look),
       taro: new Character(CAST.taro.look)
     };
-    this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode));
+    this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode,
+      undefined, (art, tint) => this.makeItem("schoolbag", 0, art, tint)));
     this.characters = [this.player, ...Object.values(this.cast)];
     this.obstruction = new ObstructionFade(this.characters);
     this.player.onStep = () => audio.step();
@@ -343,7 +345,8 @@ export class Game {
     persist(this.storage, this.save);
   }
 
-  private resetProgress() {
+  /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save. */
+  resetProgress() {
     const settings = this.save.settings;
     this.save = load(null);
     this.save.settings = settings;
@@ -461,6 +464,7 @@ export class Game {
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
       if (!this.townMap) this.updateTownFollow(false);
       this.updateTaroBubble();
+      if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
       for (const [id, el] of this.labels) {
         const p = this.engine.toScreen(this.town.places[id].label);
         // Hidden under the top HUD row and when off screen.
@@ -656,21 +660,23 @@ export class Game {
 
   private clickRoom(x: number, y: number) {
     if (this.afterTalk) return;
+    // A person wins over a display hotspot they stand in front of (talks only when nothing else runs).
+    if (this.canAfterTalk) {
+      const talkers = this.afterTalkers();
+      const person = this.engine.pick(x, y, talkers.map((id) => this.cast[id].root));
+      for (let object: THREE.Object3D | null = person?.object ?? null; object; object = object.parent) {
+        const id = talkers.find((who) => this.cast[who].root === object);
+        if (!id) continue;
+        void this.talkToAmbient(id);
+        return;
+      }
+    }
     // A spot the game is waiting for wins over any other spot in front of it (desks and chairs overlap).
     const waited = this.slotWait ? this.room.pickables.filter((o) => this.slotWait?.ids.includes(o.userData.slot)) : [];
     const hit = (waited.length ? this.engine.pick(x, y, waited) : null) ?? this.engine.pick(x, y, this.roomPickables());
     if (hit?.object === this.doorHotspot) {
       void this.clickDoor();
       return;
-    }
-    if (hit && this.canAfterTalk) {
-      const talkers = this.afterTalkers();
-      for (let object: THREE.Object3D | null = hit.object; object; object = object.parent) {
-        const id = talkers.find((id) => this.cast[id].root === object);
-        if (!id) continue;
-        void this.talkToAmbient(id);
-        return;
-      }
     }
     const id = hit?.object.userData.slot as string | undefined;
     if (id && this.slotWait?.ids.includes(id)) {
@@ -711,7 +717,18 @@ export class Game {
   }
 
   private clickTown(x: number, y: number) {
-    if (this.taroTalk) return;
+    if (this.taroTalk || this.afterTalk) return;
+    // A person wins over the (larger, invisible) building hotspot they stand in front of.
+    if (this.canAfterTalk) {
+      const talkers = this.afterTalkers();
+      const person = this.engine.pick(x, y, talkers.map((id) => this.cast[id].root));
+      for (let object: THREE.Object3D | null = person?.object ?? null; object; object = object.parent) {
+        const id = talkers.find((who) => this.cast[who].root === object);
+        if (!id) continue;
+        void this.talkToAmbient(id);
+        return;
+      }
+    }
     const hit = this.engine.pick(x, y, this.townPickables());
     // Preserve the target confirmed by hover across the short move/down interval:
     // the follow camera and a strolling NPC can both move between those events.
@@ -780,7 +797,13 @@ export class Game {
   }
 
   private townPickables(): THREE.Object3D[] {
-    return this.canTalkTaro ? [...this.town.pickables, this.cast.taro.root] : this.town.pickables;
+    const people = this.canAfterTalk ? this.afterTalkers().map((id) => this.cast[id].root) : [];
+    return [...this.town.pickables, ...(this.canTalkTaro ? [this.cast.taro.root] : []), ...people];
+  }
+
+  /** A stroller is stopped for a conversation (Taro: his guide talk; others: an optional talk). */
+  private strollPaused(id: NpcId): boolean {
+    return id === "taro" ? this.taroPaused : this.afterTalk?.id === id;
   }
 
   private updateTaroBubble() {
@@ -946,12 +969,12 @@ export class Game {
     const alive = () => token === this.strollToken && this.area === "town";
     await wait(0.5 + Math.random() * 2);
     while (alive()) {
-      if (id === "taro" && this.taroPaused) { await wait(0.15); continue; }
+      if (this.strollPaused(id)) { await wait(0.15); continue; }
       n = (n + 1 + Math.floor(Math.random() * (spots.length - 1))) % spots.length;
       const s = spots[n];
       const ok = await c.go(s.x + (Math.random() - 0.5) * 0.8, s.z + (Math.random() - 0.5) * 0.6);
       if (!alive()) return;
-      if (id === "taro" && this.taroPaused) continue;
+      if (this.strollPaused(id)) continue;
       if (!ok) return;
       c.faceTo(this.player.position.x, this.player.position.z);
       if (Math.random() < 0.4) c.emote(Math.random() < 0.5 ? "wave" : "laugh", 1.2);
@@ -1059,6 +1082,10 @@ export class Game {
     this.hud.setTalkBubble(null);
     this.area = "town";
     this.hud.setDoorBubble(null);
+    // Baseball broke the school window: it stays broken, with a puzzled onlooker (free roam only).
+    const baseball = this.save.gym.steps.includes("baseball");
+    this.town.setWindowBroken(baseball);
+    this.town.setOnlooker(baseball);
     this.engine.setScene(this.town.scene);
     this.town.scene.add(this.effects.points);
     this.ambient.clear();
@@ -1223,7 +1250,6 @@ export class Game {
   /** A display object: the child's living drawing, or (models mode) the premade model. */
   makeItem(word: WordId, index: number, art: Art | null, tint: string | null, glow = false): Made {
     if (this.drawingMode && art) {
-      if (word === "schoolbag") return buildDrawnSchoolbag(art, tint ? new THREE.Color(tint) : null, index);
       const cfg = DISPLAY[word];
       return buildLiving(cfg.upright ? uprightArt(art) : art, cfg.fit, { glow, label: word, hinge: cfg.hinge });
     }
@@ -1233,7 +1259,7 @@ export class Game {
   /** Put an item at a display place (drawings stand facing the room). */
   private placeItem(slot: Slot, i: number, m: Made) {
     const a = slot.anchors[i];
-    if ((m as Living).art && slot.word !== "schoolbag") {
+    if ((m as Living).art) {
       m.root.position.copy(a.p).add(new THREE.Vector3(0, 0, i * 0.012));
       m.root.rotation.set(DISPLAY[slot.word].tilt, 0, a.r.z);
       m.root.scale.setScalar(1);
@@ -1826,7 +1852,7 @@ export class Game {
     slot.ghosts[index].visible = false;
     this.focus(slot.view);
     const m = this.makeItem(slot.word, index, art, tint, true);
-    if (this.drawingMode && slot.word !== "schoolbag") {
+    if (this.drawingMode) {
       // The drawing itself lifts off the page and flies to its place.
       this.placeItem(slot, index, m);
       const at = m.root.position.clone();
@@ -2159,9 +2185,11 @@ export class Game {
     this.hud.showPen(true);
   }
 
-  // ------------------------------------------------------------ restored-room conversations
+  // ------------------------------------------------------------ optional conversations (2026-11-29)
+  // Anyone strolling in town (Taro keeps his guide talk) and everyone in a restored place, host
+  // included, can be clicked. Content and choice: `afterTalk.ts`.
   private afterTalk: AfterTalkSession | null = null;
-  private readonly recentExchanges = new Map<string, number>();
+  private readonly talkCounts = new Map<string, number>();
   private nearbyTalker: NpcId | null = null;
   private readonly talkBubblePoint = new THREE.Vector3();
 
@@ -2178,9 +2206,10 @@ export class Game {
   }
 
   private get canAfterTalk(): boolean {
-    if (!this.inLevelRoom || this.scripting || this.cutaway || this.slotWait || this.pickFlight ||
-      this.draw.isOpen || this.asker.open || this.doorWalk || this.doorExit === "open" ||
+    if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
+    if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
+    if (!this.inLevelRoom || this.slotWait || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
     return true;
@@ -2188,21 +2217,24 @@ export class Game {
 
   private isAfterTalker(id: NpcId): boolean {
     const c = this.cast[id];
-    return c.root.parent === this.room.scene && c.root.visible &&
-      (this.ambient.has(id) || (this.place === "school" && CLASSMATES.includes(id) && c.seated));
+    if (!c.root.visible) return false;
+    if (this.area === "town") return id !== "taro" && this.strollers.has(id) && c.root.parent === this.town.scene && !!TOWN_TALK[id];
+    if (c.root.parent !== this.room.scene) return false;
+    return id === this.hostId || this.ambient.has(id) || (this.place === "school" && CLASSMATES.includes(id) && c.seated);
   }
 
   private afterTalkers(): NpcId[] {
-    return [...(this.place === "school" ? CLASSMATES : this.ambient.keys())].filter((id) => this.isAfterTalker(id));
+    if (this.area === "town") return [...this.strollers].filter((id) => this.isAfterTalker(id));
+    return [...new Set([...(this.place === "school" ? CLASSMATES : this.ambient.keys()), this.hostId])].filter((id) => this.isAfterTalker(id));
   }
 
   private updateAmbientTalkBubble() {
     this.nearbyTalker = null;
     if (this.canAfterTalk && !this.player.moving) {
       let nearest = 1.8;
-      for (const id of this.place === "school" ? CLASSMATES : this.ambient.keys()) {
+      for (const id of this.afterTalkers()) {
         const c = this.cast[id];
-        if (!this.isAfterTalker(id) || c.moving) continue;
+        if (c.moving) continue;
         const distance = this.player.position.distanceTo(c.position);
         if (distance > nearest) continue;
         nearest = distance;
@@ -2216,15 +2248,19 @@ export class Game {
     this.hud.setTalkBubble(this.engine.toScreen(point), CAST[id].name);
   }
 
+  /** Walk up to someone; if every spot near them is blocked, talk from where the player stands. */
   private async walkUpToAmbient(c: Character, signal: AbortSignal) {
     if (this.player.position.distanceTo(c.position) <= 1.6) return;
+    const town = this.area === "town";
+    const nav = town ? this.town.nav : this.room.nav;
+    const scene = town ? this.town.scene : this.room.scene;
     const direction = Math.atan2(this.player.position.x - c.position.x, this.player.position.z - c.position.z);
-    const others = this.characters.filter((other) => other !== c && other !== this.player && other.root.parent === this.room.scene);
+    const others = this.characters.filter((other) => other !== c && other !== this.player && other.root.parent === scene);
     for (const radius of [1.15, 1.5, 0.85]) {
       for (const angle of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, Math.PI]) {
         const x = c.position.x + Math.sin(direction + angle) * radius;
         const z = c.position.z + Math.cos(direction + angle) * radius;
-        if (this.room.nav.collides(x, z, this.player.radius) ||
+        if (nav.collides(x, z, this.player.radius) ||
           others.some((other) => Math.hypot(other.position.x - x, other.position.z - z) < other.radius + this.player.radius)) continue;
         await this.player.go(x, z);
         if (signal.aborted || this.player.position.distanceTo(c.position) <= 1.6) return;
@@ -2235,9 +2271,12 @@ export class Game {
   private async talkToAmbient(id: NpcId) {
     if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
     const c = this.cast[id];
+    const town = this.area === "town";
+    const where: RoomPlace | "town" = town ? "town" : this.place;
     const talk: AfterTalkSession = {
       id, controller: new AbortController(), phase: "approaching",
-      seatedHeading: c.seated ? c.heading : null, resumeFollow: this.followingRoom === this.room
+      seatedHeading: c.seated ? c.heading : null, resumeFollow: !town && this.followingRoom === this.room,
+      host: !town && id === this.hostId
     };
     this.afterTalk = talk;
     this.scripting = true;
@@ -2250,41 +2289,58 @@ export class Game {
     this.wardrobe.close();
     this.wardrobe.button.disabled = true;
     const { signal } = talk.controller;
-    const place = this.place;
-    const key = `${place}:${id}`;
-    const { index, exchange } = nextExchange(place, this.recentExchanges.get(key));
+    const key = `${where}:${id}`;
+    const count = this.talkCounts.get(key) ?? 0;
+    const rewards = this.save.rewards ?? { earned: [], worn: [] };
+    const plan = pickTalk(where, id, count, rewards.earned, rewards.worn);
     try {
       await this.walkUpToAmbient(c, signal);
       if (signal.aborted) return;
-      this.recentExchanges.set(key, index);
+      this.talkCounts.set(key, count + 1);
       this.player.faceTo(c.position.x, c.position.z);
       c.faceTo(this.player.position.x, this.player.position.z);
-      const view = this.talkView(this.player, c);
-      view.pos.lerp(view.look, -0.2);
-      this.focus(view, true);
+      // In town the follow camera keeps both in view; in a room, frame the two of them.
+      if (!town) {
+        const view = this.talkView(this.player, c);
+        view.pos.lerp(view.look, -0.2);
+        this.focus(view, true);
+      }
       talk.phase = "line";
-      await this.say(id, exchange.line.en, exchange.line.ja, signal);
-      if (signal.aborted || !exchange.answer) return;
-      const { options, distractors, help } = exchange.answer;
-      talk.phase = "answer";
-      await this.ask({
-        kind: options.length === 1 ? "command" : "choice", options, distractors,
-        question: { who: id, ...exchange.line }, help, briefRetry: true, signal,
-        hint: { en: "Good try! Let's say it together…", ja: "いいね！ いっしょに いってみよう…", say: PHRASES[options[0]].en }
-      });
-      if (signal.aborted) return;
-      if (unlockReward(this.save, PLACE_REWARD[place])) {
+      for (const line of plan.lines) {
+        await this.say(id, line.en, line.ja, signal);
+        if (signal.aborted) return;
+      }
+      const q = plan.question;
+      if (q) {
+        await this.say(id, q.line.en, q.line.ja, signal);
+        if (signal.aborted) return;
+        talk.phase = "answer";
+        // Wrong or misheard answers: one gentle speech retry, then the cards (a reward is never lost).
+        const answer = await this.ask({
+          kind: q.options.length === 1 ? "command" : "choice", options: q.options, distractors: q.distractors,
+          question: { who: id, ...q.line }, help: q.help, briefRetry: true, signal,
+          hint: { en: "Good try! Let's say it together…", ja: "いいね！ いっしょに いってみよう…", say: PHRASES[q.options[0]].en }
+        });
+        if (signal.aborted) return;
+        const reply = q.reply?.[answer] ?? q.reply?.default;
+        if (reply) await this.say(id, reply.en, reply.ja, signal);
+        if (signal.aborted) return;
+      }
+      if (plan.reward && unlockReward(this.save, plan.reward)) {
+        await this.say(id, "Great! Here's a **present**!", "すごい！ プレゼントだよ！", signal);
+        if (signal.aborted) return;
         this.persist();
         this.wardrobe.sync(this.save.rewards);
         talk.phase = "reward";
-        this.effects.burst(this.player.position.clone().setY(1), 24, { life: 0.9, speed: 1.4 });
+        this.effects.burst(this.player.position.clone().setY(1.2), 24, { life: 0.9, speed: 1.4 });
         audio.sparkle(6);
-        this.wardrobe.showReward(PLACE_REWARD[place]);
-        this.log(`reward:${PLACE_REWARD[place]}`);
-        await wait(2.4);
-      } else {
+        this.player.emote("cheer", 1.2);
+        this.wardrobe.showReward(plan.reward);
+        this.log(`reward:${plan.reward}`);
+        await wait(2.2);
+      } else if (q) {
         talk.phase = "thanks";
-        await this.say(id, "Thank you!", "ありがとう！", signal);
+        c.emote("wave", 1);
       }
     } catch (error) {
       if (!signal.aborted) throw error;
@@ -2293,6 +2349,7 @@ export class Game {
     }
   }
 
+  /** End a conversation: the person goes back to what they were doing (also when cancelled). */
   private finishAfterTalk(resume = false) {
     const talk = this.afterTalk;
     this.nearbyTalker = null;
@@ -2314,6 +2371,8 @@ export class Game {
     this.wardrobe.button.disabled = false;
     this.scripting = false;
     if (!resume) return;
+    if (this.area === "town") return; // the stroll loop picks the walk up again
+    if (talk.host) c.faceHeading(this.room.hostSpot.facing);
     this.focus(this.room.views.overview);
     if (talk.resumeFollow) this.startFollow();
     if (this.ambient.delete(talk.id)) this.startAmbient(talk.id);

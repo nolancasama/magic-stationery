@@ -73,6 +73,18 @@ export interface ListenHandle {
 }
 
 let active: ListenHandle | null = null;
+/**
+ * The previous native recogniser is still shutting down (abort/stop are asynchronous in Chrome).
+ * Starting a new one meanwhile made Chrome end the new session at once ("aborted", nothing heard),
+ * so children had to press the mic twice (2026-11-29). New sessions wait for it, at most 800 ms.
+ */
+let closing: Promise<void> | null = null;
+
+/** Tests only: forget a session left half-closed when fake timers were discarded. */
+export function resetRecognitionState() {
+  active = null;
+  closing = null;
+}
 
 /** Errors that mean speech cannot work here (switch to buttons). */
 export const HARD_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture", "unsupported", "start-failed"]);
@@ -102,12 +114,25 @@ export const recognition = {
       activity = { ...activity, ...patch };
       h.onActivity?.(activity);
     };
+    let nativeLive = false;
+    let closed: (() => void) | null = null;
     const end = (cancelled = false, abortNative = false) => {
       if (ended) return;
       ended = true;
       window.clearTimeout(timer);
       window.clearTimeout(stopTimer);
       if (active === handle) active = null;
+      if (nativeLive) {
+        // Until the native onend, the next session must not start (see `closing`).
+        let release = () => {};
+        const done: Promise<void> = new Promise<void>((resolve) => (release = resolve));
+        closed = () => {
+          if (closing === done) closing = null;
+          release();
+        };
+        closing = done;
+        window.setTimeout(() => closed?.(), 800);
+      }
       if (abortNative) {
         try { rec?.abort(); } catch { /* already stopped */ }
       }
@@ -159,7 +184,11 @@ export const recognition = {
     rec.onerror = (e) => {
       if (!ended) h.onError(e.error);
     };
-    rec.onend = () => end();
+    rec.onend = () => {
+      nativeLive = false;
+      closed?.();
+      end();
+    };
     rec.onstart = () => {
       if (!ended) h.onTiming?.("recognizerStarted");
     };
@@ -184,13 +213,26 @@ export const recognition = {
     };
     // Safety cap: some recognisers never fire onend.
     timer = window.setTimeout(() => handle.stop(), maxMs);
-    try {
-      h.onTiming?.("recognitionStart");
-      rec.start();
-    } catch {
-      h.onError("start-failed");
-      end();
-    }
+    const native = rec;
+    let tries = 0;
+    const begin = () => {
+      if (ended) return;
+      try {
+        h.onTiming?.("recognitionStart");
+        native.start();
+        nativeLive = true;
+      } catch {
+        // Usually "already started" while the browser releases the microphone: retry once.
+        if (tries++ === 0) window.setTimeout(begin, 300);
+        else {
+          h.onError("start-failed");
+          end();
+        }
+      }
+    };
+    const previous = closing;
+    if (previous) void previous.then(begin);
+    else begin();
     return handle;
   }
 };

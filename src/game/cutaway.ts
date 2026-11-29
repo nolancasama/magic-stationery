@@ -28,6 +28,7 @@ export async function cutaway<T>(g: Game, actors: Actor[], view: View, play: () 
   g.dialogue.hide();
   await g.fadeTo(() => {
     g.town.setWindowBroken(g.save.gym.steps.includes("baseball"));
+    g.town.setOnlooker(false);
     for (const { c, at, face } of actors) {
       c.stop();
       g.town.scene.add(c.root);

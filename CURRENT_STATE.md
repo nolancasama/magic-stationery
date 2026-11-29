@@ -91,6 +91,29 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
+## Corrective pass (2026-11-29, Claude directly; see DESIGN_DECISIONS "Corrective pass")
+- New Game: `main.ts` calls `Game.resetProgress()` for a played save (fresh save, settings kept, reload).
+- Scissors: `objects/scissors.ts` `cutScissorArt` (crossings + least-torn cut, diagonal-sector arms,
+  `SnipRange` closed/open per drawing), `MODEL_SNIP` for models mode; tests cover wide open, almost closed,
+  diagonal, horizontal, uneven, big handles.
+- Speech: `recognition.ts` waits for the previous native recogniser (`closing`), retries a failed start;
+  `ask.ts` restarts an instantly-ended empty session once (`autoRetried`).
+- Store handoffs say "Here you are."; schoolbag flat again (`cast.ts` `syncTaroBag(..., flat)`,
+  `FLAT_BAG_ON_BACK`, `isShell`; `levels/store.ts` `flyIntoTop` vs `dropIntoBag`).
+- Window/onlooker: `TownArea.setWindowBroken` + `setOnlooker`, synced in `Game.enterTown`.
+- Conversations: `afterTalk.ts` (`REWARDS` with slots, `PLACE_REWARD`, `pickTalk`, `TOWN_TALK`, reactions,
+  `OLD_REWARD_IDS`), session in `game.ts` (`talkToAmbient`, town + rooms + hosts), new phrases `iLikePE`,
+  `yesICan`, `noICant`; accessories `pencilHat`, `starBadge`, `animalEars`, green `apronColor`.
+- Evidence: `scripts/p3-shots.mjs`; e2e `afterTalk.spec.ts` (town talk, host reward once, wardrobe, reload,
+  New Game reset); gym.spec checks the onlooker never shows in a cutaway.
+- Verification (MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck clean, 314/314 unit (one-press
+  test fails with the fix removed). Tier 1 24/25 (10.1 min); the failure was afterTalk.spec clicking a
+  stroller before the follow camera settled (harness), fixed; afterTalk.spec then 2/2. Screenshots judged:
+  scissors drawings closed/open (diagonal and uneven close blades and handles together), models scissors,
+  flat bags on hooks, outfits (pencil hat, star, green apron, animal ears), window + onlooker. No page errors.
+- Not verified: real Chrome recognizer (fake only), Chromebook FPS, wide-open / big-handle scissors drawings
+  only in unit tests (out of the screenshot frame), Taro's flat bag on his back (shot caught his front).
+
 ## Polish pass 2 + 3D schoolbag / scissors (2026-11-29; slices by Codex via the router, finished by Claude)
 - Plans from the user (15-item follow-up + schoolbag/scissors); decisions in DESIGN_DECISIONS 2026-11-29
   "Follow-up polish pass 2". Codex did slices A-F in worktrees (`../ms-p2-*`, branches `polish2-*`); Codex
@@ -107,7 +130,7 @@ Working clone: ~/Projects/magic-stationery.
 - After-talks: `game/afterTalk.ts` (exchanges per place, `PLACE_REWARD`), talk session in `game.ts`
   (`afterTalkState`), `ui/wardrobe.ts` (👕), optional save field `rewards { earned, worn }`,
   `Character.setAccessories` (badge, panda ears, hachimaki; yellowHat/apron reused).
-- Schoolbag: `objects/drawnBag.ts` (`buildDrawnSchoolbag`, `buildSchoolbag` with hinged flap, open 140°),
+- Schoolbag (3D drawn bag since reverted, see Corrective pass): `objects/drawnBag.ts` (`buildSchoolbag` with hinged flap, open 140°),
   `cast.ts` `syncTaroBag` (rebuilt from the saved art whenever Taro is added to a scene). Scissors:
   `objects/scissors.ts` (pivot finder, diagonal-quadrant arms, `snip`, 12° max), models-mode arms + fixed screw.
 - Evidence: `scripts/p2-shots.mjs` (run inside the test lock). New e2e `tests/e2e/afterTalk.spec.ts`.

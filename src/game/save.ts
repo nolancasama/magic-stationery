@@ -4,7 +4,7 @@
  */
 
 import { sanitizeArt, type Art } from "../draw/art.ts";
-import { REWARDS, type RewardId } from "./afterTalk.ts";
+import { OLD_REWARD_IDS, REWARDS, type RewardId } from "./afterTalk.ts";
 
 export type StoreStep = "pen" | "pencils" | "shelf" | "ken" | "crayons" | "books" | "taro";
 export const STORE_STEPS: StoreStep[] = ["pen", "pencils", "shelf", "ken", "crayons", "books", "taro"];
@@ -143,14 +143,15 @@ export function toggleReward(save: SaveData, id: RewardId) {
   const rewards = save.rewards;
   if (!rewards?.earned.includes(id)) return;
   const wasWorn = rewards.worn.includes(id);
-  rewards.worn = rewards.worn.filter((worn) => worn !== id && (wasWorn || !REWARDS[id].head || !REWARDS[worn].head));
+  // One item per slot: wearing a hat takes off the other head item; a badge goes with anything.
+  rewards.worn = rewards.worn.filter((worn) => worn !== id && (wasWorn || REWARDS[worn].slot !== REWARDS[id].slot));
   if (!wasWorn) rewards.worn.push(id);
 }
 
 function rewardIds(value: unknown): RewardId[] {
-  return Array.isArray(value)
-    ? [...new Set(value.filter((id): id is RewardId => typeof id === "string" && Object.hasOwn(REWARDS, id)))]
-    : [];
+  if (!Array.isArray(value)) return [];
+  const ids = value.map((id) => (typeof id === "string" ? OLD_REWARD_IDS[id] ?? id : id));
+  return [...new Set(ids.filter((id): id is RewardId => typeof id === "string" && Object.hasOwn(REWARDS, id)))];
 }
 
 /** Rebuild a save from untrusted JSON, keeping only valid fields. */

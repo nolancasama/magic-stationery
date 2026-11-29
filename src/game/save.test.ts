@@ -68,27 +68,34 @@ describe("save", () => {
     m.setItem(KEY, JSON.stringify(legacy));
     const save = load(m);
     expect(save).toEqual({ ...legacy, rewards: { earned: [], worn: [] } });
-    expect(unlockReward(save, "pencilBadge")).toBe(true);
-    expect(unlockReward(save, "pencilBadge")).toBe(false);
-    toggleReward(save, "pencilBadge");
+    expect(unlockReward(save, "pencilHat")).toBe(true);
+    expect(unlockReward(save, "pencilHat")).toBe(false);
+    toggleReward(save, "pencilHat");
     store(m, save);
     const reloaded = load(m);
-    expect(unlockReward(reloaded, "pencilBadge")).toBe(false);
-    expect(reloaded).toEqual({ ...legacy, rewards: { earned: ["pencilBadge"], worn: ["pencilBadge"] } });
+    expect(unlockReward(reloaded, "pencilHat")).toBe(false);
+    expect(reloaded).toEqual({ ...legacy, rewards: { earned: ["pencilHat"], worn: ["pencilHat"] } });
   });
 
-  it("keeps one earned head item worn alongside the badge and apron", () => {
+  it("wears one item per slot: one head item with the badge and the apron", () => {
     const save = sanitize({ v: 1, rewards: {
-      earned: ["pencilBadge", "yellowHat", "pandaEars", "apron", "apron", "unknown"],
-      worn: ["pencilBadge", "apron", "yellowHat", "pandaEars", "sportsHeadband", "pandaEars"]
+      earned: ["pencilHat", "starBadge", "animalEars", "shopApron", "shopApron", "sportsHeadband", "unknown"],
+      worn: ["starBadge", "shopApron", "pencilHat", "animalEars", "animalEars"]
     } });
     expect(save.rewards).toEqual({
-      earned: ["pencilBadge", "yellowHat", "pandaEars", "apron"], worn: ["pencilBadge", "apron", "pandaEars"]
+      earned: ["pencilHat", "starBadge", "animalEars", "shopApron", "sportsHeadband"], worn: ["starBadge", "shopApron", "animalEars"]
     });
-    toggleReward(save, "yellowHat");
-    expect(save.rewards?.worn).toEqual(["pencilBadge", "apron", "yellowHat"]);
-    toggleReward(save, "yellowHat");
-    expect(save.rewards?.worn).toEqual(["pencilBadge", "apron"]);
+    toggleReward(save, "sportsHeadband");
+    expect(save.rewards?.worn).toEqual(["starBadge", "shopApron", "sportsHeadband"]);
+    toggleReward(save, "sportsHeadband");
+    expect(save.rewards?.worn).toEqual(["starBadge", "shopApron"]);
+    toggleReward(save, "starBadge");
+    expect(save.rewards?.worn).toEqual(["shopApron"]);
+  });
+
+  it("maps reward ids saved by the first version to today's rewards", () => {
+    const save = sanitize({ v: 1, rewards: { earned: ["pencilBadge", "yellowHat", "pandaEars", "apron"], worn: ["pandaEars", "apron"] } });
+    expect(save.rewards).toEqual({ earned: ["pencilHat", "starBadge", "animalEars", "shopApron"], worn: ["animalEars", "shopApron"] });
   });
 });
 

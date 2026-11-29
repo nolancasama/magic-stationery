@@ -626,3 +626,39 @@ and accepted by Claude.
   seams invisible; at rest the drawing is reproduced exactly. Models mode: each arm one group around the
   fixed screw. Three snips. Rejected: recognising handle/blade parts (the recogniser cannot), procedural
   arms (lose the child's drawing) unless the quadrant split proves unreadable.
+
+## 2026-11-29 — Corrective pass: New Game, scissors, "Here you are", one-press speech, flat schoolbag, observer, conversations
+
+User plan (supersedes the 3D schoolbag); implemented by Claude directly (user: no router this time).
+
+- **New Game resets by reloading.** Root cause: `Game` (town colours, window, Taro's bag, the player's
+  accessories, wardrobe, display art caches) is built from the loaded save *before* the title screen, and
+  New Game only replaced `game.save`; the town also read the window state straight from localStorage. Now a
+  played save is reset with settings kept (`Game.resetProgress`) and the page reloads into a clean title
+  (one extra tap, which browsers need anyway before audio/speech). Rejected: rebuilding the world in place
+  (every system would need a reset path; easy to miss one).
+- **Scissors, root cause:** the snip only turned the arms *further open* from the drawing and back, so a
+  drawing drawn open never closed; the split was screen-aligned quadrants around the densest ink, so
+  diagonal drawings put both blades in one arm, and big finger loops pulled the pivot away. Now
+  (`objects/scissors.ts`): candidate screws are where strokes cross (+ a coarse grid); the cut (two
+  perpendicular lines) is the one along which the fewest strokes would be *torn* between arms; opposite
+  sectors are one arm (blade + the handle across the screw); the arms turn toward the long axis until the
+  blades meet, open to 14°, and end exactly as drawn. Models mode keeps its rigid arms + fixed screw and
+  opens/closes from its closed rest. Rejected: procedural arms (lose the drawing) — kept as a fallback idea.
+- **"Here you are."** replaces "This is for you." for Ken, Yui and Taro (`hereYouAre`; `thisIsForYou` kept
+  for old tests only).
+- **One press is enough.** Root cause: each answer starts a new native recogniser while the previous one is
+  still closing (abort is asynchronous in Chrome; answers now resolve faster); Chrome ends the new session at
+  once ("aborted", nothing heard) → "I didn't hear you" → second press. New sessions wait for the previous
+  native `onend` (≤ 800 ms); a start that throws retries once; a session that ends within 1.5 s with nothing
+  heard restarts by itself once. Unit test reproduces the clash (fails without the fix).
+- **Schoolbag back to the flat drawing** (drawing mode: display, packing, Taro's back; persistence kept via
+  `syncTaroBag` with the game's own builder). Models mode keeps the hinged procedural bag.
+- **Window onlooker: free-roam town only** (`TownArea.setOnlooker`, separate from `setWindowBroken`;
+  `Game.enterTown` sets both from the save; cutaways hide the onlooker).
+- **Conversations everywhere:** hosts and everyone in restored places, and town strollers (not Taro, who
+  keeps his guide talk), via one session in `game.ts`; content and choice in `afterTalk.ts` (`pickTalk`).
+  Rewards come only from each host's challenge, go to the player, once: store pencil hat (head), school
+  gold star badge (accessory), zoo animal ears (head), market shop apron (body, green), gym sports headband
+  (head). One item per slot. Ids from the first version are mapped on load. Small talk rotates; every other
+  talk comments on what the player wears. People win over building/display hotspots they stand in front of.

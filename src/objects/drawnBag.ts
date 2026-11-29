@@ -1,7 +1,10 @@
+/**
+ * The models-mode schoolbag: a body with depth and a flap on a real hinge (Taro's packing opens it).
+ * Drawing mode uses the child's flat drawing instead (the 3D drawn bag was reverted 2026-11-29).
+ */
 import * as THREE from "three";
 import type { Art } from "../draw/art.ts";
 import { Parts, mix, shade } from "../world/parts.ts";
-import { textureOf } from "./living.ts";
 import { addMesh, made, type Made } from "./made.ts";
 
 export const BAG_HEIGHT = 0.46;
@@ -14,28 +17,6 @@ export interface Schoolbag extends Made {
   width: number;
   depth: number;
   art?: Art;
-}
-
-/** The main non-white stroke colour, weighted by the area its pen covers. */
-function inkColour(art: Art): string | undefined {
-  const amounts = new Map<string, number>();
-  for (const stroke of art.strokes) {
-    const colour = stroke.c.toLowerCase();
-    const rgb = Number.parseInt(colour.slice(1), 16);
-    if ((rgb >> 16) >= 246 && ((rgb >> 8) & 255) >= 246 && (rgb & 255) >= 246) continue;
-    const width = stroke.w ?? art.lw;
-    let length = 0;
-    for (let i = 2; i < stroke.p.length; i += 2) {
-      length += Math.hypot(stroke.p[i] - stroke.p[i - 2], stroke.p[i + 1] - stroke.p[i - 1]);
-    }
-    amounts.set(colour, (amounts.get(colour) ?? 0) + (length + width) * width);
-  }
-  let best: string | undefined;
-  let most = 0;
-  for (const [colour, amount] of amounts) {
-    if (amount > most) [best, most] = [colour, amount];
-  }
-  return best;
 }
 
 /** Build the body as an open container, with the front of the lid on the hinge. */
@@ -83,57 +64,4 @@ function buildShell(width: number, depth: number, tint: THREE.Color | null, colo
 /** The original randoseru colours and trim, with a working lid and opening. */
 export function buildSchoolbag(tint: THREE.Color | null): Schoolbag {
   return buildShell(0.36, 0.2, tint, tint ?? new THREE.Color("#d32f2f"), false);
-}
-
-function panel(width: number, upper: boolean) {
-  const x = width / 2;
-  const lower = upper ? SEAM : 0;
-  const top = upper ? BAG_HEIGHT : SEAM;
-  const bottomRadius = upper ? 0 : 0.012;
-  const topRadius = upper ? 0.012 : 0;
-  const shape = new THREE.Shape();
-  shape.moveTo(-x + bottomRadius, lower);
-  shape.lineTo(x - bottomRadius, lower);
-  shape.quadraticCurveTo(x, lower, x, lower + bottomRadius);
-  shape.lineTo(x, top - topRadius);
-  shape.quadraticCurveTo(x, top, x - topRadius, top);
-  shape.lineTo(-x + topRadius, top);
-  shape.quadraticCurveTo(-x, top, -x, top - topRadius);
-  shape.lineTo(-x, lower + bottomRadius);
-  shape.quadraticCurveTo(-x, lower, -x + bottomRadius, lower);
-  const geo = new THREE.ShapeGeometry(shape, 3);
-  const pos = geo.getAttribute("position");
-  const uv = geo.getAttribute("uv");
-  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / width + 0.5, pos.getY(i) / BAG_HEIGHT);
-  return geo;
-}
-
-const panels = new WeakMap<Art, { material: THREE.MeshBasicMaterial; bottom: THREE.BufferGeometry; top: THREE.BufferGeometry }>();
-
-/** The same artwork texture as a flat drawing, mapped across the closed front. */
-export function buildDrawnSchoolbag(art: Art, tint: THREE.Color | null, copy = 0): Schoolbag {
-  const width = BAG_HEIGHT * THREE.MathUtils.clamp(art.w / art.h, 0.62, 1.23);
-  const ink = inkColour(art);
-  const base = ink ? new THREE.Color(ink) : tint ?? new THREE.Color("#526692");
-  const colour = copy > 0 && tint ? mix(base, tint, 0.18) : base;
-  const bag = buildShell(width, width * 0.4, tint, colour, true);
-  bag.art = art;
-  let shared = panels.get(art);
-  if (!shared) {
-    shared = {
-      material: new THREE.MeshBasicMaterial({ map: textureOf(art), transparent: true, alphaTest: 0.06, toneMapped: false }),
-      bottom: panel(width, false),
-      top: panel(width, true)
-    };
-    panels.set(art, shared);
-  }
-  const front = new THREE.Mesh(shared.bottom, shared.material);
-  front.name = "schoolbag-front-art";
-  front.position.z = bag.depth / 2 + 0.001;
-  bag.inner.add(front);
-  const flap = new THREE.Mesh(shared.top, shared.material);
-  flap.name = "schoolbag-flap-art";
-  flap.position.set(0, -BAG_HEIGHT, bag.depth + 0.001);
-  bag.parts.flap.add(flap);
-  return bag;
 }

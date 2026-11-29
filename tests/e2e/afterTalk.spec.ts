@@ -6,114 +6,128 @@ interface Api {
   state(): { area: string | null; waiting: string };
 }
 type Talk = Game["afterTalkState"];
+type Who = keyof Game["cast"];
 
+const api = (page: Page) => page.evaluate(() => (window as unknown as { __ms?: Api }).__ms?.state());
 const talkState = (page: Page) => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.afterTalkState);
+const rewardEvents = (page: Page) => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith("reward:")));
 
-async function enterRestoredStore(page: Page) {
-  await expect.poll(() => page.evaluate(() => {
-    const api = (window as unknown as { __ms?: Api }).__ms;
-    return api?.state().area === "town" && api.state().waiting === "place" && !api.game.scripting;
-  }), { timeout: 20_000 }).toBe(true);
-  // Quick travel runs the level script, which brings the store's shoppers back.
-  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.travelTo("store"))).toBe(true);
-  // The restored store's opening walk is scripted; talks open once it ends and shoppers stroll.
-  const gates = () => page.evaluate(() => {
-    const g = (window as unknown as { __ms: Api }).__ms.game as unknown as Record<string, unknown> & Game;
-    return JSON.stringify({
-      area: g.area, place: (g as unknown as { place: string }).place, scripting: g.scripting, inLevelRoom: g["inLevelRoom"],
-      fade: (g["fade"] as HTMLElement).style.opacity, dialogueHidden: (g.dialogue.el as HTMLElement).classList.contains("hidden"),
-      ambient: [...(g["ambient"] as Map<string, unknown>).keys()], steps: g.save.store.steps,
-      parents: Object.fromEntries(Object.entries(g.cast).map(([id, c]) => [id, c.root.parent === g.room?.scene ? "room" : c.root.parent ? "other" : "none"]))
-    });
-  });
-  try {
-    await expect.poll(async () => (await talkState(page)).available.length, { timeout: 30_000 }).toBeGreaterThan(0);
-  } catch {
-    throw new Error(`HARNESS_PRECONDITION_FAILED: no talkable shopper in the restored store ${await gates()}`);
-  }
+async function townReady(page: Page) {
+  await expect.poll(async () => {
+    const s = await api(page);
+    return s?.area === "town" && s.waiting === "place" && !(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.scripting));
+  }, { timeout: 30_000 }).toBe(true);
 }
 
-/** Stand next to the first talkable shopper and press the talk bubble. */
-async function talk(page: Page) {
-  // The talker farthest from the door: standing by the door opens the "leave?" bubble instead.
-  const id = await page.evaluate((ids) => {
+/** Click a person on screen (they may be strolling): poll until they are pickable, then click. */
+async function clickPerson(page: Page, who: Who) {
+  const point = () => page.evaluate((id) => {
     const g = (window as unknown as { __ms: Api }).__ms.game;
-    const d = g.room.door;
-    const far = (who: string) => g.cast[who as keyof Game["cast"]].position.distanceTo(g.player.position.clone().set(d.x, 0, d.z));
-    return [...ids].sort((a, b) => far(b) - far(a))[0];
-  }, (await talkState(page)).available);
-  await page.evaluate((who) => {
+    const c = g.cast[id as Who];
+    for (const y of [1.0, 0.7, 1.3]) {
+      const p = g.engine.toScreen(c.position.clone().setY(y * (c.look.scale ?? 1)));
+      if (!p || p.x < 60 || p.x > innerWidth - 60 || p.y < 110 || p.y > innerHeight - 110) continue;
+      const hit = g.engine.pick(p.x, p.y, [c.root]);
+      if (hit) return p;
+    }
+    return null;
+  }, who);
+  await expect.poll(point, { timeout: 15_000, message: `HARNESS_PRECONDITION_FAILED: ${who} is not on screen` }).not.toBeNull();
+  const p = (await point())!;
+  await page.mouse.click(p.x, p.y);
+  await expect.poll(async () => (await talkState(page)).npc, { timeout: 5_000 }).toBe(who);
+}
+
+/** Bring the player (and the follow camera) next to someone. */
+async function standNear(page: Page, who: Who) {
+  await page.evaluate((id) => {
     const g = (window as unknown as { __ms: Api }).__ms.game;
-    const c = g.cast[who as keyof Game["cast"]];
-    c.stop();
-    const [x, z] = g.room.nav.nearestFree(c.position.x + 1.0, c.position.z + 0.4);
+    const c = g.cast[id as Who];
+    const nav = g.area === "town" ? g.town.nav : g.room.nav;
+    const [x, z] = nav.nearestFree(c.position.x + 0.9, c.position.z + 1.3);
     g.player.stop();
     g.player.place(x, z);
-  }, id);
-  const bubble = page.locator(".talk-bubble:not([hidden]) button");
-  await expect(bubble, "HARNESS_PRECONDITION_FAILED: talk bubble did not appear next to the shopper").toBeVisible({ timeout: 10_000 });
-  await bubble.click();
-  await expect.poll(async () => (await talkState(page)).phase).not.toBe("idle");
-  return id;
+  }, who);
+  // Wait for the follow camera to stop gliding after the teleport, or the click lands where they were.
+  let previous: { x: number; z: number } | null = null;
+  await expect.poll(async () => {
+    const current = await page.evaluate(() => {
+      const p = (window as unknown as { __ms: Api }).__ms.game.engine.camPos;
+      return { x: p.x, z: p.z };
+    });
+    const settled = previous !== null && Math.hypot(current.x - previous.x, current.z - previous.z) < 0.01;
+    previous = current;
+    return settled;
+  }, { timeout: 10_000 }).toBe(true);
 }
 
-/** Advance lines; answer the question by tapping the right card (mic off). Ends when the talk ends. */
-async function finish(page: Page, answer: string) {
+/** Advance lines; answer by tapping the card for `answer` (mic off). Ends when the talk ends. */
+async function finish(page: Page, answer?: string) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-  const card = page.locator(".ask .say-card.tappable").filter({ hasText: new RegExp(`^${answer.replace(/[.?]/g, "\\$&")}`) }).first();
-  for (let i = 0; i < 40; i++) {
+  const card = answer ? page.locator(".ask .say-card.tappable").filter({ hasText: new RegExp(`^${answer.replace(/[.?]/g, "\\$&")}`) }).first() : null;
+  for (let i = 0; i < 60; i++) {
     const s: Talk = await talkState(page);
     if (s.phase === "idle") return;
-    if (await card.isVisible().catch(() => false)) await card.click().catch(() => {});
+    if (card && await card.isVisible().catch(() => false)) await card.click().catch(() => {});
     else if (await next.isVisible().catch(() => false)) await next.click().catch(() => {});
-    // timed-mechanic: lines type out and the reward card holds 2.4 s.
-    await page.waitForTimeout(400);
+    // timed-mechanic: lines type out and the reward card holds ~2 s.
+    await page.waitForTimeout(350);
   }
-  throw new Error("after-talk did not end");
+  throw new Error("conversation did not end");
 }
 
-test("restored places: talk to a shopper, earn the reward once, keep it after reload, wear it", async ({ page }) => {
-  test.setTimeout(120_000);
+test("people in town and in restored places talk; the host's reward comes once, is worn, saved, and New Game clears it", async ({ page }) => {
+  test.setTimeout(150_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/?e2e=1&debug=1&go=1&speed=1");
-  await page.locator("[data-test=debug]").getByRole("button", { name: "Shop done (free middle)", exact: true }).click();
+  await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
   await page.locator(".dbg-head").click();
-  await page.evaluate(() => {
-    const g = (window as unknown as { __ms: Api }).__ms.game;
-    g.save.settings.mic = false;
-  });
-  await enterRestoredStore(page);
+  await page.evaluate(() => { (window as unknown as { __ms: Api }).__ms.game.save.settings.mic = false; });
+  await townReady(page);
 
-  // First talk: the store's first exchange is a question; a right answer unlocks the badge.
-  // The store's exchanges in order: "Do you have a pencil?" then "Do you have a pen?".
-  await talk(page);
-  await finish(page, "Yes, I do. Here you are.");
-  let s = await talkState(page);
-  expect(s.earned).toEqual(["pencilBadge"]);
-  const rewards = () => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith("reward:")));
-  expect(await rewards()).toEqual(["reward:pencilBadge"]);
+  // Town: a stroller stops, talks, then strolls on.
+  const strollers = (await talkState(page)).available as Who[];
+  expect(strollers.length, "HARNESS_PRECONDITION_FAILED: restored town has strollers to talk to").toBeGreaterThan(0);
+  expect(strollers).not.toContain("taro");
+  const who = strollers.includes("yui") ? "yui" : strollers[0];
+  await standNear(page, who);
+  await clickPerson(page, who);
+  await finish(page, who === "yui" ? "Yes, I do." : undefined);
+  expect(await rewardEvents(page)).toEqual([]);
+  await expect.poll(() => page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.cast[id as Who].moving, who),
+    { timeout: 20_000, message: "the stroller walks on after the talk" }).toBe(true);
 
-  // Talking again never unlocks a second reward.
-  await expect.poll(async () => (await talkState(page)).available.length, { timeout: 15_000 }).toBeGreaterThan(0);
-  await talk(page);
+  // The restored store: Ms. Penny's challenge gives the player a pencil hat, once.
+  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.travelTo("store"))).toBe(true);
+  await expect.poll(async () => (await talkState(page)).available.includes("penny"), { timeout: 30_000 }).toBe(true);
+  await standNear(page, "penny");
+  await clickPerson(page, "penny");
   await finish(page, "Yes, I do.");
-  s = await talkState(page);
-  expect(s.earned).toEqual(["pencilBadge"]);
-  expect(await rewards()).toEqual(["reward:pencilBadge"]);
+  expect((await talkState(page)).earned).toEqual(["pencilHat"]);
+  expect(await rewardEvents(page)).toEqual(["reward:pencilHat"]);
+  await expect.poll(async () => (await talkState(page)).available.includes("penny"), { timeout: 10_000 }).toBe(true);
+  await clickPerson(page, "penny");
+  await finish(page, "Yes, I do.");
+  expect(await rewardEvents(page)).toEqual(["reward:pencilHat"]);
 
-  // The reward is saved; the wardrobe toggles wearing it and that is saved too.
-  await page.reload(); // go=1 resumes the save straight into town
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __ms?: Api }).__ms?.state().area), { timeout: 20_000 }).toBe("town");
-  s = await talkState(page);
-  expect(s.earned).toEqual(["pencilBadge"]);
+  // Wardrobe: wear it; it is saved.
   await page.locator("[data-test=wardrobe]").click();
-  const item = page.locator("[data-reward=pencilBadge]");
-  await expect(item).toHaveAttribute("aria-pressed", "false");
-  await item.click();
-  await expect(page.locator("[data-reward=pencilBadge]")).toHaveAttribute("aria-pressed", "true");
-  expect((await talkState(page)).worn).toEqual(["pencilBadge"]);
+  await page.locator("[data-reward=pencilHat]").click();
+  await expect(page.locator("[data-reward=pencilHat]")).toHaveAttribute("aria-pressed", "true");
   await page.reload(); // go=1 resumes the save straight into town
-  await expect.poll(async () => (await talkState(page)).worn, { timeout: 20_000 }).toEqual(["pencilBadge"]);
+  await townReady(page);
+  expect(await talkState(page)).toMatchObject({ earned: ["pencilHat"], worn: ["pencilHat"] });
+
+  // New Game: everything from the old save goes, settings stay.
+  await page.goto("/?e2e=1&speed=3");
+  await page.click("[data-test=start]");
+  await page.waitForSelector("[data-test=start]");
+  const fresh = await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return { rewards: g.save.rewards, gym: g.save.gym.steps, store: g.save.store.steps, started: g.save.started, mic: g.save.settings.mic,
+      window: g.town.windowBroken, onlooker: g.town.windowOnlookerVisible };
+  });
+  expect(fresh).toMatchObject({ rewards: { earned: [], worn: [] }, gym: [], store: [], started: false, mic: false, window: false, onlooker: false });
   expect(errors).toEqual([]);
 });

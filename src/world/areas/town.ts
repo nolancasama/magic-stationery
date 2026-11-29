@@ -8,7 +8,6 @@
  * their lamps light, and sports-day flags go up when the festival is ready.
  */
 import * as THREE from "three";
-import { load } from "../../game/save.ts";
 import { addSchoolyardGoal } from "../../objects/gym.ts";
 import { Character } from "../characters.ts";
 import { makeRestoreUniforms, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
@@ -352,11 +351,8 @@ export class TownArea {
     }
     this.places = places;
     this.nav = L.townNav();
-    try {
-      this.setWindowBroken(load(window.localStorage).gym.steps.includes("baseball"));
-    } catch {
-      this.setWindowBroken(false);
-    }
+    // Window and onlooker follow the save: Game.enterTown sets them on every visit.
+    this.setWindowBroken(false);
   }
 
   // ------------------------------------------------------------ building
@@ -529,11 +525,18 @@ export class TownArea {
     return g;
   }
 
-  /** The baseball cutaway breaks the pane; completed saves rebuild it broken. */
+  /** The baseball cutaway breaks the pane; the game keeps it broken once baseball is done (`Game.enterTown`). */
   setWindowBroken(broken: boolean) {
     this.windowWhole.visible = !broken;
     this.windowCracked.visible = broken;
-    if (broken && !this.onlooker) {
+  }
+
+  /**
+   * The silent head-scratcher in front of the broken window: free-roam town only, never in a cutaway
+   * (the town scene is reused for those), so it is separate from the window's state.
+   */
+  setOnlooker(visible: boolean) {
+    if (visible && !this.onlooker) {
       const { x, z } = L.WINDOW_ONLOOKER;
       const glass = this.schoolWindowAt;
       const person = new Character({ skin: "#edb58b", hair: "#3c3033", hairStyle: "short", shirt: "#9b67bd", legs: "#41647e", shoes: "#55403a" });
@@ -544,7 +547,7 @@ export class TownArea {
       this.scene.add(person.root);
       this.onlooker = person;
     }
-    if (this.onlooker) this.onlooker.root.visible = broken;
+    if (this.onlooker) this.onlooker.root.visible = visible;
   }
 
   get windowBroken(): boolean {

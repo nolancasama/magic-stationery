@@ -80,6 +80,9 @@ async function boot() {
   const choice = DEBUG && params.has("go") ? "continue" : await titleScreen(game.ui, game.save.started && game.save.store.steps.length > 0);
   audio.unlock();
   if (choice === "start") {
+    // The town, cast, displays and wardrobe were already built from the old save: a played save is
+    // reset and the page reloads into a clean title (one more tap, which also re-allows audio).
+    if (game.save.started) return game.resetProgress();
     const settings = game.save.settings;
     game.save = defaults();
     game.save.settings = settings;

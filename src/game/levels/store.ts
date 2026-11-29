@@ -9,13 +9,14 @@ import { music } from "../../audio/music.ts";
 import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
 import { artToDrawing } from "../../draw/art.ts";
 import { BAG_OPEN_ANGLE, type Schoolbag } from "../../objects/drawnBag.ts";
+import type { Made } from "../../objects/made.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
 import { COUNTER_FRONT, VIEWS, type SlotId } from "../../world/areas/store.ts";
 import { animate, arc, ease, wait } from "../../world/tween.ts";
 import type { Drawing } from "../../draw/drawing.ts";
 import { WORDS } from "../../recognition/vocab.ts";
 import { SLOT_KEYS } from "../save.ts";
-import { syncTaroBag, taroBagPose } from "../cast.ts";
+import { FLAT_BAG_ON_BACK, isShell, syncTaroBag, taroBagPose } from "../cast.ts";
 import { capital, type Game } from "../game.ts";
 
 const RED = CRAYONS.find((c) => c.id === "red") as Crayon;
@@ -148,7 +149,7 @@ async function stepKen(g: Game) {
   g.focus(g.talkView(g.player, ken));
   g.player.faceTo(ken.position.x, ken.position.z);
   await g.say("ken", "Wow! A **ruler**!", "わあ、じょうぎだ！");
-  await g.ask({ kind: "command", options: ["thisIsForYou"], question: { who: "ken", en: "Wow! A ruler!" }, help: "「これを どうぞ」＝ This is for you." });
+  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "ken", en: "Wow! A ruler!" }, help: "わたすときは「Here you are.」（はい、どうぞ）" });
   g.player.emote("give", 1);
   await g.giveTo(ken, "ruler", g.store.slots.rulers.anchors[1].p.clone().add(new THREE.Vector3(0, 0.4, 0)), out.crayon?.hex ?? null);
   ken.emote("jump", 1.4);
@@ -212,7 +213,7 @@ async function stepCrayons(g: Game) {
   await g.fillSlot("crayons", 0, [null, null, "#fdd835", "#43a047", "#fb8c00", "#8e24aa"]);
   g.saveSlot("crayons", firstDrawing);
   g.focus(g.talkView(g.player, yui));
-  await g.ask({ kind: "command", options: ["thisIsForYou"], question: { who: "yui", en: "Red and blue!" }, help: "わたすときは「This is for you.」" });
+  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "yui", en: "Red and blue!" }, help: "わたすときは「Here you are.」" });
   g.player.emote("give", 1);
   await g.giveTo(yui, "crayon", slot.anchors[0].p.clone().add(new THREE.Vector3(0, 0.35, 0)), RED.hex);
   yui.emote("jump", 1.4);
@@ -274,11 +275,14 @@ async function stepTaro(g: Game) {
   g.focus(g.talkView(g.player, taro));
   await g.say("taro", "Wow! A **schoolbag**!", "わあ、ランドセルだ！");
   // One of the bags on the hooks moves in front of Taro.
-  const bag = g.takeFromSlot(slot)!.item as Schoolbag;
+  const bag = g.takeFromSlot(slot)!.item;
+  // Models mode: the procedural bag opens its hinged flap. Drawing mode: the child's flat drawing
+  // (the 3D drawn bag was reverted 2026-11-29); things fly into its top as before.
+  const shell = isShell(bag) ? bag : null;
   bag.root.name = "packing-schoolbag";
   const packing: { phase: string; item: PackWord | null; progress: number } = { phase: "moving", item: null, progress: 0 };
   Object.defineProperty(bag.root.userData, "packing", { get: () => ({ ...packing }) });
-  const bagAt = new THREE.Vector3((g.player.position.x + taro.position.x) / 2, 0.27, (g.player.position.z + taro.position.z) / 2 + 0.62);
+  const bagAt = new THREE.Vector3((g.player.position.x + taro.position.x) / 2, shell ? 0.27 : 0, (g.player.position.z + taro.position.z) / 2 + 0.62);
   const start = bag.root.position.clone();
   const facing = Math.atan2(g.engine.camPos.x - bagAt.x, g.engine.camPos.z - bagAt.z);
   await animate(0.7, (k) => {
@@ -287,9 +291,11 @@ async function stepTaro(g: Game) {
     bag.root.rotation.y = facing * ease.inOut(k);
   });
   audio.bounce(1.1);
-  packing.phase = "opening";
-  audio.flap();
-  await animate(0.36, (k) => (bag.parts.flap.rotation.x = BAG_OPEN_ANGLE * ease.inOut(k)));
+  if (shell) {
+    packing.phase = "opening";
+    audio.flap();
+    await animate(0.36, (k) => (shell.parts.flap.rotation.x = BAG_OPEN_ANGLE * ease.inOut(k)));
+  }
   packing.phase = "open";
   const pack: [string, string, string, SlotId, PackWord][] = [
     ["Do you have a **pencil**?", "えんぴつ、ある？", "Really? I see **pencils** there!", "pencilCup", "pencil"],
@@ -307,10 +313,11 @@ async function stepTaro(g: Game) {
     item.root.name = `packing-${word}`;
     packing.item = word;
     packing.phase = "approach";
-    const mouth = await dropIntoBag(bag, item.root, (progress) => {
+    const entering = (progress: number) => {
       packing.phase = "entering";
       packing.progress = progress;
-    });
+    };
+    const mouth = shell ? await dropIntoBag(shell, item.root, entering) : await flyIntoTop(bag, item.root, entering);
     item.root.removeFromParent();
     packing.item = null;
     packing.phase = "open";
@@ -321,15 +328,17 @@ async function stepTaro(g: Game) {
     taro.emote("nod", 0.8);
     await g.say("taro", `A **${WORDS[word].en}**! Thank you!`, `${WORDS[word].ja}！ ありがとう！`);
   }
-  packing.phase = "closing";
-  await animate(0.34, (k) => (bag.parts.flap.rotation.x = BAG_OPEN_ANGLE * (1 - ease.inOut(k))));
+  if (shell) {
+    packing.phase = "closing";
+    await animate(0.34, (k) => (shell.parts.flap.rotation.x = BAG_OPEN_ANGLE * (1 - ease.inOut(k))));
+  }
   packing.phase = "handoff";
   audio.bounce(2);
-  await g.ask({ kind: "command", options: ["thisIsForYou"], question: { who: "taro", en: "My schoolbag!" }, help: "ランドセルを わたそう：「This is for you.」" });
+  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "taro", en: "My schoolbag!" }, help: "ランドセルを わたそう：「Here you are.」" });
   g.player.emote("give", 1);
   const from = bag.root.position.clone();
   const facingAtStart = bag.root.quaternion.clone();
-  const { scale, offset } = taroBagPose(bag);
+  const { scale, offset } = shell ? taroBagPose(shell) : { scale: 0.75, offset: FLAT_BAG_ON_BACK };
   const worldScale = taro.back.getWorldScale(new THREE.Vector3()).x * scale;
   const backward = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
   const backRotation = new THREE.Quaternion();
@@ -354,6 +363,23 @@ async function stepTaro(g: Game) {
 }
 
 type PackWord = "pencil" | "eraser" | "notebook";
+
+/** Flat drawn bag: the item arcs to the bag's top edge, spinning and shrinking into it (the original packing). */
+async function flyIntoTop(bag: Made, item: THREE.Object3D, entering: (progress: number) => void) {
+  const src = item.position.clone();
+  const scale0 = item.scale.x;
+  const rot0 = item.rotation.clone();
+  const top = bag.root.localToWorld(new THREE.Vector3(0, bag.height * 0.9, 0));
+  audio.whoosh(0.5);
+  await animate(0.75, (k) => {
+    entering(k);
+    item.position.lerpVectors(src, top, ease.inOut(k));
+    item.position.y += arc(k) * 0.8;
+    item.rotation.set(rot0.x * (1 - k), rot0.y + k * Math.PI * 3, rot0.z * (1 - k));
+    item.scale.setScalar(scale0 * (1 - 0.6 * ease.in(k)));
+  });
+  return top;
+}
 
 /** Approach the mouth from the front, under the open flap, then lower straight into it. */
 async function dropIntoBag(bag: Schoolbag, item: THREE.Object3D, entering: (progress: number) => void) {

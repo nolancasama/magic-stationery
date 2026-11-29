@@ -151,6 +151,20 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   await page.reload();
   await page.click("[data-test=continue]");
   await townReady(page);
+  // Watch the cutaways: the broken window shows in them, its puzzled onlooker never does.
+  await page.evaluate(() => {
+    const w = window as unknown as TestWindow & { cutawaySeen?: { broken: boolean; onlooker: boolean } };
+    const seen: { broken: boolean; onlooker: boolean } = (w.cutawaySeen = { broken: false, onlooker: false });
+    const sample = () => {
+      const g = w.__ms.game;
+      if (g.cutaway) {
+        seen.broken ||= g.town.windowBroken;
+        seen.onlooker ||= g.town.windowOnlookerVisible;
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.clickPlace("school")),
     "HARNESS_PRECONDITION_FAILED - completed school must be open").toBe(true);
   await expect.poll(() => page.evaluate(() => {
@@ -351,6 +365,8 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     return { broken: game.town.windowBroken, onlooker: game.town.windowOnlookerVisible };
   });
   const windowView = { pos: { x: 11.3, y: 1.9, z: -6.2 }, look: { x: 8.9, y: 1.05, z: -8.5 } };
+  expect(await page.evaluate(() => (window as unknown as { cutawaySeen: unknown }).cutawaySeen),
+    "the window breaks in the baseball cutaway; the onlooker stays out of it").toEqual({ broken: true, onlooker: false });
   expect(await windowState()).toEqual({ broken: true, onlooker: true });
   await townShot(page, "window-town", windowView.pos, windowView.look);
   await page.reload();

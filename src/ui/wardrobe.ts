@@ -60,7 +60,7 @@ export class Wardrobe {
     const { en, ja, icon } = REWARDS[id];
     this.card = h("div", { class: "card reward-card passthrough", "data-test": "reward-card", role: "status" },
       h("span", { class: "reward-icon", "aria-hidden": "true" }, icon),
-      h("div", {}, `You got ${id === "apron" ? "an" : "a"} ${en.toLowerCase()}!`, h("span", { class: "ja" }, `${ja}を ゲットしたよ！`)));
+      h("div", {}, `You got ${id === "animalEars" ? "" : /^[aeiou]/i.test(en) ? "an " : "a "}${en.toLowerCase()}!`, h("span", { class: "ja" }, `${ja}を ゲットしたよ！`)));
     this.parent.append(this.card);
   }
 }

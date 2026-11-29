@@ -93,6 +93,8 @@ export class AskPrompt {
   private handle: ListenHandle | null = null;
   private blocked = false;
   private lastPress = 0;
+  /** One silent restart per press when the browser ends a session at once (nothing heard). */
+  private autoRetried = false;
   private sessionId: symbol | null = null;
   private pending: { id: PhraseId; heard: string } | null = null;
   private partial = "";
@@ -300,6 +302,7 @@ export class AskPrompt {
       return;
     }
     this.lastPress = now;
+    this.autoRetried = false;
     this.timings = window.__speechTimings = {};
     markSpeechTiming(this.timings, "press");
     this.pending = null;
@@ -493,6 +496,13 @@ export class AskPrompt {
       return;
     }
     if (!micAllowed) return this.forceTap();
+    // The browser ended the session almost at once without hearing anything (e.g. the previous
+    // recogniser was still closing): listen again by itself instead of asking for a second press.
+    if (!this.lastHeard && !this.stoppedByUs && !this.autoRetried && performance.now() - this.lastPress < 1500) {
+      this.autoRetried = true;
+      this.startSession();
+      return;
+    }
     if (!this.lastHeard) {
       this.silent++;
       this.onSession?.("silence");

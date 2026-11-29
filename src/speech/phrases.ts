@@ -68,7 +68,10 @@ export type PhraseId =
   | "letsPlay"
   | "yesHereYouAre"
   | "iLikeEnglish"
-  | "iLikeMath";
+  | "iLikeMath"
+  | "iLikePE"
+  | "yesICan"
+  | "noICant";
 
 const HAVE = ["have", "has", "had", "half", "haf", "hab", "habu", "hav", "haven", "halve", "heave", "hove", "happen", "happened", "having", "havea", "of", "ever"];
 const PEN = ["pen", "pens", "pen's", "penn", "pin", "pins", "pan", "pans", "ben", "pain", "pent", "penny", "happen", "happened", "apen", "upen", "pem", "pend", "pain", "spen"];
@@ -181,5 +184,8 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   // Restored-room conversations. A short "yes" also works for the pencil handoff.
   yesHereYouAre: { id: "yesHereYouAre", en: "Yes, I do. Here you are.", ja: "はい、もっています。どうぞ。", keys: [YES], forbid: NO },
   iLikeEnglish: { id: "iLikeEnglish", en: "I like English.", ja: "えいごが すきです。", keys: [["english", "inglish", "england"]] },
-  iLikeMath: { id: "iLikeMath", en: "I like math.", ja: "さんすうが すきです。", keys: [["math", "maths", "mathematics", "mass"]] }
+  iLikeMath: { id: "iLikeMath", en: "I like math.", ja: "さんすうが すきです。", keys: [["math", "maths", "mathematics", "mass"]] },
+  iLikePE: { id: "iLikePE", en: "I like P.E.", ja: "たいいくが すきです。", keys: [["pe", "p.e.", "p.e", "pee", "pea", "pei", "pie", "gym", "pe."]] },
+  yesICan: { id: "yesICan", en: "Yes, I can.", ja: "はい、できます。", keys: [YES], forbid: ["can't", "cant", "cannot", "no"] },
+  noICant: { id: "noICant", en: "No, I can't.", ja: "いいえ、できません。", keys: [NO.concat(["can't", "cant", "cannot", "kent"])], forbid: ["yes", "yeah", "yep", "yup"] }
 };

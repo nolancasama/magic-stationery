@@ -8,7 +8,7 @@ import { blobShadow, vividMat } from "./materials.ts";
 import { Parts, shade, type Col } from "./parts.ts";
 
 export type HairStyle = "short" | "bob" | "pigtails" | "bun" | "spiky";
-export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilBadge" | "pandaEars" | "sportsHeadband";
+export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilHat" | "starBadge" | "animalEars" | "sportsHeadband";
 
 export interface Look {
   skin: Col;
@@ -21,6 +21,8 @@ export interface Look {
   shoes: Col;
   extras?: Extra[];
   extraColor?: Col;
+  /** Apron colour when it differs from `extraColor` (the shop apron reward is market green). */
+  apronColor?: Col;
   scale?: number;
 }
 
@@ -220,7 +222,14 @@ function buildHead(look: Look): THREE.BufferGeometry {
     // The brim sits at the crown's rim (no gap showing the hair through it).
     p.cyl(0.4, 0.4, 0.024, "#ffc61a", { p: [0, 0.114, 0], r: [-0.12, 0, 0] }, 18);
   }
-  if (extras.includes("pandaEars")) {
+  if (extras.includes("pencilHat")) {
+    // An upright pencil: a brim ring round the crown, the yellow hexagonal body, the wood point, the lead.
+    p.cyl(0.255, 0.265, 0.035, "#e0a92a", { p: [0, 0.19, 0] }, 6);
+    p.cyl(0.175, 0.175, 0.15, "#ffcf3a", { p: [0, 0.28, 0] }, 6);
+    p.cone(0.175, 0.14, "#f1c98f", { p: [0, 0.425, 0] }, 6);
+    p.cone(0.052, 0.047, "#4a4350", { p: [0, 0.474, 0] }, 6);
+  }
+  if (extras.includes("animalEars")) {
     p.torus(0.297, 0.019, "#313044", { p: [0, 0, 0.025] }, Math.PI, 5, 16);
     for (const side of [-1, 1]) {
       p.sphere(0.086, "#313044", { p: [side * 0.222, 0.249, 0.025], s: [1, 1, 0.6] }, 10, 8);
@@ -256,14 +265,21 @@ function buildBody(look: Look): THREE.BufferGeometry {
     p.box(0.16, 0.08, 0.02, shade(look.shirt, 0.8), { p: [0, 0.45, 0.198] });
   }
   if (extras.includes("apron")) {
-    const ec = look.extraColor ?? "#f28fb0";
+    const ec = look.apronColor ?? look.extraColor ?? "#f28fb0";
     p.box(0.27, 0.36, 0.03, ec, { p: [0, 0.48, 0.19] });
     p.box(0.12, 0.08, 0.035, shade(ec, 0.85), { p: [0, 0.42, 0.205] });
   }
-  if (extras.includes("pencilBadge")) {
-    p.cyl(0.056, 0.056, 0.02, "#fff3be", { p: [0.09, 0.56, 0.216], r: [Math.PI / 2, 0, 0] }, 12);
-    p.box(0.022, 0.063, 0.012, "#f5a21a", { p: [0.09, 0.56, 0.23], r: [0, 0, -0.62] });
-    p.cone(0.014, 0.023, "#63414c", { p: [0.112, 0.592, 0.23], r: [0, 0, -0.62] }, 4);
+  if (extras.includes("starBadge")) {
+    // A gold five-pointed star pinned on the chest (over an apron too).
+    const star = new THREE.Shape();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? 0.027 : 0.064;
+      const a = Math.PI / 2 + (i * Math.PI) / 5;
+      if (i) star.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      else star.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    star.closePath();
+    p.extrude(star, 0.016, "#ffc928", { p: [0.095, 0.57, extras.includes("apron") ? 0.207 : 0.198] }, 0.004);
   }
   addBand(look.skirt ? SKIRT : WAIST, look.legs, look.skirt ? 16 : 14);
   return p.build();
@@ -425,8 +441,8 @@ export class Character {
   }
 
   /** Merge outfit details into the existing body and head draw calls. */
-  setAccessories(extras: readonly Extra[]) {
-    const look = { ...this.look, extras: [...(this.look.extras ?? []), ...extras] };
+  setAccessories(extras: readonly Extra[], apronColor?: Col) {
+    const look = { ...this.look, apronColor: apronColor ?? this.look.apronColor, extras: [...(this.look.extras ?? []), ...extras] };
     this.hasApron = look.extras.includes("apron");
     this.head.geometry.dispose();
     this.body.geometry.dispose();

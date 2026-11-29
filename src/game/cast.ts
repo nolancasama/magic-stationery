@@ -2,7 +2,9 @@
 import * as THREE from "three";
 import { artFromDrawing } from "../draw/art.ts";
 import { INK } from "../draw/drawing.ts";
-import { buildDrawnSchoolbag, buildSchoolbag, type Schoolbag } from "../objects/drawnBag.ts";
+import type { Art } from "../draw/art.ts";
+import { buildSchoolbag, type Schoolbag } from "../objects/drawnBag.ts";
+import type { Made } from "../objects/made.ts";
 import { exampleFor } from "../recognition/examples.ts";
 import type { Look } from "../world/characters.ts";
 import type { Voice } from "../speech/tts.ts";
@@ -81,13 +83,27 @@ export const NARRATOR_VOICE: Voice = { pitch: 1.15, rate: 0.9 };
 export const TARO_BAG = "taro-schoolbag";
 
 /** In back-anchor coordinates, place the rear panel behind the shirt and the straps against it. */
+/** Where a flat drawn bag hangs on Taro's back (the original placement). */
+export const FLAT_BAG_ON_BACK = new THREE.Vector3(0, -0.3, -0.06);
+
+/** The procedural (models mode) bag has a body with depth and a hinged flap; a drawing does not. */
+export function isShell(bag: Made): bag is Schoolbag {
+  return typeof (bag as Schoolbag).depth === "number" && !!bag.parts.flap;
+}
+
 export function taroBagPose(bag: Schoolbag) {
   const scale = Math.min(0.78, 0.31 / bag.width);
   return { scale, offset: new THREE.Vector3(0, 0.13 - bag.height * scale, 0.012 - bag.depth * scale / 2) };
 }
 
 /** The same back anchor follows Taro through scene changes and every pose. */
-export function syncTaroBag(back: THREE.Group, store: SaveData["store"], drawingMode: boolean, packed?: Schoolbag) {
+/**
+ * Taro wears his schoolbag once the store's "taro" step is done. Drawing mode: the child's flat drawing
+ * (built by `flat`, the game's own display builder), hung as before the 2026-11-29 3D experiment.
+ * Models mode: the procedural bag with its hinged flap.
+ */
+export function syncTaroBag(back: THREE.Group, store: SaveData["store"], drawingMode: boolean, packed?: Made,
+  flat?: (art: Art, tint: string | null) => Made) {
   const slot = store.slots.schoolbags;
   const key = slot && store.steps.includes("taro")
     ? JSON.stringify([drawingMode, slot.tints[0], slot.arts?.[slot.src?.[0] ?? 0] ?? slot.arts?.[0] ?? slot.drawing])
@@ -99,7 +115,7 @@ export function syncTaroBag(back: THREE.Group, store: SaveData["store"], drawing
   if (current || !key || !slot) return current;
 
   const tint = slot.tints[0] ? new THREE.Color(slot.tints[0]) : null;
-  let bag = packed;
+  let bag: Made | undefined = packed;
   if (!bag && drawingMode) {
     let art = slot.arts?.[slot.src?.[0] ?? 0] ?? slot.arts?.[0];
     if (!art) {
@@ -108,15 +124,20 @@ export function syncTaroBag(back: THREE.Group, store: SaveData["store"], drawing
         : exampleFor("schoolbag");
       if (drawing) art = artFromDrawing(drawing);
     }
-    if (art) bag = buildDrawnSchoolbag(art, tint);
+    if (art && flat) bag = flat(art, slot.tints[0] ?? null);
   }
   bag ??= buildSchoolbag(tint);
-  const { scale, offset } = taroBagPose(bag);
   bag.root.name = TARO_BAG;
   bag.root.userData.artKey = key;
-  bag.root.position.copy(offset);
+  if (isShell(bag)) {
+    const { scale, offset } = taroBagPose(bag);
+    bag.root.position.copy(offset);
+    bag.root.scale.setScalar(scale);
+  } else {
+    bag.root.position.copy(FLAT_BAG_ON_BACK);
+    bag.root.scale.setScalar(0.75);
+  }
   bag.root.rotation.set(0, Math.PI, 0);
-  bag.root.scale.setScalar(scale);
   back.add(bag.root);
   return bag.root;
 }
