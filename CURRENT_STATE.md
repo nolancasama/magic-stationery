@@ -91,6 +91,35 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
+## Polish pass 2 + 3D schoolbag / scissors (2026-11-29; slices by Codex via the router, finished by Claude)
+- Plans from the user (15-item follow-up + schoolbag/scissors); decisions in DESIGN_DECISIONS 2026-11-29
+  "Follow-up polish pass 2". Codex did slices A-F in worktrees (`../ms-p2-*`, branches `polish2-*`); Codex
+  usage ran out mid round 2, Claude finished D/E/F (test fixes, flap angle) and merged.
+- Entrances: `npcEnter` door → follow walker → stall re-route / logged `enter:fallback:<id>`; staging clears the
+  whole route (`stageWalk`, `stage:fallback:<id>` in `game/staging.ts`). Town hotspots open buildings via quick
+  travel. Picks take the clicked copy (`takeFromSlot(slot, index?)`, `clickSlot(id, index)`); blockers fade
+  (`game/obstruction.ts`). Speech timings in `window.__speechTimings`; complete "…, please" skips the 200 ms hold.
+- Grounding: `Character.place` clears a leftover `sit`; feet planted from the lower shoe. `scratch` pose.
+  Broken window persists (derived from gym `baseball`), onlooker in front of it. Goal freestanding, backboard
+  layers separated, racket clips.
+- Any-order restoration: `levels/placeOrder.ts` (`placeNext`, `choosePlace`) used by zoo, gym (4 sports),
+  market (4 displays), school (desks / clock+time / letters). Store stays linear.
+- After-talks: `game/afterTalk.ts` (exchanges per place, `PLACE_REWARD`), talk session in `game.ts`
+  (`afterTalkState`), `ui/wardrobe.ts` (👕), optional save field `rewards { earned, worn }`,
+  `Character.setAccessories` (badge, panda ears, hachimaki; yellowHat/apron reused).
+- Schoolbag: `objects/drawnBag.ts` (`buildDrawnSchoolbag`, `buildSchoolbag` with hinged flap, open 140°),
+  `cast.ts` `syncTaroBag` (rebuilt from the saved art whenever Taro is added to a scene). Scissors:
+  `objects/scissors.ts` (pivot finder, diagonal-quadrant arms, `snip`, 12° max), models-mode arms + fixed screw.
+- Evidence: `scripts/p2-shots.mjs` (run inside the test lock). New e2e `tests/e2e/afterTalk.spec.ts`.
+- Verification (this MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck clean, 297/297 unit.
+  Tier 1 on the merged tree 23/24 (10.1 min); the failure, town.spec Taro click (Taro behind the store),
+  passed 3/3 alone. Round 1 alone had caught a real `enter:fallback:penny` in market.spec; fixed by slice D.
+  afterTalk.spec 1/1. Screenshots judged: hoop, racket clips, freestanding goal, broken window + onlooker,
+  store bags (3D, flap open), scissors open/closed in both modes (12 deg snip; faint pivot sliver only
+  mid-snip), Taro wearing the drawn bag, player wearing hat/apron/badge. No page errors.
+- Not verified: real microphone latency (fake recogniser only), Chromebook FPS, packing scene and
+  entrance follow-camera judged only through e2e, not screenshots.
+
 ## Polish pass (2026-11-29, implemented by Claude directly; commit c91642f, deployed 2026-11-29)
 - Plan from the user (21 items); decisions in DESIGN_DECISIONS 2026-11-29. Live; pre-push: typecheck clean, 250/250 unit, build OK.
 - Shared: `Game.takeFromSlot` / `returnToSlot` / `restockSlot` / `slotStock` (displays are stock: market
