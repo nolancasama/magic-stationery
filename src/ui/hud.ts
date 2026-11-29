@@ -19,6 +19,7 @@ export class Hud {
   readonly toast: HTMLDivElement;
   private readonly doorBubble: HTMLDivElement;
   private readonly talkBubble: HTMLDivElement;
+  private readonly talkButton: HTMLButtonElement;
   private toastTimer = 0;
 
   constructor(parent: HTMLElement, private japanese: () => boolean) {
@@ -44,18 +45,27 @@ export class Hud {
         h("button", { type: "button", "data-test": "door-exit-no", onclick: () => this.onDoorExit?.(false) }, "No")
       )
     );
-    this.talkBubble = h("div", { class: "door-bubble", "data-test": "talk-taro", hidden: true },
-      h("button", { type: "button", onclick: () => this.onTalkTaro?.() },
-        "Talk to Taro", h("span", { class: "ja" }, "タロウと はなす")));
+    this.talkButton = h("button", { type: "button", onclick: () => {
+      if (this.talkBubble.dataset.test === "talk-taro") this.onTalkTaro?.();
+      else this.onTalkAmbient?.();
+    } });
+    this.talkBubble = h("div", { class: "door-bubble talk-bubble", hidden: true }, this.talkButton);
     parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble);
   }
 
   onDoorExit: ((yes: boolean) => void) | null = null;
   onTalkTaro: (() => void) | null = null;
+  onTalkAmbient: (() => void) | null = null;
 
-  setTalkBubble(p: { x: number; y: number } | null) {
+  setTalkBubble(p: { x: number; y: number } | null, name?: string) {
     this.talkBubble.hidden = !p;
     if (!p) return;
+    const key = name ?? "";
+    if (this.talkBubble.dataset.name !== key) {
+      this.talkBubble.dataset.name = key;
+      this.talkBubble.dataset.test = name ? "talk-ambient" : "talk-taro";
+      this.talkButton.replaceChildren(`Talk to ${name ?? "Taro"}`, h("span", { class: "ja" }, name ? "はなす" : "タロウと はなす"));
+    }
     this.talkBubble.style.setProperty("--door-x", p.x + "px");
     this.talkBubble.style.top = p.y + "px";
   }

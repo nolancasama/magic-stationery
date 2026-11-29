@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaults, KEY, load, sanitize, store, storeProgress } from "./save.ts";
+import { defaults, KEY, load, sanitize, store, storeProgress, toggleReward, unlockReward } from "./save.ts";
 import { NavMap } from "../world/nav.ts";
 
 class Mem {
@@ -56,6 +56,39 @@ describe("save", () => {
     d.store.slots.books = { tints: [null] };
     d.store.slots.rulers = { tints: [null] };
     expect(storeProgress(d)).toBe(0.25);
+  });
+
+  it("merges rewards into a v1 save without changing its progress, drawing or settings", () => {
+    const m = new Mem();
+    const { rewards: _, ...legacy } = defaults();
+    legacy.started = true;
+    legacy.store.steps = ["pen", "pencils"];
+    legacy.store.slots.pencilCup = { tints: ["#ff0000"], drawing: [[[0, 0], [10, 10]]] };
+    legacy.settings.mic = false;
+    m.setItem(KEY, JSON.stringify(legacy));
+    const save = load(m);
+    expect(save).toEqual({ ...legacy, rewards: { earned: [], worn: [] } });
+    expect(unlockReward(save, "pencilBadge")).toBe(true);
+    expect(unlockReward(save, "pencilBadge")).toBe(false);
+    toggleReward(save, "pencilBadge");
+    store(m, save);
+    const reloaded = load(m);
+    expect(unlockReward(reloaded, "pencilBadge")).toBe(false);
+    expect(reloaded).toEqual({ ...legacy, rewards: { earned: ["pencilBadge"], worn: ["pencilBadge"] } });
+  });
+
+  it("keeps one earned head item worn alongside the badge and apron", () => {
+    const save = sanitize({ v: 1, rewards: {
+      earned: ["pencilBadge", "yellowHat", "pandaEars", "apron", "apron", "unknown"],
+      worn: ["pencilBadge", "apron", "yellowHat", "pandaEars", "sportsHeadband", "pandaEars"]
+    } });
+    expect(save.rewards).toEqual({
+      earned: ["pencilBadge", "yellowHat", "pandaEars", "apron"], worn: ["pencilBadge", "apron", "pandaEars"]
+    });
+    toggleReward(save, "yellowHat");
+    expect(save.rewards?.worn).toEqual(["pencilBadge", "apron", "yellowHat"]);
+    toggleReward(save, "yellowHat");
+    expect(save.rewards?.worn).toEqual(["pencilBadge", "apron"]);
   });
 });
 

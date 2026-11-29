@@ -8,7 +8,7 @@ import { blobShadow, vividMat } from "./materials.ts";
 import { Parts, shade, type Col } from "./parts.ts";
 
 export type HairStyle = "short" | "bob" | "pigtails" | "bun" | "spiky";
-export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie";
+export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilBadge" | "pandaEars" | "sportsHeadband";
 
 export interface Look {
   skin: Col;
@@ -220,6 +220,19 @@ function buildHead(look: Look): THREE.BufferGeometry {
     // The brim sits at the crown's rim (no gap showing the hair through it).
     p.cyl(0.4, 0.4, 0.024, "#ffc61a", { p: [0, 0.114, 0], r: [-0.12, 0, 0] }, 18);
   }
+  if (extras.includes("pandaEars")) {
+    p.torus(0.297, 0.019, "#313044", { p: [0, 0, 0.025] }, Math.PI, 5, 16);
+    for (const side of [-1, 1]) {
+      p.sphere(0.086, "#313044", { p: [side * 0.222, 0.249, 0.025], s: [1, 1, 0.6] }, 10, 8);
+      p.sphere(0.046, "#e9b8c5", { p: [side * 0.226, 0.254, 0.068], s: [1, 1, 0.25] }, 8, 6);
+    }
+  }
+  if (extras.includes("sportsHeadband")) {
+    const red = "#e53c52";
+    p.cyl(0.279, 0.296, 0.048, red, { p: [0, 0.137, 0] }, 18);
+    p.sphere(0.043, red, { p: [0.137, 0.137, -0.258] }, 8, 6);
+    p.box(0.042, 0.135, 0.014, red, { p: [0.16, 0.071, -0.295], r: [0.26, 0, 0.28] });
+  }
   if (extras.includes("bows")) {
     for (const sx of [-1, 1]) {
       p.sphere(0.05, ec, { p: [sx * 0.31, 0.06, -0.06], s: [1.4, 0.8, 0.6] });
@@ -246,6 +259,11 @@ function buildBody(look: Look): THREE.BufferGeometry {
     const ec = look.extraColor ?? "#f28fb0";
     p.box(0.27, 0.36, 0.03, ec, { p: [0, 0.48, 0.19] });
     p.box(0.12, 0.08, 0.035, shade(ec, 0.85), { p: [0, 0.42, 0.205] });
+  }
+  if (extras.includes("pencilBadge")) {
+    p.cyl(0.056, 0.056, 0.02, "#fff3be", { p: [0.09, 0.56, 0.216], r: [Math.PI / 2, 0, 0] }, 12);
+    p.box(0.022, 0.063, 0.012, "#f5a21a", { p: [0.09, 0.56, 0.23], r: [0, 0, -0.62] });
+    p.cone(0.014, 0.023, "#63414c", { p: [0.112, 0.592, 0.23], r: [0, 0, -0.62] }, 4);
   }
   addBand(look.skirt ? SKIRT : WAIST, look.legs, look.skirt ? 16 : 14);
   return p.build();
@@ -325,7 +343,7 @@ export class Character {
 
   private readonly bodyBands: readonly BodyBand[];
   private readonly hasHood: boolean;
-  private readonly hasApron: boolean;
+  private hasApron: boolean;
   private readonly heldBounds = new THREE.Box3();
   private readonly carriedBounds = new THREE.Box3();
   private readonly leftLegBounds = new THREE.Box3();
@@ -404,6 +422,16 @@ export class Character {
   setBase(pose: Pose) {
     this.basePose = pose;
     if (this.poseUntil <= this.time) this.pose = pose;
+  }
+
+  /** Merge outfit details into the existing body and head draw calls. */
+  setAccessories(extras: readonly Extra[]) {
+    const look = { ...this.look, extras: [...(this.look.extras ?? []), ...extras] };
+    this.hasApron = look.extras.includes("apron");
+    this.head.geometry.dispose();
+    this.body.geometry.dispose();
+    this.head.geometry = buildHead(look);
+    this.body.geometry = buildBody(look);
   }
 
   walkTo(x: number, z: number): Promise<void> {

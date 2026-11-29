@@ -46,6 +46,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   box-shadow: var(--shadow); font-size: 24px; display: grid; place-items: center;
 }
 .icon-btn:active { transform: translateY(2px); }
+.icon-btn[hidden] { display: none; }
 .pen-badge {
   position: absolute; left: 16px; top: 92px; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px;
   border-radius: 14px; background: linear-gradient(135deg, #5b6cff, #b06bff); color: #fff; font-weight: 800; font-size: 15px;
@@ -89,7 +90,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   background: #eef0ff; font-size: 15px; font-weight: 800;
 }
 .door-bubble button:first-child { background: var(--pink); }
-.door-bubble[data-test="talk-taro"] button { padding: 6px 18px; }
+.talk-bubble button { padding: 6px 18px; }
 
 .place-label {
   position: absolute; transform: translate(-50%, -100%); padding: 6px 12px; border-radius: 12px; background: var(--panel);
@@ -264,6 +265,19 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .card h2 { margin: 0 0 6px; font-size: 30px; }
 .card .ja { color: var(--ink-soft); }
 .card .row { display: flex; gap: 12px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
+.ask-question-ja { display: block; font-size: 13px; color: var(--ink-soft); }
+.wardrobe-panel { position: absolute; top: 76px; right: 14px; width: min(286px, calc(100vw - 28px)); padding: 14px; border-radius: 20px; }
+.wardrobe-heading { display: flex; align-items: flex-start; justify-content: space-between; padding: 2px 4px 10px; text-align: left; }
+.wardrobe-heading h2 { margin: 0; font-size: 20px; }
+.wardrobe-heading button { border: 0; border-radius: 10px; background: var(--cream); width: 32px; height: 32px; font-size: 22px; }
+.wardrobe-list { display: grid; gap: 7px; }
+.wardrobe-list button { display: grid; grid-template-columns: 32px 1fr 20px; gap: 7px; align-items: center; text-align: left; min-height: 52px; padding: 6px 9px; border: 2px solid #e6dced; border-radius: 13px; background: #fff; font-size: 15px; font-weight: 800; }
+.wardrobe-list button[aria-pressed="true"] { border-color: var(--mint); background: #e9fbf2; }
+.worn-check { visibility: hidden; }
+[aria-pressed="true"] .worn-check { visibility: visible; }
+.wardrobe-panel .ja, .reward-card .ja { display: block; margin-top: 3px; font-size: 12px; }
+.reward-icon { font-size: 22px; text-align: center; }
+.reward-card { position: absolute; top: 90px; left: 50%; transform: translateX(-50%); width: max-content; max-width: 90vw; display: flex; align-items: center; gap: 12px; padding: 12px 20px; border: 2px solid var(--gold); border-radius: 18px; font-size: 19px; font-weight: 800; }
 .big-btn {
   min-width: 220px; height: 68px; padding: 0 28px; border-radius: 34px; border: none; font-size: 26px; font-weight: 900; color: #fff;
   background: linear-gradient(135deg, #8b5cff, #ff6fae); box-shadow: 0 6px 0 #6a3ed1;
