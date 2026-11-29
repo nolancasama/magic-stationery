@@ -582,3 +582,47 @@ said "no router"; the router had also found no worker available).
   brackets (plate, arms, diagonal braces); the badminton board is centred under the SPORTS FESTIVAL sign,
   framed, standing off the wall with a peg rail and a BADMINTON header; the bat bucket is centred between the
   board and the ball rack with a label band that wraps the bucket.
+
+## 2026-11-29 — Follow-up polish pass 2 (user plan, 15 items) and the 3D schoolbag / scissors plan
+
+Plans from the user; reviewed by Claude, implemented by Codex through the worker router in slices, reviewed
+and accepted by Claude.
+
+- **Entrances follow the newcomer:** `npcEnter` shows the door briefly, then follows the walker; a stalled
+  walk re-routes to the nearest free point, then (logged `enter:fallback:<id>`) places them. Level-specific
+  framings (`frame: false` / `walkView`, the gym) are kept. Ambient strollers are never followed.
+- **Town buildings open on click** through the map's quick-travel fade; ground clicks still walk.
+- **Picks take the clicked copy:** a display click resolves the copy under the pointer (or the nearest
+  visible one); `takeFromSlot(slot, index?)` takes it. Characters between the camera and a display being
+  picked fade to 0.3 (`game/obstruction.ts`, cloned materials restored exactly afterwards).
+- **Speech:** the app already accepted a matching interim at once; the only fixed delay was the 200 ms
+  "Great!" hold. A complete "…, please" answer now skips it; "I want apples" without please is still
+  accepted at once with the hold. Rejected (worker's first version): waiting for "please" — it made the
+  no-please answer wait the 3 s settle, slower for the case being fixed. `window.__speechTimings` marks
+  every stage (press → listening → first interim → first match → accepted → resolved).
+- **Grounding:** root cause of "sitting in the air" in the gym: `Character.place` kept a `sit` base pose from
+  the classroom. `place` now resets it; feet are planted from the lower shoe each frame (walk bob removed).
+- **Broken window now persists** (reverses the 2026-11-29 "mended in free roam" decision at the user's
+  request): derived from the gym's `baseball` step, no save change; a silent townsperson scratches their head
+  in front of it (`scratch` pose). Goal rebuilt freestanding with rear supports; backboard layers separated;
+  rackets on clips.
+- **Restoration order:** store tutorial stays linear. Gym: four sports in any order after the coach (festival
+  last). Market: four displays in any order, the matching customer comes after each (player's shopping
+  last). Classroom: desks / clock (+ time question) / letters in any order (8:30 arrival + bell last). One
+  shared chooser helper generalised from `zooOrder`. Why: places should feel exploratory; only the tutorial
+  and the narrative endings need a fixed order.
+- **After-restoration talks + rewards:** ambient NPCs in restored places can be talked to (short themed
+  question, gentle retry, tap fallback). One cosmetic per place, one-time, saved (optional `rewards` field):
+  store pencil badge, school yellow hat, zoo panda ears, market apron, gym hachimaki; a 👕 wardrobe toggles
+  them (head items exclusive). Rejected: currency/shop (overshadows restoration).
+- **Schoolbag becomes 3D from the child's drawing:** a light box body, sides, straps, handle and a flap
+  hinged at the top back edge; the drawing covers the front (the flap carries its top part so the closed bag
+  shows the whole picture); body colour sampled from the drawing's ink. Used on the hooks, in Taro's packing
+  (flap really opens), and on Taro's back everywhere after (derived from the save). Rejected: AI
+  image-to-3D, a generic randoseru replacing the drawing.
+- **Scissors arms:** in drawing mode the drawing is split into *diagonal quadrant pairs* around the stroke
+  crossing (top-left + bottom-right, top-right + bottom-left), because a scissor arm is a blade plus the
+  handle on the opposite side; the old left/right split tore blade from handle. Small opening angle keeps
+  seams invisible; at rest the drawing is reproduced exactly. Models mode: each arm one group around the
+  fixed screw. Three snips. Rejected: recognising handle/blade parts (the recogniser cannot), procedural
+  arms (lose the child's drawing) unless the quadrant split proves unreadable.
