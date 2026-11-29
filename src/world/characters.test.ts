@@ -125,6 +125,57 @@ describe("character arm poses", () => {
   });
 });
 
+describe("character grounding", () => {
+  // setFromObject only refreshes the leg's own matrix, so update the whole character first.
+  const lowestShoe = (character: Character) => (character.root.updateMatrixWorld(true), Math.min(
+    new THREE.Box3().setFromObject(character.legL, true).min.y,
+    new THREE.Box3().setFromObject(character.legR, true).min.y,
+  ));
+
+  it.each(Object.values(CAST))("grounds $name through room placement, walking, and cutaway return", async ({ look }) => {
+    const character = new Character(look);
+    character.setBase("sit");
+    character.update(1 / 12);
+    expect(character.seated).toBe(true);
+    expect(character.legL.rotation.x).toBeCloseTo(-1.45);
+    character.emote("wave");
+
+    const expectGrounded = () => {
+      expect(character.position.y).toBe(0);
+      expect(character.seated).toBe(false);
+      expect(character.pose).toBe("idle");
+      expect(Math.abs(lowestShoe(character))).toBeLessThan(0.002);
+    };
+
+    character.place(0, 0);
+    expectGrounded();
+    expect(character.legL.rotation.x).toBe(0);
+    const arrival = character.walkTo(2, 0);
+    character.update(1 / 60);
+    expect(character.moving).toBe(true);
+    expect(character.legL.rotation.x).not.toBe(0);
+    for (let frame = 0; frame < 120; frame++) {
+      expectGrounded();
+      character.update(1 / 60);
+    }
+    expect(character.moving).toBe(false);
+    await arrival;
+    expectGrounded();
+
+    const { x, z } = character.position;
+    character.place(5, 5);
+    character.emote("jump", 0);
+    let highestShoe = -Infinity;
+    for (let frame = 0; frame < 30; frame++) {
+      character.update(1 / 60);
+      highestShoe = Math.max(highestShoe, lowestShoe(character));
+    }
+    expect(highestShoe).toBeGreaterThan(0.1);
+    character.place(x, z);
+    expectGrounded();
+  });
+});
+
 describe("character separation", () => {
   const scene = new THREE.Scene();
   const dt = 1 / 30;

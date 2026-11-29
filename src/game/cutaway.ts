@@ -1,9 +1,9 @@
 /**
  * Outdoor cutaways (2026-11-29). A level room cuts to the town scene for a short staged beat
  * (the gym's soccer and baseball are played outside in front of the school), then cuts back
- * with everyone where they were. The level stays the current area throughout: nothing in the
- * town reacts (no strollers are out while the player is in a room), the camera is fixed, and
- * the town is left exactly as it was (the baseball window is mended).
+ * with everyone where they were. The level stays the current area throughout: no
+ * town strollers are active while the player is in a room. The camera is fixed, and the
+ * broken school window stays visible after the baseball cutaway.
  */
 import type { View } from "../world/areas/room.ts";
 import type { Character } from "../world/characters.ts";
@@ -27,6 +27,7 @@ export async function cutaway<T>(g: Game, actors: Actor[], view: View, play: () 
   }));
   g.dialogue.hide();
   await g.fadeTo(() => {
+    g.town.setWindowBroken(g.save.gym.steps.includes("baseball"));
     for (const { c, at, face } of actors) {
       c.stop();
       g.town.scene.add(c.root);
@@ -56,7 +57,6 @@ export async function cutaway<T>(g: Game, actors: Actor[], view: View, play: () 
         s.c.collide = s.collide;
         s.c.router = s.router;
       }
-      g.town.setWindowBroken(false);
       g.engine.setScene(g.room.scene);
       g.room.scene.add(g.effects.points);
       g.log("cutaway:end");

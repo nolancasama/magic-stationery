@@ -129,6 +129,10 @@ export function isSpeechPrefix(text: string, options: readonly Phrase[]): boolea
   });
 }
 
+export function endsWithPlease(text: string): boolean {
+  return tokenize(text).at(-1) === "please";
+}
+
 export type Judgement =
   | { kind: "match"; id: PhraseId; heard: string; pending?: boolean }
   | { kind: "unclear"; heard: string }

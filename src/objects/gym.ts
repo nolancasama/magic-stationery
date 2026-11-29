@@ -114,16 +114,51 @@ export function buildPlayBall(color: string, r = 0.05): THREE.Mesh {
   return p.mesh(vividMat);
 }
 
-/** A goal frame with a net, facing +X (decor at the left wall of the gym). */
-export function buildGoalNet(): THREE.Group {
-  const p = new Parts();
-  for (const z of [-1, 1]) p.box(0.06, 1.2, 0.06, "#fafafa", { p: [0, 0.6, z * 0.95] });
-  p.box(0.06, 0.06, 1.96, "#fafafa", { p: [0, 1.2, 0] });
-  // The net behind: a slanted back and sides.
-  for (let i = 0; i <= 8; i++) p.box(0.01, 1.2, 0.01, "#e0e0e0", { p: [-0.45, 0.6, -0.95 + i * 0.2375] });
-  for (let j = 0; j <= 5; j++) p.box(0.01, 0.01, 1.9, "#e0e0e0", { p: [-0.45, j * 0.24, 0] });
-  for (const z of [-1, 1]) p.box(0.45, 0.01, 0.01, "#e0e0e0", { p: [-0.225, 1.2, z * 0.95] });
-  const g = new THREE.Group();
-  g.add(p.mesh(vividMat));
-  return g;
+/** Append the freestanding schoolyard goal to the campus batch, with its mouth facing -X. */
+export function addSchoolyardGoal(p: Parts, x: number, z: number) {
+  const halfWidth = 1;
+  const top = 1.3;
+  const depth = 0.6;
+  const base = 0.085;
+  const shoulder = 0.68;
+  const frame = "#ffffff";
+  const net = "#e8e8e8";
+  const line = 0.012;
+  const side = (ax: number, ay: number, bx: number, by: number, dz: number, radius: number) => {
+    p.cyl(radius, radius, Math.hypot(bx - ax, by - ay), frame, {
+      p: [x + (ax + bx) / 2, (ay + by) / 2, z + dz],
+      r: [0, 0, -Math.atan2(bx - ax, by - ay)]
+    }, 6);
+  };
+  const across = (dx: number, y: number, radius: number) =>
+    p.cyl(radius, radius, halfWidth * 2, frame, { p: [x + dx, y, z], r: [Math.PI / 2, 0, 0] }, 6);
+
+  across(0, top, 0.05);
+  across(depth, base, 0.04);
+  for (const dz of [-halfWidth, halfWidth]) {
+    side(0, base, 0, top, dz, 0.05);
+    side(0, base, depth, base, dz, 0.04);
+    side(depth, base, depth, shoulder, dz, 0.035);
+    side(depth, shoulder, 0, top, dz, 0.035);
+    for (const dx of [0, depth]) p.box(0.096, 0.052, 0.12, "#546e7a", { p: [x + dx, 0.066, z + dz] });
+  }
+
+  const backAt = (y: number) => depth * Math.min(1, (top - y) / (top - shoulder));
+  for (let strand = 1; strand < 8; strand++) {
+    const strandZ = z - halfWidth + strand * halfWidth / 4;
+    p.box(line, shoulder - base, line, net, { p: [x + depth, (base + shoulder) / 2, strandZ] });
+    p.box(line, Math.hypot(depth, top - shoulder), line, net, {
+      p: [x + depth / 2, (top + shoulder) / 2, strandZ],
+      r: [0, 0, Math.atan2(depth, top - shoulder)]
+    });
+  }
+  for (const y of [0.27, 0.49, shoulder, 0.89, 1.1]) {
+    const dx = backAt(y);
+    p.box(line, line, halfWidth * 2, net, { p: [x + dx, y, z] });
+    for (const dz of [-halfWidth, halfWidth]) p.box(dx, line, line, net, { p: [x + dx / 2, y, z + dz] });
+  }
+  for (const dz of [-halfWidth, halfWidth]) for (const fraction of [1 / 3, 2 / 3]) {
+    const y = top - fraction * (top - shoulder);
+    p.box(line, y - base, line, net, { p: [x + depth * fraction, (y + base) / 2, z + dz] });
+  }
 }

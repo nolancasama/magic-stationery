@@ -6,7 +6,7 @@
  *    game decides afterwards whether the answer was true.
  *
  * Speech first, taps are a rescue (sibling-game lessons): one press = one
- * bounded session; a matching interim result is accepted at once; only heard
+ * bounded session; a complete, unambiguous interim can be accepted at once; only heard
  * wrong/unclear speech is a miss. Miss 1 try again, miss 2 the sentence is read
  * aloud, miss 3 the cards become tappable. Permission/hardware errors, no
  * recogniser, or the teacher's "mic off" switch go to taps at once. Silence
@@ -14,7 +14,7 @@
  */
 import { audio } from "../audio/audio.ts";
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
-import { isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
+import { endsWithPlease, isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
 import { HARD_ERRORS, recognition, type ListenHandle, type RecognitionTiming } from "../speech/recognition.ts";
 import { tts } from "../speech/tts.ts";
 import { portraitOf, voiceOf, type Speaker } from "./dialogue.ts";
@@ -36,7 +36,7 @@ export interface AskSpec {
   hintNow?: boolean;
 }
 
-/** Quiet time after "eight..." before the shorter answer is taken (the child may still say "thirty"). */
+/** Quiet time before taking a shorter answer (the child may still say "thirty" or "please"). */
 const SETTLE_MS = 3000;
 /** Quiet time after a finished sentence that matched nothing before it counts as said. */
 const ENDPOINT_MS = 1000;
@@ -53,7 +53,7 @@ export interface AskEnv {
 
 type Mode = "speech" | "tap";
 
-type SpeechTiming = RecognitionTiming | "press" | "firstInterim" | "firstMatchingInterim" | "final" | "judgeDone" | "accepted" | "promptResolved" | "npcLineStart";
+type SpeechTiming = RecognitionTiming | "press" | "listening" | "firstInterim" | "firstMatchingTranscript" | "firstMatchingInterim" | "final" | "judgeDone" | "accepted" | "promptResolved" | "npcLineStart";
 export type SpeechTimings = Partial<Record<SpeechTiming, number>>;
 
 declare global {
@@ -279,7 +279,7 @@ export class AskPrompt {
       return;
     }
     this.lastPress = now;
-    this.timings = window.__speechDebug || window.__speechTimings ? (window.__speechTimings = {}) : undefined;
+    this.timings = window.__speechTimings = {};
     markSpeechTiming(this.timings, "press");
     this.pending = null;
     this.partial = "";
@@ -325,6 +325,7 @@ export class AskPrompt {
     const goLive = () => {
       if (live || !current() || this.stoppedByUs) return;
       live = true;
+      markSpeechTiming(timings, "listening");
       window.clearTimeout(this.liveTimer);
       this.mic.className = "mic listening";
       this.setStatus("Listening… Speak now!", "きいているよ… はなしてね！");
@@ -347,8 +348,8 @@ export class AskPrompt {
         onTiming: (mark) => {
           if (!current()) return;
           if (mark === "speechStart") speechEnded = false;
-          if (mark !== "recognitionStart") goLive();
           markSpeechTiming(timings, mark);
+          if (mark !== "recognitionStart" && mark !== "recognizerStarted") goLive();
         },
         onResult: (raw, isFinal) => {
           if (!current()) return;
@@ -356,28 +357,33 @@ export class AskPrompt {
           const spoken = raw.map((a) => a.trim()).filter(Boolean);
           if (!spoken.length) return;
           markSpeechTiming(timings, isFinal ? "final" : "firstInterim");
-          live = true;
-          window.clearTimeout(this.liveTimer);
-          this.mic.className = "mic listening";
+          goLive();
           const alts = prefix ? spoken.map((a) => `${prefix} ${a}`) : spoken;
           this.setStatus("I hear you…", "きこえているよ…");
           const heard = alts[0];
           const changed = this.lastHeard !== heard;
           this.lastHeard = heard;
           this.heard.textContent = `“${heard}…”`;
-          const j = judgeSpeech(alts, options);
+          const startsOption = isSpeechPrefix(heard, options);
+          const politePrefix = startsOption && options.every((option) => endsWithPlease(option.en));
+          const j = judgeSpeech(politePrefix ? [heard] : alts, options);
           markSpeechTiming(timings, "judgeDone");
-          if (!isFinal && j.kind === "match") markSpeechTiming(timings, "firstMatchingInterim");
-          if (j.kind === "match" && !j.pending) return this.acceptSpeech(j.id, j.heard);
+          if (j.kind === "match") {
+            markSpeechTiming(timings, "firstMatchingTranscript");
+            if (!isFinal) markSpeechTiming(timings, "firstMatchingInterim");
+            // Accept a match at once; a complete "…, please" skips the success hold too.
+            // Without "please" the short hold lets the child finish the word.
+            const complete = endsWithPlease(PHRASES[j.id].en) && endsWithPlease(j.heard);
+            if (!j.pending) return this.acceptSpeech(j.id, j.heard, complete);
+          }
 
           const wasWaiting = !!(this.pending || this.partial);
           this.pending = null;
           this.partial = "";
           if (j.kind === "match") {
-            // "eight..." — maybe "thirty" is coming. Keep listening a little.
             this.pending = j;
             if (changed || !this.quietTimer || !wasWaiting) this.armQuiet(SETTLE_MS);
-          } else if (isSpeechPrefix(heard, options)) {
+          } else if (startsOption) {
             this.partial = heard;
             if (changed || !this.quietTimer || !wasWaiting) this.armQuiet(CONTINUE_MS);
           } else if (isFinal || speechEnded) {
@@ -428,9 +434,15 @@ export class AskPrompt {
     this.mic.className = "mic";
   }
 
-  private acceptSpeech(id: PhraseId, heard: string) {
-    this.clearSession();
+  private acceptSpeech(id: PhraseId, heard: string, immediate = false) {
     markSpeechTiming(this.timings, "accepted");
+    if (immediate) {
+      audio.sparkle(5);
+      this.finish(id);
+      this.onSession?.("match");
+      return;
+    }
+    this.clearSession();
     this.mic.disabled = true;
     this.setStatus("Great!", "いいね！");
     this.heard.textContent = `“${heard}”`;

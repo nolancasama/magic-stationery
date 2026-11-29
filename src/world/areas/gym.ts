@@ -26,6 +26,8 @@ export const KATO_SPOT = { x: -1.8, z: -1.5 };
 export const RINGS = [v(-2.4, 2.6, -2.55), v(2.4, 2.6, -2.55)];
 /** The badminton racket board, centred under the SPORTS FESTIVAL banner (x 0). */
 export const RACKET_BOARD = { x: 0, y: 1.45, w: 1.3, h: 0.95 };
+const RACKET_WALL_Z = -2.995;
+const RACKET_HANGERS = { offsets: [-0.38, 0, 0.38], y: RACKET_BOARD.y + 0.3, z: RACKET_WALL_Z + 0.18 };
 /** The bat bucket, centred between the racket board and the ball rack (x 3.0-4.35). */
 export const BAT_BUCKET = { x: 1.82, z: -2.62 };
 /** The vaulting box against the left wall (where an indoor soccer goal used to be). */
@@ -102,18 +104,18 @@ export class GymArea implements RoomArea {
   // ------------------------------------------------------------------ room
   private buildRoom(): THREE.Mesh {
     const p = new Parts();
-    p.box(9.4, 0.36, 6.4, "#5d4a3d", { p: [0, -0.18, 0] });
+    p.box(9.4, 0.34, 6.4, "#5d4a3d", { p: [0, -0.19, 0] });
     // Gym floor boards.
-    for (let i = 0; i < 24; i++) p.box(0.37, 0.02, 6.0, i % 2 ? "#e4b97c" : "#ddb072", { p: [-4.32 + i * 0.375, 0.01, 0] });
+    for (let i = 0; i < 24; i++) p.box(0.37, 0.02, 6.0, i % 2 ? "#e4b97c" : "#ddb072", { p: [-4.32 + i * 0.375, -0.01, 0] });
     // Court lines: the boundary, the centre line and the centre circle.
     const line = "#fafafa";
-    p.box(8.0, 0.022, 0.05, line, { p: [0, 0.012, -2.2] });
-    p.box(8.0, 0.022, 0.05, line, { p: [0, 0.012, 2.2] });
-    for (const x of [-4.0, 4.0]) p.box(0.05, 0.022, 4.4, line, { p: [x, 0.012, 0] });
-    p.box(0.05, 0.022, 4.4, line, { p: [0, 0.012, 0] });
-    p.torus(0.9, 0.025, line, { p: [0, 0.013, 0], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 4, 40);
-    p.torus(0.9, 0.02, "#ef6c00", { p: [-2.4, 0.013, -2.2], r: [Math.PI / 2, 0, 0] }, Math.PI, 4, 24);
-    p.torus(0.9, 0.02, "#ef6c00", { p: [2.4, 0.013, -2.2], r: [Math.PI / 2, 0, 0] }, Math.PI, 4, 24);
+    p.box(8.0, 0.022, 0.05, line, { p: [0, -0.008, -2.2] });
+    p.box(8.0, 0.022, 0.05, line, { p: [0, -0.008, 2.2] });
+    for (const x of [-4.0, 4.0]) p.box(0.05, 0.022, 4.4, line, { p: [x, -0.008, 0] });
+    p.box(0.05, 0.022, 4.4, line, { p: [0, -0.008, 0] });
+    p.torus(0.9, 0.025, line, { p: [0, -0.007, 0], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 4, 40);
+    p.torus(0.9, 0.02, "#ef6c00", { p: [-2.4, -0.007, -2.2], r: [Math.PI / 2, 0, 0] }, Math.PI, 4, 24);
+    p.torus(0.9, 0.02, "#ef6c00", { p: [2.4, -0.007, -2.2], r: [Math.PI / 2, 0, 0] }, Math.PI, 4, 24);
     // Back wall: wood panels below, cream above.
     p.box(9.2, 3.5, 0.2, "#f3e5c8", { p: [0, 1.75, -3.1] });
     p.box(9.2, 1.1, 0.02, "#c9a27a", { p: [0, 0.55, -2.995] });
@@ -142,37 +144,39 @@ export class GymArea implements RoomArea {
   private buildBackboards() {
     const p = new Parts();
     const steel = "#78909c";
+    const red = "#e53935";
     const wallZ = -2.99;
     const backZ = -2.645;
     /** A square bar from a to b in the y-z plane at x (its length along local y). */
     const strut = (x: number, ay: number, az: number, by: number, bz: number) => {
       const len = Math.hypot(by - ay, bz - az);
-      p.box(0.05, len, 0.05, steel, { p: [x, (ay + by) / 2, (az + bz) / 2], r: [Math.atan2(bz - az, by - ay), 0, 0] });
+      p.box(0.044, len, 0.05, steel, { p: [x, (ay + by) / 2, (az + bz) / 2], r: [Math.atan2(bz - az, by - ay), 0, 0] });
+    };
+    const outline = (x: number, y: number, z: number, w: number, h: number, edge: number) => {
+      for (const sy of [-1, 1]) p.plane(w, edge, red, { p: [x, y + sy * (h - edge) / 2, z] });
+      for (const sx of [-1, 1]) p.plane(edge, h - 2 * edge, red, { p: [x + sx * (w - edge) / 2, y, z] });
     };
     for (const ring of RINGS) {
       // Wall plate with its bolts, two arms to the board, two braces from below.
-      p.box(0.9, 1.2, 0.03, "#90a4ae", { p: [ring.x, 2.55, wallZ + 0.005] });
+      p.box(0.9, 1.2, 0.034, "#90a4ae", { p: [ring.x, 2.55, wallZ + 0.003] });
       for (const sx of [-1, 1]) for (const y of [2.05, 3.05]) p.cyl(0.02, 0.02, 0.02, "#546e7a", { p: [ring.x + sx * 0.38, y, wallZ + 0.03], r: [Math.PI / 2, 0, 0] }, 6);
       for (const sx of [-1, 1]) {
         const x = ring.x + sx * 0.34;
-        for (const y of [2.7, 3.2]) p.box(0.05, 0.05, backZ - wallZ, steel, { p: [x, y, (wallZ + backZ) / 2] });
+        for (const y of [2.7, 3.2]) p.box(0.05, 0.05, backZ - wallZ + 0.01, steel, { p: [x, y, (wallZ + backZ) / 2] });
         strut(x, 2.0, wallZ + 0.02, 2.62, backZ);
       }
       // A cross bar behind the board ties the two arms together.
-      p.box(0.72, 0.05, 0.05, steel, { p: [ring.x, 2.7, backZ - 0.03] });
-      p.box(1.2, 0.8, 0.05, "#fafafa", { p: [ring.x, 2.95, -2.62] });
-      // Red edge all round the board.
-      for (const y of [3.33, 2.57]) p.box(1.2, 0.04, 0.052, "#e53935", { p: [ring.x, y, -2.6] });
-      for (const sx of [-1, 1]) p.box(0.04, 0.8, 0.052, "#e53935", { p: [ring.x + sx * 0.58, 2.95, -2.6] });
-      // The small target square.
-      p.box(0.4, 0.03, 0.054, "#e53935", { p: [ring.x, 2.94, -2.6] });
-      p.box(0.4, 0.03, 0.054, "#e53935", { p: [ring.x, 2.68, -2.6] });
-      for (const sx of [-1, 1]) p.box(0.03, 0.29, 0.054, "#e53935", { p: [ring.x + sx * 0.2, 2.81, -2.6] });
+      p.box(0.72, 0.042, 0.05, steel, { p: [ring.x, 2.7, backZ - 0.03] });
+      p.box(1.2, 0.8, 0.05, "#fafafa", { p: [ring.x, 2.95, backZ + 0.025] });
+      // Red edge and target square sit 4 mm in front of the board.
+      const marksZ = backZ + 0.054;
+      outline(ring.x, 2.95, marksZ, 1.2, 0.8, 0.04);
+      outline(ring.x, 2.81, marksZ, 0.43, 0.29, 0.03);
     }
     this.solid(p.mesh(worldMat));
   }
 
-  /** The cart, rack, racket wall and bat bucket (their contents are slots); the goal; a bench. */
+  /** The cart, rack, racket wall and bat bucket (their contents are slots); a bench. */
   private buildEquipment() {
     const p = new Parts();
     // Ball cart: a wire basket on wheels.
@@ -189,14 +193,19 @@ export class GymArea implements RoomArea {
     // Badminton racket board: a framed panel standing off the wall on two cleats, with a
     // peg rail and a header plank (2026-11-29: was a flat tennis "racket wall" off to the left).
     const b = RACKET_BOARD;
-    const wallZ = -2.995;
+    const wallZ = RACKET_WALL_Z;
     p.box(b.w * 0.8, 0.08, 0.05, "#6d4c41", { p: [b.x, b.y + b.h * 0.3, wallZ + 0.025] });
     p.box(b.w * 0.8, 0.08, 0.05, "#6d4c41", { p: [b.x, b.y - b.h * 0.3, wallZ + 0.025] });
     p.box(b.w, b.h, 0.04, "#bcaaa4", { p: [b.x, b.y, wallZ + 0.07] });
     for (const sy of [-1, 1]) p.box(b.w + 0.08, 0.06, 0.1, "#8d6e63", { p: [b.x, b.y + sy * (b.h / 2 + 0.01), wallZ + 0.09] });
-    for (const sx of [-1, 1]) p.box(0.06, b.h + 0.08, 0.1, "#8d6e63", { p: [b.x + sx * (b.w / 2 + 0.01), b.y, wallZ + 0.09] });
-    p.box(b.w - 0.1, 0.04, 0.06, "#6d4c41", { p: [b.x, b.y + 0.3, wallZ + 0.11] });
-    for (const x of [-0.38, 0, 0.38]) p.cyl(0.014, 0.014, 0.1, "#5d4037", { p: [b.x + x, b.y + 0.3, wallZ + 0.16], r: [Math.PI / 2, 0, 0] }, 6);
+    for (const sx of [-1, 1]) p.box(0.06, b.h - 0.04, 0.1, "#8d6e63", { p: [b.x + sx * (b.w / 2 + 0.01), b.y, wallZ + 0.09] });
+    const hangers = RACKET_HANGERS;
+    p.box(b.w - 0.1, 0.04, 0.06, "#6d4c41", { p: [b.x, hangers.y, wallZ + 0.11] });
+    for (const offset of hangers.offsets) {
+      const x = b.x + offset;
+      p.box(0.036, 0.028, 0.086, "#78909c", { p: [x, hangers.y + 0.012, hangers.z - 0.003] });
+      p.rbox(0.31, 0.06, 0.02, 0.009, "#455a64", { p: [x, hangers.y - 0.015, hangers.z + 0.026] }, 1);
+    }
     // Header plank for the name (the label sits on it).
     p.box(0.86, 0.18, 0.05, "#8d6e63", { p: [b.x, b.y + b.h / 2 + 0.15, wallZ + 0.09] });
     // Bat bucket, between the board and the ball rack.
@@ -298,8 +307,9 @@ export class GymArea implements RoomArea {
     ];
     // Ring and net below each backboard (the drawing's bottom is the bottom of the net).
     const hoops: Anchor[] = RINGS.map((r) => ({ p: v(r.x, r.y - 0.48, r.z), r: e() }));
-    // Hung by the head from the board's three pegs.
-    const rackets: Anchor[] = [-0.38, 0, 0.38].map((x, i) => ({ p: v(RACKET_BOARD.x + x, 1.12, -2.84), r: e(0, 0, (i - 1) * 0.06) }));
+    // The handle origin hangs behind the clip; its lip also catches the drawn-art bounds.
+    const hangers = RACKET_HANGERS;
+    const rackets: Anchor[] = hangers.offsets.map((x) => ({ p: v(RACKET_BOARD.x + x, hangers.y, hangers.z), r: e(0, 0, Math.PI) }));
     const bats: Anchor[] = [
       { p: v(BAT_BUCKET.x - 0.08, 0.3, BAT_BUCKET.z), r: e(0, 0, 0.12) },
       { p: v(BAT_BUCKET.x + 0.02, 0.3, BAT_BUCKET.z + 0.06), r: e(0, 0, -0.05) },

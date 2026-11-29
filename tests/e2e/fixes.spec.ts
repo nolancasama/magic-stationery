@@ -124,6 +124,43 @@ async function answerTime(page: Page, sessions: Step[][], hintNow = false) {
   return answer;
 }
 
+test("a complete supermarket interim resolves without waiting for the final or success hold", async ({ page }) => {
+  await installFakeSpeech(page);
+  await page.goto("/?e2e=1&scene=store");
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { __ms?: Api }).__ms?.game.room), {
+    timeout: 15_000, message: "HARNESS_PRECONDITION_FAILED: game room did not initialize"
+  }).toBe(true);
+
+  await page.evaluate(() => {
+    const w = window as unknown as Window & { __ms: Api; __speech: Step[][]; __marketSpeechAnswer?: string };
+    w.__speechDebug = true;
+    w.__speech = [[{ at: 100, text: "I want apples, please." }, { at: 800, text: "I want apples, please.", final: true }]];
+    void w.__ms.game.ask({
+      kind: "choice", options: ["wantApples", "wantOranges", "wantTomatoes", "wantCarrots", "wantEggs"]
+    }).then((id) => { w.__marketSpeechAnswer = id; });
+  });
+  const mic = page.locator("[data-test=mic]");
+  await expect(mic, "HARNESS_PRECONDITION_FAILED: prompt mic is not visible").toBeVisible();
+  await expect(mic, "HARNESS_PRECONDITION_FAILED: prompt mic is not enabled").toBeEnabled();
+  await mic.click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __sessions?: unknown[] }).__sessions?.length ?? 0), {
+    message: "HARNESS_PRECONDITION_FAILED: scripted recogniser did not start"
+  }).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__speechTimings?.audioStart), {
+    message: "HARNESS_PRECONDITION_FAILED: scripted microphone did not open"
+  }).not.toBeUndefined();
+  await expect.poll(() => page.evaluate(() => window.__speechTimings?.firstInterim), {
+    message: "HARNESS_PRECONDITION_FAILED: scripted interim was not delivered"
+  }).not.toBeUndefined();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __marketSpeechAnswer?: string }).__marketSpeechAnswer)).toBe("wantApples");
+  const timing = await page.evaluate(() => window.__speechTimings!);
+  expect(timing.firstMatchingInterim).toBeGreaterThanOrEqual(timing.firstInterim!);
+  expect(timing.final).toBeUndefined();
+  const latency = timing.promptResolved! - timing.firstInterim!;
+  console.log(`[market speech] complete interim → prompt resolved: ${latency.toFixed(1)} ms`);
+  expect(latency).toBeLessThan(150);
+});
+
 test.describe("slow time answers (8:30)", () => {
   // Each answer takes a few seconds; a stalled prompt should fail the test, not the whole run.
   test.describe.configure({ timeout: 60_000 });

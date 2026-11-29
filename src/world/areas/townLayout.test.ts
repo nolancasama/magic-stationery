@@ -240,7 +240,8 @@ describe("town layout", () => {
 describe("gym cutaways in the schoolyard", () => {
   const places: [string, L.P2][] = [
     ["soccer ken", L.CUTAWAY.soccer.ken], ["soccer player", L.CUTAWAY.soccer.player],
-    ["pitcher", L.CUTAWAY.baseball.pitcher], ["batter", L.CUTAWAY.baseball.batter], ["plate", L.CUTAWAY.baseball.plate]
+    ["pitcher", L.CUTAWAY.baseball.pitcher], ["batter", L.CUTAWAY.baseball.batter], ["plate", L.CUTAWAY.baseball.plate],
+    ["window onlooker", L.WINDOW_ONLOOKER]
   ];
   it.each(places)("%s stands on free schoolyard ground", (_name, p) => {
     expect(p.x).toBeGreaterThan(L.SCHOOLYARD.minX + 0.5);
@@ -248,6 +249,16 @@ describe("gym cutaways in the schoolyard", () => {
     expect(p.z).toBeGreaterThan(L.SCHOOLYARD.minZ + 0.5);
     expect(p.z).toBeLessThan(L.SCHOOLYARD.maxZ - 0.5);
     expect(nav.collides(p.x, p.z, 0.3)).toBe(false);
+  });
+
+  it("keeps the window onlooker away from the entrance and off the running track", () => {
+    const { x, z } = L.WINDOW_ONLOOKER;
+    const { at, d, door } = L.PLACES.school;
+    expect(z - (at.z + d / 2)).toBeGreaterThan(0.8);
+    expect(Math.abs(x - (at.x + L.SCHOOL_WINDOW.x))).toBeLessThan(1);
+    expect(Math.abs(x - door.x)).toBeGreaterThan(2);
+    const { x: trackX, z: trackZ, rx, rz } = L.TRACK;
+    expect(Math.hypot((x - trackX) / (rx + 0.9), (z - trackZ) / (rz + 0.9))).toBeGreaterThan(1);
   });
 
   it("the soccer player kicks towards the goal mouth from in front of it", () => {
