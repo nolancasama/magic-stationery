@@ -7,13 +7,15 @@ import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { music } from "../../audio/music.ts";
 import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
-import { artFromDrawing, artToDrawing } from "../../draw/art.ts";
+import { artToDrawing } from "../../draw/art.ts";
+import { BAG_OPEN_ANGLE, type Schoolbag } from "../../objects/drawnBag.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
 import { COUNTER_FRONT, VIEWS, type SlotId } from "../../world/areas/store.ts";
 import { animate, arc, ease, wait } from "../../world/tween.ts";
 import type { Drawing } from "../../draw/drawing.ts";
 import { WORDS } from "../../recognition/vocab.ts";
 import { SLOT_KEYS } from "../save.ts";
+import { syncTaroBag, taroBagPose } from "../cast.ts";
 import { capital, type Game } from "../game.ts";
 
 const RED = CRAYONS.find((c) => c.id === "red") as Crayon;
@@ -271,73 +273,123 @@ async function stepTaro(g: Game) {
   taro.emote("surprised", 1.2);
   g.focus(g.talkView(g.player, taro));
   await g.say("taro", "Wow! A **schoolbag**!", "わあ、ランドセルだ！");
-  // His own bag: a copy drops in front of him and is packed with things you drew.
-  const tint = out.crayon?.hex ?? null;
-  const bag = g.makeItem("schoolbag", 0, artFromDrawing(out.drawing), tint);
-  const bagAt = new THREE.Vector3((g.player.position.x + taro.position.x) / 2, 0, (g.player.position.z + taro.position.z) / 2 + 0.55);
-  bag.root.position.copy(slot.anchors[0].p);
-  g.store.scene.add(bag.root);
+  // One of the bags on the hooks moves in front of Taro.
+  const bag = g.takeFromSlot(slot)!.item as Schoolbag;
+  bag.root.name = "packing-schoolbag";
+  const packing: { phase: string; item: PackWord | null; progress: number } = { phase: "moving", item: null, progress: 0 };
+  Object.defineProperty(bag.root.userData, "packing", { get: () => ({ ...packing }) });
+  const bagAt = new THREE.Vector3((g.player.position.x + taro.position.x) / 2, 0.27, (g.player.position.z + taro.position.z) / 2 + 0.62);
   const start = bag.root.position.clone();
+  const facing = Math.atan2(g.engine.camPos.x - bagAt.x, g.engine.camPos.z - bagAt.z);
   await animate(0.7, (k) => {
     bag.root.position.lerpVectors(start, bagAt, ease.inOut(k));
     bag.root.position.y += arc(k) * 0.6;
+    bag.root.rotation.y = facing * ease.inOut(k);
   });
   audio.bounce(1.1);
-  if (bag.parts.flap) bag.parts.flap.rotation.x = -1.7;
-  else bag.root.rotation.y = Math.atan2(g.engine.camPos.x - bagAt.x, g.engine.camPos.z - bagAt.z);
-  const pack: [string, string, string, SlotId, "pencil" | "eraser" | "notebook"][] = [
+  packing.phase = "opening";
+  audio.flap();
+  await animate(0.36, (k) => (bag.parts.flap.rotation.x = BAG_OPEN_ANGLE * ease.inOut(k)));
+  packing.phase = "open";
+  const pack: [string, string, string, SlotId, PackWord][] = [
     ["Do you have a **pencil**?", "えんぴつ、ある？", "Really? I see **pencils** there!", "pencilCup", "pencil"],
     ["Do you have an **eraser**?", "けしゴム、ある？", "Really? I see **erasers** there!", "erasers", "eraser"],
     ["Do you have a **notebook**?", "ノート、ある？", "Really? I see **notebooks** there!", "notebooks", "notebook"]
   ];
   for (const [q, ja, wrong, from, word] of pack) {
     await g.yesNo("taro", q, true, { en: wrong, ja: "ほんとう？ あそこに あるよ！" }, ja);
-    // The item comes off its display, which then shows one fewer (2026-11-29).
     const taken = g.takeFromSlot(g.store.slots[from]);
     const item = taken?.item ?? g.makeItem(word, 2, g.artFor(word), null);
     if (!taken) {
       item.root.position.copy(g.store.slots[from].anchors[1].p).add(new THREE.Vector3(0, 0.3, 0));
       g.store.scene.add(item.root);
     }
-    const src = item.root.position.clone();
-    const scale0 = item.root.scale.x;
-    const rot0 = item.root.rotation.clone();
-    audio.whoosh(0.5);
-    const top = bagAt.clone().add(new THREE.Vector3(0, 0.55, 0));
-    await animate(0.75, (k) => {
-      item.root.position.lerpVectors(src, top, ease.inOut(k));
-      item.root.position.y += arc(k) * 0.8;
-      item.root.rotation.set(rot0.x * (1 - k), rot0.y + k * Math.PI * 3, rot0.z * (1 - k));
-      item.root.scale.setScalar(scale0 * (1 - 0.6 * ease.in(k)));
+    item.root.name = `packing-${word}`;
+    packing.item = word;
+    packing.phase = "approach";
+    const mouth = await dropIntoBag(bag, item.root, (progress) => {
+      packing.phase = "entering";
+      packing.progress = progress;
     });
-    g.store.scene.remove(item.root);
+    item.root.removeFromParent();
+    packing.item = null;
+    packing.phase = "open";
+    packing.progress = 0;
+    g.log(`packed:schoolbag:${word}`);
     audio.pop(1.4);
-    g.effects.burst(top, 14, { speed: 1, size: 0.08 });
+    g.effects.burst(mouth, 14, { speed: 1, size: 0.08 });
     taro.emote("nod", 0.8);
     await g.say("taro", `A **${WORDS[word].en}**! Thank you!`, `${WORDS[word].ja}！ ありがとう！`);
   }
-  if (bag.parts.flap) bag.parts.flap.rotation.x = 0;
+  packing.phase = "closing";
+  await animate(0.34, (k) => (bag.parts.flap.rotation.x = BAG_OPEN_ANGLE * (1 - ease.inOut(k))));
+  packing.phase = "handoff";
   audio.bounce(2);
   await g.ask({ kind: "command", options: ["thisIsForYou"], question: { who: "taro", en: "My schoolbag!" }, help: "ランドセルを わたそう：「This is for you.」" });
   g.player.emote("give", 1);
   const from = bag.root.position.clone();
+  const facingAtStart = bag.root.quaternion.clone();
+  const { scale, offset } = taroBagPose(bag);
+  const worldScale = taro.back.getWorldScale(new THREE.Vector3()).x * scale;
+  const backward = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  const backRotation = new THREE.Quaternion();
   const backPos = new THREE.Vector3();
   await animate(0.7, (k) => {
-    taro.back.getWorldPosition(backPos);
-    bag.root.position.lerpVectors(from, backPos.clone().add(new THREE.Vector3(0, -0.25, 0)), ease.inOut(k));
-    bag.root.position.y += arc(k) * 0.5;
+    const e = ease.inOut(k);
+    taro.back.localToWorld(backPos.copy(offset));
+    taro.back.getWorldQuaternion(backRotation).multiply(backward);
+    bag.root.position.lerpVectors(from, backPos, e);
+    bag.root.position.y += arc(k) * 0.7;
+    bag.root.quaternion.slerpQuaternions(facingAtStart, backRotation, e);
+    bag.root.scale.setScalar(1 + e * (worldScale - 1));
   });
-  g.store.scene.remove(bag.root);
-  bag.root.position.set(0, -0.3, -0.06);
-  bag.root.rotation.set(0, Math.PI, 0);
-  bag.root.scale.setScalar(0.75);
-  taro.back.add(bag.root);
+  g.saveSlot("schoolbags", out.drawing);
+  g.completeStep("taro");
+  syncTaroBag(taro.back, g.save.store, g.drawingMode, bag);
   audio.sparkle(6);
   taro.setBase("idle");
   taro.emote("jump", 2);
+  await g.restockSlot(slot);
   await g.say("taro", "Thank you! Now I can go to school!", "ありがとう！ これで がっこうに いける！");
-  g.saveSlot("schoolbags", out.drawing);
-  g.completeStep("taro");
+}
+
+type PackWord = "pencil" | "eraser" | "notebook";
+
+/** Approach the mouth from the front, under the open flap, then lower straight into it. */
+async function dropIntoBag(bag: Schoolbag, item: THREE.Object3D, entering: (progress: number) => void) {
+  const box = new THREE.Box3().setFromObject(item);
+  const start = box.getCenter(new THREE.Vector3());
+  const itemCenter = item.worldToLocal(start.clone());
+  const originalScale = item.scale.x;
+  const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+  const fit = Math.min(1, Math.min(bag.depth / 2 - 0.024, 0.04) / Math.max(radius, 0.001));
+  const approach = bag.root.localToWorld(new THREE.Vector3(0, bag.height + 0.045, bag.depth / 2 + 0.23));
+  const mouth = bag.root.localToWorld(new THREE.Vector3(0, bag.height, 0));
+  const above = mouth.clone().add(new THREE.Vector3(0, 0.045, 0));
+  const inside = mouth.clone().add(new THREE.Vector3(0, -0.13, 0));
+  const at = new THREE.Vector3();
+  const centerOffset = new THREE.Vector3();
+  const originalRotation = item.quaternion.clone();
+  const targetRotation = bag.root.quaternion;
+  const place = (center: THREE.Vector3, scale: number) => {
+    item.scale.setScalar(originalScale * scale);
+    centerOffset.copy(itemCenter).multiplyScalar(item.scale.x).applyQuaternion(item.quaternion);
+    item.position.copy(center).sub(centerOffset);
+  };
+  audio.whoosh(0.5);
+  await animate(0.68, (k) => {
+    const e = ease.inOut(k);
+    at.lerpVectors(start, approach, e);
+    at.y += arc(k) * 0.9;
+    item.quaternion.slerpQuaternions(originalRotation, targetRotation, e);
+    place(at, 1 + (fit - 1) * ease.in(k));
+  });
+  await animate(0.24, (k) => place(at.lerpVectors(approach, above, ease.inOut(k)), fit));
+  await animate(0.42, (k) => {
+    entering(k);
+    place(at.lerpVectors(above, inside, ease.inOut(k)), fit);
+  });
+  return mouth;
 }
 
 // ---------------------------------------------------------------- the shop is back

@@ -9,9 +9,10 @@ import { audio } from "../audio/audio.ts";
 import type { Drawing } from "../draw/drawing.ts";
 import type { WordId } from "../recognition/vocab.ts";
 import type { Effects } from "../world/effects.ts";
-import { animate, arc, ease, wait } from "../world/tween.ts";
+import { animate, arc, ease } from "../world/tween.ts";
 import { buildDoodle, playDoodle } from "./doodle.ts";
 import type { Made } from "./made.ts";
+import { snip } from "./scissors.ts";
 import { buildBook, buildCrayon, buildEraser, buildNotebook, buildPencil, buildRuler, buildSchoolbag, buildScissors } from "./stationery.ts";
 import { SURPRISES, type PlayContext } from "./surprises.ts";
 import { buildChair, buildDesk } from "./furniture.ts";
@@ -87,20 +88,7 @@ export const WORD_KINDS: Record<WordId, WordKind> = {
   scissors: {
     build: (tint) => buildScissors(tint),
     tintable: true,
-    async intro(m) {
-      const a = m.parts.halfA;
-      const b = m.parts.halfB;
-      for (let i = 0; i < 3; i++) {
-        audio.snip();
-        await animate(0.26, (k) => {
-          const open = Math.sin(k * Math.PI) * 0.45;
-          a.rotation.z = open;
-          b.rotation.z = -open;
-          m.inner.rotation.z = Math.sin(k * Math.PI * 2) * 0.06;
-        });
-      }
-      await animate(0.6, (k) => (m.inner.rotation.z = Math.sin(k * Math.PI * 3) * 0.12 * (1 - k)));
-    }
+    intro: snip
   },
   crayon: {
     build: (tint) => buildCrayon(tint),
@@ -170,11 +158,6 @@ export const WORD_KINDS: Record<WordId, WordKind> = {
         audio.bounce(1.1);
         await squash(m, 0.15, 0.13);
       }
-      audio.flap();
-      await animate(0.35, (k) => (m.parts.flap.rotation.x = -ease.out(k) * 1.6));
-      await wait(0.25);
-      await animate(0.3, (k) => (m.parts.flap.rotation.x = -1.6 * (1 - ease.in(k))));
-      audio.bounce(2.2);
     }
   },
   desk: {
