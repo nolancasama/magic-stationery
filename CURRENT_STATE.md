@@ -91,8 +91,8 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
-## Polish pass (2026-11-29, implemented by Claude directly, UNCOMMITTED in the working tree)
-- Plan from the user (21 items); decisions in DESIGN_DECISIONS 2026-11-29. Nothing committed or deployed yet.
+## Polish pass (2026-11-29, implemented by Claude directly; commit c91642f, deployed 2026-11-29)
+- Plan from the user (21 items); decisions in DESIGN_DECISIONS 2026-11-29. Live; pre-push: typecheck clean, 250/250 unit, build OK.
 - Shared: `Game.takeFromSlot` / `returnToSlot` / `restockSlot` / `slotStock` (displays are stock: market
   counting, store pack for Taro, gym equipment; zoo bananas regrow after 9-16 s); `waitSlot` no longer waits
   for the walk (`walkThen` + `settleArrivals` place walkers when the draw/write panel closes);
@@ -196,7 +196,7 @@ Working clone: ~/Projects/magic-stationery.
   reviewed and accepted by Claude. Nothing in flight.
 
 ## Next Steps
-- (2026-11-29) Review and commit the polish pass, then deploy; play the gym cutaways and the zoo chooser once on a
+- (2026-11-29) Polish pass is live (c91642f). Play the gym cutaways and the zoo chooser once on a
   real Chromebook (with the microphone: first-try rate and the "Get ready…" → "Listening…" timing).
 0. (Done 2026-11-28: town redesign + `?debug=1` committed e295bd2 and deployed; live site checked: town, map, debug panel, no page errors.)
 1. (Done 2026-11-28: zoo rebuild committed 3756b6b and deployed. `.ai/` is local delegation scratch — never commit.)
