@@ -22,6 +22,21 @@ const e = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
 export const ROOM: Rect = { minX: -4.45, maxX: 4.45, minZ: -2.95, maxZ: 2.95 };
 export const DOOR = { x: 4.25, z: 1.7, outsideX: 5.6 };
 export const KATO_SPOT = { x: -1.8, z: -1.5 };
+export const FESTIVAL_COACH = { x: 0, z: -1.6 };
+export const FESTIVAL_AISLE = { x: 2.65, z: -0.35 };
+// Each row fills from farthest to nearest along the aisle from the right.
+export const FESTIVAL_STUDENTS = [
+  { id: "player", x: -1.65, z: FESTIVAL_AISLE.z },
+  { id: "ken", x: -0.55, z: FESTIVAL_AISLE.z },
+  { id: "yui", x: 0.55, z: FESTIVAL_AISLE.z },
+  { id: "taro", x: 1.65, z: FESTIVAL_AISLE.z }
+] as const;
+export const FESTIVAL_GUESTS = [
+  { id: "penny", x: -1.72, z: 1.5 },
+  { id: "mori", x: -0.57, z: 1.5 },
+  { id: "oka", x: 0.57, z: 1.5 },
+  { id: "green", x: 1.72, z: 1.5 }
+] as const;
 /** The hoops' rings (balls drop through them). */
 export const RINGS = [v(-2.4, 2.6, -2.55), v(2.4, 2.6, -2.55)];
 /** The badminton racket board, centred under the SPORTS FESTIVAL banner (x 0). */
@@ -35,7 +50,7 @@ export const VAULT = { x: -3.95, z: 0.55 };
 
 export type GymSlotId = "soccerBalls" | "basketballs" | "hoops" | "rackets" | "bats";
 
-const OBSTACLES: Rect[] = [
+export const OBSTACLES: Rect[] = [
   { minX: -3.45, maxX: -2.35, minZ: 1.95, maxZ: 2.65 }, // ball cart
   { minX: 2.95, maxX: 4.45, minZ: -2.95, maxZ: -2.35 }, // ball rack
   { minX: BAT_BUCKET.x - 0.32, maxX: BAT_BUCKET.x + 0.32, minZ: -2.95, maxZ: -2.3 }, // bat bucket
@@ -51,7 +66,8 @@ export const VIEWS: RoomArea["views"] = {
   rack: { pos: v(2.5, 2.1, 0.8), look: v(3.6, 0.8, -2.6) },
   wall: { pos: v(0.0, 2.1, 0.9), look: v(0.0, 1.3, -2.7) },
   bats: { pos: v(1.7, 1.9, 0.6), look: v(1.82, 0.6, -2.6) },
-  court: { pos: v(0.2, 3.1, 4.8), look: v(0.0, 0.8, -0.2) }
+  court: { pos: v(0.2, 3.1, 4.8), look: v(0.0, 0.8, -0.2) },
+  assembly: { pos: v(0.15, 4.8, 7.5), look: v(0, 0.85, 0) }
 };
 
 export class GymArea implements RoomArea {
@@ -337,7 +353,7 @@ export class GymArea implements RoomArea {
     return {
       soccerBalls: make("soccerBalls", "soccerBall", balls, v(-2.9, 1.35, 2.3), { x: -2.9, z: 1.55 }, VIEWS.cart, [v(-3.45, 0.2, 1.95), v(-2.35, 1.05, 2.65)]),
       basketballs: make("basketballs", "basketball", basketballs, v(3.6, 1.75, -2.6), { x: 3.5, z: -1.8 }, VIEWS.rack, [v(2.95, 0.3, -2.95), v(4.4, 1.4, -2.3)]),
-      hoops: make("hoops", "hoop", hoops, v(-2.4, 1.85, -2.4), { x: -2.4, z: -1.5 }, VIEWS.hoops, [v(-3.05, 2.0, -2.95), v(-1.75, 3.4, -2.3)]),
+      hoops: make("hoops", "hoop", hoops, v(-2.4, 1.85, -2.4), { x: -2.65, z: -1.35 }, VIEWS.hoops, [v(-3.05, 2.0, -2.95), v(-1.75, 3.4, -2.3)]),
       rackets: make("rackets", "racket", rackets, v(RACKET_BOARD.x, 2.4, -2.7), { x: RACKET_BOARD.x, z: -1.75 }, VIEWS.wall, [v(-0.7, 0.95, -2.95), v(0.7, 2.2, -2.55)]),
       bats: make("bats", "bat", bats, v(BAT_BUCKET.x, 1.45, -2.5), { x: BAT_BUCKET.x, z: -1.7 }, VIEWS.bats, [v(BAT_BUCKET.x - 0.33, 0.05, -2.95), v(BAT_BUCKET.x + 0.33, 1.15, -2.3)])
     };

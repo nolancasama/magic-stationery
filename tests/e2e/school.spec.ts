@@ -8,12 +8,15 @@
  */
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import type { Game } from "../../src/game/game.ts";
+import { CLASS_CHAIRS } from "../../src/world/areas/classroom.ts";
 
 type Strokes = number[][][];
 const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", import.meta.url), "utf8")) as Record<string, Strokes>;
 const GLYPHS = JSON.parse(fs.readFileSync(new URL("../fixtures/glyphs.json", import.meta.url), "utf8")) as Record<string, Strokes>;
 
 interface Api {
+  game: Game;
   state(): {
     area: string | null;
     waiting: string;
@@ -92,7 +95,11 @@ async function step(page: Page, seen: Set<string>) {
     await next.click({ timeout: 2000 }).catch(() => {});
     return;
   }
-  await page.waitForTimeout(120);
+  await page.waitForFunction((waiting) => {
+    const { game } = (window as unknown as { __ms: Api }).__ms;
+    const ready = document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost), [data-test=complete-next]");
+    return game.waitingFor !== waiting || !game.scripting || !!ready?.getClientRects().length;
+  }, s.waiting);
 }
 
 test("Level 2 can be completed: desks, chairs, the clock, the ABC and the bell", async ({ page }) => {
@@ -109,10 +116,36 @@ test("Level 2 can be completed: desks, chairs, the clock, the ABC and the bell",
 
   const seen = new Set<string>();
   const t0 = Date.now();
+  let classCaptured = false;
   for (;;) {
     const s = await state(page);
-    if (s.school.steps.includes("bell") && !(await page.locator("[data-test=complete-next]").isVisible()) && s.waiting === "" && !s.dialogue) break;
-    if (Date.now() - t0 > Number(process.env.MS_PLAY_LIMIT ?? 420_000)) throw new Error("stuck: " + JSON.stringify(s));
+    if (!classCaptured && s.school.steps.includes("bell")) {
+      const lineup = await page.evaluate((spots) => {
+        const { game } = (window as unknown as { __ms: Api }).__ms;
+        return ["ken", "yui", "taro"].map((id, i) => {
+          const student = game.cast[id as "ken" | "yui" | "taro"];
+          return {
+            id, seated: student.seated, inClass: student.root.parent === game.school.scene,
+            distance: Math.hypot(student.position.x - spots[i].x, student.position.z - spots[i].z)
+          };
+        });
+      }, CLASS_CHAIRS);
+      for (const student of lineup) {
+        expect(student.inClass, student.id).toBe(true);
+        expect(student.seated, student.id).toBe(true);
+        expect(student.distance, student.id).toBeLessThanOrEqual(0.25);
+      }
+      await expect.poll(() => page.evaluate(() => {
+        const { engine } = (window as unknown as { __ms: Api }).__ms.game;
+        return engine.camPos.distanceTo(engine.goalPos);
+      }), { message: "HARNESS_PRECONDITION_FAILED - classroom camera must settle" }).toBeLessThan(0.15);
+      await page.screenshot({ path: ".tmp/shots-d/school-seated.png" });
+      classCaptured = true;
+    }
+    if (s.school.steps.includes("bell") && await page.evaluate(() => !(window as unknown as { __ms: Api }).__ms.game.scripting)) break;
+    if (Date.now() - t0 > Number(process.env.MS_PLAY_LIMIT ?? 420_000)) {
+      throw new Error((classCaptured ? "Stuck after seating: " : "HARNESS_PRECONDITION_FAILED - class start not reached: ") + JSON.stringify(s));
+    }
     await step(page, seen);
   }
   const s = await state(page);
@@ -121,6 +154,8 @@ test("Level 2 can be completed: desks, chairs, the clock, the ABC and the bell",
   expect(s.school.glyphs.sort()).toEqual(["ld", "lg", "lm", "lt", "n12", "n3", "n6", "n9"]);
   expect(s.stats.calls).toBeLessThan(110);
   const events = await page.evaluate(() => (window as unknown as { __ms: { game: { events: string[] } } }).__ms.game.events);
+  expect(classCaptured, "HARNESS_PRECONDITION_FAILED - class start must be reached").toBe(true);
+  expect(events.filter((event) => /^(stage|enter):fallback:/.test(event))).toEqual([]);
   // "b" for "d" was named, not accepted; real handwriting was accepted by the model (not the pen's help).
   expect(events.some((e) => e.startsWith("write:d:other"))).toBe(true);
   for (const t of ["3", "6", "9", "g", "m", "t"]) expect(events, t).toContain(`write:${t}:accept`);

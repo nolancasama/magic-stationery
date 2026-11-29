@@ -32,7 +32,7 @@ import type { Made } from "../../objects/made.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
-import { KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
+import { FESTIVAL_AISLE, FESTIVAL_COACH, FESTIVAL_GUESTS, FESTIVAL_STUDENTS, KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
 import { CUTAWAY, GOAL as TOWN_GOAL } from "../../world/areas/townLayout.ts";
 import type { Character } from "../../world/characters.ts";
 import { Parts } from "../../world/parts.ts";
@@ -40,23 +40,51 @@ import { vividMat } from "../../world/materials.ts";
 import { animate, arc, ease, wait } from "../../world/tween.ts";
 import { cutaway } from "../cutaway.ts";
 import { festivalOpen, GYM_SLOT_KEYS, placeProgress } from "../save.ts";
+import { stageWalk } from "../staging.ts";
 import type { Game, NpcId } from "../game.ts";
+import { choosePlace, placeNext } from "./placeOrder.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+export const GYM_SPORTS = [
+  { step: "soccer", slots: ["soccerBalls"] },
+  { step: "basketball", slots: ["basketballs", "hoops"] },
+  { step: "tennis", slots: ["rackets"] },
+  { step: "baseball", slots: ["bats"] }
+] as const satisfies readonly { step: string; slots: readonly GymSlotId[] }[];
+
+type SportStep = (typeof GYM_SPORTS)[number]["step"];
+const SPORT_DISPLAY: Record<SportStep, [string, string]> = {
+  soccer: ["Click the soccer ball cart!", "サッカーボールの カートを クリック！"],
+  basketball: ["Click the basketball rack!", "バスケットボールの たなを クリック！"],
+  tennis: ["Click the badminton racket board!", "バドミントンの ボードを クリック！"],
+  baseball: ["Click the baseball bat bucket!", "やきゅうの バットの バケツを クリック！"]
+};
 
 export async function runGym(g: Game) {
   g.scripting = true;
   // Friends who have already played come back to the gym.
-  if (g.stepDone("soccer")) player(g, "ken", -1.4, 1.2);
+  if (g.stepDone("soccer") || g.stepDone("baseball")) player(g, "ken", -1.4, 1.2);
   if (g.stepDone("basketball")) player(g, "yui", -0.4, 1.6);
   if (g.stepDone("tennis")) player(g, "taro", 1.2, 1.3); // "tennis" = the badminton step
   await g.player.go(2.9, 1.9);
   g.player.faceTo(KATO_SPOT.x, KATO_SPOT.z);
   if (!g.stepDone("coach")) await stepCoach(g);
-  if (!g.stepDone("soccer")) await stepSoccer(g);
-  if (!g.stepDone("basketball")) await stepBasketball(g);
-  if (!g.stepDone("tennis")) await stepBadminton(g);
-  if (!g.stepDone("baseball")) await stepBaseball(g);
+  const steps: Record<SportStep, (g: Game, clicked: boolean) => Promise<void>> = {
+    soccer: stepSoccer, basketball: stepBasketball, tennis: stepBadminton, baseball: stepBaseball
+  };
+  for (;;) {
+    const next = placeNext(GYM_SPORTS, (id) => g.stepDone(id), (id) => g.slotDone(id));
+    if (next.resume) await steps[next.resume](g, false);
+    else if (next.choose.length) {
+      const picked = await choosePlace(g, next.choose, {
+        view: VIEWS.overview,
+        prompt: ["Which sport next? You choose!", "つぎは どの スポーツ？ えらんでね！"],
+        single: (step) => SPORT_DISPLAY[step]
+      });
+      await steps[picked](g, true);
+    } else break;
+  }
   const waiting = !g.stepDone("festival") && !festivalOpen(g.save);
   if (waiting) await festivalLater(g);
   else if (!g.stepDone("festival")) {
@@ -90,10 +118,12 @@ function player(g: Game, id: NpcId, x: number, z: number) {
 }
 
 // ---------------------------------------------------------------- shared helpers
-async function drawSlot(g: Game, id: GymSlotId, objective: [string, string], opts: { help?: number } = {}) {
+async function drawSlot(g: Game, id: GymSlotId, objective: [string, string], opts: { help?: number; clicked?: boolean } = {}) {
   const slot = g.gym.slots[id];
-  g.objective(objective[0], objective[1], slot.marker);
-  await g.waitSlot([id]);
+  if (!opts.clicked) {
+    g.objective(objective[0], objective[1], slot.marker);
+    await g.waitSlot([id]);
+  }
   const out = await g.drawFor(slot.word, slot, opts);
   await g.restore(id, out);
 }
@@ -103,8 +133,7 @@ async function visit(g: Game, id: NpcId, x: number, z: number) {
   // Reach the meeting spot before the visitor arrives. From the ball cart,
   // the player's route crosses Ken's standing space and would push him aside.
   await g.player.go(x + 0.9, z + 0.3);
-  g.focus(VIEWS.door, true);
-  await g.npcEnter(id, x, z, { frame: false, walkView: VIEWS.overview });
+  await walkIn(g, id, x, z);
   c.faceTo(g.player.position.x, g.player.position.z);
   g.player.faceTo(c.position.x, c.position.z);
   const view = g.talkView(g.player, c);
@@ -113,6 +142,21 @@ async function visit(g: Game, id: NpcId, x: number, z: number) {
   g.focus(view, true);
   await wait(0.35);
   c.emote("wave", 1.2);
+}
+
+async function walkIn(g: Game, id: NpcId, x: number, z: number) {
+  const c = g.cast[id];
+  if (c.root.parent === g.gym.scene) {
+    // Ken may already be here from the other outdoor sport.
+    g.stopAmbient(id);
+    c.stop();
+    g.clearStage([c], [c.position.clone(), { x, z }, g.player.position.clone()]);
+    g.focus(VIEWS.overview);
+    await stageWalk(g, c, { x, z });
+  } else {
+    g.focus(VIEWS.door, true);
+    await g.npcEnter(id, x, z, { frame: false, walkView: VIEWS.overview });
+  }
 }
 
 /** "Let's play ___!" — "Yes, let's!" */
@@ -251,12 +295,12 @@ async function stepCoach(g: Game) {
 }
 
 // ---------------------------------------------------------------- 2. soccer
-async function stepSoccer(g: Game) {
+async function stepSoccer(g: Game, clicked: boolean) {
   const kato = g.cast.kato;
   if (!g.slotDone("soccerBalls")) {
     g.focus(VIEWS.cart);
     await g.say("kato", "The ball cart is empty. Please draw a **soccer ball**!", "ボールの カートが からっぽ。サッカーボールを かいて！");
-    await drawSlot(g, "soccerBalls", ["Click the ball cart!", "ボールの カートを クリック！"]);
+    await drawSlot(g, "soccerBalls", SPORT_DISPLAY.soccer, { clicked });
     kato.emote("cheer", 1.4);
     await g.say("kato", "**Soccer balls**! Great!", "サッカーボール！ すごい！");
   }
@@ -315,12 +359,12 @@ async function kick(g: Game, ken: Character) {
 }
 
 // ---------------------------------------------------------------- 3. basketball
-async function stepBasketball(g: Game) {
+async function stepBasketball(g: Game, clicked: boolean) {
   const kato = g.cast.kato;
   if (!g.slotDone("basketballs")) {
     g.focus(VIEWS.rack);
-    await g.say("kato", "Now **basketball**! Please draw a **basketball**!", "つぎは バスケットボール！ バスケットボールを かいて！");
-    await drawSlot(g, "basketballs", ["Click the ball rack!", "ボールの たなを クリック！"]);
+    await g.say("kato", "**Basketball**! Please draw a **basketball**!", "バスケットボール！ バスケットボールを かいて！");
+    await drawSlot(g, "basketballs", SPORT_DISPLAY.basketball, { clicked });
     kato.emote("cheer", 1.4);
   }
   if (!g.slotDone("hoops")) {
@@ -355,7 +399,7 @@ async function stepBasketball(g: Game) {
 async function shoot(g: Game, yui: Character) {
   g.focus(VIEWS.hoops);
   const ring = RINGS[0];
-  await yui.go(ring.x + 0.6, ring.z + 1.6);
+  await stageWalk(g, yui, { x: ring.x - 0.05, z: ring.z + 1.9 });
   yui.faceTo(ring.x, ring.z);
   // Yui takes a ball from the rack (it has one fewer until the ball is put back).
   const { obj: ball, rad, put } = takeBall(g, "basketballs", 0.7);
@@ -377,12 +421,12 @@ async function shoot(g: Game, yui: Character) {
 }
 
 // ---------------------------------------------------------------- 4. badminton (save step "tennis")
-async function stepBadminton(g: Game) {
+async function stepBadminton(g: Game, clicked: boolean) {
   const kato = g.cast.kato;
   if (!g.slotDone("rackets")) {
     g.focus(VIEWS.wall);
     await g.say("kato", "Look, no **rackets**! Please draw a **racket**!", "ラケットが ない！ ラケットを かいて！");
-    await drawSlot(g, "rackets", ["Click the racket board!", "ラケットの ボードを クリック！"]);
+    await drawSlot(g, "rackets", SPORT_DISPLAY.tennis, { clicked });
     kato.emote("cheer", 1.4);
     await g.say("kato", "**Rackets**! Let's play **badminton**!", "ラケット！ バドミントンを しよう！");
   }
@@ -417,7 +461,11 @@ async function rally(g: Game, taro: Character) {
   const me = g.player;
   g.focus(VIEWS.court);
   const ends = [v(-1.7, 0, 0.5), v(1.7, 0, 0.5)];
-  await Promise.all([me.go(ends[0].x, ends[0].z), taro.go(ends[1].x, ends[1].z)]);
+  const around = { x: 0, z: -0.7 };
+  g.clearStage([taro], [taro.position.clone(), around, ends[1], ends[0], me.position.clone()]);
+  await stageWalk(g, taro, around);
+  await stageWalk(g, taro, ends[1]);
+  await stageWalk(g, me, ends[0]);
   // The net goes up once both are at their ends (nobody walks through it).
   const net = buildNet();
   g.room.scene.add(net);
@@ -468,12 +516,12 @@ async function rally(g: Game, taro: Character) {
 }
 
 // ---------------------------------------------------------------- 5. baseball
-async function stepBaseball(g: Game) {
+async function stepBaseball(g: Game, clicked: boolean) {
   const kato = g.cast.kato;
   if (!g.slotDone("bats")) {
     g.focus(VIEWS.bats);
     await g.say("kato", "The bat bucket is empty. Please draw a **bat**! Make it long!", "バットが ない！ バットを かいて！ ながーく！");
-    await drawSlot(g, "bats", ["Click the bat bucket!", "バットの バケツを クリック！"]);
+    await drawSlot(g, "bats", SPORT_DISPLAY.baseball, { clicked });
     kato.emote("cheer", 1.4);
   }
   await kato.go(KATO_SPOT.x, KATO_SPOT.z);
@@ -486,12 +534,11 @@ async function stepBaseball(g: Game) {
   kato.emote("cheer", 1.4);
   await g.say("kato", "I like **baseball**! Let's play! Ken, come here!", "やきゅうが すき！ やろう！ ケン、おいで！");
   const ken = g.cast.ken;
-  g.stopAmbient("ken");
-  g.inRoom(ken);
-  await ken.go(KATO_SPOT.x + 1.9, KATO_SPOT.z + 0.4);
+  await walkIn(g, "ken", KATO_SPOT.x + 2.15, KATO_SPOT.z + 0.4);
   ken.faceTo(g.player.position.x, g.player.position.z);
   g.player.faceTo(ken.position.x, ken.position.z);
   ken.emote("wave", 1.0);
+  g.focus(g.talkView(g.player, ken));
   await g.say("ken", "Baseball! Let's play **outside**!", "やきゅう！ そとで やろう！");
   await homeRun(g, ken);
   g.startAmbient("ken");
@@ -562,38 +609,31 @@ async function homeRun(g: Game, pitcher: Character) {
 }
 
 // ---------------------------------------------------------------- 6. the sports festival
-const GUESTS: [NpcId, number, number][] = [
-  ["penny", -2.6, 1.2],
-  ["mori", -1.7, 1.5],
-  ["oka", 1.7, 1.5],
-  ["green", 2.6, 1.2]
-];
-
 async function stepFestival(g: Game) {
   const kato = g.cast.kato;
-  await kato.go(0.0, 0.3);
-  kato.faceTo(0, 3);
+  g.log("stage:assemble:gym");
   g.focus(VIEWS.overview);
+  for (const { id } of FESTIVAL_STUDENTS) {
+    if (id === "player") continue;
+    g.stopAmbient(id);
+    g.cast[id].stop();
+  }
   await g.say("kato", "The gym is ready! Let's call **everyone**!", "たいいくかんが もどった！ みんなを よぼう！");
-  for (const [id, x, z] of GUESTS) {
-    await g.npcEnter(id, x, z, { keepDoor: true, frame: false });
-    g.cast[id].faceTo(0, 0.3);
+  for (const spot of FESTIVAL_STUDENTS) {
+    const c = spot.id === "player" ? g.player : g.cast[spot.id];
+    await stageWalk(g, c, FESTIVAL_AISLE);
+    await stageWalk(g, c, spot);
+    c.faceTo(FESTIVAL_COACH.x, FESTIVAL_COACH.z);
+  }
+  await stageWalk(g, kato, FESTIVAL_COACH);
+  kato.faceTo(0, FESTIVAL_AISLE.z);
+  for (const { id, x, z } of FESTIVAL_GUESTS) {
+    await g.npcEnter(id, x, z, { keepDoor: id !== "green", frame: false, clearStage: false });
+    g.cast[id].faceTo(FESTIVAL_COACH.x, FESTIVAL_COACH.z);
     g.cast[id].emote("wave", 1.0);
   }
-  void (async () => {
-    await wait(0.6);
-    g.room.setDoor(0);
-  })();
-  for (const id of ["ken", "yui", "taro"] as NpcId[]) {
-    g.stopAmbient(id);
-    const c = g.cast[id];
-    c.stop();
-    g.inRoom(c);
-  }
-  await Promise.all([g.cast.ken.go(-0.9, 1.9), g.cast.yui.go(0.0, 2.1), g.cast.taro.go(0.9, 1.9), g.player.go(0.0, 1.2)]);
-  for (const c of [g.cast.ken, g.cast.yui, g.cast.taro, g.player]) c.faceTo(0, 0.3);
-  g.player.faceTo(kato.position.x, kato.position.z);
-  g.focus(VIEWS.court);
+  g.focus(VIEWS.assembly, true);
+  g.log("stage:assembled:gym");
   await g.say("penny", "Wow! The town is **back in colour**!", "わあ！ まちに いろが もどった！");
   await g.say("kato", "Everyone is here! Please start the **sports festival**!", "みんな そろった！ うんどうかいを はじめて！");
   await g.ask({ kind: "command", options: ["letsPlay"], question: { who: "kato", en: "Start the sports festival!" }, help: "「Let's play!」で はじめよう！" });

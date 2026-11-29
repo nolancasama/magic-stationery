@@ -5,6 +5,7 @@
  * slots) resume correctly.
  */
 import type { ZooSlotId } from "../../world/areas/zooLayout.ts";
+import { placeNext, type PlaceChoice } from "./placeOrder.ts";
 
 export type HabitatStep = "elephants" | "monkeys" | "pandas" | "penguins";
 export const HABITAT_STEPS: HabitatStep[] = ["elephants", "monkeys", "pandas", "penguins"];
@@ -21,14 +22,9 @@ export interface ZooNext {
   /** A habitat already begun (a slot drawn, its talk still to come): finish it first. */
   resume: HabitatStep | null;
   /** Unstarted habitats the child may pick, with the slot a click on it fills. */
-  choose: { step: HabitatStep; slot: ZooSlotId }[];
+  choose: PlaceChoice<HabitatStep, ZooSlotId>[];
 }
 
 export function zooNext(stepDone: (s: HabitatStep) => boolean, slotDone: (s: ZooSlotId) => boolean): ZooNext {
-  const open = HABITAT_STEPS.filter((s) => !stepDone(s));
-  const resume = open.find((s) => HABITAT_SLOTS[s].some(slotDone)) ?? null;
-  const choose = open
-    .filter((s) => s !== resume)
-    .map((step) => ({ step, slot: HABITAT_SLOTS[step].find((id) => !slotDone(id)) as ZooSlotId }));
-  return { resume, choose };
+  return placeNext(HABITAT_STEPS.map((step) => ({ step, slots: HABITAT_SLOTS[step] })), stepDone, slotDone);
 }

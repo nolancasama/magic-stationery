@@ -53,6 +53,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
   const album = page.locator("[data-test=complete-next]");
   const deadline = Date.now() + 400_000;
   const entranceShots = new Set<string>();
+  let chooserCaptured = false;
   while (!(await album.isVisible())) {
     const s = await state(page);
     if (Date.now() > deadline) throw new Error("Stuck at " + JSON.stringify(s));
@@ -90,9 +91,18 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
         counts.push(picks.size);
       }
     } else if (s.waiting.startsWith("slot:")) {
-      const id = s.waiting.slice(5);
+      const id = s.waiting.slice(5).split(",")[0];
       // The objective can hide between the check and the read (the prompt opening): never wait on it.
       const goal = (await objective.first().isVisible()) ? ((await objective.first().textContent({ timeout: 500 }).catch(() => "")) ?? "") : "";
+      if (s.waiting === "slot:apples,oranges,carrots,milk") {
+        await expect(objective, "HARNESS_PRECONDITION_FAILED - first market chooser must be visible").toContainText("Which display next? You choose!");
+        await expect.poll(() => page.evaluate(() => {
+          const { engine } = (window.__ms as unknown as MarketApi).game;
+          return engine.camPos.distanceTo(engine.goalPos);
+        }), { message: "HARNESS_PRECONDITION_FAILED - market chooser camera must settle" }).toBeLessThan(0.1);
+        await page.screenshot({ path: ".tmp/shots-d/market-chooser.png" });
+        chooserCaptured = true;
+      }
       const count = goal.match(/(\d+) \/ (\d+)/);
       if (count) {
         const alreadyPicked = picks.get(id) ?? 0;
@@ -102,7 +112,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
           await expect(page.locator(".ask")).toBeHidden();
         }
         if (alreadyPicked >= Number(count[2])) {
-          await page.waitForTimeout(120);
+          await page.waitForFunction((waiting) => (window.__ms as unknown as MarketApi).game.waitingFor !== waiting, s.waiting);
           continue;
         }
         if (id === "apples" && alreadyPicked === 0) {
@@ -152,14 +162,20 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
         continue;
       }
       // A wait that ended under us (the end of counting) is re-read; a click that never lands stalls to the deadline.
-      if (!(await page.evaluate((key) => window.__ms.clickSlot(key), id))) await page.waitForTimeout(120);
+      await page.evaluate((key) => window.__ms.clickSlot(key), id);
     } else if (s.waiting === "draw") {
       const word = ((await page.locator(".draw-head .title .word").textContent()) ?? "").trim();
       expect(await page.evaluate(([w, color]) => window.__ms.drawExample(w, color), [word, COLORS[word]])).toBe(true);
     } else if (await next.isVisible()) {
       await next.click({ timeout: 2000 }).catch(() => {});
     } else {
-      await page.waitForTimeout(120);
+      await page.waitForFunction(({ previous, captured }) => {
+        const game = (window.__ms as unknown as MarketApi).game;
+        const next = document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost), [data-test=complete-next]");
+        const id = game.entranceState?.phase === "follow" ? game.entranceState.id : undefined;
+        const takingShot = captured && id && !captured.includes(id) && game.cast[id].moving && game.cast[id].position.x < game.room.door.x - 0.85;
+        return game.waitingFor !== previous || !!next?.getClientRects().length || takingShot;
+      }, { previous: s.waiting, captured: process.env.MS_SHOTS && entranceShots.size < 2 ? [...entranceShots] : null });
     }
   }
   await album.click();
@@ -187,6 +203,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
   expect(progress.drawn).toEqual(["apples", "carrots", "eggs", "milk", "oranges", "tomatoes"]);
   expect(progress.handoffs).toBe(4);
   expect(progress.fallback).toEqual([]);
+  expect(chooserCaptured, "HARNESS_PRECONDITION_FAILED - first market chooser must be reached").toBe(true);
   if (process.env.MS_SHOTS) expect(entranceShots.size, "HARNESS_PRECONDITION_FAILED: two mid-walk entrances captured").toBe(2);
   expect(errors).toEqual([]);
 });

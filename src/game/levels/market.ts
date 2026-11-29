@@ -2,16 +2,17 @@
  * Level 4 — Mr. Green's Supermarket (SPEC.md §8). Content and order only.
  *
  * 1. "Hello!" — the food is erased; customers are coming.
- * 2. Ken: "What do you want?" — apples (draw them) — "How many?" — three:
+ * 2. Draw the apples, then Ken comes: "What do you want?" — apples — "How many?" — three:
  *    the child clicks the crate three times (each apple hops into Ken's
  *    basket, counted aloud), then says "Here you are." Ken pays.
  * 3. Yui: oranges — round, and the crayon must be orange — two.
- * 4. Vegetables: a carrot for the shelf; Taro: tomatoes (red) — four.
- * 5. The fridge: milk; Ms. Penny: eggs — five.
+ * 4. Vegetables: carrots and tomatoes (red); Taro: four tomatoes.
+ * 5. The fridge: milk and eggs; Ms. Penny: five eggs.
  * 6. The player shops: "What do you want?" — "I want ___, please." —
  *    "How many?" — "___, please." — Mr. Green counts them into the player's
  *    basket — "Here you are." — "Thank you." The supermarket is restored.
- * The food is the child's own drawings. What a customer takes leaves the display (it shows
+ * Displays 2–5 can be restored in any order. The food is the child's own drawings.
+ * What a customer takes leaves the display (it shows
  * fewer); Mr. Green restocks it after they pay (2026-11-29).
  */
 import * as THREE from "three";
@@ -32,6 +33,7 @@ import { animate, arc, ease, wait } from "../../world/tween.ts";
 import { MARKET_SLOT_KEYS, placeProgress } from "../save.ts";
 import type { Game, NpcId } from "../game.ts";
 import { startCounting, updateCounting } from "./counting.ts";
+import { choosePlace, placeNext } from "./placeOrder.ts";
 
 const ORANGE = CRAYONS.find((c) => c.id === "orange") as Crayon;
 const RED = CRAYONS.find((c) => c.id === "red") as Crayon;
@@ -56,15 +58,29 @@ interface Order {
   count: number;
   hi: [string, string];
   at: { x: number; z: number };
-  /** The colour the food must be (an orange is orange, a tomato is red). */
-  color?: Crayon;
 }
 
-const ORDERS: Record<"ken" | "yui" | "taro" | "penny", Order> = {
-  ken: { who: "ken", food: "apples", count: 3, hi: ["Hi!", "やあ！"], at: { x: -0.3, z: 1.45 } },
-  yui: { who: "yui", food: "oranges", count: 2, hi: ["Hello!", "こんにちは！"], at: { x: 0.7, z: 1.45 }, color: ORANGE },
-  taro: { who: "taro", food: "tomatoes", count: 4, hi: ["Hello!", "こんにちは！"], at: { x: 2.1, z: 1.45 }, color: RED },
-  penny: { who: "penny", food: "eggs", count: 5, hi: ["Hello again!", "また あったね！"], at: { x: 0.75, z: -1.7 } }
+export const MARKET_GROUPS = [
+  { step: "apples", slots: ["apples"] },
+  { step: "oranges", slots: ["oranges"] },
+  { step: "vegetables", slots: ["carrots", "tomatoes"] },
+  { step: "fridge", slots: ["milk", "eggs"] }
+] as const;
+
+type DisplayStep = typeof MARKET_GROUPS[number]["step"];
+
+const ORDERS: Record<DisplayStep, Order> = {
+  apples: { who: "ken", food: "apples", count: 3, hi: ["Hi!", "やあ！"], at: { x: -0.3, z: 1.45 } },
+  oranges: { who: "yui", food: "oranges", count: 2, hi: ["Hello!", "こんにちは！"], at: { x: 0.7, z: 1.45 } },
+  vegetables: { who: "taro", food: "tomatoes", count: 4, hi: ["Hello!", "こんにちは！"], at: { x: 2.1, z: 1.45 } },
+  fridge: { who: "penny", food: "eggs", count: 5, hi: ["Hello again!", "また あったね！"], at: { x: 0.75, z: -1.7 } }
+};
+
+const CLICK_DISPLAY: Record<DisplayStep, [string, string]> = {
+  apples: ["Click the apple crate!", "りんごの はこを クリック！"],
+  oranges: ["Click the orange crate!", "オレンジの はこを クリック！"],
+  vegetables: ["Click the vegetable display!", "やさいの うりばを クリック！"],
+  fridge: ["Click the fridge!", "れいぞうこを クリック！"]
 };
 
 export async function runMarket(g: Game) {
@@ -76,16 +92,23 @@ export async function runMarket(g: Game) {
   await g.player.go(2.9, 1.9);
   g.player.faceTo(GREEN_SPOT.x, GREEN_SPOT.z);
   if (!g.stepDone("greet")) await stepGreet(g);
-  if (!g.stepDone("apples")) {
-    await serve(g, ORDERS.ken);
-    g.completeStep("apples");
+  for (;;) {
+    const next = placeNext(MARKET_GROUPS, (step) => g.stepDone(step), (slot) => g.slotDone(slot));
+    if (!next.resume && !next.choose.length) break;
+    const step = next.resume ?? await choosePlace(g, next.choose, {
+      view: VIEWS.overview,
+      prompt: ["Which display next? You choose!", "つぎは どの うりば？ えらんでね！"],
+      single: (id) => CLICK_DISPLAY[id]
+    });
+    const display = MARKET_GROUPS.find((group) => group.step === step)!;
+    const picked = next.choose.find((choice) => choice.step === step)?.slot;
+    for (const slot of display.slots) {
+      if (g.slotDone(slot)) continue;
+      await restoreFood(g, slot, slot === picked);
+    }
+    await serve(g, ORDERS[step]);
+    g.completeStep(step);
   }
-  if (!g.stepDone("oranges")) {
-    await serve(g, ORDERS.yui);
-    g.completeStep("oranges");
-  }
-  if (!g.stepDone("vegetables")) await stepVegetables(g);
-  if (!g.stepDone("fridge")) await stepFridge(g);
   if (!g.stepDone("shopping")) {
     await stepShopping(g);
     await finale(g);
@@ -127,13 +150,21 @@ async function stepGreet(g: Game) {
  * the wrong colour is talked about and tried again (★ after one, preselected after two, the magic
  * recolours it after three, like Yui's crayons in the shop).
  */
-async function drawFood(g: Game, id: MarketSlotId, who: NpcId, want?: Crayon) {
+async function restoreFood(g: Game, id: MarketSlotId, clicked: boolean) {
   const slot = g.market.slots[id];
   const food = FOODS[id];
+  const green = g.cast.green;
+  const want = id === "oranges" ? ORANGE : id === "tomatoes" ? RED : undefined;
+  g.focus(slot.view);
+  if (!clicked) {
+    await g.say("green", `Please draw ${wordWithArticle(food.word)}!`, `${food.ja}を かいてね！`);
+  }
   let wrong = 0;
   for (;;) {
-    g.objective(`Click the ${food.plural}!`, `${food.ja}の ところを クリック！`, slot.marker);
-    await g.waitSlot([id]);
+    if (!clicked || wrong > 0) {
+      g.objective(`Click the ${food.plural}!`, `${food.ja}の ところを クリック！`, slot.marker);
+      await g.waitSlot([id]);
+    }
     const out = await g.drawFor(food.word, slot, {
       help: food.word === "milk" ? 1 : 0,
       starColor: want && wrong >= 1 ? want.hex : null,
@@ -146,44 +177,39 @@ async function drawFood(g: Game, id: MarketSlotId, who: NpcId, want?: Crayon) {
           ? { ...out, crayon: want, drawing: { strokes: out.drawing.strokes.map((s) => ({ ...s, color: want.hex })), fills: out.drawing.fills?.map((f) => ({ ...f, color: want.hex })) } }
           : out;
       await g.restore(id, drawn);
+      green.emote("cheer", 1.4);
       return;
     }
     wrong++;
-    g.cast[who].emote("think", 1.6);
+    green.emote("think", 1.6);
     if (food.word === "orange" && got?.id === "red") {
-      await g.say(who, "Red and round… that's a **tomato**! **Oranges** are **orange**.", "あかくて まるい… それは トマトだよ！ オレンジは オレンジいろ！");
+      await g.say("green", "Red and round… that's a **tomato**! **Oranges** are **orange**.", "あかくて まるい… それは トマトだよ！ オレンジは オレンジいろ！");
     } else if (food.word === "tomato" && got?.id === "orange") {
-      await g.say(who, "Orange and round… that's an **orange**! **Tomatoes** are **red**.", "オレンジいろで まるい… それは オレンジだよ！ トマトは あか！");
+      await g.say("green", "Orange and round… that's an **orange**! **Tomatoes** are **red**.", "オレンジいろで まるい… それは オレンジだよ！ トマトは あか！");
     } else {
       const name = got ? got.en : "dark blue";
-      await g.say(who, `A **${name}** ${food.word}? Hmm… **${cap(food.plural)}** are **${want.en}**!`, `${got?.ja ?? "こいあお"}の ${food.ja}？ ${food.ja}は ${want.ja}だよ！`);
+      await g.say("green", `A **${name}** ${food.word}? Hmm… **${cap(food.plural)}** are **${want.en}**!`, `${got?.ja ?? "こいあお"}の ${food.ja}？ ${food.ja}は ${want.ja}だよ！`);
     }
     await g.say("narrator", `Pick the **${want.en}** crayon, then draw!`, `${want.ja}の クレヨンを えらんでから かこう！`);
   }
 }
 
 // ---------------------------------------------------------------- a customer
-/** What do you want? → (draw it) → How many? → count it into their basket → Here you are. → pay. */
+/** What do you want? → How many? → count it into their basket → Here you are. → pay. */
 async function serve(g: Game, o: Order) {
   const c = g.cast[o.who];
   const food = FOODS[o.food];
   c.carry(buildBasket());
+  // Move off the drawing stand before the customer walks to the display.
+  await g.player.go(o.at.x - 0.85, o.at.z + 0.15);
   await g.npcEnter(o.who, o.at.x, o.at.z);
-  await faceCustomer(g, c, o);
+  c.faceTo(g.player.position.x, g.player.position.z);
+  g.player.faceTo(c.position.x, c.position.z);
+  g.focus(g.talkView(g.player, c));
   c.emote("wave", 1.2);
   await g.say(o.who, o.hi[0], o.hi[1]);
   await g.ask({ kind: "command", options: ["whatDoYouWant"], question: { who: o.who, en: o.hi[0] }, help: "ほしいものを きこう：「What do you want?」" });
   await g.say(o.who, `I want **${food.plural}**, please.`, `${food.ja}を ください。`);
-  if (!g.slotDone(o.food)) {
-    const green = g.cast.green;
-    green.emote("surprised", 1.4);
-    await g.say("green", `Oh no! There are no **${food.plural}**! Please draw ${wordWithArticle(food.word)}!`, `たいへん！ ${food.ja}が ない！ ${food.ja}を かいて！`);
-    await drawFood(g, o.food, o.who, o.color);
-    green.emote("cheer", 1.4);
-    await faceCustomer(g, c, o);
-    c.emote("jump", 1.0);
-    await g.say(o.who, `Wow, **${food.plural}**!`, `わあ、${food.ja}！`);
-  }
   await g.ask({ kind: "command", options: ["howMany"], question: { who: o.who, en: `I want ${food.plural}, please.` }, help: "かずを きこう：「How many?」" });
   await g.say(o.who, `**${cap(NUMBERS[o.count])}**, please.`, `${NUMBERS_JA[o.count]} ください。`);
   const n = await countInto(g, c, o.who, o.food, o.count);
@@ -196,13 +222,6 @@ async function serve(g: Game, o: Order) {
     await g.say("penny", "Bye! See you at my shop!", "バイバイ！ また わたしの おみせでね！");
     await g.npcLeave("penny");
   } else g.startAmbient(o.who);
-}
-
-async function faceCustomer(g: Game, c: Character, o: Order) {
-  await g.player.go(o.at.x - 0.85, o.at.z + 0.15);
-  c.faceTo(g.player.position.x, g.player.position.z);
-  g.player.faceTo(c.position.x, c.position.z);
-  g.focus(g.talkView(g.player, c));
 }
 
 // ---------------------------------------------------------------- counting into a basket
@@ -378,34 +397,6 @@ async function checkout(g: Game, who: NpcId, items: number) {
   audio.coin();
   await g.say("green", "Thank you! Come again!", "ありがとう！ また きてね！");
   c.emote("wave", 1.2);
-}
-
-// ---------------------------------------------------------------- 4. vegetables
-async function stepVegetables(g: Game) {
-  const green = g.cast.green;
-  if (!g.slotDone("carrots")) {
-    g.focus(VIEWS.veg);
-    await g.say("green", "Now the **vegetables**! Please draw a **carrot**!", "つぎは やさい！ にんじんを かいて！");
-    await drawFood(g, "carrots", "green");
-    green.emote("cheer", 1.4);
-    await g.say("green", "**Carrots**! Great!", "にんじん！ いいね！");
-  }
-  await serve(g, ORDERS.taro);
-  g.completeStep("vegetables");
-}
-
-// ---------------------------------------------------------------- 5. the fridge
-async function stepFridge(g: Game) {
-  const green = g.cast.green;
-  if (!g.slotDone("milk")) {
-    g.focus(VIEWS.fridge);
-    await g.say("green", "Look at my **fridge**. It's empty! Please draw **milk**!", "れいぞうこを みて。からっぽ！ ぎゅうにゅうを かいて！");
-    await drawFood(g, "milk", "green");
-    green.emote("cheer", 1.4);
-    await g.say("green", "**Milk**! Cold and fresh!", "ぎゅうにゅう！ つめたくて おいしそう！");
-  }
-  await serve(g, ORDERS.penny);
-  g.completeStep("fridge");
 }
 
 // ---------------------------------------------------------------- 6. your shopping

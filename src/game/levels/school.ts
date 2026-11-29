@@ -19,28 +19,40 @@ import { artFromDrawing, artToDrawing } from "../../draw/art.ts";
 import type { Drawing } from "../../draw/drawing.ts";
 import { PHRASES, type PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
-import { CLOCK, SEATS, VIEWS } from "../../world/areas/classroom.ts";
+import { CLASS_APPROACHES, CLASS_CHAIRS, CLASS_GREETING, CLASS_PLAYER, CLASS_ROUTES, CLOCK, VIEWS } from "../../world/areas/classroom.ts";
 import { animate, ease, wait } from "../../world/tween.ts";
 import { CLOCK_KEYS, GLYPH_CHARS, LETTER_KEYS, placeProgress, type GlyphKey } from "../save.ts";
 import type { Game, NpcId } from "../game.ts";
+import { stageWalk } from "../staging.ts";
+import { choosePlace, placeNext, type PlaceGroup } from "./placeOrder.ts";
 
-/** Where each student stands at their place (behind the chair, facing the board). */
-function seatOf(i: number) {
-  const s = SEATS[i];
-  return { x: s.x, z: s.z + 0.92 };
-}
+type SchoolActivity = "desks" | "clock" | "letters";
+type SchoolChoice = "desks" | "chairs" | GlyphKey;
+export const SCHOOL_ACTIVITIES: readonly PlaceGroup<SchoolActivity, SchoolChoice>[] = [
+  { step: "desks", slots: ["desks", "chairs"] },
+  { step: "clock", slots: CLOCK_KEYS },
+  { step: "letters", slots: LETTER_KEYS }
+];
+const SCHOOL_GOALS: Record<SchoolActivity, [string, string]> = {
+  desks: ["Click the desk places!", "つくえの ばしょを クリック！"],
+  clock: ["Click the clock!", "とけいを クリック！"],
+  letters: ["Click the alphabet strip!", "ABCの カードを クリック！"]
+};
 
-/** Seated: on the chair (just in front of its picture, towards the room), facing the board. */
-function chairOf(i: number) {
-  const s = SEATS[i];
-  return { x: s.x, z: s.z + 0.62 };
+export function schoolNext(
+  done: (step: SchoolActivity | "time") => boolean,
+  restored: (slot: SchoolChoice) => boolean
+) {
+  return placeNext(SCHOOL_ACTIVITIES,
+    (step) => done(step) && (step !== "clock" || done("time")),
+    (slot) => restored(slot) || (done("clock") && CLOCK_KEYS.includes(slot as GlyphKey)));
 }
 
 async function sitDown(g: Game, id: NpcId, i: number) {
   const c = g.cast[id];
-  const s = chairOf(i);
+  const s = CLASS_CHAIRS[i];
   await wait(i * 0.25);
-  await c.go(s.x, s.z);
+  await stageWalk(g, c, s, [CLASS_APPROACHES[i]]);
   c.faceHeading(Math.PI);
   c.setBase("sit");
 }
@@ -56,7 +68,7 @@ export async function runSchool(g: Game) {
     STUDENTS.forEach((id, i) => {
       const c = g.cast[id];
       g.inRoom(c);
-      const s = chairOf(i);
+      const s = CLASS_CHAIRS[i];
       c.place(s.x, s.z, Math.PI);
       c.setBase("sit");
     });
@@ -65,10 +77,25 @@ export async function runSchool(g: Game) {
   await g.player.go(2.9, 2.0);
   g.player.faceTo(-3.0, -2.3);
   if (!g.stepDone("arrive")) await stepArrive(g);
-  if (!g.stepDone("desks")) await stepDesks(g);
-  if (!g.stepDone("clock")) await stepClock(g);
-  if (!g.stepDone("time")) await stepTime(g);
-  if (!g.stepDone("letters")) await stepLetters(g);
+  for (;;) {
+    const next = schoolNext(
+      (step) => g.stepDone(step),
+      (slot) => slot === "desks" || slot === "chairs" ? g.slotDone(slot) : room.hasGlyph(slot)
+    );
+    if (!next.resume && !next.choose.length) break;
+    const chosen = next.resume ?? await choosePlace(g, next.choose, {
+      view: VIEWS.overview,
+      prompt: ["What shall we fix next? You choose!", "つぎは なにを なおす？ えらんでね！"],
+      single: (step) => SCHOOL_GOALS[step]
+    });
+    const clicked = next.resume ? undefined : next.choose.find(({ step }) => step === chosen)?.slot;
+    if (chosen === "desks") await stepDesks(g, clicked);
+    if (chosen === "clock") {
+      if (!g.stepDone("clock")) await stepClock(g, clicked);
+      if (!g.stepDone("time")) await stepTime(g);
+    }
+    if (chosen === "letters") await stepLetters(g, clicked);
+  }
   if (!g.stepDone("bell")) {
     await stepBell(g);
     await finale(g);
@@ -136,7 +163,7 @@ async function stepArrive(g: Game) {
 }
 
 // ---------------------------------------------------------------- 2. desks and chairs
-async function stepDesks(g: Game) {
+async function stepDesks(g: Game, clicked?: SchoolChoice) {
   const room = g.school;
   const mori = g.cast.mori;
   for (const [id, word] of [["desks", "desk"], ["chairs", "chair"]] as const) {
@@ -145,8 +172,10 @@ async function stepDesks(g: Game) {
     g.focus(slot.view);
     if (id === "desks") await g.say("mori", "First, the **desks**. Please draw a **desk**!", "まずは つくえ。つくえを かいてね！");
     else await g.say("mori", "Now the **chairs**. Please draw a **chair**!", "つぎは いす。いすを かいてね！");
-    g.objective(id === "desks" ? "Click the desk places!" : "Click the chair places!", id === "desks" ? "つくえの ばしょを クリック！" : "いすの ばしょを クリック！", slot.marker);
-    await g.waitSlot([id]);
+    if (id !== clicked) {
+      g.objective(id === "desks" ? "Click the desk places!" : "Click the chair places!", id === "desks" ? "つくえの ばしょを クリック！" : "いすの ばしょを クリック！", slot.marker);
+      await g.waitSlot([id]);
+    }
     const out = await g.drawFor(word, slot, { help: 1 });
     await g.restore(id, out);
     mori.emote("cheer", 1.6);
@@ -156,7 +185,7 @@ async function stepDesks(g: Game) {
 }
 
 // ---------------------------------------------------------------- 3. the clock
-async function stepClock(g: Game) {
+async function stepClock(g: Game, clicked?: SchoolChoice) {
   const room = g.school;
   const mori = g.cast.mori;
   g.focus(VIEWS.clock);
@@ -167,8 +196,10 @@ async function stepClock(g: Game) {
     if (room.hasGlyph(key)) continue;
     const ch = GLYPH_CHARS[key];
     const spot = room.spots[key];
-    g.objective(`Click the place for ${ch} on the clock!`, `とけいの ${ch} の ばしょを クリック！`, spot.marker);
-    await g.waitSlot([key], VIEWS.clock);
+    if (key !== clicked) {
+      g.objective(`Click the place for ${ch} on the clock!`, `とけいの ${ch} の ばしょを クリック！`, spot.marker);
+      await g.waitSlot([key], VIEWS.clock);
+    }
     const out = await g.writeGlyph(ch, spot, { firstTime: first });
     first = false;
     await placeGlyph(g, key, out.drawings);
@@ -238,7 +269,7 @@ function letters(list: string): string {
     .join(", ");
 }
 
-async function stepLetters(g: Game) {
+async function stepLetters(g: Game, clicked?: SchoolChoice) {
   const room = g.school;
   const mori = g.cast.mori;
   g.focus(VIEWS.strip);
@@ -253,8 +284,10 @@ async function stepLetters(g: Game) {
     await g.say("mori", `${letters(RUN_UP[ch])}… Oh!`, "");
     mori.emote("surprised", 1);
     await g.say("mori", `**{${ch}|${ch.toUpperCase()}}** is missing! Please write **{${ch}|${ch.toUpperCase()}}**!`, `「${ch}」が ない！ 「${ch}」を かいてね！`);
-    g.objective(`Click the empty card!`, "からっぽの カードを クリック！", spot.marker);
-    await g.waitSlot([key], spot.view);
+    if (key !== clicked) {
+      g.objective("Click the empty card!", "からっぽの カードを クリック！", spot.marker);
+      await g.waitSlot([key], spot.view);
+    }
     const out = await g.writeGlyph(ch, spot, { firstTime: first });
     first = false;
     await placeGlyph(g, key, out.drawings);
@@ -272,11 +305,11 @@ async function stepBell(g: Game) {
   const room = g.school;
   const mori = g.cast.mori;
   await g.say("mori", "The classroom is ready. Here come the children!", "きょうしつの じゅんびが できた。みんなが くるよ！");
-  await g.player.go(2.9, 2.35);
+  await stageWalk(g, g.player, CLASS_PLAYER);
   for (let i = 0; i < STUDENTS.length; i++) {
     const id = STUDENTS[i];
     const c = g.cast[id];
-    await g.npcEnter(id, 3.3, 1.65, { keepDoor: i < STUDENTS.length - 1 });
+    await g.npcEnter(id, CLASS_GREETING.x, CLASS_GREETING.z, { keepDoor: i < STUDENTS.length - 1, clearStage: false });
     c.faceTo(g.player.position.x, g.player.position.z);
     g.player.faceTo(c.position.x, c.position.z);
     g.focus(g.talkView(g.player, c));
@@ -288,11 +321,10 @@ async function stepBell(g: Game) {
       c.emote("jump", 1.2);
       await g.say("taro", "Look! My **schoolbag**!", "みて！ ぼくの ランドセル！");
     }
-    const s = seatOf(i);
-    void c.go(s.x, s.z).then(() => c.faceTo(s.x, s.z - 2));
+    g.focus(VIEWS.class);
+    for (const point of CLASS_ROUTES[i].slice(1)) await stageWalk(g, c, point);
+    c.faceHeading(Math.PI);
   }
-  void animate(0.5, (k) => room.setDoor(1 - ease.inOut(k)));
-  await wait(1.2);
   // The clock moves on to half past eight.
   g.focus(VIEWS.clock);
   const { minute, hour } = room.handObjects;
@@ -312,11 +344,6 @@ async function stepBell(g: Game) {
   const len = audio.chime();
   room.ring(len);
   music.setLevel(0.3);
-  STUDENTS.forEach((id, i) => {
-    const c = g.cast[id];
-    const s = seatOf(i);
-    void c.go(s.x, s.z).then(() => c.faceTo(s.x, s.z - 2));
-  });
   await wait(Math.min(len, 5.5));
   g.player.faceTo(-3.0, -2.3);
   mori.emote("wave", 1.4);

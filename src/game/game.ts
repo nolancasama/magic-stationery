@@ -42,7 +42,7 @@ import { Effects } from "../world/effects.ts";
 import { Engine } from "../world/engine.ts";
 import { worldUniforms } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
-import { STAGE_MS, STAGE_R, inStage, pickAside, type P as StagePoint } from "./staging.ts";
+import { STAGE_MS, STAGE_R, inStage, pickAside, stageWalk, type P as StagePoint } from "./staging.ts";
 import { ObstructionFade } from "./obstruction.ts";
 import { CAST, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
@@ -1870,7 +1870,7 @@ export class Game {
   }
 
   /** The current scene's stage (strollers keep off it until `until`). */
-  private stage: { path: StagePoint[]; until: number } | null = null;
+  private stage: { room: RoomArea; path: StagePoint[]; until: number } | null = null;
 
   /**
    * Clear the stage for a scene (2026-11-29): everyone not taking part (`cast`) who stands within
@@ -1880,7 +1880,7 @@ export class Game {
   clearStage(cast: Character[], path: StagePoint[]) {
     if (this.area === "town" || !path.length) return;
     const room = this.room;
-    this.stage = { path, until: performance.now() + STAGE_MS };
+    this.stage = { room, path, until: performance.now() + STAGE_MS };
     const others = (Object.entries(this.cast) as [NpcId, Character][]).filter(
       ([id, c]) => !cast.includes(c) && c !== this.player && c.root.parent === room.scene && id !== this.hostId
     );
@@ -1891,7 +1891,8 @@ export class Game {
       const free = (p: StagePoint) =>
         !room.nav.collides(p.x, p.z, c.radius) &&
         people.every((o) => o === c || Math.hypot(o.position.x - p.x, o.position.z - p.z) > c.radius + o.radius + 0.1) &&
-        claimed.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 0.7);
+        claimed.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 0.7) &&
+        this.canStepAside(c, p);
       const to = pickAside(c.position, path, free);
       if (!to) continue;
       claimed.push(to);
@@ -1908,18 +1909,33 @@ export class Game {
     }
   }
 
-  /** Whether a stroller should keep off this place (it is on the current stage). */
-  private onStage(x: number, z: number): boolean {
-    return !!this.stage && performance.now() < this.stage.until && inStage({ x, z }, this.stage.path, STAGE_R + 0.3);
+  private canStepAside(c: Character, to: StagePoint): boolean {
+    const nav = this.room.nav;
+    let { x, z } = c.position;
+    for (const [px, pz] of nav.route(x, z, to.x, to.z)) {
+      if (!nav.clearLine(x, z, px, pz, c.radius)) return false;
+      x = px;
+      z = pz;
+    }
+    return Math.hypot(x - to.x, z - to.z) < 0.2;
   }
 
-  async npcEnter(id: NpcId, x: number, z: number, opts: { keepDoor?: boolean; frame?: boolean; walkView?: View } = {}) {
+  /** Whether a stroller should keep off this place (it is on the current stage). */
+  private onStage(x: number, z: number): boolean {
+    return this.stage?.room === this.room && performance.now() < this.stage.until && inStage({ x, z }, this.stage.path, STAGE_R + 0.3);
+  }
+
+  async npcEnter(id: NpcId, x: number, z: number, opts: { keepDoor?: boolean; frame?: boolean; walkView?: View; clearStage?: false } = {}) {
     const c = this.cast[id];
     const room = this.room;
     const door = room.door;
+    const inside = doorInsideX(door);
     this.ambient.delete(id);
     const me = this.player?.position;
-    if (me) this.clearStage([c], [{ x: doorInsideX(door), z: door.z }, { x, z }, { x: me.x, z: me.z }]);
+    if (me && opts.clearStage !== false) {
+      const route = room.nav.route(inside, door.z, x, z).map(([px, pz]) => ({ x: px, z: pz }));
+      this.clearStage([c], [{ x: inside, z: door.z }, ...route, { x, z }, { x: me.x, z: me.z }]);
+    }
     // A suspended route can resume when walkTo resolves its pending waypoint.
     c.stop();
     this.inRoom(c);
@@ -1941,7 +1957,6 @@ export class Game {
       this.engine.focus(followView.pos, followView.look);
     };
     try {
-      const inside = doorInsideX(door);
       const crossed = await this.entranceWalk(c, inside, door.z, c.walkTo(inside, door.z), (elapsed) => {
         if (follows && elapsed >= 0.35 && this.entrance) this.entrance.phase = "follow";
         track();
@@ -1950,6 +1965,12 @@ export class Game {
       if (!opts.keepDoor) void animate(0.5, (k) => room.setDoor(1 - ease.inOut(k)));
       if (opts.walkView) this.focus(opts.walkView);
       if (this.entrance) this.entrance.phase = follows ? "follow" : "custom";
+      if (opts.clearStage === false) {
+        if (!crossed) this.log(`enter:fallback:${id}`);
+        await stageWalk(this, c, { x, z }, [], track);
+        track();
+        return;
+      }
       const [tx, tz] = room.nav.nearestFree(x, z);
       if (!crossed || !await this.entranceWalk(c, tx, tz, c.go(tx, tz), track, 0.65)) {
         this.log(`enter:fallback:${id}`);
