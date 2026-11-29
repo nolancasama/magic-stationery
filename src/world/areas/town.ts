@@ -46,7 +46,12 @@ interface PlaceSpec {
   id: PlaceId;
   name: string;
   ja: string;
+  /** Height of the floating label's anchor (bottom of the label) above the ground. */
   label: number;
+  /** Anchor offset from the building's centre (default: the centre). */
+  labelAt?: { dx: number; dz: number };
+  /** Height of the click hotspot (default: label - 0.6). */
+  hotHeight?: number;
   build: (p: Parts) => Facade;
   signText: string;
   signColor: string;
@@ -129,10 +134,14 @@ const SPECS: PlaceSpec[] = [
     id: "school",
     name: "Classroom",
     ja: "きょうしつ",
-    label: 6.6,
+    // Over the left wing's roof, clear of the clock tower (it used to sit on the tower top at 6.6,
+    // above the follow camera's view near the school) and away from the gym's label.
+    label: 5.0,
+    labelAt: { dx: -3.4, dz: 1.6 },
+    hotHeight: 6.0,
     signText: "SCHOOL",
     signColor: "#64b5f6",
-    signMax: 2.8,
+    signMax: 3.0,
     build: (p) => {
       // A two-storey school: long, pale, rows of classroom windows, a clock tower.
       const w = 9.4;
@@ -160,7 +169,9 @@ const SPECS: PlaceSpec[] = [
       p.cyl(0.5, 0.5, 0.08, "#ffffff", { p: [0, 5.55, 0.81], r: [Math.PI / 2, 0, 0] }, 20);
       p.box(0.05, 0.34, 0.02, "#37474f", { p: [0, 5.66, 0.86] });
       p.box(0.24, 0.05, 0.02, "#37474f", { p: [0.1, 5.55, 0.86] });
-      return { width: 2.0, bottom: 2.6, top: 3.0, frontZ: d / 2 + 0.01 };
+      // The SCHOOL sign fills the clear wall between the canopy and the banner (upper windows
+      // start 2.1 m either side of centre; the banner's bottom edge is at 3.59).
+      return { width: 3.6, bottom: 2.4, top: 3.35, frontZ: d / 2 + 0.01 };
     }
   },
   {
@@ -340,14 +351,16 @@ export class TownArea {
       group.add(sign);
       group.position.set(lay.at.x, 0, lay.at.z);
       this.scene.add(group);
+      const hotH = s.hotHeight ?? s.label - 0.6;
       const hot = new THREE.Mesh(
-        s.id === "zoo" ? new THREE.BoxGeometry(5.2, 4, 2.4) : new THREE.BoxGeometry(lay.w + 0.4, s.label - 0.6, lay.d + 0.4),
+        s.id === "zoo" ? new THREE.BoxGeometry(5.2, 4, 2.4) : new THREE.BoxGeometry(lay.w + 0.4, hotH, lay.d + 0.4),
         new THREE.MeshBasicMaterial({ visible: false })
       );
-      hot.position.set(lay.at.x, s.id === "zoo" ? 2 : (s.label - 0.6) / 2, lay.at.z);
+      hot.position.set(lay.at.x, s.id === "zoo" ? 2 : hotH / 2, lay.at.z);
       hot.userData.place = s.id;
       this.scene.add(hot);
-      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, uniforms, door: { ...lay.door }, label: new THREE.Vector3(lay.at.x, s.label, lay.at.z), hotspot: hot };
+      const label = new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
+      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, uniforms, door: { ...lay.door }, label, hotspot: hot };
     }
     this.places = places;
     this.nav = L.townNav();

@@ -50,7 +50,19 @@ export class Hud {
       else this.onTalkAmbient?.();
     } });
     this.talkBubble = h("div", { class: "door-bubble talk-bubble", hidden: true }, this.talkButton);
-    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble);
+    this.approachBubble = h("div", { class: "approach-bubble", "data-test": "approach-bubble", hidden: true, "aria-hidden": "true" },
+      h("span"), h("span"), h("span"));
+    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble, this.approachBubble);
+  }
+
+  private readonly approachBubble: HTMLDivElement;
+
+  /** "…" over someone the player clicked and is walking up to talk to (null hides it). */
+  setApproachBubble(p: { x: number; y: number } | null) {
+    this.approachBubble.hidden = !p;
+    if (!p) return;
+    this.approachBubble.style.left = p.x + "px";
+    this.approachBubble.style.top = p.y + "px";
   }
 
   onDoorExit: ((yes: boolean) => void) | null = null;

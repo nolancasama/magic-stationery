@@ -8,6 +8,7 @@ import { vividMat } from "../world/materials.ts";
 import { Parts, mix, shade } from "../world/parts.ts";
 import { addMesh, made, type Made } from "./made.ts";
 import { setScissorArms } from "./scissors.ts";
+import { addBookPages } from "./bookOpen.ts";
 
 const t = (tint: THREE.Color | null, fallback: THREE.ColorRepresentation) => (tint ? tint.clone() : new THREE.Color(fallback));
 
@@ -83,7 +84,7 @@ export function buildCrayon(tint: THREE.Color | null): Made {
   return m;
 }
 
-/** Hardcover book standing face-out; covers hinge at the spine (for flapping). */
+/** Hardcover book standing face-out; front cover and loose sheets hinge at the spine. */
 export function buildBook(tint: THREE.Color | null, seed = 0): Made {
   const m = made("book", 0.42, tint);
   const c = t(tint, ["#ef5350", "#42a5f5", "#66bb6a", "#ffa726", "#ab47bc", "#26c6da"][seed % 6]);
@@ -103,6 +104,7 @@ export function buildBook(tint: THREE.Color | null, seed = 0): Made {
   const back = new Parts();
   back.rbox(W, H, 0.012, 0.006, shade(c, 0.9), { p: [0, H / 2, -0.031] });
   addMesh(m, back, "back", { x: spineX, y: 0, z: -0.031 });
+  addBookPages(m, W, H, 0.031, 0.0015);
   return m;
 }
 

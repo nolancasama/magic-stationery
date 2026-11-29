@@ -15,6 +15,7 @@ import type { Engine } from "../world/engine.ts";
 import { blobShadow, timeUniform } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { made, type Made } from "./made.ts";
+import { addBookPages, playBookOpen } from "./bookOpen.ts";
 import { buildDrawnScissorArms, snip } from "./scissors.ts";
 
 export interface Fit {
@@ -108,19 +109,29 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
   if (scissors) {
     buildDrawnScissorArms(m, art, w, h, mat);
     m.parts.sprite = m.parts.armA;
-  } else if (opts.hinge) {
-    // Open the two parts of the child's book like covers.
-    for (const side of [-1, 1]) {
-      const half = new THREE.PlaneGeometry(w / 2, h, 6, 8);
-      half.translate((side * w) / 4, h / 2, 0);
-      const uv = half.getAttribute("uv") as THREE.BufferAttribute;
-      for (let i = 0; i < uv.count; i++) uv.setX(i, side < 0 ? uv.getX(i) * 0.5 : 0.5 + uv.getX(i) * 0.5);
-      const pivot = new THREE.Group();
-      pivot.add(new THREE.Mesh(half, mat));
-      m.inner.add(pivot);
-      m.parts[side < 0 ? "left" : "right"] = pivot;
-    }
-    m.parts.sprite = m.parts.left;
+  } else if (opts.hinge && opts.label === "book") {
+    // Keep the full drawing and its shader coordinates; move the mesh relative to the spine.
+    const geo = new THREE.PlaneGeometry(w, h, 12, 8);
+    geo.translate(0, h / 2, 0);
+    const sprite = new THREE.Mesh(geo, mat);
+    sprite.position.x = w / 2;
+    const front = new THREE.Group();
+    front.position.x = -w / 2;
+    front.add(sprite);
+    m.inner.add(front);
+    m.parts.front = front;
+    m.parts.sprite = sprite;
+    const shell = new THREE.Group();
+    const coverMaterial = new THREE.MeshBasicMaterial({ color: "#71869b", side: THREE.DoubleSide });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(w, h), coverMaterial);
+    back.position.set(0, h / 2, -0.024);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.008, h, 0.024), coverMaterial);
+    spine.position.set(-w / 2, h / 2, -0.012);
+    shell.add(back, spine);
+    shell.visible = false;
+    m.inner.add(shell);
+    m.parts.bookShell = shell;
+    addBookPages(m, w, h, 0, 0.004);
   } else {
     const geo = new THREE.PlaneGeometry(w, h, 12, 8);
     geo.translate(0, h / 2, 0);
@@ -281,30 +292,7 @@ export const ENTRANCES: Record<string, (m: Living) => Promise<void>> = {
     audio.bounce(2);
     await squash(m, 0.12);
   },
-  // A book opens and closes (its width folds and unfolds like covers).
-  book: async (m) => {
-    audio.flap();
-    const L = m.parts.left;
-    const R = m.parts.right;
-    if (L && R) {
-      // The two halves are the covers: they close towards the middle and open again, twice.
-      await animate(1.4, (k) => {
-        const shut = Math.abs(Math.sin(k * Math.PI * 2)) * 1.35;
-        L.rotation.y = shut;
-        R.rotation.y = -shut;
-        m.inner.position.y = arc(k) * 0.3;
-      });
-      L.rotation.y = R.rotation.y = 0;
-      audio.bounce(1.4);
-      return;
-    }
-    await animate(1.1, (k) => {
-      m.inner.scale.x = 0.15 + 0.85 * Math.abs(Math.cos(k * Math.PI * 2));
-      m.inner.position.y = arc(k) * 0.35;
-    });
-    m.inner.scale.x = 1;
-    audio.bounce(1.4);
-  },
+  book: (m) => playBookOpen(m, { shell: "bookShell" }),
   flutter: async (m) => {
     audio.flap();
     await animate(0.9, (k) => {

@@ -91,6 +91,26 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
+## Label / approach / book pass (2026-11-29; label + approach by Claude, book by Codex via the router, reviewed by Claude)
+- Town labels: per-place anchors (`labelAt`, `hotHeight` in `town.ts`), `Game.placeLabels` slides a label
+  below the HUD instead of hiding it; school label over the left wing; SCHOOL sign 2.95 x 0.55 m.
+- Approach: `Game.walkUpTo` (shared by Taro and every after-talk; ≤ 6 spots / ~12 s), `acknowledgeTalk`
+  (click sound, turn + wave), "…" bubble `hud.setApproachBubble` driven by `updateApproachBubble` each frame.
+- Book: `objects/bookOpen.ts` (pure `bookOpenPose`, `applyBookOpenPose`, `playBookOpen`, `addBookPages`) used
+  by drawing mode (`living.ts`: full drawing as a spine-hinged cover, hidden back/spine/4 sheets) and models
+  mode (`stationery.ts` + `registry.ts`). 2.4 s: open 115°, 4 staggered sheets, sheets back, cover shut, settle.
+- Evidence scripts: `scripts/label-shots.mjs` (school label at 3 sizes, map, approach bubble),
+  `scripts/book-shots.mjs` (both modes posed through the sequence; front / 3q / side / store camera).
+- Also: Taro wins over the building behind him on click; town labels hide while a dialogue is open.
+- Verification (exact): typecheck clean; 323/323 unit (35 files, incl. `bookOpen.test.ts`); Tier 1 `npm run e2e`
+  26/26 (11.3 min, one worker, GTX 1080 ANGLE D3D11) incl. the new afterTalk approach test (it first failed
+  on two real bugs: the bubble's `display:flex` beat `[hidden]`, and Taro clicks entering the shop behind
+  him; passes after the fixes). Screenshots judged (GPU): school label at spawn (school off screen, hidden),
+  yard / gate / door at 1366x768, 1024x640, 800x560, map; "…" bubble over Ken; book both modes at rest
+  (drawing unchanged), open, fanning, closing, front / 3q / side / store camera; no page errors.
+- Not tested: real Chromebook; the book entrance in a live playthrough (posed via script; store.spec
+  plays the real entrance functionally).
+
 ## Corrective pass (2026-11-29, Claude directly; see DESIGN_DECISIONS "Corrective pass")
 - New Game: `main.ts` calls `Game.resetProgress()` for a played save (fresh save, settings kept, reload).
 - Scissors: `objects/scissors.ts` `cutScissorArt` (crossings + least-torn cut, diagonal-sector arms,
@@ -248,7 +268,7 @@ Working clone: ~/Projects/magic-stationery.
   reviewed and accepted by Claude. Nothing in flight.
 
 ## Next Steps
-- (2026-11-29) Polish pass is live (c91642f). Play the gym cutaways and the zoo chooser once on a
+- (2026-11-29) Label / approach / book pass is live. Polish pass live since c91642f. Play the gym cutaways and the zoo chooser once on a
   real Chromebook (with the microphone: first-try rate and the "Get ready…" → "Listening…" timing).
 0. (Done 2026-11-28: town redesign + `?debug=1` committed e295bd2 and deployed; live site checked: town, map, debug panel, no page errors.)
 1. (Done 2026-11-28: zoo rebuild committed 3756b6b and deployed. `.ai/` is local delegation scratch — never commit.)

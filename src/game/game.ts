@@ -465,17 +465,10 @@ export class Game {
       if (!this.townMap) this.updateTownFollow(false);
       this.updateTaroBubble();
       if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
-      for (const [id, el] of this.labels) {
-        const p = this.engine.toScreen(this.town.places[id].label);
-        // Hidden under the top HUD row and when off screen.
-        el.style.visibility = p && p.y > 96 && p.x > 40 && p.x < window.innerWidth - 40 ? "" : "hidden";
-        if (p) {
-          el.style.left = p.x + "px";
-          el.style.top = p.y + "px";
-        }
-      }
+      this.placeLabels();
     }
-    this.obstruction.update(dt, this.engine.camPos, this.cutaway || !this.inLevelRoom ? this.town.scene : this.room.scene,
+    this.updateApproachBubble();
+    this.obstruction.update(dt,this.engine.camPos, this.cutaway || !this.inLevelRoom ? this.town.scene : this.room.scene,
       this.room.slots, this.inLevelRoom && !this.cutaway && this.slotWait?.pick ? this.slotWait.ids : undefined,
       this.inLevelRoom && !this.cutaway ? this.pickFlight : null);
     if (this.marker) {
@@ -483,6 +476,31 @@ export class Game {
       this.hud.setMarker(p);
       if (Math.random() < 0.15) this.effects.twinkle(this.marker, 0.25, "#fff59d");
     } else this.hud.setMarker(null);
+  }
+
+  private labelWall = new THREE.Vector3();
+  /**
+   * Town labels sit on their building's roof anchor, but slide down (towards the building) rather
+   * than under the top HUD row; they hide only when the building itself is off screen.
+   */
+  private placeLabels() {
+    const hudBottom = 96;
+    // A conversation's dialogue box would sit under labels low on the screen: hide them meanwhile.
+    const talking = !this.dialogue.el.classList.contains("hidden");
+    for (const [id, el] of this.labels) {
+      const anchor = this.town.places[id].label;
+      const p = this.engine.toScreen(anchor);
+      const wall = this.engine.toScreen(this.labelWall.copy(anchor).setY(1.6));
+      const h = el.offsetHeight || 60;
+      const shown = !talking && !!p && !!wall && wall.y > hudBottom + 12 && wall.y < window.innerHeight &&
+        p.x > 40 && p.x < window.innerWidth - 40;
+      el.style.visibility = shown ? "" : "hidden";
+      if (!p || !wall) continue;
+      // The label's bottom edge: at the anchor, pushed below the HUD, never below the wall point.
+      const y = Math.min(Math.max(p.y, hudBottom + h), Math.max(wall.y, p.y));
+      el.style.left = p.x + "px";
+      el.style.top = y + "px";
+    }
   }
 
   // ------------------------------------------------------------ input
@@ -729,6 +747,12 @@ export class Game {
         return;
       }
     }
+    // Taro, too, wins over the building he stands in front of.
+    if (this.canTalkTaro && this.engine.pick(x, y, [this.cast.taro.root])) {
+      this.taroHover = null;
+      void this.talkToTaro();
+      return;
+    }
     const hit = this.engine.pick(x, y, this.townPickables());
     // Preserve the target confirmed by hover across the short move/down interval:
     // the follow camera and a strolling NPC can both move between those events.
@@ -830,24 +854,13 @@ export class Game {
     c.holdPosition = true;
     this.hud.setTalkBubble(null);
     const active = () => !talk.signal.aborted && this.area === "town";
+    this.acknowledgeTalk(c);
+    this.taroApproaching = true;
     try {
-      if (this.player.position.distanceTo(c.position) > 1.6) {
-        const direction = this.player.position.clone().sub(c.position).setY(0).normalize();
-        // Prefer the player's side; nearby angles handle a wall or a street prop.
-        const angles = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2, -2, 2.4, -2.4, 2.8, -2.8, Math.PI];
-        approach: for (const radius of [1.1, 1.4, 0.85]) for (const angle of angles) {
-          const offset = direction.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle).multiplyScalar(radius);
-          const target = c.position.clone().add(offset);
-          if (this.town.nav.collides(target.x, target.z, this.player.radius)) continue;
-          if (Object.values(this.cast).some((other) => other !== c && other.root.parent === this.town.scene &&
-            Math.hypot(other.position.x - target.x, other.position.z - target.z) < this.player.radius + other.radius)) continue;
-          const ok = await this.player.go(target.x, target.z);
-          if (!active()) return;
-          if (ok && this.player.position.distanceTo(c.position) <= 1.6) break approach;
-        }
-        // Even if every approach is blocked, acknowledge the requested conversation
-        // from the closest reachable position instead of silently discarding it.
-      }
+      // Even if every approach is blocked, the talk starts from the closest reachable position.
+      await this.walkUpTo(c, talk.signal);
+      this.taroApproaching = false;
+      if (!active()) return;
       this.player.faceTo(c.position.x, c.position.z);
       c.faceTo(this.player.position.x, this.player.position.z);
       const guide = townGuide(this.save);
@@ -867,6 +880,7 @@ export class Game {
         }
       }
     } finally {
+      this.taroApproaching = false;
       if (this.taroTalk === talk) {
         c.holdPosition = false;
         this.dialogue.hide();
@@ -2248,24 +2262,63 @@ export class Game {
     this.hud.setTalkBubble(this.engine.toScreen(point), CAST[id].name);
   }
 
-  /** Walk up to someone; if every spot near them is blocked, talk from where the player stands. */
-  private async walkUpToAmbient(c: Character, signal: AbortSignal) {
+  /**
+   * Walk up to someone (Taro's guide talk and every other conversation). Prefers the player's side;
+   * nearby angles handle a wall, furniture or a street prop. Gives up after a few tries or ~12 s and
+   * the talk starts from wherever the player got to, so a click never ends in endless walking.
+   */
+  private async walkUpTo(c: Character, signal: AbortSignal) {
     if (this.player.position.distanceTo(c.position) <= 1.6) return;
     const town = this.area === "town";
     const nav = town ? this.town.nav : this.room.nav;
     const scene = town ? this.town.scene : this.room.scene;
     const direction = Math.atan2(this.player.position.x - c.position.x, this.player.position.z - c.position.z);
     const others = this.characters.filter((other) => other !== c && other !== this.player && other.root.parent === scene);
+    const deadline = performance.now() + 12000;
+    let tries = 0;
     for (const radius of [1.15, 1.5, 0.85]) {
       for (const angle of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, Math.PI]) {
         const x = c.position.x + Math.sin(direction + angle) * radius;
         const z = c.position.z + Math.cos(direction + angle) * radius;
         if (nav.collides(x, z, this.player.radius) ||
           others.some((other) => Math.hypot(other.position.x - x, other.position.z - z) < other.radius + this.player.radius)) continue;
-        await this.player.go(x, z);
+        const left = deadline - performance.now();
+        if (left <= 0 || ++tries > 6) return;
+        let timer = 0;
+        const walk = this.player.go(x, z);
+        const timedOut = await Promise.race([walk.then(() => false), new Promise<boolean>((resolve) => { timer = window.setTimeout(() => resolve(true), left); })]);
+        window.clearTimeout(timer);
+        if (timedOut) {
+          this.player.stop();
+          return;
+        }
         if (signal.aborted || this.player.position.distanceTo(c.position) <= 1.6) return;
       }
     }
+  }
+
+  /** A click on someone is answered at once: they turn to the player and wave, then wait. */
+  private acknowledgeTalk(c: Character) {
+    audio.click();
+    if (c.seated) return;
+    c.faceTo(this.player.position.x, this.player.position.z);
+    c.emote("wave", 0.9);
+  }
+
+  /** True while the player walks up to Taro for his guide talk. */
+  private taroApproaching = false;
+  private approachPoint = new THREE.Vector3();
+
+  /** The "…" bubble over whoever the player is walking up to; they keep facing the player. */
+  private updateApproachBubble() {
+    const c = this.afterTalk?.phase === "approaching" ? this.cast[this.afterTalk.id]
+      : this.taroTalk && this.taroApproaching ? this.cast.taro : null;
+    if (!c || !this.area || !c.root.visible || c.root.parent !== (this.area === "town" ? this.town.scene : this.room.scene)) {
+      return this.hud.setApproachBubble(null);
+    }
+    if (!c.seated) c.faceTo(this.player.position.x, this.player.position.z);
+    const point = this.approachPoint.copy(c.position).setY((c.seated ? 1.3 : 1.65) * (c.look.scale ?? 1));
+    this.hud.setApproachBubble(this.engine.toScreen(point));
   }
 
   private async talkToAmbient(id: NpcId) {
@@ -2293,8 +2346,9 @@ export class Game {
     const count = this.talkCounts.get(key) ?? 0;
     const rewards = this.save.rewards ?? { earned: [], worn: [] };
     const plan = pickTalk(where, id, count, rewards.earned, rewards.worn);
+    this.acknowledgeTalk(c);
     try {
-      await this.walkUpToAmbient(c, signal);
+      await this.walkUpTo(c, signal);
       if (signal.aborted) return;
       this.talkCounts.set(key, count + 1);
       this.player.faceTo(c.position.x, c.position.z);

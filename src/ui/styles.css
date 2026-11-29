@@ -91,6 +91,25 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 }
 .door-bubble button:first-child { background: var(--pink); }
 .talk-bubble button { padding: 6px 18px; }
+/* Someone the player clicked waits for them: a "…" speech bubble until the talk starts. */
+.approach-bubble {
+  position: absolute; transform: translate(-50%, -100%); display: flex; gap: 6px; padding: 10px 14px;
+  border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); pointer-events: none;
+  animation: approach-pop .22s ease-out;
+}
+.approach-bubble[hidden] { display: none; }
+.approach-bubble::after {
+  content: ""; position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+  border: 8px solid transparent; border-top-color: var(--panel); border-bottom: 0;
+}
+.approach-bubble span {
+  width: 10px; height: 10px; border-radius: 50%; background: var(--pink, #ff7aa8);
+  animation: approach-dot 1s ease-in-out infinite;
+}
+.approach-bubble span:nth-child(2) { animation-delay: .15s; }
+.approach-bubble span:nth-child(3) { animation-delay: .3s; }
+@keyframes approach-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .55; } 30% { transform: translateY(-6px); opacity: 1; } }
+@keyframes approach-pop { from { transform: translate(-50%, -100%) scale(.4); opacity: 0; } }
 
 .place-label {
   position: absolute; transform: translate(-50%, -100%); padding: 6px 12px; border-radius: 12px; background: var(--panel);

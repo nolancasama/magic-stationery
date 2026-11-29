@@ -76,6 +76,70 @@ async function finish(page: Page, answer?: string) {
   throw new Error("conversation did not end");
 }
 
+const bubbleShown = (page: Page) => page.locator("[data-test=approach-bubble]").isVisible();
+
+/** Put the player a few metres from someone, on free ground, and wait for the camera. */
+async function standAway(page: Page, who: Who, metres: number) {
+  await page.evaluate(([id, d]) => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    const c = g.cast[id as Who];
+    const [x, z] = g.town.nav.nearestFree(c.position.x + d * 0.4, c.position.z + d * 0.9);
+    g.player.stop();
+    g.player.place(x, z);
+  }, [who, metres] as const);
+  // timed-mechanic: follow-camera damping after the teleport.
+  await page.waitForTimeout(1300);
+}
+
+test("a click on someone far away is acknowledged at once: a waiting bubble until the talk starts", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/?e2e=1&debug=1&go=1&speed=1");
+  await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
+  await page.locator(".dbg-head").click();
+  await page.evaluate(() => { (window as unknown as { __ms: Api }).__ms.game.save.settings.mic = false; });
+  await townReady(page);
+  expect(await bubbleShown(page)).toBe(false);
+
+  const available = (await talkState(page)).available as Who[];
+  const who = available.includes("yui") ? "yui" : available[0];
+  expect(who, "HARNESS_PRECONDITION_FAILED: a stroller to talk to").toBeTruthy();
+  await standAway(page, who, 4.5);
+  const far = await page.evaluate((id) => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return g.player.position.distanceTo(g.cast[id as Who].position);
+  }, who);
+  expect(far, "HARNESS_PRECONDITION_FAILED: the player starts away from them").toBeGreaterThan(2.5);
+  await clickPerson(page, who);
+  // Immediately: the talk is pending, the bubble is up, the dialogue box is not.
+  expect((await talkState(page)).phase).toBe("approaching");
+  await expect.poll(() => bubbleShown(page), { timeout: 1_000 }).toBe(true);
+  expect(await page.locator(".dialogue:not(.hidden)").count()).toBe(0);
+  // They wait for the player rather than walking off.
+  expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.cast[id as Who].moving, who)).toBe(false);
+  await expect.poll(async () => (await talkState(page)).phase, { timeout: 15_000 }).not.toBe("approaching");
+  expect(await bubbleShown(page)).toBe(false);
+  await finish(page, who === "yui" ? "Yes, I do." : undefined);
+  expect(await bubbleShown(page)).toBe(false);
+
+  // Taro's guide talk uses the same acknowledgment.
+  await standAway(page, "taro", 4.5);
+  const taroPoint = () => page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    const c = g.cast.taro;
+    const p = g.engine.toScreen(c.position.clone().setY(1.0));
+    return p && p.x > 60 && p.x < innerWidth - 60 && p.y > 110 && p.y < innerHeight - 110 && g.engine.pick(p.x, p.y, [c.root]) ? p : null;
+  });
+  await expect.poll(taroPoint, { timeout: 15_000, message: "HARNESS_PRECONDITION_FAILED: Taro on screen" }).not.toBeNull();
+  const p = (await taroPoint())!;
+  await page.mouse.click(p.x, p.y);
+  await expect.poll(() => bubbleShown(page), { timeout: 1_000 }).toBe(true);
+  await expect(page.locator(".dialogue:not(.hidden)")).toBeVisible({ timeout: 15_000 });
+  expect(await bubbleShown(page)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
 test("people in town and in restored places talk; the host's reward comes once, is worn, saved, and New Game clears it", async ({ page }) => {
   test.setTimeout(150_000);
   const errors: string[] = [];

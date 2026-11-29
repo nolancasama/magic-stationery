@@ -12,6 +12,7 @@ import type { Effects } from "../world/effects.ts";
 import { animate, arc, ease } from "../world/tween.ts";
 import { buildDoodle, playDoodle } from "./doodle.ts";
 import type { Made } from "./made.ts";
+import { playBookOpen } from "./bookOpen.ts";
 import { snip } from "./scissors.ts";
 import { buildBook, buildCrayon, buildEraser, buildNotebook, buildPencil, buildRuler, buildSchoolbag, buildScissors } from "./stationery.ts";
 import { SURPRISES, type PlayContext } from "./surprises.ts";
@@ -105,23 +106,7 @@ export const WORD_KINDS: Record<WordId, WordKind> = {
   book: {
     build: (tint, seed) => buildBook(tint, seed),
     tintable: true,
-    async intro(m) {
-      audio.flap();
-      // The book flaps like a bird, then lands on its display.
-      await animate(1.1, (k) => {
-        const flap = Math.sin(k * Math.PI * 7) * 0.9 * Math.sin(k * Math.PI);
-        m.parts.front.rotation.y = -Math.abs(flap) * 0.9 - 0.05;
-        m.parts.back.rotation.y = Math.abs(flap) * 0.9 + 0.05;
-        m.inner.position.y = arc(k) * 0.45;
-        m.inner.position.x = Math.sin(k * Math.PI * 2) * 0.08;
-      });
-      await animate(0.2, (k) => {
-        m.parts.front.rotation.y *= 1 - k;
-        m.parts.back.rotation.y *= 1 - k;
-        m.inner.position.x *= 1 - k;
-      });
-      audio.bounce(1.4);
-    }
+    intro: (m) => playBookOpen(m)
   },
   notebook: {
     build: (tint, seed) => buildNotebook(tint, seed),

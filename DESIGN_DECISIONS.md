@@ -662,3 +662,53 @@ User plan (supersedes the 3D schoolbag); implemented by Claude directly (user: n
   gold star badge (accessory), zoo animal ears (head), market shop apron (body, green), gym sports headband
   (head). One item per slot. Ids from the first version are mapped on load. Small talk rotates; every other
   talk comments on what the player wears. People win over building/display hotspots they stand in front of.
+
+## 2026-11-29 — Book opens like a book
+
+- **What:** both modes share a 2.4-second entrance: the front cover opens 115 degrees on the left
+  spine, four thin cream pages fan in sequence, the pages return before the cover closes, then the
+  book settles with a small bounce. Drawing mode keeps the full drawing, original proportions,
+  full UVs and living material as the front cover. Its procedural back/spine and pages are hidden
+  at rest, including rebuilt saved displays; each copy owns its pivots. Models mode keeps its
+  existing covers and page block and gains four hidden hinged sheets.
+- **Why:** recognised objects get procedural mechanics while preserving the child's drawing.
+  Rotation and visibility animate existing meshes without rebuilding geometry or textures.
+- **Rejected:** halves of the drawing flapping (tears the image and hinges at the centre), and
+  scaling the drawing to imitate opening (distorts the child's proportions).
+- **Addendum (Claude's review):** a drawn book has no page block, so while it is open its four
+  sheets lying flat *are* the white pages (they were hidden until each turned, showing the grey
+  back cover). The book lifts 0.1 m while open (scaled by the cover angle) because it stands in
+  a display bin and the cover and sheets otherwise swung through the bin's front lip.
+
+## 2026-11-29 — Town labels follow the screen; SCHOOL sign enlarged
+
+- **Root cause:** the school's floating label was anchored at the clock tower's top (6.6 m, building
+  centre). Under the town follow camera that point projects above the screen whenever the school is in
+  view, and labels were hidden as soon as their anchor was above y = 96 px (the HUD row). It also
+  covered the clock tower from the map. The SCHOOL facade sign was only 1.64 x 0.34 m.
+- **Now:** labels have per-place anchors (`labelAt`; school: over the left wing's roof, 5.0 m, front
+  edge, clear of the tower and the gym's label); the label slides down below the HUD instead of
+  hiding, never below a point on the building's wall, and hides only when that wall point is off
+  screen. The click hotspot keeps the full building height (`hotHeight`). SCHOOL sign is 2.95 x 0.55 m
+  in the clear wall between the canopy and the sports-day banner.
+- **Rejected:** raising every label (the problem was the camera, not the height); hiding labels under
+  the HUD (that is what made the school's disappear).
+- The floating label still reads "Classroom" (the level's name); the building is identified by the
+  SCHOOL sign.
+
+## 2026-11-29 — Clicking someone is acknowledged at once
+
+- A click on anyone to talk to (Taro, strollers, people in restored places) plays the click sound;
+  the person turns to the player and waves (seated classmates stay seated) and a small "…" speech
+  bubble stays over them until the conversation begins; they keep facing the player as they wait.
+- Chosen over "Just a moment!" (sounds like the NPC is busy) and "Going to talk…" (the player's
+  line, not the NPC's): three bouncing dots are the comic convention for "about to speak" and need
+  no reading. No modal during the walk.
+- One approach for every conversation (`walkUpTo`, replacing Taro's own copy): at most six
+  candidate spots and ~12 s, then the talk starts from wherever the player got to. The bubble is
+  derived each frame from the session state (`afterTalk.phase === "approaching"` / Taro's approach
+  flag) and the person being in the current scene, so a cancelled talk or a scene change clears it.
+- Found by the new e2e test: a click on Taro standing in front of a shop entered the shop (only
+  strollers won over building hotspots; Taro relied on a hover hint). Taro now wins over the
+  building behind him like everyone else. Town labels hide while a dialogue box is open (a low
+  label was drawn over the dialogue).
