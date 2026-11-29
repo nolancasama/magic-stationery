@@ -1,6 +1,12 @@
 /** The people of the levels and the player. Voices are browser TTS pitch/rate. */
+import * as THREE from "three";
+import { artFromDrawing } from "../draw/art.ts";
+import { INK } from "../draw/drawing.ts";
+import { buildDrawnSchoolbag, buildSchoolbag, type Schoolbag } from "../objects/drawnBag.ts";
+import { exampleFor } from "../recognition/examples.ts";
 import type { Look } from "../world/characters.ts";
 import type { Voice } from "../speech/tts.ts";
+import type { SaveData } from "./save.ts";
 
 export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "player" | "pen";
 
@@ -71,3 +77,46 @@ export const CAST: Record<Exclude<CastId, "pen">, CastMember> = {
 /** The magic pen talks too (its guesses while you draw). */
 export const PEN_VOICE: Voice = { pitch: 1.6, rate: 0.98 };
 export const NARRATOR_VOICE: Voice = { pitch: 1.15, rate: 0.9 };
+
+export const TARO_BAG = "taro-schoolbag";
+
+/** In back-anchor coordinates, place the rear panel behind the shirt and the straps against it. */
+export function taroBagPose(bag: Schoolbag) {
+  const scale = Math.min(0.78, 0.31 / bag.width);
+  return { scale, offset: new THREE.Vector3(0, 0.13 - bag.height * scale, 0.012 - bag.depth * scale / 2) };
+}
+
+/** The same back anchor follows Taro through scene changes and every pose. */
+export function syncTaroBag(back: THREE.Group, store: SaveData["store"], drawingMode: boolean, packed?: Schoolbag) {
+  const slot = store.slots.schoolbags;
+  const key = slot && store.steps.includes("taro")
+    ? JSON.stringify([drawingMode, slot.tints[0], slot.arts?.[slot.src?.[0] ?? 0] ?? slot.arts?.[0] ?? slot.drawing])
+    : null;
+  // The classroom used to attach its own unmarked copy before Taro entered.
+  const copies = back.children.filter((child) => child.name === TARO_BAG || child.name === "schoolbag");
+  const current = key ? copies.find((child) => child.name === TARO_BAG && child.userData.artKey === key) : undefined;
+  for (const child of copies) if (child !== current) child.removeFromParent();
+  if (current || !key || !slot) return current;
+
+  const tint = slot.tints[0] ? new THREE.Color(slot.tints[0]) : null;
+  let bag = packed;
+  if (!bag && drawingMode) {
+    let art = slot.arts?.[slot.src?.[0] ?? 0] ?? slot.arts?.[0];
+    if (!art) {
+      const drawing = slot.drawing?.length
+        ? { strokes: slot.drawing.map((line) => ({ color: INK.hex, points: line.map(([x, y]) => [x, y] as [number, number]) })) }
+        : exampleFor("schoolbag");
+      if (drawing) art = artFromDrawing(drawing);
+    }
+    if (art) bag = buildDrawnSchoolbag(art, tint);
+  }
+  bag ??= buildSchoolbag(tint);
+  const { scale, offset } = taroBagPose(bag);
+  bag.root.name = TARO_BAG;
+  bag.root.userData.artKey = key;
+  bag.root.position.copy(offset);
+  bag.root.rotation.set(0, Math.PI, 0);
+  bag.root.scale.setScalar(scale);
+  back.add(bag.root);
+  return bag.root;
+}

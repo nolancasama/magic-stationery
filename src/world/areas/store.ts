@@ -197,8 +197,8 @@ export class StoreArea implements RoomArea {
     const p = new Parts();
     p.box(2.5, 0.12, 0.08, "#8d6e63", { p: [3.1, 2.1, -2.94] });
     for (const x of [2.35, 3.1, 3.85]) {
-      p.cyl(0.015, 0.015, 0.16, "#9e9e9e", { p: [x, 2.05, -2.86], r: [Math.PI / 2, 0, 0] }, 6);
-      p.sphere(0.024, "#9e9e9e", { p: [x, 2.06, -2.78] }, 6, 4);
+      p.cyl(0.009, 0.009, 0.252, "#9e9e9e", { p: [x, 2.052, -2.774], r: [Math.PI / 2, 0, 0] }, 8);
+      p.sphere(0.018, "#9e9e9e", { p: [x, 2.063, -2.648] }, 8, 5);
     }
     // A small bench below the bags.
     p.box(2.4, 0.08, 0.5, "#a1887f", { p: [3.1, 0.45, -2.7] });
@@ -330,7 +330,7 @@ export class StoreArea implements RoomArea {
     const scissors: Anchor[] = [-3.5, -2.5].map((x) => ({ p: v(x, 2.03, -2.84), r: e(0, 0, 0), s: 1.3 }));
     const books: Anchor[] = [];
     for (const [y, z] of [[0.825, -2.55], [1.575, -2.66]] as const) for (const x of [-0.8, 0.1, 1.0]) books.push({ p: v(x, y, z), r: e(-0.16, 0, 0) });
-    const bags: Anchor[] = [2.35, 3.1, 3.85].map((x) => ({ p: v(x, 1.56, -2.8), r: e(0, 0, 0) }));
+    const bags: Anchor[] = [2.35, 3.1, 3.85].map((x) => ({ p: v(x, 1.56, -2.67), r: e(0, 0, 0) }));
     const crayons: Anchor[] = [0, 1, 2, 3, 4, 5].map((i) => ({ p: v(0.9 - 0.225 + i * 0.09, 0.8, 0.3), r: e(-0.18, 0, 0), s: 1.1 }));
     // On the sloping board, resting on the ledge (drawings lean back at the board's slope: game DISPLAY).
     const notebooks: Anchor[] = [2.08, 2.5, 2.92].map((x) => ({ p: v(x, 0.82, 0.45), r: e(NOTEBOOK_SLOPE, 0, 0) }));

@@ -4,8 +4,10 @@
  * Toy scale (about 2.5x real) so they read from the shop's diorama camera.
  */
 import * as THREE from "three";
+import { vividMat } from "../world/materials.ts";
 import { Parts, mix, shade } from "../world/parts.ts";
 import { addMesh, made, type Made } from "./made.ts";
+import { setScissorArms } from "./scissors.ts";
 
 const t = (tint: THREE.Color | null, fallback: THREE.ColorRepresentation) => (tint ? tint.clone() : new THREE.Color(fallback));
 
@@ -38,29 +40,32 @@ export function buildEraser(tint: THREE.Color | null): Made {
   return m;
 }
 
-/** Scissors hang handles-up; halves pivot at the screw for snipping. */
+/** Scissors hang handles-up. The handle and blade of each arm share one rigid pivot. */
 export function buildScissors(tint: THREE.Color | null): Made {
   const m = made("scissors", 0.38, tint);
   const handle = t(tint, "#e53935");
   const pivot = new THREE.Vector3(0, 0.215, 0);
-  const blade = new THREE.Shape();
-  blade.moveTo(-0.006, 0.01);
-  blade.lineTo(0.026, -0.012);
-  blade.lineTo(0.012, -0.2);
-  blade.quadraticCurveTo(0.004, -0.212, -0.004, -0.2);
-  blade.lineTo(-0.012, -0.01);
-  blade.closePath();
-  for (const side of [-1, 1]) {
+  const arm = (side: number) => {
+    // Mirror the path before extruding so both blades have outward-facing triangles.
+    const blade = new THREE.Shape();
+    blade.moveTo(side * 0.006, 0.01);
+    blade.lineTo(side * -0.026, -0.012);
+    blade.lineTo(side * -0.012, -0.2);
+    blade.quadraticCurveTo(side * -0.004, -0.212, side * 0.004, -0.2);
+    blade.lineTo(side * 0.012, -0.01);
+    blade.closePath();
     const p = new Parts();
-    const s = side;
-    p.extrude(blade, 0.012, "#d5dde2", { p: [pivot.x, pivot.y, s * 0.007], s: [-s, 1, 1] }, 0.002);
-    p.box(0.02, 0.07, 0.014, handle, { p: [pivot.x + s * 0.024, pivot.y + 0.045, s * 0.007], r: [0, 0, s * -0.45] });
-    p.torus(0.048, 0.015, handle, { p: [pivot.x + s * 0.058, pivot.y + 0.115, s * 0.007], s: [1, 1.15, 1] }, Math.PI * 2, 6, 18);
-    addMesh(m, p, s < 0 ? "halfA" : "halfB", pivot);
-  }
+    p.extrude(blade, 0.012, "#d5dde2", { p: [0, 0, side * 0.007] }, 0.002);
+    p.box(0.02, 0.07, 0.014, handle, { p: [side * 0.024, 0.045, side * 0.007], r: [0, 0, side * -0.45] });
+    p.torus(0.048, 0.015, handle, { p: [side * 0.058, 0.115, side * 0.007], s: [1, 1.15, 1] }, Math.PI * 2, 6, 18);
+    return p.mesh(vividMat);
+  };
+  setScissorArms(m, pivot, arm(-1), arm(1));
   const screw = new Parts();
-  screw.cyl(0.013, 0.013, 0.036, "#f4c542", { p: [pivot.x, pivot.y, 0], r: [Math.PI / 2, 0, 0] }, 10);
-  addMesh(m, screw);
+  screw.cyl(0.013, 0.013, 0.036, "#f4c542", { r: [Math.PI / 2, 0, 0] }, 10);
+  const screwMesh = addMesh(m, screw, "screw");
+  screwMesh.name = "scissors-screw";
+  screwMesh.position.copy(pivot);
   return m;
 }
 
@@ -129,28 +134,7 @@ export function buildRuler(tint: THREE.Color | null): Made {
   return m;
 }
 
-/** A randoseru: red by default, any colour it was drawn in. Flap hinges at the back top. */
-export function buildSchoolbag(tint: THREE.Color | null): Made {
-  const m = made("schoolbag", 0.5, tint);
-  const c = t(tint, "#d32f2f");
-  const dark = shade(c, 0.78);
-  const p = new Parts();
-  p.rbox(0.36, 0.44, 0.2, 0.06, c, { p: [0, 0.22, 0] }, 3);
-  p.rbox(0.37, 0.05, 0.21, 0.02, dark, { p: [0, 0.02, 0] }, 2);
-  for (const sx of [-1, 1]) {
-    p.capsule(0.022, 0.3, shade(c, 0.6), { p: [sx * 0.11, 0.25, -0.115] });
-    p.torus(0.022, 0.008, "#f4c542", { p: [sx * 0.185, 0.16, 0.02], r: [0, Math.PI / 2, 0] }, Math.PI * 2, 4, 10);
-  }
-  p.torus(0.06, 0.012, dark, { p: [0, 0.455, -0.03], r: [0, 0, 0] }, Math.PI, 5, 12);
-  addMesh(m, p, "body");
-  const flap = new Parts();
-  flap.rbox(0.38, 0.34, 0.026, 0.05, dark, { p: [0, 0.29, 0.112] }, 3);
-  flap.rbox(0.38, 0.026, 0.2, 0.012, dark, { p: [0, 0.449, 0.012] }, 2);
-  flap.rbox(0.07, 0.05, 0.02, 0.01, "#f4c542", { p: [0, 0.135, 0.13] }, 2);
-  flap.rbox(0.3, 0.012, 0.006, 0.003, mix(c, "#ffffff", 0.35), { p: [0, 0.42, 0.126] }, 1);
-  addMesh(m, flap, "flap", { x: 0, y: 0.45, z: -0.09 });
-  return m;
-}
+export { buildSchoolbag } from "./drawnBag.ts";
 
 export function buildMagicPen(): Made {
   const m = made("magicPen", 0.42, null);

@@ -15,6 +15,7 @@ import type { Engine } from "../world/engine.ts";
 import { blobShadow, timeUniform } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { made, type Made } from "./made.ts";
+import { buildDrawnScissorArms, snip } from "./scissors.ts";
 
 export interface Fit {
   w: number;
@@ -39,7 +40,7 @@ export interface Living extends Made {
 
 const texCache = new WeakMap<Art, THREE.CanvasTexture>();
 
-function textureOf(art: Art): THREE.CanvasTexture {
+export function textureOf(art: Art): THREE.CanvasTexture {
   let t = texCache.get(art);
   if (!t) {
     t = new THREE.CanvasTexture(renderArt(art, 256).canvas);
@@ -65,6 +66,7 @@ export function fitSize(art: Art, fit: Fit): { w: number; h: number } {
 /** The artwork as a living object. Root sits at the drawing's bottom centre. */
 export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?: boolean; label?: string; hinge?: boolean } = {}): Living {
   const { w, h } = fitSize(art, fit);
+  const scissors = opts.label === "scissors" && opts.hinge;
   const fx: LivingFx = {
     uWave: { value: 0 },
     uFlap: { value: 0 },
@@ -73,39 +75,41 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     uSize: { value: new THREE.Vector2(w, h) },
     glow: { value: 0 }
   };
-  const geo = new THREE.PlaneGeometry(w, h, 12, 8);
-  geo.translate(0, h / 2, 0);
   const mat = new THREE.MeshBasicMaterial({ map: textureOf(art), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide, toneMapped: false });
+  if (scissors) mat.forceSinglePass = true;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = timeUniform;
-    shader.uniforms.uWave = fx.uWave;
-    shader.uniforms.uFlap = fx.uFlap;
-    shader.uniforms.uSway = fx.uSway;
-    shader.uniforms.uPhase = fx.uPhase;
-    shader.uniforms.uSize = fx.uSize;
     shader.uniforms.uGlow = fx.glow;
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime, uWave, uFlap, uSway, uPhase;\nuniform vec2 uSize;")
-      .replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>
-        float lt = uTime + uPhase;
-        float nx = transformed.x / (uSize.x * 0.5);
-        float ny = transformed.y / uSize.y;
-        transformed.y += uWave * uSize.y * 0.09 * sin(nx * 3.2 - lt * 8.0) * abs(nx);
-        transformed.y += uFlap * uSize.y * 0.28 * sin(lt * 12.0) * nx * nx;
-        transformed.x += uSway * uSize.x * 0.06 * ny * ny * sin(lt * 1.7);`
-      );
+    if (!scissors) {
+      shader.uniforms.uTime = timeUniform;
+      shader.uniforms.uWave = fx.uWave;
+      shader.uniforms.uFlap = fx.uFlap;
+      shader.uniforms.uSway = fx.uSway;
+      shader.uniforms.uPhase = fx.uPhase;
+      shader.uniforms.uSize = fx.uSize;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nuniform float uTime, uWave, uFlap, uSway, uPhase;\nuniform vec2 uSize;")
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+          float lt = uTime + uPhase;
+          float nx = transformed.x / (uSize.x * 0.5);
+          float ny = transformed.y / uSize.y;
+          transformed.y += uWave * uSize.y * 0.09 * sin(nx * 3.2 - lt * 8.0) * abs(nx);
+          transformed.y += uFlap * uSize.y * 0.28 * sin(lt * 12.0) * nx * nx;
+          transformed.x += uSway * uSize.x * 0.06 * ny * ny * sin(lt * 1.7);`
+        );
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uGlow;")
       .replace("#include <dithering_fragment>", "#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.93, 0.6), uGlow * 0.55);");
   };
-  mat.customProgramCacheKey = () => "ms-living";
+  mat.customProgramCacheKey = () => scissors ? "ms-scissors" : "ms-living";
   const m = made(opts.label ?? "drawing", h, null) as Living;
-  if (opts.hinge) {
-    // Two halves of the same picture, hinged at the middle: the child's own
-    // scissors can open and snip, their own book can open and close.
-    geo.dispose();
+  if (scissors) {
+    buildDrawnScissorArms(m, art, w, h, mat);
+    m.parts.sprite = m.parts.armA;
+  } else if (opts.hinge) {
+    // Open the two parts of the child's book like covers.
     for (const side of [-1, 1]) {
       const half = new THREE.PlaneGeometry(w / 2, h, 6, 8);
       half.translate((side * w) / 4, h / 2, 0);
@@ -118,6 +122,8 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     }
     m.parts.sprite = m.parts.left;
   } else {
+    const geo = new THREE.PlaneGeometry(w, h, 12, 8);
+    geo.translate(0, h / 2, 0);
     const sprite = new THREE.Mesh(geo, mat);
     m.inner.add(sprite);
     m.parts.sprite = sprite;
@@ -265,36 +271,7 @@ export const ENTRANCES: Record<string, (m: Living) => Promise<void>> = {
     await squash(m, 0.1);
   },
   bounce: (m) => hopIn(m, [0.45, 0.2, 0.08]),
-  // Scissors snip: the two halves of the child's drawing open and close around the middle.
-  snip: async (m) => {
-    const L = m.parts.left;
-    const R = m.parts.right;
-    if (L && R) {
-      const pivotY = m.h * 0.5;
-      for (const p of [L, R]) {
-        p.position.y = pivotY;
-        p.children[0].position.y = -pivotY;
-      }
-      for (let i = 0; i < 3; i++) {
-        audio.snip();
-        await animate(0.3, (k) => {
-          const open = Math.sin(k * Math.PI) * 0.4;
-          L.rotation.z = open;
-          R.rotation.z = -open;
-        });
-      }
-      L.rotation.z = R.rotation.z = 0;
-      return;
-    }
-    for (let i = 0; i < 3; i++) {
-      audio.snip();
-      await animate(0.24, (k) => {
-        const s = Math.sin(k * Math.PI) * 0.22;
-        m.inner.scale.set(1 - s, 1 + s * 0.3, 1);
-        m.inner.rotation.z = Math.sin(k * Math.PI * 2) * 0.08;
-      });
-    }
-  },
+  snip,
   drop: async (m) => {
     await animate(0.5, (k) => {
       m.inner.position.y = 0.5 * (1 - k * k);

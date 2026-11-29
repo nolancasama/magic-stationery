@@ -9,6 +9,7 @@ import { audio } from "../audio/audio.ts";
 import { music } from "../audio/music.ts";
 import { INK, dominantCrayon, strokesOf, type Crayon, type Drawing } from "../draw/drawing.ts";
 import { buildMagicPen } from "../objects/stationery.ts";
+import { buildDrawnSchoolbag } from "../objects/drawnBag.ts";
 import type { Made } from "../objects/made.ts";
 import { WORD_KINDS, buildSurprise } from "../objects/registry.ts";
 import { copyFrom, flySketch, materialize, poof } from "../objects/transform.ts";
@@ -43,7 +44,7 @@ import { Engine } from "../world/engine.ts";
 import { worldUniforms } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { STAGE_MS, STAGE_R, inStage, pickAside, type P as StagePoint } from "./staging.ts";
-import { CAST, type CastId } from "./cast.ts";
+import { CAST, syncTaroBag, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
@@ -266,6 +267,7 @@ export class Game {
       yui: new Character(CAST.yui.look),
       taro: new Character(CAST.taro.look)
     };
+    this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode));
     this.player.onStep = () => audio.step();
     this.dialogue.onSpeaking = (who, on) => {
       const c = this.charOf(who);
@@ -1167,6 +1169,7 @@ export class Game {
   /** A display object: the child's living drawing, or (models mode) the premade model. */
   makeItem(word: WordId, index: number, art: Art | null, tint: string | null, glow = false): Made {
     if (this.drawingMode && art) {
+      if (word === "schoolbag") return buildDrawnSchoolbag(art, tint ? new THREE.Color(tint) : null, index);
       const cfg = DISPLAY[word];
       return buildLiving(cfg.upright ? uprightArt(art) : art, cfg.fit, { glow, label: word, hinge: cfg.hinge });
     }
@@ -1176,7 +1179,7 @@ export class Game {
   /** Put an item at a display place (drawings stand facing the room). */
   private placeItem(slot: Slot, i: number, m: Made) {
     const a = slot.anchors[i];
-    if ((m as Living).art) {
+    if ((m as Living).art && slot.word !== "schoolbag") {
       m.root.position.copy(a.p).add(new THREE.Vector3(0, 0, i * 0.012));
       m.root.rotation.set(DISPLAY[slot.word].tilt, 0, a.r.z);
       m.root.scale.setScalar(1);
@@ -1708,7 +1711,7 @@ export class Game {
     slot.ghosts[index].visible = false;
     this.focus(slot.view);
     const m = this.makeItem(slot.word, index, art, tint, true);
-    if (this.drawingMode) {
+    if (this.drawingMode && slot.word !== "schoolbag") {
       // The drawing itself lifts off the page and flies to its place.
       this.placeItem(slot, index, m);
       const at = m.root.position.clone();
