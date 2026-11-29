@@ -43,6 +43,7 @@ import { Engine } from "../world/engine.ts";
 import { worldUniforms } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { STAGE_MS, STAGE_R, inStage, pickAside, type P as StagePoint } from "./staging.ts";
+import { ObstructionFade } from "./obstruction.ts";
 import { CAST, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
@@ -212,7 +213,12 @@ export class Game {
   private marketArea: MarketArea | null = null;
   private gymArea: GymArea | null = null;
   private marker: THREE.Vector3 | null = null;
-  private slotWait: { ids: string[]; resolve: (id: string) => void } | null = null;
+  private slotWait: { ids: string[]; resolve: (id: string) => void; pick?: boolean } | null = null;
+  private pickedIndex: number | undefined;
+  private pickFlight: Slot | null = null;
+  private readonly characters: Character[];
+  private readonly obstruction: ObstructionFade;
+  private entrance: { id: NpcId; phase: "door" | "follow" | "custom" } | null = null;
   private placeWait: { resolve: (id: PlaceId) => void } | null = null;
   private townLoopStarted = false;
   private labels = new Map<PlaceId, HTMLDivElement>();
@@ -266,6 +272,8 @@ export class Game {
       yui: new Character(CAST.yui.look),
       taro: new Character(CAST.taro.look)
     };
+    this.characters = [this.player, ...Object.values(this.cast)];
+    this.obstruction = new ObstructionFade(this.characters);
     this.player.onStep = () => audio.step();
     this.dialogue.onSpeaking = (who, on) => {
       const c = this.charOf(who);
@@ -411,7 +419,7 @@ export class Game {
     // Every level room, not a list of names: the zoo was missing from such a list and stood frozen.
     if (this.inLevelRoom) {
       this.room.update(t);
-      for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.room.scene) c.update(dt);
+      for (const c of this.characters) if (c.root.parent === this.room.scene) c.update(dt);
       if (this.cutaway) {
         // A level's outdoor cutaway (cutaway.ts) plays in the town scene.
         this.town.update(t);
@@ -434,6 +442,9 @@ export class Game {
         }
       }
     }
+    this.obstruction.update(dt, this.engine.camPos, this.cutaway || !this.inLevelRoom ? this.town.scene : this.room.scene,
+      this.room.slots, this.inLevelRoom && !this.cutaway && this.slotWait?.pick ? this.slotWait.ids : undefined,
+      this.inLevelRoom && !this.cutaway ? this.pickFlight : null);
     if (this.marker) {
       const p = this.engine.toScreen(this.marker.clone().add(new THREE.Vector3(0, Math.sin(t * 3) * 0.03, 0)));
       this.hud.setMarker(p);
@@ -622,11 +633,11 @@ export class Game {
     }
     const id = hit?.object.userData.slot as string | undefined;
     if (id && this.slotWait?.ids.includes(id)) {
-      const w = this.slotWait;
-      this.slotWait = null;
+      const slot = this.room.slots[id];
+      const index = this.slotWait.pick && slot ? this.nearestPickedCopy(slot, x, y) : undefined;
       this.followingRoom = null;
       audio.click();
-      w.resolve(id);
+      this.resolveSlotPick(id, index);
       return;
     }
     const slot = id ? this.room.slots[id] : undefined;
@@ -683,12 +694,10 @@ export class Game {
         this.hud.say(why.en + "!", why.ja, 2200);
         return;
       }
-      // From the map, go straight there (quick travel); otherwise walk to the door.
-      this.quickTravel = this.townMap;
+      this.player.stop();
+      this.player.drive.set(0, 0);
       this.setTownMap(false);
-      const w = this.placeWait;
-      this.placeWait = null;
-      w.resolve(id);
+      this.travelTo(id);
       return;
     }
     if (this.townMap) {
@@ -840,7 +849,7 @@ export class Game {
     return false;
   }
 
-  /** True once after a place was picked on the map: skip the walk to its door. */
+  /** True once after quick travel: skip the walk to the door. */
   takeQuickTravel(): boolean {
     const q = this.quickTravel;
     this.quickTravel = false;
@@ -998,6 +1007,7 @@ export class Game {
     this.hud.showPen(this.stepDone("pen"));
     this.updateRoomHud();
     music.start();
+    this.log(`enter:${place}`);
   }
 
   enterTown(from: PlaceId | null) {
@@ -1193,8 +1203,9 @@ export class Game {
    * tint and pose) stands in its place for the caller to move, so the display visibly holds
    * one fewer. Copies go front first (anchor order). Null when the display is empty.
    */
-  takeFromSlot(slot: Slot): { index: number; item: Made } | null {
-    const index = slot.items.findIndex((m) => m && m.root.visible && m.root.parent);
+  takeFromSlot(slot: Slot, picked?: number): { index: number; item: Made } | null {
+    const index = picked !== undefined && this.visibleCopy(slot, picked) ? picked
+      : slot.items.findIndex((m) => m?.root.visible && m.root.parent);
     if (index < 0) return null;
     const src = slot.items[index];
     const rec = this.slotArt[slot.id];
@@ -1432,7 +1443,58 @@ export class Game {
    * prompt stays open. Resolves "" when `cancelPick()` ends the wait.
    */
   pickSlot(ids: string[]): Promise<string> {
-    return new Promise((resolve) => (this.slotWait = { ids, resolve }));
+    this.pickedIndex = undefined;
+    return new Promise((resolve) => (this.slotWait = { ids, resolve, pick: true }));
+  }
+
+  get lastPickIndex(): number | undefined { return this.pickedIndex; }
+
+  get entranceState() { return this.entrance ? { ...this.entrance } : null; }
+
+  pickOpacity(character: Character): number { return this.obstruction.opacity(character); }
+
+  async flyPickedItem(slot: Slot, duration: number, update: (progress: number) => void) {
+    this.pickFlight = slot;
+    try {
+      await animate(duration, update);
+    } finally {
+      this.pickFlight = null;
+    }
+  }
+
+  private visibleCopy(slot: Slot, index: number): boolean {
+    const root = slot.items[index]?.root;
+    return !!root?.visible && !!root.parent;
+  }
+
+  private nearestPickedCopy(slot: Slot, x: number, y: number, from?: number): number | undefined {
+    const bounds = new THREE.Box3();
+    const center = new THREE.Vector3();
+    let nearest: number | undefined;
+    let best = Infinity;
+    let hitIndex: number | undefined;
+    let closestHit = Infinity;
+    for (let index = 0; index < slot.items.length; index++) {
+      if (!this.visibleCopy(slot, index)) continue;
+      const root = slot.items[index].root;
+      let distance: number;
+      if (from !== undefined) {
+        distance = slot.anchors[index].p.distanceToSquared(slot.anchors[from].p);
+      } else {
+        const hit = this.engine.pick(x, y, [root]);
+        if (hit && hit.distance < closestHit) {
+          closestHit = hit.distance;
+          hitIndex = index;
+        }
+        const screen = this.engine.toScreen(bounds.setFromObject(root).getCenter(center));
+        distance = screen ? (screen.x - x) ** 2 + (screen.y - y) ** 2 : Infinity;
+      }
+      if (distance < best) {
+        best = distance;
+        nearest = index;
+      }
+    }
+    return hitIndex ?? nearest;
   }
 
   cancelPick() {
@@ -1442,10 +1504,19 @@ export class Game {
   }
 
   /** Test hook: click a slot or spot. */
-  clickSlot(id: string): boolean {
+  clickSlot(id: string, index?: number): boolean {
+    const slot = this.slotWait?.pick ? this.room.slots[id] : undefined;
+    if (slot && index !== undefined && slot.anchors[index] && !this.visibleCopy(slot, index)) {
+      index = this.nearestPickedCopy(slot, 0, 0, index);
+    }
+    return this.resolveSlotPick(id, slot ? index : undefined);
+  }
+
+  private resolveSlotPick(id: string, index?: number): boolean {
     if (!this.slotWait?.ids.includes(id)) return false;
     const w = this.slotWait;
     this.slotWait = null;
+    this.pickedIndex = index;
     w.resolve(id);
     return true;
   }
@@ -1856,14 +1927,86 @@ export class Game {
     // The doorway is outside the walkable room: no collision until they are inside.
     c.collide = null;
     c.router = null;
+    const follows = opts.frame !== false && !opts.walkView;
+    this.entrance = { id, phase: opts.frame === false ? "custom" : "door" };
     if (opts.frame !== false) this.focus(room.views.door);
     audio.door();
     await animate(0.4, (k) => room.setDoor(ease.out(k)));
-    await c.walkTo(doorInsideX(door), door.z);
-    this.inRoom(c);
-    if (!opts.keepDoor) void animate(0.5, (k) => room.setDoor(1 - ease.inOut(k)));
-    if (opts.walkView) this.focus(opts.walkView);
-    await c.go(x, z);
+    const followView = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+    const track = () => {
+      if (!follows || this.entrance?.phase !== "follow") return;
+      const p = c.position;
+      followView.pos.set(Math.min(p.x - 0.65, door.x - 0.85), 2.65, p.z + 3.35);
+      followView.look.set(p.x, 0.85 * (c.look.scale ?? 1), p.z);
+      this.engine.focus(followView.pos, followView.look);
+    };
+    try {
+      const inside = doorInsideX(door);
+      const crossed = await this.entranceWalk(c, inside, door.z, c.walkTo(inside, door.z), (elapsed) => {
+        if (follows && elapsed >= 0.35 && this.entrance) this.entrance.phase = "follow";
+        track();
+      });
+      this.inRoom(c);
+      if (!opts.keepDoor) void animate(0.5, (k) => room.setDoor(1 - ease.inOut(k)));
+      if (opts.walkView) this.focus(opts.walkView);
+      if (this.entrance) this.entrance.phase = follows ? "follow" : "custom";
+      const [tx, tz] = room.nav.nearestFree(x, z);
+      if (!crossed || !await this.entranceWalk(c, tx, tz, c.go(tx, tz), track, 0.65)) {
+        this.log(`enter:fallback:${id}`);
+        const free = this.entranceLanding(room, c, x, z);
+        if (free && !await this.entranceWalk(c, free.x, free.z, c.go(free.x, free.z), track)) {
+          c.place(free.x, free.z, c.root.rotation.y);
+        }
+      }
+      track();
+    } finally {
+      this.entrance = null;
+    }
+  }
+
+  private async entranceWalk(c: Character, x: number, z: number, walk: Promise<boolean | void>, track: (elapsed: number) => void, occupiedTolerance = 0.1) {
+    const distance = () => Math.hypot(c.position.x - x, c.position.z - z);
+    const deadline = distance() / c.speed + 3;
+    const last = c.position.clone();
+    let stalled = 0;
+    let elapsed = 0;
+    const watchdog = animate(deadline, (_, dt) => {
+      elapsed += dt;
+      track(elapsed);
+      stalled += dt;
+      if (last.distanceToSquared(c.position) >= 0.04 ** 2) {
+        stalled = 0;
+        last.copy(c.position);
+      }
+      if (stalled >= 2.5) watchdog.cancel();
+    });
+    const finished = await Promise.race([walk.then((ok) => ok !== false), watchdog.then(() => false)]);
+    watchdog.cancel();
+    if (!finished) c.stop();
+    const remaining = distance();
+    return finished && (remaining <= 0.1 || (remaining <= occupiedTolerance && this.characters.some((other) =>
+      other !== c && other.root.parent === c.root.parent &&
+      Math.hypot(other.position.x - x, other.position.z - z) < c.radius + other.radius + 0.12)));
+  }
+
+  private entranceLanding(room: RoomArea, c: Character, x: number, z: number): StagePoint | null {
+    const nav = room.nav;
+    const free = (px: number, pz: number) => !nav.collides(px, pz, Math.max(c.radius, nav.agentRadius)) &&
+      this.characters.every((other) => other === c || other.root.parent !== room.scene ||
+        Math.hypot(other.position.x - px, other.position.z - pz) >= c.radius + other.radius + 0.08);
+    if (free(x, z)) return { x, z };
+    let best = Infinity;
+    let landing: StagePoint | null = null;
+    const { minX, maxX, minZ, maxZ } = nav.bounds;
+    for (let px = minX + nav.cell / 2; px < maxX; px += nav.cell) {
+      for (let pz = minZ + nav.cell / 2; pz < maxZ; pz += nav.cell) {
+        const distance = (px - x) ** 2 + (pz - z) ** 2;
+        if (distance >= best || !free(px, pz)) continue;
+        best = distance;
+        landing = { x: px, z: pz };
+      }
+    }
+    return landing;
   }
 
   async npcLeave(id: NpcId) {

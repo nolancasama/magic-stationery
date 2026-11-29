@@ -192,3 +192,56 @@ test("middle choices are optional, preserve movement, and leave map quick travel
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.state().area), { timeout: 15_000 }).toBe("store");
   expect(errors).toEqual([]);
 });
+
+test("a town ground click walks, but a building click enters directly", async ({ page }) => {
+  await page.goto("/?e2e=1&debug=1&go=1&speed=1");
+  await page.locator("[data-test=debug]").getByRole("button", { name: "Shop done (free middle)", exact: true }).click();
+  await waitForTown(page);
+  await page.locator(".dbg-head").click();
+  const ground = await page.evaluate(() => {
+    const { game } = window.__ms as unknown as Api;
+    const target = game.player.position.clone().set(-4, 0, 6);
+    const point = game.engine.toScreen(target);
+    return point && !game.townMap && !game.town.nav.collides(target.x, target.z, game.player.radius) &&
+      !game.engine.pick(point.x, point.y, [...game.town.pickables, game.cast.taro.root]) &&
+      game.engine.pick(point.x, point.y, [game.town.ground]) ? point : null;
+  });
+  expect(ground, "HARNESS_PRECONDITION_FAILED: ground click must land in the open street").not.toBeNull();
+  await page.mouse.click(ground!.x, ground!.y);
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = window.__ms as unknown as Api;
+    return Math.hypot(game.player.position.x + 4, game.player.position.z - 6);
+  })).toBeLessThan(0.2);
+  const building = () => page.evaluate(() => {
+    const { game } = window.__ms as unknown as Api;
+    const { player, town, engine } = game;
+    const { door, hotspot } = town.places.store;
+    const point = engine.toScreen(hotspot.position);
+    return point && !game.townMap && !player.moving && player.position.distanceTo(player.position.clone().set(door.x, 0, door.z)) > 3 &&
+      engine.pick(point.x, point.y, [...town.pickables, game.cast.taro.root])?.object === hotspot ? point : null;
+  });
+  await expect.poll(building, { message: "HARNESS_PRECONDITION_FAILED: store hotspot must be visible and more than 3m away" }).not.toBeNull();
+  const point = (await building())!;
+  await page.evaluate(() => {
+    const { game } = window.__ms as unknown as Api;
+    game.engine.canvas.addEventListener("pointerdown", () => {
+      const start = game.player.position.clone();
+      const result = { moved: 0, enteredAt: 0 };
+      const started = performance.now();
+      const sample = () => {
+        if (game.area === "town" && performance.now() - started < 1500) {
+          result.moved = Math.max(result.moved, game.player.position.distanceTo(start));
+          requestAnimationFrame(sample);
+        } else if (game.events.includes("enter:store")) result.enteredAt = performance.now() - started;
+      };
+      Object.assign(window, { townEntry: result });
+      requestAnimationFrame(sample);
+    }, { once: true });
+  });
+  await page.mouse.click(point.x, point.y);
+  const entry = () => page.evaluate(() => (window as unknown as { townEntry?: { enteredAt: number; moved: number } }).townEntry);
+  await expect.poll(async () => (await entry())?.enteredAt ?? 0, { timeout: 1700 }).toBeGreaterThan(0);
+  const result = (await entry())!;
+  expect(result.enteredAt).toBeLessThan(1500);
+  expect(result.moved).toBeLessThan(0.05);
+});

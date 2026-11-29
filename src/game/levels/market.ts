@@ -230,11 +230,13 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
   const goal = `Put ${want} ${food.plural} in the basket.`;
   const goalJa = `${food.ja}を ${NUMBERS_JA[want]} かごに いれよう。`;
   const showCount = (n: number) => g.objective(`${goal} ${n} / ${want}`, goalJa, slot.marker);
-  const addItem = () => {
+  const addItem = (index?: number, picked = false) => {
     state = updateCounting(state, "pick");
     const n = state.count;
+    const taken = picked ? g.takeFromSlot(slot, index) : undefined;
+    if (taken) taken.item.root.visible = false;
     hops = hops.then(async () => {
-      await hop(g, slot, basket, n, who);
+      await hop(g, slot, basket, n, who, taken, picked);
       showCount(n);
       if (n === want) await wait(0.25);
     });
@@ -248,7 +250,7 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
     const picked = await Promise.race([g.pickSlot([id]), idle.then(() => "")]);
     idle.cancel();
     if (picked === id) {
-      addItem();
+      addItem(g.lastPickIndex, true);
       continue;
     }
     g.cancelPick();
@@ -262,6 +264,7 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
   }
   // A quick extra click before the finished count clears hops back.
   const extra = state.count === state.want && (await Promise.race([g.pickSlot([id]), hops.then(() => "")])) === id;
+  const extraIndex = g.lastPickIndex;
   g.cancelPick();
   if (state.count < state.want) {
     g.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
@@ -270,7 +273,7 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
   }
   await hops;
   // One too many (only possible while the display still has some left).
-  const item = extra ? await hop(g, slot, basket, want + 1, null) : null;
+  const item = extra ? await hop(g, slot, basket, want + 1, null, g.takeFromSlot(slot, extraIndex), true) : null;
   if (item) {
     c.emote("surprised", 1.0);
     g.hud.say(`Oops! ${wantWord}, please!`, `${NUMBERS_JA[want]} だよ！`, 2200);
@@ -307,24 +310,27 @@ interface Hopped {
  * One item leaves the display (which then shows one fewer) and flies into the basket, where it
  * stays. `who` counts it aloud. Null when the display is empty.
  */
-async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: NpcId | null): Promise<Hopped | null> {
+async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: NpcId | null,
+  taken = g.takeFromSlot(slot), picked = false): Promise<Hopped | null> {
   const id = slot.id as MarketSlotId;
-  const taken = g.takeFromSlot(slot);
   if (!taken) return null;
   const m = taken.item;
+  m.root.visible = true;
   const from = m.root.position.clone();
   const fromScale = m.root.scale.x;
   const fromRot = m.root.rotation.clone();
   audio.whoosh(0.25);
   const spot = BASKET_SPOTS[(n - 1) % BASKET_SPOTS.length];
   const to = new THREE.Vector3();
-  await animate(0.4, (k) => {
+  const fly = (k: number) => {
     basket.localToWorld(to.copy(spot));
     m.root.position.lerpVectors(from, to, ease.inOut(k));
     m.root.position.y += arc(k) * 0.45;
     m.root.scale.setScalar(fromScale + (IN_BASKET[id] - fromScale) * ease.inOut(k));
     m.root.rotation.set(fromRot.x * (1 - k), fromRot.y + k * Math.PI * 2, fromRot.z * (1 - k));
-  });
+  };
+  if (picked) await g.flyPickedItem(slot, 0.4, fly);
+  else await animate(0.4, fly);
   basket.attach(m.root);
   m.root.position.copy(spot);
   m.root.rotation.set(0, 0, 0);
@@ -347,7 +353,7 @@ async function hopBack(g: Game, slot: Slot, hopped: Hopped) {
   const home = slot.items[hopped.index]?.root;
   const to = (home ? home.getWorldPosition(new THREE.Vector3()) : slot.anchors[hopped.index].p.clone()).add(new THREE.Vector3(0, 0.02, 0));
   audio.whoosh(0.25);
-  await animate(0.4, (k) => {
+  await g.flyPickedItem(slot, 0.4, (k) => {
     item.position.lerpVectors(from, to, ease.inOut(k));
     item.position.y += arc(k) * 0.4;
   });

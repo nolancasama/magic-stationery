@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { Game } from "../../src/game/game.ts";
 import {
   GLYPH_KEYS, SCHOOL_SLOT_KEYS, SCHOOL_STEPS, SLOT_KEYS, STORE_STEPS, ZOO_SLOT_KEYS, ZOO_STEPS
 } from "../../src/game/save.ts";
@@ -9,12 +10,7 @@ interface MarketApi {
   clickSlot(id: string): boolean;
   clickPlace(id: string): boolean;
   drawExample(word: string, color?: string): boolean;
-  game: {
-    save: { market: { steps: string[]; slots: Record<string, { arts?: unknown[] }> } };
-    events: string[];
-    market: { slots: Record<string, { anchors: unknown[] }> };
-    slotStock(slot: unknown): number;
-  };
+  game: Game;
 }
 
 const state = (page: Page) => page.evaluate(() => (window.__ms as unknown as MarketApi).state());
@@ -56,17 +52,27 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
   const say = (s: string) => page.evaluate((text) => (window.__ms as unknown as MarketApi).say(text), s);
   const album = page.locator("[data-test=complete-next]");
   const deadline = Date.now() + 400_000;
+  const entranceShots = new Set<string>();
   while (!(await album.isVisible())) {
     const s = await state(page);
     if (Date.now() > deadline) throw new Error("Stuck at " + JSON.stringify(s));
+    if (process.env.MS_SHOTS && entranceShots.size < 2) {
+      const id = await page.evaluate(() => {
+        const g = (window.__ms as unknown as MarketApi).game;
+        const entrance = g.entranceState;
+        if (entrance?.phase !== "follow") return null;
+        const actor = g.cast[entrance.id];
+        return actor.moving && actor.position.x < g.room.door.x - 0.85 ? entrance.id : null;
+      });
+      if (id && !entranceShots.has(id)) {
+        await page.screenshot({ path: `${process.env.MS_SHOTS}/entrance-${id}.png` });
+        entranceShots.add(id);
+      }
+    }
     if (s.waiting === "ask") {
       const cards = (await page.locator(".ask .say-card").allTextContents()).map((c) => c.replace("🔊", "").trim());
       const text = answers.shift();
       if (!text) throw new Error("Unexpected prompt with cards " + cards.join(", "));
-      // MS_SHOTS=<dir>: screenshots for a visual pass (the full basket's prompt, Mr. Green at the display).
-      if (process.env.MS_SHOTS && (text === "Here you are." || text === "Thank you.")) {
-        await page.screenshot({ path: `${process.env.MS_SHOTS}/ask-${text.replace(/\W+/g, "")}-${counts.length}.png` });
-      }
       expect(cards).toContain(text);
       // 2026-11-29: what went into the basket left the display (no duplicates on show).
       if (text === "Here you are." || text === "Thank you.") {
@@ -74,7 +80,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
         const taken = text === "Thank you." ? 1 : picks.get(food)!;
         stock.push(await page.evaluate(([id, n]) => {
           const g = (window.__ms as unknown as MarketApi).game;
-          const slot = g.market.slots[id as string];
+          const slot = g.room.slots[id as string];
           return { id: id as string, shown: g.slotStock(slot), expected: slot.anchors.length - (n as number) };
         }, [food, taken] as const));
       }
@@ -99,13 +105,50 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
           await page.waitForTimeout(120);
           continue;
         }
-        // The idle hint (8 s, sped up in e2e) can end the wait between the read and the click: retry.
-        if (!(await page.evaluate((key) => window.__ms.clickSlot(key), id))) continue;
-        picks.set(id, alreadyPicked + 1);
-        if (process.env.MS_SHOTS && alreadyPicked === 1) {
-          await page.waitForTimeout(400);
-          await page.screenshot({ path: `${process.env.MS_SHOTS}/count-${id}.png` });
+        if (id === "apples" && alreadyPicked === 0) {
+          const blocker = await page.evaluate(() => {
+            const g = (window.__ms as unknown as MarketApi).game;
+            const { player, room } = g;
+            const anchor = room.slots.apples.anchors[1].p;
+            const camera = g.engine.camPos;
+            const point = [0.26, 0.30, 0.34].map((fraction) => anchor.clone().lerp(camera, fraction))
+              .find((point) => point.y < 1.35 && !room.nav.collides(point.x, point.z, player.radius));
+            if (!point) return null;
+            const saved = player.root.position.toArray();
+            player.stop();
+            player.place(point.x, point.z, player.root.rotation.y);
+            return saved;
+          });
+          expect(blocker, "HARNESS_PRECONDITION_FAILED: no walkable point on the apple sightline").not.toBeNull();
+          await expect.poll(() => page.evaluate(() => {
+            const g = (window.__ms as unknown as MarketApi).game;
+            return g.pickOpacity(g.player);
+          }), { timeout: 1000 }).toBeLessThan(0.4);
+          if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/count-obstruction.png` });
+          await page.evaluate((saved) => {
+            const g = (window.__ms as unknown as MarketApi).game;
+            g.player.place(saved![0], saved![2], g.player.root.rotation.y);
+          }, blocker);
         }
+        if (id === "apples" && alreadyPicked < 2) {
+          const pick = await page.evaluate((alreadyPicked) => {
+            const { game } = window.__ms as unknown as MarketApi;
+            const slot = game.room.slots.apples;
+            const before = slot.items.map((item) => item.root.visible);
+            const expected = alreadyPicked === 0 ? 4 : 3;
+            if (game.waitingFor !== "slot:apples" || before[4] !== (alreadyPicked === 0) || !before[expected]) return null;
+            return { before, expected, clicked: game.clickSlot("apples", 4) };
+          }, alreadyPicked);
+          expect(pick, "HARNESS_PRECONDITION_FAILED: apples must be in the correct pick and stock state").not.toBeNull();
+          expect(pick!.clicked).toBe(true);
+          const result = await page.evaluate(() => {
+            const { game } = window.__ms as unknown as MarketApi;
+            return { visible: game.room.slots.apples.items.map((item) => item.root.visible), event: game.events.filter((event) => event.startsWith("took:apples:")).at(-1) };
+          });
+          expect(result.event).toBe(`took:apples:${pick!.expected}`);
+          expect(result.visible).toEqual(pick!.before.map((visible, index) => visible && index !== pick!.expected));
+        } else if (!(await page.evaluate((key) => window.__ms.clickSlot(key), id))) continue;
+        picks.set(id, alreadyPicked + 1);
         continue;
       }
       // A wait that ended under us (the end of counting) is re-read; a click that never lands stalls to the deadline.
@@ -128,8 +171,9 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
     const { save, events } = (window.__ms as unknown as MarketApi).game;
     return {
       steps: save.market.steps,
-      drawn: Object.keys(save.market.slots).filter((id) => save.market.slots[id].arts?.length).sort(),
+      drawn: Object.entries(save.market.slots).filter(([, slot]) => slot.arts?.length).map(([id]) => id).sort(),
       handoffs: events.filter((event) => event === "said:hereYouAre").length,
+      fallback: events.filter((event) => event.startsWith("enter:fallback:")),
       full: Object.entries((window.__ms as unknown as MarketApi).game.market.slots).map(([id, slot]) =>
         [id, (window.__ms as unknown as MarketApi).game.slotStock(slot), slot.anchors.length])
     };
@@ -142,5 +186,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
   expect(progress.steps).toEqual(["greet", "apples", "oranges", "vegetables", "fridge", "shopping"]);
   expect(progress.drawn).toEqual(["apples", "carrots", "eggs", "milk", "oranges", "tomatoes"]);
   expect(progress.handoffs).toBe(4);
+  expect(progress.fallback).toEqual([]);
+  if (process.env.MS_SHOTS) expect(entranceShots.size, "HARNESS_PRECONDITION_FAILED: two mid-walk entrances captured").toBe(2);
   expect(errors).toEqual([]);
 });
