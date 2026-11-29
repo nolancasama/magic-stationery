@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAST } from "../game/cast.ts";
-import { buildBat, buildRacket } from "../objects/gym.ts";
+import { buildBat, buildPlayBall, buildRacket } from "../objects/gym.ts";
 import { buildBasket } from "../objects/market.ts";
 import { Character, type Pose } from "./characters.ts";
 
@@ -11,6 +11,61 @@ vi.mock("./materials.ts", async (importOriginal) => ({
 }));
 
 const poses: Pose[] = ["idle", "walk", "talk", "cheer", "wave", "point", "give", "sad", "think", "surprised", "nod", "shake", "jump", "laugh", "sit"];
+
+it("cashier palm reaches the keypad from above without entering the casing", () => {
+  const c = new Character(CAST.green.look);
+  c.place(-4.05, -1.62, 0);
+  const palm = () => c.armR.localToWorld(new THREE.Vector3(0, -0.29, 0));
+  c.setRegisterPress(0);
+  const hover = palm();
+  c.setRegisterPress(1);
+  const press = palm();
+  // The palm presses the right rear key (x -3.642, width .082).
+  expect(Math.abs(press.x + 3.642)).toBeLessThan(0.041);
+  expect(Math.abs(press.z + 1.28)).toBeLessThan(0.03);
+  expect(press.y - 0.062 * c.model.scale.y).toBeCloseTo(1.0934, 3);
+  expect(hover.y).toBeGreaterThan(press.y + 0.03);
+  const keyboard = new THREE.Box3(new THREE.Vector3(-3.96, 1.0054, -1.36), new THREE.Vector3(-3.54, 1.0934, -1.06));
+  const casing = new THREE.Box3(new THREE.Vector3(-4, 0.96, -1.06), new THREE.Vector3(-3.5, 1.16, -0.64));
+  for (let i = 0; i <= 100; i++) {
+    c.setRegisterPress(0, i / 100);
+    const center = palm();
+    for (const solid of [keyboard, casing]) {
+      expect(solid.distanceToPoint(center)).toBeGreaterThanOrEqual(0.062 * c.model.scale.y);
+    }
+  }
+});
+
+it.each(["short", "bob", "pigtails", "bun", "spiky"] as const)("pencil hat keeps %s hair under its brim", (hairStyle) => {
+  const c = new Character({ ...CAST.player.look, hairStyle, extras: ["pencilHat"] });
+  const ink = new THREE.Color(c.look.hair);
+  const geometry = c.head.geometry;
+  const colors = geometry.getAttribute("color"), points = geometry.getAttribute("position");
+  let hairTop = -Infinity;
+  for (let i = 0; i < colors.count; i++) {
+    if (Math.abs(colors.getX(i) - ink.r) < 1e-6 && Math.abs(colors.getY(i) - ink.g) < 1e-6 && Math.abs(colors.getZ(i) - ink.b) < 1e-6) hairTop = Math.max(hairTop, points.getY(i));
+  }
+  expect(hairTop).toBeLessThanOrEqual(0.421);
+  expect(hairTop).toBeGreaterThan(0.37);
+});
+
+it("pitch keeps a hand-held baseball clear of the head through release", () => {
+  const c = new Character(CAST.ken.look);
+  const ball = buildPlayBall("#fafafa", 0.045);
+  c.hold(ball, { length: 0, grip: 0 });
+  ball.position.y = 0.092;
+  for (let i = 0; i <= 20; i++) {
+    c.setPitch(i / 20);
+    const center = ball.getWorldPosition(new THREE.Vector3());
+    const head = c.head.localToWorld(new THREE.Vector3(0, 0.27, 0));
+    const palm = c.armR.localToWorld(new THREE.Vector3(0, -0.29, 0));
+    const gap = center.distanceTo(palm) / c.model.scale.y - 0.062 - 0.045;
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(0.01);
+    expect(center.distanceTo(head)).toBeGreaterThan(0.27 + 0.05);
+    expect(armClearance(c, c.armR)).toBeGreaterThanOrEqual(-0.004);
+  }
+});
 
 // Distance to the surface or interior of a finite circular frustum, in model units.
 function bandDistance(r: number, y: number, bottom: number, top: number, lower: number, upper: number): number {

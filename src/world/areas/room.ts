@@ -7,6 +7,30 @@ import * as THREE from "three";
 import type { Made } from "../../objects/made.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import type { NavMap, Rect } from "../nav.ts";
+import { Parts, type Col } from "../parts.ts";
+
+/** Shared right-wall doorway: wall and trim stop at the frame's outside edges. */
+export const INDOOR_DOOR_FRAME = {
+  x: 4.6, depth: 0.28, back: 0.9, front: 2.5, openingBack: 1.02,
+  openingFront: 2.4, lintelBottom: 2.46, top: 2.58
+} as const;
+
+export function addIndoorDoorWall(p: Parts, color: Col, trim: { color: Col; x: number; depth: number; height: number }) {
+  const f = INDOOR_DOOR_FRAME;
+  // Full-height wall piers meet the jamb edges; the header starts above the lintel.
+  p.box(0.2, 3.5, f.back + 3, color, { p: [f.x, 1.75, (f.back - 3) / 2] });
+  p.box(0.2, 3.5, 3 - f.front, color, { p: [f.x, 1.75, (3 + f.front) / 2] });
+  p.box(0.2, 3.5 - f.top, f.front - f.back, color, { p: [f.x, (3.5 + f.top) / 2, (f.front + f.back) / 2] });
+  p.box(trim.depth, trim.height, f.back + 3, trim.color, { p: [trim.x, trim.height / 2, (f.back - 3) / 2] });
+}
+
+/** A real casing, proud of both wall faces and their interior skirting/wainscot. */
+export function addIndoorDoorFrame(p: Parts, color: Col) {
+  const f = INDOOR_DOOR_FRAME;
+  p.box(f.depth, f.lintelBottom, f.openingBack - f.back, color, { p: [f.x, f.lintelBottom / 2, (f.back + f.openingBack) / 2] });
+  p.box(f.depth, f.lintelBottom, f.front - f.openingFront, color, { p: [f.x, f.lintelBottom / 2, (f.front + f.openingFront) / 2] });
+  p.box(f.depth, f.top - f.lintelBottom, f.front - f.back, color, { p: [f.x, (f.top + f.lintelBottom) / 2, (f.front + f.back) / 2] });
+}
 
 export interface Anchor {
   p: THREE.Vector3;

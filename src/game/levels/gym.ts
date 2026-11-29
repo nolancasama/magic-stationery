@@ -416,7 +416,7 @@ async function shoot(g: Game, yui: Character) {
   audio.sparkle(5);
   yui.emote("cheer", 1.8);
   await bounceOut(ball, rad, v(0.4, 0.0, 1.2), 1.4);
-  await g.say("yui", "**Nice shot!** Yay!", "ナイスシュート！ やったー！");
+  await g.say("yui", "Yay!", "やったー！");
   put();
 }
 
@@ -556,7 +556,7 @@ function buildPlate(): THREE.Object3D {
 /**
  * Outside in front of the school: Ken pitches, the player swings the child's bat (taken from
  * the gym's bucket) and the ball smashes a school window. Nobody mentions it: a normal
- * celebration, then back to the gym (the window is whole again in the town).
+ * celebration, then back to the gym (the broken window persists in town).
  */
 async function homeRun(g: Game, pitcher: Character) {
   const B = CUTAWAY.baseball;
@@ -574,15 +574,33 @@ async function homeRun(g: Game, pitcher: Character) {
     freeHand(g);
     g.holdItem(me, "bat", bat.m, 0.75);
     const ball = buildPlayBall("#fafafa", 0.045);
-    g.town.scene.add(ball);
-    const release = pitcher.position.clone().add(v(0, 1.2, 0.3));
+    ball.name = "pitch-ball";
+    // The palm is the same attachment used for the other held equipment. Place
+    // the ball just outside the fist, clear of both the fingers and forearm.
+    pitcher.emptyHand();
+    pitcher.setPitch(0);
+    pitcher.hold(ball, { length: 0, grip: 0 });
+    // hold() rotates the object's +Y across the palm (+Z in hand space).
+    // Account for the grip's own 2 cm forward offset when clearing the fist.
+    ball.position.y = 0.092;
+    ball.userData.pitchPhase = "held";
     const swing = me.position.clone().add(v(0.3, 0.8, -0.3));
-    ball.position.copy(release);
     await wait(0.5);
     await g.say("ken", "Ready? Here it comes!", "いくよ！");
     g.dialogue.hide();
-    pitcher.emote("give", 0.5);
+    await animate(0.4, (k) => pitcher.setPitch(ease.inOut(k)));
+    pitcher.root.updateMatrixWorld(true);
+    const release = ball.getWorldPosition(new THREE.Vector3());
+    // Preserve the exact hand transform when changing parents. Flight starts
+    // at that world point, rather than an offset from Ken's feet.
+    g.town.scene.attach(ball);
+    pitcher.emptyHand();
+    ball.userData.pitchPhase = "release";
+    // One rendered release frame also makes the hand-to-flight handoff legible.
+    await wait(0.04);
+    ball.userData.pitchPhase = "flight";
     await flight(ball, release, swing, 0.15, 0.55, 12);
+    pitcher.setPitch(null);
     me.emote("jump", 0.6);
     audio.tone(196, 0.06, { type: "square", gain: 0.2 });
     audio.bounce(2.2);

@@ -36,7 +36,7 @@ import { ZooArea } from "../world/areas/zoo.ts";
 import { MarketArea } from "../world/areas/market.ts";
 import { GymArea } from "../world/areas/gym.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
-import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL } from "../world/areas/townLayout.ts";
+import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS } from "../world/areas/townLayout.ts";
 import { GLYPH_POLICY, glyphExample, glyphName, glyphNameJa, glyphScore, judgeGlyph, splitGlyphs, type GlyphVerdict } from "../recognition/glyphs.ts";
 import { Character } from "../world/characters.ts";
 import { Effects } from "../world/effects.ts";
@@ -227,6 +227,8 @@ export class Game {
   /** The level room the player is in (or was last in). */
   room: RoomArea = this.store;
   place: RoomPlace = "store";
+  /** Frozen for this visit: completion during the visit leaves the host indoors. Never saved. */
+  hostAway = false;
   private schoolArea: ClassroomArea | null = null;
   private zooArea: ZooArea | null = null;
   private marketArea: MarketArea | null = null;
@@ -238,6 +240,10 @@ export class Game {
   private readonly characters: Character[];
   private readonly obstruction: ObstructionFade;
   private entrance: { id: NpcId; phase: "door" | "follow" | "custom" } | null = null;
+  /** How open each room's door is, so a group's next entrance never snaps it shut first. */
+  private doorOpen = new WeakMap<RoomArea, number>();
+  private doorSwing = 0;
+  private doorClose = 0;
   private placeWait: { resolve: (id: PlaceId) => void } | null = null;
   private townLoopStarted = false;
   private labels = new Map<PlaceId, HTMLDivElement>();
@@ -621,7 +627,7 @@ export class Game {
         continue;
       }
       const d = Math.hypot(c.position.x - this.player.position.x, c.position.z - this.player.position.z);
-      const isHost = c === this.host;
+      const isHost = !this.hostAway && c === this.host;
       const wandering = this.ambient.has(id);
       const engaged = c === partner || (isHost && d < 4.5) || (!wandering && d < 2.2) || (wandering && d < 1.5 && !c.moving);
       c.lookTarget = engaged ? playerFace : null;
@@ -962,9 +968,6 @@ export class Game {
     const who: [NpcId, keyof typeof TOWN_STROLL][] = [];
     who.push(["taro", "shops"]);
     if (p("school") >= 1) who.push(["ken", "campus"], ["yui", "campus"]);
-    if (p("zoo") >= 1) who.push(["oka", "zoo"]);
-    if (p("market") >= 1) who.push(["green", "market"]);
-    if (p("gym") >= 0.5) who.push(["kato", "gym"]);
     for (const [i, [id, where]] of who.entries()) {
       const c = this.cast[id];
       const spots = TOWN_STROLL[where];
@@ -975,6 +978,32 @@ export class Game {
       c.place(spots[n].x, spots[n].z, Math.random() * Math.PI * 2);
       this.strollers.add(id);
       void this.stroll(id, spots, n, token);
+    }
+    for (const place of ROOM_PLACES) {
+      if (p(place) < 1) continue;
+      const id = HOSTS[place];
+      const c = this.cast[id];
+      const station = OWNER_STATIONS[place];
+      c.stop();
+      this.town.scene.add(c.root);
+      c.holdPosition = true;
+      c.collide = (x, z, r) => this.town.nav.collides(x, z, r);
+      c.router = (ax, az, bx, bz) => this.town.nav.route(ax, az, bx, bz);
+      c.place(station.x, station.z, 0);
+      this.strollers.add(id);
+      void this.ownerIdle(id, token);
+    }
+  }
+
+  /** Owners stay findable at their station; conversations interrupt these little idle turns. */
+  private async ownerIdle(id: NpcId, token: number) {
+    const c = this.cast[id];
+    while (token === this.strollToken && this.area === "town") {
+      await wait(3 + Math.random() * 3);
+      if (token !== this.strollToken || this.area !== "town") return;
+      if (this.strollPaused(id) || this.scripting) continue;
+      c.faceHeading((Math.random() - 0.5) * 1.2);
+      if (Math.random() < 0.35) c.emote("wave", 1.2);
     }
   }
 
@@ -1019,6 +1048,7 @@ export class Game {
     this.strollToken++;
     for (const id of this.strollers) {
       const c = this.cast[id];
+      c.holdPosition = false;
       c.stop();
       c.root.removeFromParent();
     }
@@ -1045,7 +1075,7 @@ export class Game {
   }
 
   /** Walk into a level room: the player at the door, the host at work, saved things in place. */
-  enterRoom(place: RoomPlace) {
+  enterRoom(place: RoomPlace, keepHost = false) {
     this.finishAfterTalk();
     this.wardrobe.close();
     this.setTownMap(false);
@@ -1054,6 +1084,8 @@ export class Game {
     this.hud.showMap(false);
     this.area = place;
     this.place = place;
+    this.hostAway = !keepHost && placeProgress(this.save, place) >= 1;
+    this.hostIdle = 0;
     this.room = this.areaOf(place);
     const room = this.room;
     this.doorAnchor = positionDoorHotspot(this.doorHotspot, room.door);
@@ -1076,10 +1108,10 @@ export class Game {
       c.router = (ax, az, bx, bz) => room.nav.route(ax, az, bx, bz);
     };
     add(this.player);
-    add(this.host);
+    if (!this.hostAway) add(this.host);
     this.ensurePen();
     this.player.place(room.door.x - 0.6, room.door.z, -Math.PI / 2);
-    this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
+    if (!this.hostAway) this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
     this.rebuildSlots();
     this.setRoomLevel(this.roomLevel(), true);
     this.focus(room.views.overview, true);
@@ -1091,6 +1123,7 @@ export class Game {
   }
 
   enterTown(from: PlaceId | null) {
+    const newlyComplete = from && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
     this.finishAfterTalk();
     this.wardrobe.close();
     this.hud.setTalkBubble(null);
@@ -1130,6 +1163,11 @@ export class Game {
     this.hud.showMap(true);
     this.updateTownFollow(true);
     this.startStrollers();
+    if (newlyComplete && from) {
+      const owner = this.cast[HOSTS[from]];
+      owner.faceTo(this.player.position.x, this.player.position.z);
+      owner.emote("wave", 1.5);
+    }
     this.engine.setLensShift(0);
     this.hud.setPlace("Magic Town", "まほうの まち", 0, 0);
     const next = this.nextPlace();
@@ -1369,6 +1407,7 @@ export class Game {
    * both faces (no walls or furniture in between) wins.
    */
   talkView(a: Character, b: Character): View {
+    if (this.inLevelRoom && (a.root.parent !== this.room.scene || b.root.parent !== this.room.scene)) return this.room.views.overview;
     const pa = a.position;
     const pb = b.position;
     const dir = new THREE.Vector3().subVectors(pb, pa).setY(0);
@@ -2030,11 +2069,12 @@ export class Game {
     // The doorway is outside the walkable room: no collision until they are inside.
     c.collide = null;
     c.router = null;
+    // A compact walk through the narrow doorway: arms close to the body, no gestures.
+    c.tuckArms = true;
     const follows = opts.frame !== false && !opts.walkView;
     this.entrance = { id, phase: opts.frame === false ? "custom" : "door" };
     if (opts.frame !== false) this.focus(room.views.door);
-    audio.door();
-    await animate(0.4, (k) => room.setDoor(ease.out(k)));
+    await this.openDoor(room);
     const followView = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
     const track = () => {
       if (!follows || this.entrance?.phase !== "follow") return;
@@ -2049,7 +2089,8 @@ export class Game {
         track();
       });
       this.inRoom(c);
-      if (!opts.keepDoor) void animate(0.5, (k) => room.setDoor(1 - ease.inOut(k)));
+      c.tuckArms = false;
+      if (!opts.keepDoor) this.closeDoorSoon(room);
       if (opts.walkView) this.focus(opts.walkView);
       if (this.entrance) this.entrance.phase = follows ? "follow" : "custom";
       if (opts.clearStage === false) {
@@ -2068,8 +2109,39 @@ export class Game {
       }
       track();
     } finally {
+      c.tuckArms = false;
       this.entrance = null;
     }
+  }
+
+  /** Open the door (no-op and no sound if it is already open) and cancel any pending close. */
+  private async openDoor(room: RoomArea) {
+    this.doorClose++;
+    if ((this.doorOpen.get(room) ?? 0) >= 0.99) return;
+    audio.door();
+    await this.swingDoor(room, 1, 0.4);
+  }
+
+  /**
+   * Close the door once the last person is through: a following entrance within the delay
+   * cancels it, so a group never has the door shut between them.
+   */
+  private closeDoorSoon(room: RoomArea, delay = 0.7) {
+    const token = ++this.doorClose;
+    void wait(delay).then(() => {
+      if (token === this.doorClose) void this.swingDoor(room, 0, 0.5);
+    });
+  }
+
+  private async swingDoor(room: RoomArea, to: number, seconds: number) {
+    const from = this.doorOpen.get(room) ?? 0;
+    const token = ++this.doorSwing;
+    await animate(seconds, (k) => {
+      if (token !== this.doorSwing) return;
+      const open = from + (to - from) * ease.inOut(k);
+      this.doorOpen.set(room, open);
+      room.setDoor(open);
+    });
   }
 
   private async entranceWalk(c: Character, x: number, z: number, walk: Promise<boolean | void>, track: (elapsed: number) => void, occupiedTolerance = 0.1) {
@@ -2123,13 +2195,14 @@ export class Game {
     this.ambient.delete(id);
     c.stop();
     await c.go(doorInsideX(room.door), room.door.z);
-    audio.door();
-    await animate(0.3, (k) => room.setDoor(ease.out(k)));
+    await this.openDoor(room);
     c.collide = null;
     c.router = null;
+    c.tuckArms = true;
     await c.walkTo(room.door.outsideX, room.door.z);
+    c.tuckArms = false;
     room.scene.remove(c.root);
-    void animate(0.4, (k) => room.setDoor(1 - k));
+    this.closeDoorSoon(room, 0.2);
   }
 
   /** Fly an object (a new copy of a word kind) into a character's hand. */
@@ -2329,7 +2402,7 @@ export class Game {
     const talk: AfterTalkSession = {
       id, controller: new AbortController(), phase: "approaching",
       seatedHeading: c.seated ? c.heading : null, resumeFollow: !town && this.followingRoom === this.room,
-      host: !town && id === this.hostId
+      host: !town && !this.hostAway && id === this.hostId
     };
     this.afterTalk = talk;
     this.scripting = true;
@@ -2345,7 +2418,7 @@ export class Game {
     const key = `${where}:${id}`;
     const count = this.talkCounts.get(key) ?? 0;
     const rewards = this.save.rewards ?? { earned: [], worn: [] };
-    const plan = pickTalk(where, id, count, rewards.earned, rewards.worn);
+    const plan = pickTalk(where, id, count, rewards.earned, rewards.worn, ROOM_PLACES.filter((p) => placeProgress(this.save, p) >= 1));
     this.acknowledgeTalk(c);
     try {
       await this.walkUpTo(c, signal);
@@ -2411,7 +2484,7 @@ export class Game {
     this.afterTalk = null;
     talk.controller.abort();
     const c = this.cast[talk.id];
-    c.holdPosition = false;
+    c.holdPosition = this.area === "town" && ROOM_PLACES.some((p) => HOSTS[p] === talk.id);
     if (talk.seatedHeading !== null) {
       c.faceHeading(talk.seatedHeading);
       c.setBase("sit");
@@ -2434,6 +2507,7 @@ export class Game {
 
   // ------------------------------------------------------------ ambient shoppers
   startAmbient(id: NpcId) {
+    if (this.hostAway && id === this.hostId) return;
     if (this.ambient.has(id)) return;
     const token = Symbol();
     this.ambient.set(id, token);
@@ -2475,12 +2549,12 @@ export class Game {
         const f = room.slots[slot] ? room.slots[slot].anchors[0].p : room.spots[slot].face;
         c.faceTo(f.x, f.z);
         c.emote(!room.slots[slot] || this.slotDone(slot) ? "point" : "think", 1.4);
-      } else if (place === "store" && z < 1) {
+      } else if (place === "store" && z < 1 && !this.hostAway) {
         c.faceTo(PENNY_SPOT.x, PENNY_SPOT.z);
         c.emote("give", 1.0);
         audio.coin();
         this.cast.penny.emote("nod", 0.8);
-      } else if (place === "school") {
+      } else if (place === "school" && !this.hostAway) {
         c.faceTo(room.hostSpot.x, room.hostSpot.z);
         c.emote(Math.random() < 0.5 ? "wave" : "laugh", 1.0);
       }

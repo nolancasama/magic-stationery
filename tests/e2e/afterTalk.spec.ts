@@ -4,6 +4,8 @@ import type { Game } from "../../src/game/game.ts";
 interface Api {
   game: Game;
   state(): { area: string | null; waiting: string };
+  clickSlot(id: string): boolean;
+  drawExample(word: string): boolean;
 }
 type Talk = Game["afterTalkState"];
 type Who = keyof Game["cast"];
@@ -11,6 +13,69 @@ type Who = keyof Game["cast"];
 const api = (page: Page) => page.evaluate(() => (window as unknown as { __ms?: Api }).__ms?.state());
 const talkState = (page: Page) => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.afterTalkState);
 const rewardEvents = (page: Page) => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith("reward:")));
+
+const OWNERS = [
+  { place: "store", who: "penny" }, { place: "school", who: "mori" }, { place: "zoo", who: "oka" },
+  { place: "market", who: "green" }, { place: "gym", who: "kato" }
+] as const;
+
+async function roomReady(page: Page, place: typeof OWNERS[number]["place"]) {
+  await expect.poll(() => page.evaluate((id) => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return g.area === id && !g.scripting && g.waitingFor === "";
+  }, place), { timeout: 30_000 }).toBe(true);
+}
+
+/** Leave through the normal button, advancing the existing town completion announcement. */
+async function leaveRoom(page: Page) {
+  await page.locator("[data-test=town]").click();
+  await expect.poll(async () => {
+    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await next.isVisible()) await next.click().catch(() => {});
+    return page.evaluate(() => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      return g.area === "town" && g.waitingFor === "place" && !g.scripting;
+    });
+  }, { timeout: 30_000 }).toBe(true);
+}
+
+/** Play only Taro's last store step; the debug preset has restored the other displays. */
+async function finishStore(page: Page) {
+  let sawPennyFinalLine = false;
+  let sawRestoredLine = false;
+  await expect.poll(async () => {
+    const s = await api(page);
+    const line = await page.evaluate(() => document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null);
+    sawPennyFinalLine ||= !!line?.includes("My shop is back! Thank you!");
+    sawRestoredLine ||= !!line?.includes("The Stationery Store is restored!");
+    const status = await page.evaluate(() => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      return { complete: !!g.save.store.slots.schoolbags, inside: g.cast.penny.root.parent === g.store.scene,
+        done: g.save.store.steps.includes("taro") && !g.scripting && g.waitingFor === "" };
+    });
+    if (status.complete) expect(status.inside, "Penny stays inside throughout the completed visit").toBe(true);
+    if (status.done) return true;
+    const complete = page.locator("[data-test=complete-next]");
+    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await complete.isVisible()) await complete.click();
+    else if (s?.waiting === "ask") {
+      const question = await page.locator(".ask .q").textContent() ?? "";
+      const cards = page.locator(".ask .say-card.tappable");
+      const answer = /My schoolbag!/i.test(question) ? "Here you are."
+        : /schoolbag/i.test(question) ? "No, I don't." : "Yes, I do.";
+      const card = await cards.count() === 1 ? cards.first()
+        : cards.filter({ hasText: answer }).first();
+      if (await card.isVisible()) await card.click().catch(() => {});
+    } else if (s?.waiting.startsWith("slot:")) {
+      expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.clickSlot(id), s.waiting.slice(5).split(",")[0])).toBe(true);
+    } else if (s?.waiting === "draw") {
+      expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.drawExample("schoolbag"))).toBe(true);
+    } else if (await next.isVisible()) await next.click().catch(() => {});
+    return false;
+  }, { timeout: 90_000, intervals: [150, 250] }).toBe(true);
+  expect(sawPennyFinalLine, "the real final Penny dialogue played").toBe(true);
+  expect(sawRestoredLine, "the real restoration announcement played").toBe(true);
+}
 
 async function townReady(page: Page) {
   await expect.poll(async () => {
@@ -140,14 +205,23 @@ test("a click on someone far away is acknowledged at once: a waiting bubble unti
   expect(errors).toEqual([]);
 });
 
-test("people in town and in restored places talk; the host's reward comes once, is worn, saved, and New Game clears it", async ({ page }) => {
-  test.setTimeout(150_000);
+test("Penny stays through the store finale, moves outside after leaving, and gives her reward once; reload and New Game preserve the right state", async ({ page }) => {
+  test.setTimeout(210_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/?e2e=1&debug=1&go=1&speed=1");
+  await page.goto("/?e2e=1&debug=1&go=1&speed=5");
   await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
   await page.locator(".dbg-head").click();
-  await page.evaluate(() => { (window as unknown as { __ms: Api }).__ms.game.save.settings.mic = false; });
+  // Keep just Taro's last step unfinished so completion happens during a real visit.
+  await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    g.save.settings.mic = false;
+    g.save.store.steps = g.save.store.steps.filter((s) => s !== "taro");
+    delete g.save.store.slots.schoolbags;
+    g.persist();
+  });
+  await page.reload();
+  await page.locator(".dbg-head").click();
   await townReady(page);
 
   // Town: a stroller stops, talks, then strolls on.
@@ -162,11 +236,53 @@ test("people in town and in restored places talk; the host's reward comes once, 
   await expect.poll(() => page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.cast[id as Who].moving, who),
     { timeout: 20_000, message: "the stroller walks on after the talk" }).toBe(true);
 
-  // The restored store: Ms. Penny's challenge gives the player a pencil hat, once.
+  // Finishing the store keeps Penny in the scene after 100%, the final lines and free exploration.
   expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.travelTo("store"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return g.area === "store" && g.cast.penny.root.parent === g.store.scene;
+  }), { timeout: 30_000 }).toBe(true);
+  await finishStore(page);
   await expect.poll(async () => (await talkState(page)).available.includes("penny"), { timeout: 30_000 }).toBe(true);
-  await standNear(page, "penny");
+  await leaveRoom(page);
+  expect(await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    const door = g.town.places.store.door;
+    return { outside: g.cast.penny.root.parent === g.town.scene,
+      distance: Math.hypot(g.cast.penny.position.x - door.x, g.cast.penny.position.z - door.z) };
+  })).toMatchObject({ outside: true, distance: expect.any(Number) });
+  expect(await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    const door = g.town.places.store.door;
+    return Math.hypot(g.cast.penny.position.x - door.x, g.cast.penny.position.z - door.z);
+  })).toBeLessThan(4);
+
+  // The completed store has its shoppers and displays, but Penny stays outside on revisits.
+  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.travelTo("store"))).toBe(true);
+  await roomReady(page, "store");
+  expect(await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return { pennyInside: g.cast.penny.root.parent === g.store.scene,
+      restored: Object.values(g.store.slots).every((s) => s.items.length > 0) };
+  })).toEqual({ pennyInside: false, restored: true });
+  expect((await talkState(page)).available).not.toContain("penny");
+  expect((await talkState(page)).available).toContain("ken");
+  await standNear(page, "ken");
+  await clickPerson(page, "ken");
+  await finish(page, "Yes, I do.");
+  await leaveRoom(page);
+
+  // Outdoor owners use the same immediate approach acknowledgment and reward challenge.
+  await standAway(page, "penny", 4.5);
   await clickPerson(page, "penny");
+  await expect.poll(() => bubbleShown(page), { timeout: 1_000 }).toBe(true);
+  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  await expect.poll(async () => {
+    if ((await talkState(page)).phase === "answer") return true;
+    if (await next.isVisible()) await next.click().catch(() => {});
+    return false;
+  }, { timeout: 20_000 }).toBe(true);
+  await expect(page.locator(".ask .q")).toContainText("Do you have a pencil?");
   await finish(page, "Yes, I do.");
   expect((await talkState(page)).earned).toEqual(["pencilHat"]);
   expect(await rewardEvents(page)).toEqual(["reward:pencilHat"]);
@@ -182,6 +298,10 @@ test("people in town and in restored places talk; the host's reward comes once, 
   await page.reload(); // go=1 resumes the save straight into town
   await townReady(page);
   expect(await talkState(page)).toMatchObject({ earned: ["pencilHat"], worn: ["pencilHat"] });
+  expect(await page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return g.cast.penny.root.parent === g.town.scene;
+  })).toBe(true);
 
   // New Game: everything from the old save goes, settings stay.
   await page.goto("/?e2e=1&speed=3");
@@ -193,5 +313,53 @@ test("people in town and in restored places talk; the host's reward comes once, 
       window: g.town.windowBroken, onlooker: g.town.windowOnlookerVisible };
   });
   expect(fresh).toMatchObject({ rewards: { earned: [], worn: [] }, gym: [], store: [], started: false, mic: false, window: false, onlooker: false });
+  await page.click("[data-test=start]");
+  await expect.poll(async () => {
+    if (await next.isVisible()) await next.click().catch(() => {});
+    return (await api(page))?.waiting === "place";
+  }, { timeout: 30_000 }).toBe(true);
+  expect((await talkState(page)).available).not.toContain("penny");
+  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.travelTo("store"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return g.area === "store" && g.cast.penny.root.parent === g.store.scene;
+  }), { timeout: 30_000 }).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a completed preset puts all five owners in town and omits each host on room revisits", async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/?e2e=1&debug=1&go=1&speed=5");
+  await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
+  await page.locator(".dbg-head").click();
+  await townReady(page);
+  expect(await page.evaluate((owners) => {
+    const g = (window as unknown as { __ms: Api }).__ms.game;
+    return owners.map(({ who }) => g.cast[who].root.parent === g.town.scene);
+  }, OWNERS)).toEqual([true, true, true, true, true]);
+  expect((await talkState(page)).available).toEqual(expect.arrayContaining(OWNERS.map(({ who }) => who)));
+
+  for (const { place, who } of OWNERS) {
+    expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.travelTo(id), place)).toBe(true);
+    await roomReady(page, place);
+    expect(await page.evaluate((id) => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      return g.cast[id].root.parent === g.room.scene;
+    }, who), `${who} is absent from the completed ${place}`).toBe(false);
+    expect((await talkState(page)).available).not.toContain(who);
+    await expect.poll(async () => {
+      // A revisit can end its entry walk beside the door; dismiss its normal exit prompt to talk.
+      const no = page.locator("[data-test=door-exit-no]");
+      if (await no.isVisible()) await no.click();
+      return (await talkState(page)).available.length;
+    }, { timeout: 10_000, message: `${place} retains ambient talkers` }).toBeGreaterThan(0);
+    await leaveRoom(page);
+    expect(await page.evaluate((id) => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      return g.cast[id].root.parent === g.town.scene;
+    }, who)).toBe(true);
+  }
   expect(errors).toEqual([]);
 });

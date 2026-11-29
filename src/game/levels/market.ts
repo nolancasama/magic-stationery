@@ -26,7 +26,7 @@ import type { PhraseId } from "../../speech/phrases.ts";
 import { tts } from "../../speech/tts.ts";
 import { voiceOf } from "../../ui/dialogue.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
-import { CHECKOUT, GREEN_AISLE, GREEN_SPOT, VIEWS, type MarketSlotId } from "../../world/areas/market.ts";
+import { CHECKOUT, GREEN_AISLE, GREEN_SPOT, REGISTER_KEY, REGISTER_SPOT, VIEWS, type MarketSlotId } from "../../world/areas/market.ts";
 import type { Slot, View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
 import { animate, arc, ease, wait } from "../../world/tween.ts";
@@ -389,11 +389,37 @@ async function checkout(g: Game, who: NpcId, items: number) {
   await c.go(CHECKOUT.x, CHECKOUT.z);
   c.faceTo(green.position.x, green.position.z);
   green.faceTo(c.position.x, c.position.z);
+  green.emote("nod", 0.2);
+  await wait(0.12);
+  const previousLook = green.lookTarget;
+  green.lookTarget = null;
+  await green.go(REGISTER_SPOT.x, REGISTER_SPOT.z);
+  green.faceHeading(0);
+  await wait(0.24);
+  // Walking stops within 5 cm and turning is damped. Dock at the workstation
+  // after the turn so every press uses the measured hand/key alignment.
+  green.place(REGISTER_SPOT.x, REGISTER_SPOT.z, 0);
+  const state = green.root.userData;
+  state.registerBeeps = 0;
+  state.registerKey = REGISTER_KEY;
+  state.registerPhase = "reach";
+  await animate(0.1, (k) => green.setRegisterPress(0, k));
   for (let i = 0; i < items; i++) {
+    state.registerPhase = "reach";
+    await animate(0.1, (k) => green.setRegisterPress(k));
+    state.registerPhase = "press";
+    state.registerBeeps++;
     audio.tone(1568, 0.08, { type: "square", gain: 0.08 });
-    green.emote("give", 0.3);
-    await wait(0.3);
+    await wait(0.06);
+    state.registerPhase = "retract";
+    await animate(0.1, (k) => green.setRegisterPress(1 - k));
   }
+  await animate(0.1, (k) => green.setRegisterPress(0, 1 - k));
+  green.setRegisterPress(null);
+  state.registerPhase = "done";
+  green.faceTo(c.position.x, c.position.z);
+  green.lookTarget = previousLook;
+  await wait(0.1);
   audio.coin();
   await g.say("green", "Thank you! Come again!", "ありがとう！ また きてね！");
   c.emote("wave", 1.2);

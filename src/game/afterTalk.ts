@@ -142,8 +142,16 @@ const PLACE_TALK: Record<RoomPlace, Talk[]> = {
   ]
 };
 
-/** Strollers in town (Taro is the guide and keeps his own talk). */
+/** People in town (Taro is the guide and keeps his own talk). */
 export const TOWN_TALK: Partial<Record<NpcId, Talk[]>> = {
+  penny: [
+    ask({ en: "Do you like **pens**?", ja: "ペンは すきですか？" }, ["likeYes", "likeNo"], "「Yes, I do.」／「No, I don't.」"),
+    thanks("Come to my **shop** again!", "また おみせに きてね！")
+  ],
+  mori: [
+    ask({ en: "What **subject** do you like?", ja: "どの きょうかが すきですか？" }, ["iLikeEnglish", "iLikeMath", "iLikePE"], "「I like ___.」"),
+    thanks("Our **school** is lovely now!", "がっこうが すてきに なったね！")
+  ],
   ken: [
     ask({ en: "What **subject** do you like?", ja: "どの きょうかが すきですか？" }, ["iLikePE", "iLikeEnglish", "iLikeMath"], "「I like ___.」",
       { reply: { iLikePE: { en: "Me too! I like **P.E.**!", ja: "ぼくも！ たいいくが すき！" }, default: { en: "Cool! I like **P.E.**!", ja: "いいね！ ぼくは たいいくが すき！" } } }),
@@ -185,16 +193,20 @@ export function hostOf(place: RoomPlace): NpcId {
 
 /**
  * What a person says this time. `count`: how many times they were talked to before (rotates
- * the small talk so the same line does not come twice in a row).
+ * the small talk so the same line does not come twice in a row). `completed` determines which
+ * town owners may offer their own place's challenge; room talk already requires restoration.
  */
-export function pickTalk(where: RoomPlace | "town", who: NpcId, count: number, earned: readonly RewardId[], worn: readonly RewardId[]): Talk {
-  if (where !== "town" && who === HOSTS[where] && !earned.includes(PLACE_REWARD[where])) {
-    const c = CHALLENGE[where];
-    return { lines: c.lines, question: c.question, reward: PLACE_REWARD[where] };
+export function pickTalk(where: RoomPlace | "town", who: NpcId, count: number, earned: readonly RewardId[], worn: readonly RewardId[], completed: readonly RoomPlace[] = []): Talk {
+  const ownerPlace = where === "town"
+    ? completed.find((place) => who === HOSTS[place])
+    : who === HOSTS[where] ? where : undefined;
+  if (ownerPlace && !earned.includes(PLACE_REWARD[ownerPlace])) {
+    const c = CHALLENGE[ownerPlace];
+    return { lines: c.lines, question: c.question, reward: PLACE_REWARD[ownerPlace] };
   }
   const pool = where === "town" ? TOWN_TALK[who] ?? [thanks("Hello!", "こんにちは！")] : PLACE_TALK[where];
   // Hosts who already gave the reward still ask their challenge question now and then.
-  const options = where !== "town" && who === HOSTS[where] ? [...pool, { lines: CHALLENGE[where].lines, question: CHALLENGE[where].question }] : pool;
+  const options = ownerPlace ? [...pool, { lines: CHALLENGE[ownerPlace].lines, question: CHALLENGE[ownerPlace].question }] : pool;
   const talk = options[count % options.length];
   // Every other talk, someone wearing a reward hears about it.
   const wearing = worn[count % Math.max(1, worn.length)];

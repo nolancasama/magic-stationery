@@ -25,6 +25,23 @@ afterAll(() => vi.unstubAllGlobals());
 
 describe("room entrances", () => {
   it.each([
+    ["store", StoreArea], ["classroom", ClassroomArea],
+    ["market", MarketArea], ["gym", GymArea]
+  ] as const)("%s exposes one clean casing surface at both jambs and the lintel", (_name, Area) => {
+    const room = new Area();
+    room.setDoor(1);
+    room.scene.updateMatrixWorld(true);
+    // Include the skirting/wainscot heights and the former wall/header junction.
+    for (const [y, z] of [[0.13, 0.957], [0.63, 0.973], [1.61, 0.941], [2.49, 0.967], [1.63, 2.453], [2.51, 1.683]]) {
+      const ray = new Raycaster(new Vector3(4, y, z), new Vector3(1, 0, 0), 0, 0.8);
+      const hits = ray.intersectObjects(room.scene.children, true);
+      expect(hits[0]?.point.x).toBeCloseTo(4.46, 5);
+      // Coplanar overlapping fronts yield two hits at the same distance.
+      expect(hits.filter((hit) => Math.abs(hit.distance - hits[0].distance) < 0.00001)).toHaveLength(1);
+    }
+  });
+
+  it.each([
     ["store", StoreArea], ["classroom", ClassroomArea], ["zoo", ZooArea],
     ["market", MarketArea], ["gym", GymArea]
   ] as const)("%s has a clear walk through the open door", (_name, Area) => {
@@ -45,6 +62,25 @@ describe("room entrances", () => {
     for (const y of [0.12, 0.9, 1.8]) {
       for (const z of [door.z - radius, door.z, door.z + radius]) {
         const ray = new Raycaster(new Vector3(door.outsideX, y, z), new Vector3(-1, 0, 0), 0, door.outsideX - insideX);
+        expect(ray.intersectObjects(room.scene.children, true)).toHaveLength(0);
+      }
+    }
+  });
+
+  // Hands of a walking person reach ~0.4 m either side of the centre line (arms tucked in the
+  // doorway): the open leaf and both jambs must leave that lane clear, not just the nav radius.
+  it.each([
+    ["store", StoreArea], ["classroom", ClassroomArea],
+    ["market", MarketArea], ["gym", GymArea]
+  ] as const)("%s leaves a hand-wide lane through the open door", (_name, Area) => {
+    const room = new Area();
+    const { door } = room;
+    room.setDoor(1);
+    room.scene.updateMatrixWorld(true);
+    const insideX = doorInsideX(door);
+    for (const y of [0.7, 1.0, 1.3]) {
+      for (const z of [door.z - 0.42, door.z + 0.42]) {
+        const ray = new Raycaster(new Vector3(door.outsideX + 0.3, y, z), new Vector3(-1, 0, 0), 0, door.outsideX + 0.3 - insideX);
         expect(ray.intersectObjects(room.scene.children, true)).toHaveLength(0);
       }
     }
@@ -76,7 +112,8 @@ describe("room entrances", () => {
     const gym = new GymArea();
     const taro = new Character(CAST.taro.look);
     const game = Object.assign(Object.create(Game.prototype), {
-      room: market, cast: { taro }, ambient: new Set(["taro"])
+      room: market, cast: { taro }, ambient: new Set(["taro"]),
+      doorOpen: new WeakMap(), doorSwing: 0, doorClose: 0
     }) as Game;
     game.inRoom(taro);
     taro.place(2.1, 1.45);

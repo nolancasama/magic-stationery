@@ -68,6 +68,24 @@ function expectRouteClear(route: Rect, name: string): void {
 }
 
 describe("town layout", () => {
+  it("owner stations are reachable, near their building and clear of every door", () => {
+    for (const id of ids) {
+      const s = L.OWNER_STATIONS[id];
+      const door = L.PLACES[id].door;
+      expect(nav.collides(s.x, s.z, nav.agentRadius), id).toBe(false);
+      expect(reaches(L.SPAWN, s), `${id} station approach`).toBe(true);
+      expect(reaches(door, s), `${id} door to station`).toBe(true);
+      expect(Math.hypot(s.x - door.x, s.z - door.z), id).toBeLessThan(4);
+      for (const other of ids) {
+        const d = L.PLACES[other].door;
+        expect(Math.hypot(s.x - d.x, s.z - d.z), `${id} / ${other} hotspot`).toBeGreaterThan(1.4);
+      }
+      for (const corridor of doorCorridors()) {
+        expect(discClearance(s.x, s.z, nav.agentRadius, corridor.rect), `${id} / ${corridor.name}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("the spawn, every door and every stroll spot are free", () => {
     expect(nav.collides(L.SPAWN.x, L.SPAWN.z, nav.agentRadius)).toBe(false);
     for (const id of ids) expect(nav.collides(L.PLACES[id].door.x, L.PLACES[id].door.z, nav.agentRadius), id).toBe(false);

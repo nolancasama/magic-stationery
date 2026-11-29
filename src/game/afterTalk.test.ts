@@ -43,6 +43,52 @@ describe("optional conversations", () => {
     expect(pickTalk("town", "kato", 0, [], []).question?.options).toEqual(["yesICan", "noICant"]);
   });
 
+  it("offers each completed town owner's own challenge until its reward is earned", () => {
+    for (const place of PLACES) {
+      const host = hostOf(place);
+      const indoor = pickTalk(place, host, 0, [], []);
+      for (const count of [0, 5]) {
+        const outdoor = pickTalk("town", host, count, [], [], [place]);
+        expect(outdoor.reward).toBe(PLACE_REWARD[place]);
+        expect(outdoor.question).toEqual(indoor.question);
+        bilingual(outdoor);
+      }
+    }
+  });
+
+  it("never offers a town owner's reward before their own place is complete", () => {
+    for (const place of PLACES) {
+      const host = hostOf(place);
+      const otherPlaces = PLACES.filter((other) => other !== place);
+      for (let count = 0; count < 6; count++) {
+        expect(pickTalk("town", host, count, [], []).reward).toBeUndefined();
+        expect(pickTalk("town", host, count, [], [], otherPlaces).reward).toBeUndefined();
+      }
+    }
+    expect(pickTalk("town", "ken", 0, [], [], PLACES).reward).toBeUndefined();
+    expect(pickTalk("town", "yui", 0, [], [], PLACES).reward).toBeUndefined();
+  });
+
+  it("keeps town owner small talk, worn reactions and replayed challenges after earning the reward", () => {
+    for (const place of PLACES) {
+      const host = hostOf(place);
+      const reward = PLACE_REWARD[place];
+      const pool = TOWN_TALK[host]!;
+      expect(pool.length).toBeGreaterThan(1);
+      const first = pickTalk("town", host, 0, [reward], [], [place]);
+      expect(first).toBe(pool[0]);
+      bilingual(first);
+      const replay = pickTalk("town", host, pool.length, [reward], [], [place]);
+      expect(replay.question).toEqual(pickTalk(place, host, 0, [], []).question);
+      for (let count = 0; count < 8; count++) {
+        expect(pickTalk("town", host, count, [reward], [reward], [place]).reward).toBeUndefined();
+      }
+      const wearing = pickTalk("town", host, 1, [reward], [reward], [place]);
+      expect(wearing.lines.length).toBe(pool[1].lines.length + 1);
+      bilingual(wearing);
+    }
+  });
+
   it("other people never give rewards and do not repeat the same talk twice in a row", () => {
     const who: [RoomPlace | "town", NpcId][] = [["store", "ken"], ["school", "yui"], ["zoo", "taro"], ["market", "penny"], ["gym", "ken"],
       ...(Object.keys(TOWN_TALK) as NpcId[]).map((id) => ["town", id] as [RoomPlace | "town", NpcId])];

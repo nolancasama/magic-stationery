@@ -18,6 +18,7 @@ const listeners = new Set<Listener>();
 const live = new Set<SpeechSynthesisUtterance>(); // keep references: Chrome drops events of GC'd utterances
 const pending = new Set<() => void>();
 let cancelGeneration = 0;
+let cancelUntil = 0;
 
 const PREFERRED = [/Google US English/i, /Samantha/i, /Microsoft (Aria|Jenny|Ana|Zira)/i, /en[-_]US/i];
 
@@ -123,12 +124,32 @@ export const tts = {
 
   cancel() {
     cancelGeneration++;
+    const busy = speaking > 0 || synth?.speaking || synth?.pending;
     try {
-      synth?.cancel();
+      // An idle cancel can itself disturb Chrome's speech service during mic startup.
+      if (busy && synth) {
+        synth.cancel();
+        cancelUntil = performance.now() + 150;
+      }
     } catch {
       /* ignore */
     }
     // Browser cancel does not reliably report onend. Release duck/mic state now.
     pending.forEach((finish) => finish());
+  },
+
+  /** Cancel the model/NPC voice and let Chrome release the shared audio service. */
+  prepareToListen(): Promise<void> | void {
+    this.cancel();
+    if (!synth || performance.now() >= cancelUntil && !synth.speaking && !synth.pending) return;
+    const deadline = performance.now() + 1000;
+    return new Promise((resolve) => {
+      const check = () => {
+        const now = performance.now();
+        if (now >= deadline || now >= cancelUntil && !synth.speaking && !synth.pending) resolve();
+        else window.setTimeout(check, 25);
+      };
+      check();
+    });
   }
 };

@@ -12,7 +12,7 @@ import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materia
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import type { Anchor, RoomArea, Slot, View } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, type Anchor, type RoomArea, type Slot, type View } from "./room.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const e = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
@@ -24,6 +24,9 @@ export const GREEN_SPOT = { x: -3.3, z: -1.62 };
 export const GREEN_AISLE = { x: -1.98, z: -1.8 };
 /** Where customers stand to pay (in front of the register). */
 export const CHECKOUT = { x: -3.1, z: 0.05 };
+/** Cashier stands behind the register; the right palm meets the back row of keys. */
+export const REGISTER_SPOT = { x: -4.05, z: GREEN_SPOT.z };
+export const REGISTER_KEY = { x: -3.642, y: 1.0934, z: -1.28 };
 
 export type MarketSlotId = "apples" | "oranges" | "tomatoes" | "carrots" | "milk" | "eggs";
 export type CrateId = "apples" | "oranges" | "tomatoes" | "carrots";
@@ -126,10 +129,7 @@ export class MarketArea implements RoomArea {
     p.box(0.2, 3.5, 6.2, "#e6f1d8", { p: [-4.6, 1.75, 0] });
     p.box(0.06, 0.18, 6.0, "#689f38", { p: [-4.48, 0.09, 0] });
     // Right wall, door gap from z 1.0 to 2.4.
-    p.box(0.2, 3.5, 4.0, "#e6f1d8", { p: [4.6, 1.75, -1.0] });
-    p.box(0.2, 3.5, 0.55, "#e6f1d8", { p: [4.6, 1.75, 2.72] });
-    p.box(0.2, 1.0, 1.45, "#e6f1d8", { p: [4.6, 3.0, 1.7] });
-    p.box(0.06, 0.18, 4.0, "#689f38", { p: [4.48, 0.09, -1.0] });
+    addIndoorDoorWall(p, "#e6f1d8", { color: "#689f38", x: 4.48, depth: 0.06, height: 0.18 });
     // A welcome mat inside the door.
     p.rbox(1.0, 0.02, 1.3, 0.1, "#8d6e63", { p: [3.75, 0.03, 1.7] }, 2);
     const mesh = p.mesh(worldMat);
@@ -147,6 +147,11 @@ export class MarketArea implements RoomArea {
     for (let i = 0; i < 9; i++) p.box(0.02, 0.031, 0.42, "#546e7a", { p: [-3.15 + i * 0.15, 0.976, -0.8] });
     // Register with a screen and a scanner glass.
     p.rbox(0.5, 0.2, 0.42, 0.04, "#455a64", { p: [-3.75, 1.06, -0.85] }, 2);
+    // A broad keyboard extends toward the cashier, clear of the upright display.
+    p.box(0.42, 0.08, 0.3, "#455a64", { p: [-3.75, 1.0454, -1.21] });
+    for (let row = 0; row < 3; row++) for (let col = -1; col <= 1; col++) {
+      p.box(0.082, 0.008, 0.06, col === 1 && row === 2 ? "#66bb6a" : "#e0e7e9", { p: [-3.75 + col * 0.108, 1.0894, -1.28 + row * 0.08] });
+    }
     p.rbox(0.36, 0.24, 0.05, 0.03, "#263238", { p: [-3.75, 1.3, -1.0], r: [-0.3, 0, 0] }, 2);
     p.box(0.28, 0.16, 0.01, "#a5d6a7", { p: [-3.75, 1.31, -0.97], r: [-0.3, 0, 0] });
     p.box(0.26, 0.01, 0.2, "#90caf9", { p: [-3.3, 0.965, -0.8] });
@@ -235,10 +240,7 @@ export class MarketArea implements RoomArea {
 
   private buildDoor(): THREE.Group {
     const frame = new Parts();
-    // The jamb wraps 2 cm past the wall's end (z 1.0): no coplanar faces to z-fight.
-    frame.box(0.24, 2.5, 0.12, "#7cb342", { p: [4.6, 1.25, 0.96] });
-    frame.box(0.24, 2.5, 0.1, "#7cb342", { p: [4.6, 1.25, 2.45] });
-    frame.box(0.24, 0.12, 1.6, "#7cb342", { p: [4.6, 2.52, 1.7] });
+    addIndoorDoorFrame(frame, "#7cb342");
     this.solid(frame.mesh(worldMat));
     const door = new THREE.Group();
     door.position.set(4.6, 0, 2.4);
@@ -359,6 +361,6 @@ export class MarketArea implements RoomArea {
 
   /** Open or close the shop door (0 = shut, 1 = open). */
   setDoor(open: number) {
-    this.doorLeaf.rotation.y = -open * 1.25;
+    this.doorLeaf.rotation.y = -open * 1.5; // ~86°: the leaf stays clear of a walking hand (room.test.ts)
   }
 }

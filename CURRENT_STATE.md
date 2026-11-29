@@ -256,6 +256,9 @@ Working clone: ~/Projects/magic-stationery.
 - The pen's speech bubble covers the canvas's top-left corner (hides line starts there; drawing still works).
 - Thin lines read small from the overview camera; drawn desks look spindly.
 - Real Chromebook touchpad, microphone and Chrome recognition untested (fake recogniser only).
+- market.spec: one `enter:fallback:penny` (Penny's entrance walk missed her spot) in a full Tier 1 run on
+  2026-11-30; 3 later solo runs passed. Watch for it.
+- Checkout: the key press reads only faintly from the existing checkout camera (hand at the raised keypad).
 - Zoo: penguins can briefly overlap while walking past each other (resting places are reserved).
 - Zoo: performance on a real Chromebook unmeasured (SwiftShader only); the scene is ~118 draw calls.
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
@@ -265,9 +268,17 @@ Working clone: ~/Projects/magic-stationery.
   ran out, output was complete and passing) both reviewed and accepted by Claude; Claude added the penguin
   rest reservation, panda-garden planting and the plaza camera.
 - Town polish 2026-11-28: scenery, Taro guide and the gym fix were routed (`.ai/order-*.json`), all
-  reviewed and accepted by Claude. Nothing in flight.
+  reviewed and accepted by Claude.
+- Corrective pass 2026-11-29 (pushed 2026-11-30): speech startup (Codex, SUCCESS), owner transitions and
+  visuals (Codex; both runs stopped when Codex usage ran out, output reviewed and finished by Claude),
+  doorway crossings (Claude). Speech and visual slices ran in worktrees, now merged and removed. Nothing in flight.
 
 ## Next Steps
+- (2026-11-30) Corrective pass committed and pushed to main (Pages deploy via Actions): speech one-press startup + in-memory
+  diagnostics (`?debug=1`, `window.__ms.speechAttempts()`), owners inside until the first exit then at
+  `OWNER_STATIONS` in town with outdoor rewards, register key presses, pencil hat fit, shared door casings,
+  Ken's ball in hand, open hoop nets, Yui "Yay!", doorway tuck/door timing. Tier 1: 27/28 then market.spec
+  3/3 (one intermittent `enter:fallback:penny` in the full run). Evidence: `.ai/p4-shots/`. On a Chromebook, read the speech attempt log after a first-press failure.
 - (2026-11-29) Label / approach / book pass is live. Polish pass live since c91642f. Play the gym cutaways and the zoo chooser once on a
   real Chromebook (with the microphone: first-try rate and the "Get ready…" → "Listening…" timing).
 0. (Done 2026-11-28: town redesign + `?debug=1` committed e295bd2 and deployed; live site checked: town, map, debug panel, no page errors.)

@@ -10,7 +10,7 @@ import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materia
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix, shade } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import type { Anchor, RoomArea, Slot as BaseSlot, View } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, type Anchor, type RoomArea, type Slot as BaseSlot, type View } from "./room.ts";
 
 export type SlotId = "pencilCup" | "erasers" | "scissors" | "rulers" | "crayons" | "books" | "notebooks" | "schoolbags";
 
@@ -111,10 +111,7 @@ export class StoreArea implements RoomArea {
     p.box(0.2, 3.5, 6.2, "#f1dcbd", { p: [-4.6, 1.75, 0] });
     p.box(0.06, 0.18, 6.0, "#a8714a", { p: [-4.48, 0.09, 0] });
     // Right wall, door gap from z 1.0 to 2.4.
-    p.box(0.2, 3.5, 4.0, "#f1dcbd", { p: [4.6, 1.75, -1.0] });
-    p.box(0.2, 3.5, 0.55, "#f1dcbd", { p: [4.6, 1.75, 2.72] });
-    p.box(0.2, 1.0, 1.45, "#f1dcbd", { p: [4.6, 3.0, 1.7] });
-    p.box(0.06, 0.18, 4.0, "#a8714a", { p: [4.48, 0.09, -1.0] });
+    addIndoorDoorWall(p, "#f1dcbd", { color: "#a8714a", x: 4.48, depth: 0.06, height: 0.18 });
     // Rug.
     p.rbox(3.2, 0.02, 1.7, 0.2, "#7e57c2", { p: [0.6, 0.03, 1.95] }, 2);
     p.rbox(2.9, 0.025, 1.4, 0.16, "#b39ddb", { p: [0.6, 0.032, 1.95] }, 2);
@@ -235,10 +232,7 @@ export class StoreArea implements RoomArea {
 
   private buildDoor(): THREE.Group {
     const frame = new Parts();
-    // The jamb wraps 2 cm past the wall's end (z 1.0): no coplanar faces to z-fight.
-    frame.box(0.24, 2.5, 0.12, "#8d6e63", { p: [4.6, 1.25, 0.96] });
-    frame.box(0.24, 2.5, 0.1, "#8d6e63", { p: [4.6, 1.25, 2.45] });
-    frame.box(0.24, 0.12, 1.6, "#8d6e63", { p: [4.6, 2.52, 1.7] });
+    addIndoorDoorFrame(frame, "#8d6e63");
     frame.sphere(0.07, "#f4c542", { p: [4.44, 2.36, 1.7] }, 10, 8);
     frame.cone(0.09, 0.12, "#f4c542", { p: [4.44, 2.3, 1.7] }, 10);
     this.solid(frame.mesh(worldMat));
@@ -391,7 +385,7 @@ export class StoreArea implements RoomArea {
 
   /** Open or close the shop door (0 = shut, 1 = open). */
   setDoor(open: number) {
-    this.doorLeaf.rotation.y = -open * 1.25;
+    this.doorLeaf.rotation.y = -open * 1.5; // ~86°: the leaf stays clear of a walking hand (room.test.ts)
   }
 }
 

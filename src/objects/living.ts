@@ -39,15 +39,26 @@ export interface Living extends Made {
   h: number;
 }
 
-const texCache = new WeakMap<Art, THREE.CanvasTexture>();
+// The same art can be used by different objects: an open net must never reuse
+// a solid object's automatically filled texture (or the other way round).
+const texCache = {
+  filled: new WeakMap<Art, THREE.CanvasTexture>(),
+  open: new WeakMap<Art, THREE.CanvasTexture>()
+};
 
-export function textureOf(art: Art): THREE.CanvasTexture {
-  let t = texCache.get(art);
+/** Keep the hoop's ring and net openings clear; the child's own fills still apply. */
+export function autoFillForObject(label?: string): boolean {
+  return label !== "hoop";
+}
+
+export function textureOf(art: Art, autoFill = true): THREE.CanvasTexture {
+  const cache = autoFill ? texCache.filled : texCache.open;
+  let t = cache.get(art);
   if (!t) {
-    t = new THREE.CanvasTexture(renderArt(art, 256).canvas);
+    t = new THREE.CanvasTexture(renderArt(art, 256, { autoFill }).canvas);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
-    texCache.set(art, t);
+    cache.set(art, t);
   }
   return t;
 }
@@ -76,7 +87,7 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     uSize: { value: new THREE.Vector2(w, h) },
     glow: { value: 0 }
   };
-  const mat = new THREE.MeshBasicMaterial({ map: textureOf(art), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide, toneMapped: false });
+  const mat = new THREE.MeshBasicMaterial({ map: textureOf(art, autoFillForObject(opts.label)), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide, toneMapped: false });
   if (scissors) mat.forceSinglePass = true;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGlow = fx.glow;

@@ -47,8 +47,8 @@ const ENDPOINT_MS = 1000;
 /** Time to continue a recognisable prefix, including after an early browser endpoint. */
 const CONTINUE_MS = 3000;
 const SUCCESS_MS = 200;
-/** "Get ready…" turns into "Listening…" by this time even without the browser's audiostart. */
-const LIVE_FALLBACK_MS = 1200;
+/** After native onstart, allow engines without audiostart a short readiness grace. */
+const LIVE_FALLBACK_MS = 450;
 
 export interface AskEnv {
   micAllowed(): boolean;
@@ -57,8 +57,25 @@ export interface AskEnv {
 
 type Mode = "speech" | "tap";
 
-type SpeechTiming = RecognitionTiming | "press" | "listening" | "firstInterim" | "firstMatchingTranscript" | "firstMatchingInterim" | "final" | "judgeDone" | "accepted" | "promptResolved" | "npcLineStart";
+type SpeechTiming = RecognitionTiming | "press" | "listening" | "firstInterim" | "firstMatchingTranscript" | "firstMatchingInterim" | "final" | "judgeDone" | "accepted" | "promptResolved" | "npcLineStart" | "ttsCancel" | "ttsReady";
 export type SpeechTimings = Partial<Record<SpeechTiming, number>>;
+
+export interface SpeechAttempt {
+  id: number;
+  retryCount: number;
+  timings: SpeechTimings;
+  events: { event: SpeechTiming | "error" | "retry" | "matcherRejected"; ms: number; session: number; error?: string; transcript?: string }[];
+}
+const speechAttempts: SpeechAttempt[] = [];
+let nextAttempt = 0;
+/** Temporary diagnostics: memory only, relative milliseconds, last 20 button presses. */
+export function getSpeechAttempts(): SpeechAttempt[] {
+  return speechAttempts.map((attempt) => ({
+    ...attempt,
+    timings: Object.fromEntries(Object.entries(attempt.timings).map(([mark, at]) => [mark, at - attempt.timings.press!])),
+    events: attempt.events.map((event) => ({ ...event }))
+  }));
+}
 
 declare global {
   interface Window {
@@ -68,9 +85,16 @@ declare global {
 }
 
 /** Debug timestamps in milliseconds on the performance.now() clock, for the last mic attempt. */
-export function markSpeechTiming(timings: SpeechTimings | undefined, mark: SpeechTiming) {
-  if (!timings || (mark !== "judgeDone" && timings[mark] !== undefined)) return;
+export function markSpeechTiming(timings: SpeechTimings | undefined, mark: SpeechTiming, transcript?: string) {
+  if (!timings) return;
   const now = performance.now();
+  const attempt = speechAttempts.find((item) => item.timings === timings);
+  if (attempt) {
+    const ms = now - (timings.press ?? now);
+    // Bounded even if a broken engine floods result events.
+    if (attempt.events.length < 160) attempt.events.push({ event: mark, ms, session: attempt.events.filter((event) => event.event === "recognitionStart").length + (mark === "recognitionStart" ? 1 : 0), ...(transcript ? { transcript } : {}) });
+  }
+  if (mark !== "judgeDone" && timings[mark] !== undefined) return;
   timings[mark] = now;
   if (window.__speechDebug) console.debug("[speech]", mark, now - (timings.press ?? now));
 }
@@ -93,8 +117,6 @@ export class AskPrompt {
   private handle: ListenHandle | null = null;
   private blocked = false;
   private lastPress = 0;
-  /** One silent restart per press when the browser ends a session at once (nothing heard). */
-  private autoRetried = false;
   private sessionId: symbol | null = null;
   private pending: { id: PhraseId; heard: string } | null = null;
   private partial = "";
@@ -102,11 +124,12 @@ export class AskPrompt {
   /** Our own end-of-answer timer (continuous listening has no browser endpoint). */
   private quietTimer = 0;
   private acceptTimer = 0;
-  /** Shows "Listening…" if the browser never reports that the microphone opened. */
+  /** Readiness grace measured from native onstart, never from the press. */
   private liveTimer = 0;
   private stoppedByUs = false;
   private hintEl: HTMLDivElement;
   private timings?: SpeechTimings;
+  private attempt?: SpeechAttempt;
   /** Test hook. */
   onSession: ((state: string) => void) | null = null;
 
@@ -302,8 +325,10 @@ export class AskPrompt {
       return;
     }
     this.lastPress = now;
-    this.autoRetried = false;
     this.timings = window.__speechTimings = {};
+    this.attempt = { id: ++nextAttempt, retryCount: 0, timings: this.timings, events: [] };
+    speechAttempts.push(this.attempt);
+    if (speechAttempts.length > 20) speechAttempts.shift();
     markSpeechTiming(this.timings, "press");
     this.pending = null;
     this.partial = "";
@@ -339,50 +364,62 @@ export class AskPrompt {
     const session = (this.sessionId = Symbol());
     const current = () => session === this.sessionId;
     const timings = this.timings;
-    tts.cancel();
+    const attempt = this.attempt;
     audio.silence(true);
     this.stoppedByUs = false;
-    // 2026-11-29: "Listening…" only once the microphone is really open (the browser's
-    // audiostart, a few hundred ms after the press): children start speaking when they see it,
-    // and words said before the mic opened were lost, failing the first try.
     let live = false;
+    let failed = false;
     const goLive = () => {
-      if (live || !current() || this.stoppedByUs) return;
+      if (live || failed || !current() || this.stoppedByUs) return;
       live = true;
       markSpeechTiming(timings, "listening");
       window.clearTimeout(this.liveTimer);
       this.mic.className = "mic listening";
-      this.setStatus("Listening… Speak now!", "きいているよ… はなしてね！");
+      this.setStatus("Speak now!", "きいているよ… はなしてね！");
     };
-    if (prefix) goLive();
-    else {
+    const starting = () => {
+      live = false;
+      failed = false;
       this.mic.className = "mic starting";
-      this.setStatus("Get ready…", "じゅんびちゅう…");
-      // Some engines never report audiostart: do not keep the child waiting for it.
+      this.setStatus("Getting ready...", "じゅんびちゅう…");
       window.clearTimeout(this.liveTimer);
-      this.liveTimer = window.setTimeout(goLive, LIVE_FALLBACK_MS);
-    }
+    };
+    starting();
     this.onSession?.(prefix ? "continue" : "listening");
     if (!current()) return;
     const options = spec.options.map((id) => PHRASES[id]);
-    let hardError = "";
+    let browserError = "";
     let speechEnded = false;
     const handle = recognition.listen(
       {
         onTiming: (mark) => {
+          // Native onend can arrive after acceptance; record it on its own attempt.
+          if (mark === "recognitionEnd" || mark === "closeTimeout" || mark === "abortTimeout") { markSpeechTiming(timings, mark); return; }
           if (!current()) return;
           if (mark === "speechStart") speechEnded = false;
           markSpeechTiming(timings, mark);
-          if (mark !== "recognitionStart" && mark !== "recognizerStarted") goLive();
+          if (mark === "audioStart") goLive();
+          if (mark === "recognizerStarted" && !live) {
+            window.clearTimeout(this.liveTimer);
+            this.liveTimer = window.setTimeout(goLive, LIVE_FALLBACK_MS);
+          }
+        },
+        onRetry: (count) => {
+          if (!current()) return;
+          browserError = "";
+          if (attempt) {
+            attempt.retryCount += count;
+            attempt.events.push({ event: "retry", ms: performance.now() - timings!.press!, session: attempt.events.filter(({ event }) => event === "recognitionStart").length });
+          }
+          starting();
         },
         onResult: (raw, isFinal) => {
           if (!current()) return;
           if (!this.env.micAllowed()) return this.forceTap();
           const spoken = raw.map((a) => a.trim()).filter(Boolean);
           if (!spoken.length) return;
-          markSpeechTiming(timings, isFinal ? "final" : "firstInterim");
-          goLive();
           const alts = prefix ? spoken.map((a) => `${prefix} ${a}`) : spoken;
+          markSpeechTiming(timings, isFinal ? "final" : "firstInterim", alts[0]);
           this.setStatus("I hear you…", "きこえているよ…");
           const heard = alts[0];
           const changed = this.lastHeard !== heard;
@@ -391,6 +428,7 @@ export class AskPrompt {
           const startsOption = isSpeechPrefix(heard, options);
           const politePrefix = startsOption && options.every((option) => endsWithPlease(option.en));
           const j = judgeSpeech(politePrefix ? [heard] : alts, options);
+          if (j.kind !== "match" && attempt && attempt.events.length < 160) attempt.events.push({ event: "matcherRejected", ms: performance.now() - timings!.press!, session: attempt.events.filter(({ event }) => event === "recognitionStart").length });
           markSpeechTiming(timings, "judgeDone");
           if (j.kind === "match") {
             markSpeechTiming(timings, "firstMatchingTranscript");
@@ -427,17 +465,30 @@ export class AskPrompt {
           this.setStatus("Checking…", "チェックちゅう…");
         },
         onError: (err) => {
-          if (current() && HARD_ERRORS.has(err)) hardError = err;
+          if (!current()) return;
+          if (!browserError) browserError = err;
+          failed = true;
+          window.clearTimeout(this.liveTimer);
+          this.mic.className = "mic processing";
+          this.setStatus("Checking…", "チェックちゅう…");
+          if (attempt && attempt.events.length < 160) attempt.events.push({ event: "error", ms: performance.now() - timings!.press!, session: attempt.events.filter(({ event }) => event === "recognitionStart").length, error: err });
         },
         onEnd: () => {
-          if (current()) this.endSession(hardError, !!prefix);
+          if (current()) this.endSession(browserError, !!prefix);
         },
         onActivity: (a) => {
           if (current()) this.meter.style.width = a.speech ? "100%" : a.sound ? "55%" : a.audio ? "12%" : "0";
         }
       },
       prefix ? CONTINUE_MS + 4000 : 9000,
-      true
+      true,
+      () => {
+        markSpeechTiming(timings, "ttsCancel");
+        const ready = tts.prepareToListen();
+        if (ready) return ready.then(() => { markSpeechTiming(timings, "ttsReady"); });
+        markSpeechTiming(timings, "ttsReady");
+      },
+      1 - (attempt?.retryCount ?? 0)
     );
     if (!current()) {
       handle.abort();
@@ -476,9 +527,9 @@ export class AskPrompt {
     this.onSession?.("match");
   }
 
-  private endSession(hardError: string, continued: boolean) {
+  private endSession(browserError: string, continued: boolean) {
     const micAllowed = this.env.micAllowed();
-    if (this.resolve && !hardError && micAllowed) {
+    if (this.resolve && !browserError && micAllowed) {
       const prefix = this.pending?.heard ?? this.partial;
       if (prefix && !this.stoppedByUs && !continued) {
         this.clearSession();
@@ -489,27 +540,25 @@ export class AskPrompt {
     }
     this.clearSession();
     if (!this.resolve) return;
-    if (hardError) {
+    if (HARD_ERRORS.has(browserError)) {
       this.blocked = true;
       this.forceTap();
       this.onSession?.("blocked");
       return;
     }
     if (!micAllowed) return this.forceTap();
-    // The browser ended the session almost at once without hearing anything (e.g. the previous
-    // recogniser was still closing): listen again by itself instead of asking for a second press.
-    if (!this.lastHeard && !this.stoppedByUs && !this.autoRetried && performance.now() - this.lastPress < 1500) {
-      this.autoRetried = true;
-      this.startSession();
+    if (browserError && browserError !== "no-speech") {
+      this.setStatus("The microphone couldn't connect. Press and try again.", "マイクが つながらなかったよ。もういちど おしてね。");
+      this.onSession?.("error");
       return;
     }
-    if (!this.lastHeard) {
+    if (!this.lastHeard || browserError === "no-speech") {
       this.silent++;
       this.onSession?.("silence");
       if (this.silent >= 2 && !this.modelled) {
         this.setStatus("Listen, then say it!", "よく きいて、いってみよう！");
         void this.modelSentence();
-      } else this.setStatus("I didn't hear you. Tap the mic and speak!", "きこえなかったよ。もういちど マイクを おしてね。");
+      } else this.setStatus("I couldn't hear you — press and try again.", "きこえなかったよ。もういちど マイクを おしてね。");
       return;
     }
     this.misses++;
@@ -531,6 +580,9 @@ export class AskPrompt {
       this.setStatus("Try again! Tap the sentence and say it.", "もういちど！ ぶんを タップして、いってみよう。");
     }
   }
+
+  /** Read-only copy of temporary speech diagnostics for the E2E hook surface. */
+  speechAttempts() { return getSpeechAttempts(); }
 
   /** Test hook: feed a transcript as if the recogniser heard it. */
   simulate(transcript: string): boolean {

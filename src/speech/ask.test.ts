@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRecognitionState } from "./recognition.ts";
-import { AskPrompt, markSpeechTiming, type SpeechTimings } from "../ui/ask.ts";
+import { AskPrompt, getSpeechAttempts, markSpeechTiming, type SpeechTimings } from "../ui/ask.ts";
 import { Dialogue } from "../ui/dialogue.ts";
 import { tts } from "./tts.ts";
 import type { PhraseId } from "./phrases.ts";
@@ -18,16 +18,18 @@ class Element extends EventTarget {
   querySelector() { return null; }
 }
 
-type Step = { at: number; text?: string; final?: boolean; end?: boolean; speechEnd?: boolean };
+type Step = { at: number; text?: string; final?: boolean; end?: boolean; speechEnd?: boolean; speechStart?: boolean; error?: string };
 let scripts: Step[][];
 let sessions: FakeRecognition[];
 /** ms before the fake microphone opens (0: at once, like the Playwright fake). */
 let audioDelay = 0;
+let startDelay = 0;
 
 /** Replay the same result and stop timing as the scripted Playwright recogniser. */
 /** Chrome-like timing: abort() ends 600 ms later, and a start while another session is live dies at once. */
 let chromeLike = false;
 let clashes = 0;
+let errorOnAbort = false;
 const liveSessions = new Set<FakeRecognition>();
 
 class FakeRecognition {
@@ -40,6 +42,7 @@ class FakeRecognition {
   onspeechstart?: () => void;
   onspeechend?: () => void;
   private timers: number[] = [];
+  private abortErrorEmitted = false;
 
   start() {
     sessions.push(this);
@@ -52,7 +55,8 @@ class FakeRecognition {
       return;
     }
     liveSessions.add(this);
-    this.onstart?.();
+    if (startDelay) this.timers.push(window.setTimeout(() => this.onstart?.(), startDelay));
+    else this.onstart?.();
     const results: ({ transcript: string }[] & { isFinal: boolean })[] = [];
     if (audioDelay) this.timers.push(window.setTimeout(() => this.onaudiostart?.(), audioDelay));
     else this.onaudiostart?.();
@@ -60,7 +64,9 @@ class FakeRecognition {
     for (const step of scripts.shift() ?? []) {
       this.timers.push(window.setTimeout(() => {
         if (step.end) return this.abort();
+        if (step.error) { this.onerror?.({ error: step.error }); return; }
         if (step.speechEnd) return this.onspeechend?.();
+        if (step.speechStart) return this.onspeechstart?.();
         if (step.text && !speaking) {
           speaking = true;
           this.onsoundstart?.();
@@ -78,6 +84,10 @@ class FakeRecognition {
   }
 
   abort() {
+    if (errorOnAbort && !this.abortErrorEmitted) {
+      this.abortErrorEmitted = true;
+      this.onerror?.({ error: "aborted" });
+    }
     for (const timer of this.timers) window.clearTimeout(timer);
     const end = () => {
       liveSessions.delete(this);
@@ -110,7 +120,9 @@ beforeEach(() => {
   scripts = [];
   sessions = [];
   audioDelay = 0;
+  startDelay = 0;
   chromeLike = false;
+  errorOnAbort = false;
   liveSessions.clear();
 });
 
@@ -199,9 +211,9 @@ describe("speech prompt timing", () => {
     await vi.advanceTimersByTimeAsync(900);
     expect(await answer).toBe("itsEightThirty");
     expect(relativeTimings()).toEqual({
-      press: 0, recognitionStart: 0, recognizerStarted: 0, audioStart: 0, listening: 0, soundStart: 100, speechStart: 100,
+      press: 0, ttsCancel: 0, ttsReady: 0, recognitionStart: 0, recognizerStarted: 0, audioStart: 0, listening: 0, soundStart: 100, speechStart: 100,
       firstInterim: 100, firstMatchingInterim: 300, firstMatchingTranscript: 300, judgeDone: 300, accepted: 300,
-      promptResolved: 500, npcLineStart: 500
+      recognitionEnd: 300, promptResolved: 500, npcLineStart: 500
     });
   });
 
@@ -285,31 +297,169 @@ describe("speech prompt timing", () => {
 describe("speech prompt start (2026-11-29 first-try fixes)", () => {
   const statusOf = (prompt: AskPrompt) => (prompt as unknown as { status: { innerHTML: string } }).status.innerHTML;
 
-  it("says Get ready until the microphone is open, then Listening", async () => {
+  it("says Getting ready until the microphone is open, then Speak now", async () => {
     audioDelay = 400;
     scripts = [[{ at: 900, text: "here you are" }]];
     const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
     const answer = prompt.ask({ kind: "command", options: ["hereYouAre"] });
     pressMic();
-    expect(statusOf(prompt)).toBe("Get ready…");
+    expect(statusOf(prompt)).toBe("Getting ready...");
     await vi.advanceTimersByTimeAsync(399);
-    expect(statusOf(prompt)).toBe("Get ready…");
+    expect(statusOf(prompt)).toBe("Getting ready...");
     await vi.advanceTimersByTimeAsync(1);
-    expect(statusOf(prompt)).toBe("Listening… Speak now!");
+    expect(statusOf(prompt)).toBe("Speak now!");
     await vi.advanceTimersByTimeAsync(800);
     expect(await answer).toBe("hereYouAre");
   });
 
-  it("shows Listening anyway when the browser never reports the microphone opening", async () => {
+  it("uses the onstart grace when the browser never reports audiostart", async () => {
     audioDelay = 60_000;
     scripts = [[]];
     const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
     void prompt.ask({ kind: "command", options: ["hereYouAre"] });
     pressMic();
-    await vi.advanceTimersByTimeAsync(1199);
-    expect(statusOf(prompt)).toBe("Get ready…");
+    await vi.advanceTimersByTimeAsync(449);
+    expect(statusOf(prompt)).toBe("Getting ready...");
     await vi.advanceTimersByTimeAsync(1);
-    expect(statusOf(prompt)).toBe("Listening… Speak now!");
+    expect(statusOf(prompt)).toBe("Speak now!");
+  });
+
+  it("never announces readiness while native onstart is still pending", async () => {
+    startDelay = 2000;
+    audioDelay = 60_000;
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    void prompt.ask({ kind: "command", options: ["hereYouAre"] });
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2449);
+    expect(statusOf(prompt)).toBe("Getting ready...");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statusOf(prompt)).toBe("Speak now!");
+  });
+
+  it("does not announce readiness while a failed startup waits for native onend", async () => {
+    audioDelay = 60_000;
+    chromeLike = true;
+    scripts = [[{ at: 100, error: "aborted" }], [{ at: 100, text: "Here you are.", final: true }]];
+    const { prompt, answer } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(699);
+    expect(statusOf(prompt)).toContain("Checking…");
+    expect(relativeTimings().listening).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(501);
+    expect(await answer).toBe("hereYouAre");
+    expect(getSpeechAttempts().at(-1)!.retryCount).toBe(1);
+  });
+
+  it("keeps permission fallback when native cleanup also reports aborted", async () => {
+    errorOnAbort = true;
+    scripts = [[{ at: 100, error: "not-allowed" }]];
+    const { prompt, states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sessions).toHaveLength(1);
+    expect(states).toEqual(["listening", "blocked"]);
+    expect(statusOf(prompt)).toContain("Tap the sentence");
+    expect(getSpeechAttempts().at(-1)!.events.filter(({ event }) => event === "error").map(({ error }) => error)).toEqual(["not-allowed", "aborted"]);
+  });
+
+  it("treats no-speech after audio as silence without retrying or counting a miss", async () => {
+    scripts = [[{ at: 100, error: "no-speech" }]];
+    const { prompt, states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sessions).toHaveLength(1);
+    expect(states).toEqual(["listening", "silence"]);
+    expect(statusOf(prompt)).toContain("I couldn't hear you — press and try again.");
+    expect(getSpeechAttempts().at(-1)!.retryCount).toBe(0);
+  });
+
+  it.each([false, true])("diagnoses audio with no result (speech detected: %s) as silence", async (speech) => {
+    scripts = [speech ? [{ at: 100, speechStart: true }, { at: 300, end: true }] : [{ at: 300, end: true }]];
+    const { states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sessions).toHaveLength(1);
+    expect(states).toEqual(["listening", "silence"]);
+    const attempt = getSpeechAttempts().at(-1)!;
+    expect(attempt.retryCount).toBe(0);
+    expect(attempt.timings.audioStart).toBe(0);
+    expect(attempt.timings.speechStart).toBe(speech ? 100 : undefined);
+    expect(attempt.timings.final).toBeUndefined();
+    expect(attempt.timings.accepted).toBeUndefined();
+  });
+
+  it("retries an endpoint without audio only once and never announces readiness", async () => {
+    audioDelay = 60_000;
+    scripts = [[{ at: 100, end: true }], [{ at: 100, end: true }]];
+    const { prompt, states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sessions).toHaveLength(2);
+    expect(states).toEqual(["listening", "silence"]);
+    expect(statusOf(prompt)).toContain("I couldn't hear you");
+    const attempt = getSpeechAttempts().at(-1)!;
+    expect(attempt.retryCount).toBe(1);
+    expect(attempt.timings.recognizerStarted).toBe(0);
+    expect(attempt.timings.audioStart).toBeUndefined();
+    expect(attempt.timings.listening).toBeUndefined();
+  });
+
+  it.each(["not-allowed", "service-not-allowed"])("switches %s to microphone-free answer cards", async (error) => {
+    scripts = [[{ at: 100, error }]];
+    const { prompt, states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sessions).toHaveLength(1);
+    expect(states).toEqual(["listening", "blocked"]);
+    expect(statusOf(prompt)).toContain("Tap the sentence. Say it, too!");
+  });
+
+  it("does not report a browser failure after a rejected transcript as wrong English", async () => {
+    scripts = [[{ at: 100, text: "banana", final: true }, { at: 200, error: "network" }]];
+    const { prompt, states } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sessions).toHaveLength(1);
+    expect(states).toEqual(["listening", "error"]);
+    expect(statusOf(prompt)).toContain("microphone couldn't connect");
+    expect(getSpeechAttempts().at(-1)!.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "matcherRejected" }),
+      expect.objectContaining({ event: "error", error: "network", ms: 200 })
+    ]));
+  });
+
+  it("shares the single retry budget with a continuation and records relative diagnostics", async () => {
+    audioDelay = 60_000;
+    scripts = [
+      [{ at: 100, error: "aborted" }],
+      [{ at: 100, text: "Do you have", final: true }, { at: 200, end: true }],
+      [{ at: 100, error: "aborted" }]
+    ];
+    const { states } = openPrompt(["doYouHavePencil"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sessions).toHaveLength(3);
+    expect(states).toEqual(["listening", "continue", "error"]);
+    const attempt = getSpeechAttempts().at(-1)!;
+    expect(attempt.retryCount).toBe(1);
+    expect(attempt.timings.press).toBe(0);
+    expect(attempt.events.filter(({ event }) => event === "recognitionStart")).toHaveLength(3);
+    expect(attempt.events).toContainEqual(expect.objectContaining({ event: "final", transcript: "Do you have" }));
+    attempt.events.length = 0;
+    expect(getSpeechAttempts().at(-1)!.events.length).toBeGreaterThan(0);
+  });
+
+  it("keeps only the last 20 presses in the diagnostic ring", async () => {
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    for (let i = 0; i < 21; i++) {
+      scripts = [[{ at: 10, error: "no-speech" }]];
+      void prompt.ask({ kind: "command", options: ["hereYouAre"] });
+      pressMic();
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    const attempts = getSpeechAttempts();
+    expect(attempts).toHaveLength(20);
+    expect(attempts[0].id).toBe(attempts.at(-1)!.id - 19);
   });
 
   it("answers the next question with one press while the last recogniser is still closing", async () => {

@@ -696,6 +696,21 @@ User plan (supersedes the 3D schoolbag); implemented by Claude directly (user: n
 - The floating label still reads "Classroom" (the level's name); the building is identified by the
   SCHOOL sign.
 
+## 2026-11-29 — Restored owners move outside after the completion visit
+
+- Owner location is derived from `placeProgress(save, place) >= 1`, including the gym's festival.
+  `enterRoom` records `hostAway` for that visit only: an incomplete place keeps its host inside
+  through completion, the final dialogue and subsequent exploration. A completed place entered
+  again has no indoor host. Town arrivals put every completed place's owner at a fixed, reachable
+  station beside their building, clear of the door; the owner waves on the first return after
+  completion. Screenshot/debug `?scene=<place>` views explicitly retain the indoor host.
+- Outdoor owners use their own place's existing optional challenge and cosmetic reward, guarded
+  by completion. Earned rewards, replay conversations, wardrobe and persistence are unchanged.
+  Indoor ambient visitors remain, without interacting with an absent host.
+- Rejected: a persisted `ownerOutside` flag. Normal boot always enters town; reload never resumes
+  inside a room, so that flag duplicates progress and could disagree with it. Old completed saves
+  automatically put owners outside, and New Game progress automatically puts them back inside.
+
 ## 2026-11-29 — Clicking someone is acknowledged at once
 
 - A click on anyone to talk to (Taro, strollers, people in restored places) plays the click sound;
@@ -712,3 +727,74 @@ User plan (supersedes the 3D schoolbag); implemented by Claude directly (user: n
   strollers won over building hotspots; Taro relied on a hover hint). Taro now wins over the
   building behind him like everyone else. Town labels hide while a dialogue box is open (a low
   label was drawn over the dialogue).
+
+## 2026-11-29 — Speech startup ownership, bounded recovery, and temporary diagnostics
+
+- **Diagnosis:** the earlier one-press fix was incomplete. `recognition.ts` released its closing
+  promise after 800 ms without aborting the native owner; `ask.ts` announced readiness 1200 ms
+  after the press even without native `onstart`, and its quick-empty-session retry also retried
+  genuine silence after audio opened. Start exceptions and empty endpoints had separate retry
+  budgets. `tts.cancel()` released the game's speaking count synchronously, although the native
+  audio service may still be settling. These are code-supported races, not a confirmed diagnosis
+  of a physical Chromebook's speech engine.
+- **Ownership:** reserve native ownership before calling `start()`. Wait for the previous native
+  `onend`; if it is missing for 800 ms during closure, abort again, then allow 200 ms for its
+  acknowledgement before the bounded escape. Tokens ignore stale callbacks. A queued cancelled
+  attempt cannot start. The listening budget begins at native start, excluding closure/TTS waits.
+- **Recovery:** one automatic retry per button press, shared with continuation sessions, only for
+  `InvalidStateError`, aborted before audio/speech, network/audio-capture before speech, or an
+  error-free endpoint before audio/speech. Retry after closure; wait 300 ms for InvalidStateError.
+  No-speech after audio is silence, permissions use answer cards, and other browser failures never
+  count as wrong English. Existing matcher, slow-answer settling and continuation rules stay intact.
+  Preserve the initiating error when cleanup emits another aborted event, and suppress readiness
+  immediately on error while waiting for native closure (both races have scripted unit coverage).
+- **Readiness/TTS:** “Getting ready...” until `audiostart`, or 450 ms after `onstart` for engines
+  omitting audiostart. Never announce readiness based only on elapsed time since the press.
+  Skip idle native synth cancellation. After an actual cancellation, allow at least 150 ms and
+  poll native speaking/pending (bounded at 1000 ms) before requesting microphone startup.
+- **Evidence:** `src/speech/recognition.test.ts` scripts a 900 ms closing owner, InvalidStateError,
+  aborted/network/audio-capture recovery, exhausted retries, permission errors and stale events.
+  `src/speech/ask.test.ts` verifies readiness, no-speech silence, permission cards, browser failures
+  after a rejected transcript and a retry budget shared with continuation. `fixes.spec.ts` scripts
+  native TTS remaining busy after NPC Next, then verifies the first mic press accepts a valid final.
+- **Chromebook follow-up:** the last 20 presses are kept only in memory, visible in `?debug=1`
+  and through the E2E `window.__ms.speechAttempts()` hook. Relative timestamps include press,
+  TTS cancellation/settling, start requested/onstart, audio/speech, interim/final, browser errors,
+  native end (or explicit closure timeout), acceptance and retry count. Transcripts are debug
+  memory only. Gaps distinguish no start, start without audio, audio without speech, speech without
+  result, and matcher rejection. The fake cannot establish whether real Chromebook failures are
+  delayed native closure, TTS/audio-service contention, service/network errors or missed audio.
+
+## 2026-11-29 — Register contact, fitted pencil hat, shared jambs and open hoop art
+
+- **Register:** the cashier steps behind the keyboard, acknowledges the customer, and uses a
+  dedicated right-arm reach/tap with the hand above the casing. Each key contact triggers one
+  beep; the customer-facing thanks follows the final tap. The raised, wider keyboard keeps
+  contact readable from the existing checkout camera. Payment and restocking are unchanged.
+- **Pencil hat:** the crown replaces the upper hair, with a reduced fringe and side/back hair
+  below the brim. It remains part of the head mesh, so turns and celebration motions carry it.
+- **Indoor door casings:** all four rooms share wall/frame builders. Wall and wainscot end at
+  the jamb edges; the header begins above the lintel; uprights meet the lintel. The casing's
+  real thickness projects beyond the wall finishes. No depth offsets, leaf or navigation changes.
+- **Baseball:** Ken holds the ball at the existing palm attachment through a controlled throw.
+  At release it changes parents while preserving its world transform, then flies from its
+  measured world position. Broken-window persistence and cutaway/onlooker rules are unchanged.
+- **Hoop art:** object identity disables automatic fill for hoops on every build, including
+  restoration, duplication and reload. Ring/net openings stay transparent; the child's strokes
+  and explicit bucket fills remain. Solid objects retain automatic fill. Texture caches are
+  separate for open and filled policies so sharing an artwork cannot leak one policy into another.
+
+## 2026-11-29 — NPC doorway crossings
+
+- Hinged indoor doors (store, market, gym) open to ~86° instead of ~72°: at 72° the leaf passed
+  within centimetres of a walking person's outer hand at the threshold. `room.test.ts` now casts a
+  hand-wide lane (±0.42 m at hand heights) through every open door (failed for the three hinged
+  doors before the change, passes after).
+- `Character.tuckArms`: while an NPC crosses the doorway (`npcEnter`, `npcLeave`) the walk swing
+  is small, the arms stay against the body and emotes are held; normal walking resumes inside.
+- Door timing lives in `Game` (`openDoor` / `closeDoorSoon` / `swingDoor`, openness tracked per
+  room): opening an already-open door is silent and instant (a group's next entrance no longer
+  snaps the leaf shut and reopens it), and the door closes 0.7 s after the last person is through;
+  a following entrance cancels the pending close. `keepDoor` still forces it to stay open.
+  Group entrances stay sequential (each awaits the previous arrival), so nobody crowds the threshold.
+  *Rejected:* a larger collision radius for everyone (affects all navigation).

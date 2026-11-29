@@ -67,7 +67,7 @@ async function boot() {
   const scene = params.get("scene");
   if (scene === "store" || scene === "school" || scene === "zoo" || scene === "market" || scene === "gym") {
     await modelReady;
-    game.enterRoom(scene);
+    game.enterRoom(scene, true);
     game.hud.setVisible(true);
     if (params.has("fill")) await game.debugFill();
     if (scene === "zoo") startZooLife(game);
@@ -106,6 +106,10 @@ async function boot() {
   game.hud.townBtn.addEventListener("click", () => {
     if (game.area === null || game.area === "town") return;
     if (game.scripting) {
+      if (game.hostAway) {
+        game.hud.say("Just a moment!", "ちょっと まってね！");
+        return;
+      }
       const who: Record<string, [string, string]> = { store: ["Ms. Penny", "ペニーさん"], school: ["Ms. Mori", "もり先生"], zoo: ["Mr. Oka", "おかさん"], market: ["Mr. Green", "グリーンさん"], gym: ["Coach Kato", "かとう コーチ"] };
       const [en, ja] = who[game.area];
       game.hud.say(`Let's help ${en} first!`, `まず ${ja}を たすけよう！`);
@@ -161,6 +165,7 @@ async function boot() {
 function exposeHooks(game: Game) {
   const api = {
     game,
+    speechAttempts: () => game.asker.speechAttempts(),
     state: () => ({
       area: game.area,
       waiting: game.waitingFor,

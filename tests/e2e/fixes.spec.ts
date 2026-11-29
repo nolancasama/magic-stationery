@@ -13,8 +13,27 @@ import type { AskSpec } from "../../src/ui/ask.ts";
 type Step = { at: number; text?: string; final?: boolean; end?: boolean };
 
 /** A fake recogniser that plays `window.__speech` (results at times, optionally ending early like a non-continuous browser). */
-async function installFakeSpeech(page: Page) {
-  await page.addInitScript(() => {
+async function installFakeSpeech(page: Page, startup?: { ttsCancelDelayMs: number; audioDelayMs: number }) {
+  await page.addInitScript((startup) => {
+    type Session = { continuous: boolean; requestedAt: number; audioStartAt?: number };
+    const state = window as unknown as {
+      __speech: Step[][];
+      __sessions: Session[];
+      __speechStartCalls?: number;
+      __ttsBusyUntil?: number;
+    };
+    if (startup) {
+      // Opt-in engine timing: cancellation returns before the audio service is free.
+      // This is a scripted race, not a claim about Chrome's actual cancellation delay.
+      const synth = window.speechSynthesis;
+      const cancel = synth.cancel.bind(synth);
+      Object.defineProperty(synth, "speaking", { configurable: true, get: () => performance.now() < (state.__ttsBusyUntil ?? 0) });
+      Object.defineProperty(synth, "pending", { configurable: true, get: () => false });
+      synth.cancel = () => {
+        cancel();
+        state.__ttsBusyUntil = performance.now() + startup.ttsCancelDelayMs;
+      };
+    }
     class FakeRec {
       lang = "";
       interimResults = true;
@@ -23,6 +42,7 @@ async function installFakeSpeech(page: Page) {
       onresult: ((e: unknown) => void) | null = null;
       onerror: ((e: unknown) => void) | null = null;
       onend: (() => void) | null = null;
+      onstart: (() => void) | null = null;
       onaudiostart: (() => void) | null = null;
       onaudioend = null;
       onsoundstart: (() => void) | null = null;
@@ -32,12 +52,23 @@ async function installFakeSpeech(page: Page) {
       private timers: number[] = [];
       private done = false;
       start() {
-        const w = window as unknown as { __speech: Step[][]; __sessions: { continuous: boolean }[] };
-        w.__sessions = w.__sessions ?? [];
-        w.__sessions.push({ continuous: this.continuous });
-        const script = w.__speech.shift() ?? [];
+        state.__speechStartCalls = (state.__speechStartCalls ?? 0) + 1;
+        if (startup && performance.now() < (state.__ttsBusyUntil ?? 0)) {
+          throw new DOMException("The cancelled speech service is still closing", "InvalidStateError");
+        }
+        state.__sessions = state.__sessions ?? [];
+        const session: Session = { continuous: this.continuous, requestedAt: performance.now() };
+        state.__sessions.push(session);
+        const script = state.__speech.shift() ?? [];
         const results: { transcript: string; isFinal: boolean }[] = [];
-        this.onaudiostart?.();
+        this.onstart?.();
+        const audioStart = () => {
+          if (this.done) return;
+          session.audioStartAt = performance.now();
+          this.onaudiostart?.();
+        };
+        if (startup) this.timers.push(window.setTimeout(audioStart, startup.audioDelayMs));
+        else audioStart();
         let speaking = false;
         for (const s of script) {
           this.timers.push(
@@ -76,14 +107,15 @@ async function installFakeSpeech(page: Page) {
     const w = window as unknown as { SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
     w.SpeechRecognition = FakeRec;
     w.webkitSpeechRecognition = FakeRec;
-  });
+  }, startup);
 }
 
 interface Api {
+  speechAttempts(): { retryCount: number; events: { event: string; ms: number }[]; timings: Record<string, number | undefined> }[];
   game: {
     ask(spec: AskSpec): Promise<string>;
     say(who: "penny", en: string): Promise<void>;
-    dialogue: { onSpeaking: ((who: string, speaking: boolean) => void) | null };
+    dialogue: { onSpeaking: ((who: string, speaking: boolean) => void) | null; autoNext: boolean };
     save: { settings: { mic: boolean } };
     asker: { ask(spec: unknown): Promise<string> };
     player: { position: { x: number; z: number }; drive: { x: number; y: number } };
@@ -99,7 +131,7 @@ async function openStore(page: Page, query = "") {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/?e2e=1&scene=store" + query);
   await expect.poll(() => page.evaluate(() => !!(window as unknown as { __ms?: Api }).__ms?.game.room), { timeout: 15000 }).toBe(true);
-  await page.waitForTimeout(800);
+  await expect(page.locator("canvas").first()).toBeVisible();
   return errors;
 }
 
@@ -161,6 +193,61 @@ test("a complete supermarket interim resolves without waiting for the final or s
   expect(latency).toBeLessThan(150);
 });
 
+test("the first mic press after an NPC line survives TTS cancellation settling and accepts a final answer", async ({ page }) => {
+  await installFakeSpeech(page, { ttsCancelDelayMs: 100, audioDelayMs: 200 });
+  await openStore(page);
+  await page.evaluate(() => {
+    const w = window as unknown as Window & {
+      __ms: Api;
+      __speech: Step[][];
+      __ttsBusyUntil: number;
+      __npcFirstPressAnswer?: string;
+      __speechStatuses: { text: string; at: number }[];
+    };
+    w.__speechDebug = true;
+    w.__speech = [[{ at: 500, text: "Do you have a pencil?", final: true }]];
+    w.__ttsBusyUntil = Infinity;
+    w.__speechStatuses = [];
+    const status = document.querySelector(".ask .status")!;
+    const observer = new MutationObserver(() => w.__speechStatuses.push({ text: status.textContent ?? "", at: performance.now() }));
+    observer.observe(status, { childList: true });
+    const game = w.__ms.game;
+    game.dialogue.autoNext = false;
+    void (async () => {
+      await game.say("penny", "Now ask me for a pencil.");
+      w.__npcFirstPressAnswer = await game.ask({ kind: "command", options: ["doYouHavePencil"], model: false });
+      observer.disconnect();
+    })();
+  });
+  const next = page.locator("[data-test=next]");
+  await expect(next).toBeVisible();
+  await expect(next).not.toHaveClass(/ghost/);
+  await next.click();
+  // The prompt opens directly after Next cancels the NPC line: no readiness sleep.
+  await page.locator("[data-test=mic]").click();
+  await expect.poll(() => page.evaluate(() => (window as Window & { __npcFirstPressAnswer?: string }).__npcFirstPressAnswer)).toBe("doYouHavePencil");
+  const result = await page.evaluate(() => {
+    const w = window as unknown as Window & {
+      __ms: Api;
+      __speechStartCalls: number;
+      __sessions: unknown[];
+      __speechStatuses: { text: string; at: number }[];
+    };
+    return { attempts: w.__ms.speechAttempts(), starts: w.__speechStartCalls, sessions: w.__sessions.length, statuses: w.__speechStatuses, timing: w.__speechTimings! };
+  });
+  expect(result.attempts).toHaveLength(1);
+  expect(result.attempts[0].retryCount).toBeLessThanOrEqual(1);
+  expect(result.starts).toBeLessThanOrEqual(2);
+  expect(result.sessions).toBe(1);
+  expect(result.statuses.some(({ text }) => text.startsWith("Getting ready..."))).toBe(true);
+  const ready = result.statuses.filter(({ text }) => text.startsWith("Speak now!"));
+  expect(ready.length).toBeGreaterThan(0);
+  expect(ready.every(({ at }) => at >= result.timing.audioStart!)).toBe(true);
+  const events = result.attempts[0].events.map(({ event }) => event);
+  for (const event of ["press", "recognitionStart", "recognizerStarted", "audioStart", "speechStart", "final", "accepted"]) expect(events).toContain(event);
+  expect(result.attempts[0].timings.accepted).toBeGreaterThanOrEqual(result.attempts[0].timings.final!);
+});
+
 test.describe("slow time answers (8:30)", () => {
   // Each answer takes a few seconds; a stalled prompt should fail the test, not the whole run.
   test.describe.configure({ timeout: 60_000 });
@@ -209,7 +296,7 @@ test.describe("slow time answers (8:30)", () => {
     await page.click("[data-test=mic]");
     const { id, states, timings: t } = await answer;
     expect(id).toBe("itsEightThirty");
-    expect(states.some((state) => state.startsWith("Listening…"))).toBe(true);
+    expect(states.some((state) => state.startsWith("Speak now!"))).toBe(true);
     expect(states.some((state) => state.startsWith("I hear you…"))).toBe(true);
     expect(states.some((state) => state.startsWith("Great!"))).toBe(true);
     expect(t.recognitionStart! - t.press!).toBeLessThan(100);

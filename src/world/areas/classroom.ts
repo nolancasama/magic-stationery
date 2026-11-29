@@ -18,7 +18,7 @@ import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materia
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import type { Anchor, RoomArea, Slot, View, WriteSpot } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, type Anchor, type RoomArea, type Slot, type View, type WriteSpot } from "./room.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const e = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
@@ -162,10 +162,7 @@ export class ClassroomArea implements RoomArea {
     // Left wall (windows, cubbies) and right wall with the door gap (z 1.0 - 2.4).
     p.box(0.2, 3.5, 6.2, "#f1ead4", { p: [-4.6, 1.75, 0] });
     p.box(0.04, 0.95, 6.0, "#cfe3cf", { p: [-4.49, 0.475, 0] });
-    p.box(0.2, 3.5, 4.0, "#f1ead4", { p: [4.6, 1.75, -1.0] });
-    p.box(0.2, 3.5, 0.55, "#f1ead4", { p: [4.6, 1.75, 2.72] });
-    p.box(0.2, 1.0, 1.45, "#f1ead4", { p: [4.6, 3.0, 1.7] });
-    p.box(0.04, 0.95, 4.0, "#cfe3cf", { p: [4.49, 0.475, -1.0] });
+    addIndoorDoorWall(p, "#f1ead4", { color: "#cfe3cf", x: 4.49, depth: 0.04, height: 0.95 });
     // The teacher's platform in front of the board.
     p.box(5.2, 0.12, 1.0, "#c99a62", { p: [-0.3, 0.06, -2.45] });
     p.box(5.2, 0.02, 0.04, "#a77a48", { p: [-0.3, 0.12, -1.96] });
@@ -219,10 +216,7 @@ export class ClassroomArea implements RoomArea {
 
   private buildDoor(): THREE.Group {
     const frame = new Parts();
-    // The jamb wraps 2 cm past the wall's end (z 1.0): no coplanar faces to z-fight.
-    frame.box(0.24, 2.5, 0.12, "#8d6e63", { p: [4.6, 1.25, 0.96] });
-    frame.box(0.24, 2.5, 0.1, "#8d6e63", { p: [4.6, 1.25, 2.45] });
-    frame.box(0.24, 0.12, 1.6, "#8d6e63", { p: [4.6, 2.52, 1.7] });
+    addIndoorDoorFrame(frame, "#8d6e63");
     this.solid(frame.mesh(worldMat));
     // A sliding classroom door: it slides back along the wall.
     const door = new THREE.Group();

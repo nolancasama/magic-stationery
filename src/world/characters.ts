@@ -190,8 +190,18 @@ function buildHead(look: Look): THREE.BufferGeometry {
   const hair = look.hair;
   const style = look.hairStyle;
   const extras = look.extras ?? [];
-  const hatted = extras.includes("cap") || extras.includes("yellowHat");
-  p.dome(0.288, hair, { p: [0, 0.005, -0.01], r: [-0.55, 0, 0] }, style === "bob" ? Math.PI * 0.62 : Math.PI * 0.55, 18, 8);
+  const pencilHat = extras.includes("pencilHat");
+  const hatted = extras.includes("cap") || extras.includes("yellowHat") || pencilHat;
+  const scalp = new THREE.SphereGeometry(0.288, 18, 8, 0, Math.PI * 2, 0, style === "bob" ? Math.PI * 0.62 : Math.PI * 0.55);
+  scalp.rotateX(-0.55);
+  scalp.translate(0, 0.005, -0.01);
+  if (pencilHat) {
+    // The pencil crown replaces the upper hair; keep the side/back hair below its brim.
+    const positions = scalp.getAttribute("position");
+    for (let i = 0; i < positions.count; i++) positions.setY(i, Math.min(0.15, positions.getY(i)));
+    scalp.computeVertexNormals();
+  }
+  p.add(scalp, hair);
   if (hatted) p.sphere(0.15, hair, { p: [0, 0.075, 0.19], s: [1.3, 0.32, 0.55] });
   else p.sphere(0.17, hair, { p: [0, 0.165, 0.14], s: [1.45, 0.42, 0.7] });
   if (style === "bob") {
@@ -200,7 +210,7 @@ function buildHead(look: Look): THREE.BufferGeometry {
   } else if (style === "pigtails") {
     p.sphere(0.1, hair, { p: [-0.31, -0.06, -0.06], s: [0.85, 1.2, 0.85] });
     p.sphere(0.1, hair, { p: [0.31, -0.06, -0.06], s: [0.85, 1.2, 0.85] });
-  } else if (style === "bun") {
+  } else if (style === "bun" && !pencilHat) {
     p.sphere(0.115, hair, { p: [0, 0.27, -0.12] });
   } else if (style === "spiky" && !hatted) {
     for (let i = 0; i < 5; i++) {
@@ -224,8 +234,8 @@ function buildHead(look: Look): THREE.BufferGeometry {
   }
   if (extras.includes("pencilHat")) {
     // An upright pencil: a brim ring round the crown, the yellow hexagonal body, the wood point, the lead.
-    p.cyl(0.255, 0.265, 0.035, "#e0a92a", { p: [0, 0.19, 0] }, 6);
-    p.cyl(0.175, 0.175, 0.15, "#ffcf3a", { p: [0, 0.28, 0] }, 6);
+    p.cyl(0.32, 0.32, 0.035, "#e0a92a", { p: [0, 0.17, 0] }, 6);
+    p.cyl(0.175, 0.24, 0.19, "#ffcf3a", { p: [0, 0.255, 0] }, 6);
     p.cone(0.175, 0.14, "#f1c98f", { p: [0, 0.425, 0] }, 6);
     p.cone(0.052, 0.047, "#4a4350", { p: [0, 0.474, 0] }, 6);
   }
@@ -317,7 +327,12 @@ export class Character {
   heading = 0;
   private headingGoal = 0;
   pose: Pose = "idle";
+  /** Crossing a doorway: a compact walk with the arms close to the body and no gestures. */
+  tuckArms = false;
   private poseUntil = 0;
+  private pitchProgress: number | null = null;
+  private registerPress: number | null = null;
+  private registerReach = 1;
   private basePose: Pose = "idle";
   private time = Math.random() * 10;
   private walkPhase = 0;
@@ -433,6 +448,21 @@ export class Character {
   emote(pose: Pose, seconds = 1.2) {
     this.pose = pose;
     this.poseUntil = seconds > 0 ? this.time + seconds : Infinity;
+  }
+
+  /** One controlled throwing motion; exact arm transforms also define the release point. */
+  setPitch(progress: number | null) {
+    this.pitchProgress = progress;
+    this.applyPose(1 / 12);
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Cashier's raised right hand: 0 hovers over the keypad, 1 touches a key. */
+  setRegisterPress(press: number | null, reach = 1) {
+    this.registerPress = press;
+    this.registerReach = reach;
+    this.applyPose(1 / 12);
+    this.root.updateMatrixWorld(true);
   }
 
   setBase(pose: Pose) {
@@ -798,7 +828,7 @@ export class Character {
 
   private applyPose(dt: number) {
     const t = this.time;
-    const pose = this.moving ? "walk" : this.pose;
+    const pose = this.moving || this.tuckArms ? "walk" : this.pose;
     let aLx = 0, aLz = 0.1, aRx = 0, aRz = 0.1, lL = 0, lR = 0, hx = 0, hy = 0, hz = 0, headLean = 0, bodyY = 0, lift = 0;
     const breathe = Math.sin(t * 1.8) * 0.012;
     switch (pose) {
@@ -806,8 +836,13 @@ export class Character {
         const s = Math.sin(this.walkPhase);
         lL = s * 0.6;
         lR = -s * 0.6;
-        aLx = -s * 0.5;
-        aRx = s * 0.5;
+        const arm = this.tuckArms ? 0.18 : 0.5;
+        aLx = -s * arm;
+        aRx = s * arm;
+        if (this.tuckArms) {
+          aLz = 0.02;
+          aRz = 0.02;
+        }
         break;
       }
       case "talk":
@@ -912,6 +947,19 @@ export class Character {
     if (!this.carriedBounds.isEmpty() || !this.heldBounds.isEmpty()) this.updateLegBounds();
     this.applyArmPose(this.armL, -1, lerp(this.armL.rotation.x, aLx, k), lerp(this.armL.rotation.z, -aLz, k), this.carriedBounds);
     this.applyArmPose(this.armR, 1, lerp(this.armR.rotation.x, aRx, k), lerp(this.armR.rotation.z, aRz, k), this.heldBounds);
+    if (this.pitchProgress !== null) {
+      const p = THREE.MathUtils.clamp(this.pitchProgress, 0, 1);
+      this.applyArmPose(this.armR, 1, lerp(-0.65, -1.45, p), lerp(1, 0.5, p), this.heldBounds);
+    }
+    if (this.registerPress !== null) {
+      // A short downward tap, with the palm always above the register casing.
+      // Lift beside the keyboard before swinging over it; a straight reach cuts through its underside.
+      const reach = this.registerReach;
+      const swing = reach < 0.3 ? 0 : reach < 0.7 ? lerp(0, -2.25, (reach - 0.3) / 0.4) : lerp(-2.25, -2.13, this.registerPress);
+      const outward = reach < 0.3 ? lerp(0.1, 1.4, reach / 0.3) : reach < 0.7 ? 1.4 : lerp(1.4, 0.3, (reach - 0.7) / 0.3);
+      this.applyArmPose(this.armR, 1, swing, outward, this.heldBounds);
+      this.head.rotation.x = 0.2;
+    }
     this.hop = lerp(this.hop, lift, k);
     const groundY = pose === "sit" ? 0 : -Math.min(shoeBottom(this.legL), shoeBottom(this.legR)) * this.model.scale.y;
     this.model.position.y = groundY + bodyY + this.hop;

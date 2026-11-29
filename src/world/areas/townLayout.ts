@@ -218,6 +218,15 @@ export const MAP_VIEW = { pos: { x: 0, y: 36, z: 16.5 }, look: { x: 0, y: 0, z: 
 export const SPAWN = { x: -2.0, z: 5.4, heading: Math.PI };
 
 // ---------------------------------------------------------------- townsfolk
+/** Restored owners stay beside their own entrance, clear of the door approach. */
+export const OWNER_STATIONS: Record<PlaceId, P2> = {
+  store: { x: -9.8, z: 5.35 },
+  school: { x: 3.5, z: -7.5 },
+  zoo: { x: -11, z: -7.4 },
+  market: { x: 6.4, z: 5.35 },
+  gym: { x: 14.8, z: -6.8 }
+};
+
 /** Where people stroll, by district. Each list is a loop of free spots. */
 export const STROLL: Record<"shops" | "campus" | "zoo" | "market" | "gym", P2[]> = {
   shops: [{ x: -6.6, z: 5.5 }, { x: -12.6, z: 5.6 }, { x: -9.4, z: -2.2 }, { x: BUS_STOP.x - 1.6, z: 9.4 }, { x: 1.2, z: 5.4 }],

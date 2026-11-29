@@ -14,7 +14,7 @@ import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materia
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import type { Anchor, RoomArea, Slot, View } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, type Anchor, type RoomArea, type Slot, type View } from "./room.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const e = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
@@ -142,10 +142,7 @@ export class GymArea implements RoomArea {
     p.box(0.02, 1.1, 6.0, "#c9a27a", { p: [-4.49, 0.55, 0] });
     for (const z of [-1.9, -0.4, 1.1]) p.box(0.04, 0.7, 1.1, "#bfe6ff", { p: [-4.49, 2.75, z] });
     // Right wall, door gap from z 1.0 to 2.4.
-    p.box(0.2, 3.5, 4.0, "#efe2c4", { p: [4.6, 1.75, -1.0] });
-    p.box(0.2, 3.5, 0.55, "#efe2c4", { p: [4.6, 1.75, 2.72] });
-    p.box(0.2, 1.0, 1.45, "#efe2c4", { p: [4.6, 3.0, 1.7] });
-    p.box(0.02, 1.1, 4.0, "#c9a27a", { p: [4.49, 0.55, -1.0] });
+    addIndoorDoorWall(p, "#efe2c4", { color: "#c9a27a", x: 4.49, depth: 0.02, height: 1.1 });
     const mesh = p.mesh(worldMat);
     this.scene.add(mesh);
     this.solids.push(mesh);
@@ -258,10 +255,7 @@ export class GymArea implements RoomArea {
 
   private buildDoor(): THREE.Group {
     const frame = new Parts();
-    // The jamb wraps 2 cm past the wall's end (z 1.0): no coplanar faces to z-fight.
-    frame.box(0.24, 2.5, 0.12, "#8d6e63", { p: [4.6, 1.25, 0.96] });
-    frame.box(0.24, 2.5, 0.1, "#8d6e63", { p: [4.6, 1.25, 2.45] });
-    frame.box(0.24, 0.12, 1.6, "#8d6e63", { p: [4.6, 2.52, 1.7] });
+    addIndoorDoorFrame(frame, "#8d6e63");
     this.solid(frame.mesh(worldMat));
     const door = new THREE.Group();
     door.position.set(4.6, 0, 2.4);
@@ -377,6 +371,6 @@ export class GymArea implements RoomArea {
 
   /** Open or close the gym door (0 = shut, 1 = open). */
   setDoor(open: number) {
-    this.doorLeaf.rotation.y = -open * 1.25;
+    this.doorLeaf.rotation.y = -open * 1.5; // ~86°: the leaf stays clear of a walking hand (room.test.ts)
   }
 }
