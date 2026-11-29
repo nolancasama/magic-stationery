@@ -23,7 +23,7 @@ import { h } from "./dom.ts";
 export interface AskSpec {
   kind: "command" | "choice";
   options: PhraseId[];
-  question?: { who: Speaker; en: string };
+  question?: { who: Speaker; en: string; ja?: string };
   /** Japanese help line. */
   help?: string;
   /** Read the target aloud when the prompt opens (first time a phrase is met). */
@@ -34,6 +34,10 @@ export interface AskSpec {
    */
   hint?: { en: string; ja: string; say: string };
   hintNow?: boolean;
+  /** Optional conversation: one gentle speech retry, then taps. */
+  briefRetry?: boolean;
+  distractors?: PhraseId[];
+  signal?: AbortSignal;
 }
 
 /** Quiet time before taking a shorter answer (the child may still say "thirty" or "please"). */
@@ -141,6 +145,7 @@ export class AskPrompt {
 
   ask(spec: AskSpec): Promise<PhraseId> {
     this.finish();
+    if (spec.signal?.aborted) return Promise.reject(spec.signal.reason);
     this.promptCount++;
     this.spec = spec;
     this.misses = 0;
@@ -150,6 +155,9 @@ export class AskPrompt {
     this.mode = this.speechUsable() ? "speech" : "tap";
     if (spec.question) {
       this.q.innerHTML = `<span class="mini">${portraitOf(spec.question.who)}</span><span>${spec.question.en.replace(/\*\*/g, "")}</span>`;
+      if (spec.question.ja && this.env.japanese()) {
+        this.q.lastElementChild?.append(h("span", { class: "ja ask-question-ja" }, spec.question.ja));
+      }
       this.q.style.display = "";
     } else this.q.style.display = "none";
     this.el.classList.remove("hidden");
@@ -159,7 +167,17 @@ export class AskPrompt {
       this.setStatus("Tap the mic and speak!", "マイクを おして、えいごで いってね！");
       if (spec.model) void this.modelSentence();
     } else this.setTapStatus();
-    return new Promise((resolve) => (this.resolve = resolve));
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        this.finish();
+        reject(spec.signal?.reason);
+      };
+      spec.signal?.addEventListener("abort", abort, { once: true });
+      this.resolve = (id) => {
+        spec.signal?.removeEventListener("abort", abort);
+        resolve(id);
+      };
+    });
   }
 
   private speechUsable(): boolean {
@@ -171,7 +189,7 @@ export class AskPrompt {
     const spec = this.spec as AskSpec;
     if (spec.kind === "choice" || this.mode === "speech") return spec.options;
     const target = spec.options[0];
-    const list = [target, ...(PHRASES[target].distractors ?? [])].slice(0, 3);
+    const list = [target, ...(spec.distractors ?? PHRASES[target].distractors ?? [])].slice(0, 3);
     // Rotate by a per-prompt counter so the right sentence is not always first.
     const k = this.promptCount % list.length;
     return [...list.slice(k), ...list.slice(0, k)];
@@ -260,7 +278,10 @@ export class AskPrompt {
       card.classList.remove("wrong");
       void card.offsetWidth;
       card.classList.add("wrong");
-      this.setStatus("Hmm, not that one. Try again!", "ちがうみたい。もういちど！");
+      if (spec.briefRetry) {
+        this.showHint(true);
+        this.setStatus("Good try! Let's say it together…", "いいね！ いっしょに いってみよう…");
+      } else this.setStatus("Hmm, not that one. Try again!", "ちがうみたい。もういちど！");
       return;
     }
     card.classList.add("good");
@@ -486,7 +507,10 @@ export class AskPrompt {
     this.heard.textContent = `I heard: “${this.lastHeard}”`;
     this.showHint(true);
     audio.hmm();
-    if (this.misses === 1) this.setStatus("Try again!", "もういちど！");
+    if (this.spec?.briefRetry) {
+      if (this.misses === 1) this.setStatus("Good try! Let's say it together…", "いいね！ いっしょに いってみよう…");
+      else this.forceTap();
+    } else if (this.misses === 1) this.setStatus("Try again!", "もういちど！");
     else if (this.misses === 2) {
       this.setStatus("Try again! Listen first.", "もういちど！ まず きいてね。");
       this.modelled = false;

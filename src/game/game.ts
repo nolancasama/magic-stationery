@@ -20,13 +20,14 @@ import type { Recognizer } from "../recognition/recognizer.ts";
 import { exampleFor } from "../recognition/examples.ts";
 import { WORDS, withArticle, wordWithArticle, type WordId } from "../recognition/vocab.ts";
 import { simplifyLikeQuickDraw } from "../recognition/strokes.ts";
-import type { PhraseId } from "../speech/phrases.ts";
+import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import { tts } from "../speech/tts.ts";
 import { AskPrompt, type AskSpec } from "../ui/ask.ts";
 import { Dialogue, plain, type Speaker } from "../ui/dialogue.ts";
 import { h } from "../ui/dom.ts";
 import { DrawPanel } from "../ui/drawPanel.ts";
 import { Hud } from "../ui/hud.ts";
+import { Wardrobe } from "../ui/wardrobe.ts";
 import { placeLabel, settingsDialog } from "../ui/screens.ts";
 import { PENNY_SPOT, StoreArea } from "../world/areas/store.ts";
 import { createDoorHotspot, doorInsideX, positionDoorHotspot, type RoomArea, type Slot, type Spot, type View } from "../world/areas/room.ts";
@@ -48,6 +49,7 @@ import { CAST, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
+import { nextExchange, PLACE_REWARD } from "./afterTalk.ts";
 import {
   festivalOpen,
   middleOpen,
@@ -70,6 +72,8 @@ import {
   placeProgress,
   schoolUnits,
   store as persist,
+  toggleReward,
+  unlockReward,
   type GlyphKey,
   type SaveData,
   type SlotSave,
@@ -81,6 +85,18 @@ export type NpcId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" 
 export type RoomPlace = "store" | "school" | "zoo" | "market" | "gym";
 export const ROOM_PLACES: RoomPlace[] = ["store", "school", "zoo", "market", "gym"];
 const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato" };
+const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
+  store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS
+};
+const CLASSMATES: readonly NpcId[] = ["ken", "yui", "taro"];
+
+interface AfterTalkSession {
+  id: NpcId;
+  controller: AbortController;
+  phase: "approaching" | "line" | "answer" | "reward" | "thanks";
+  seatedHeading: number | null;
+  resumeFollow: boolean;
+}
 
 export interface WriteOutcome {
   /** One drawing per character written (two for "12"). */
@@ -194,6 +210,7 @@ export class Game {
   cutaway = false;
   readonly ui: HTMLDivElement;
   readonly hud: Hud;
+  private readonly wardrobe: Wardrobe;
   readonly dialogue: Dialogue;
   readonly asker: AskPrompt;
   readonly draw: DrawPanel;
@@ -222,7 +239,7 @@ export class Game {
   private placeWait: { resolve: (id: PlaceId) => void } | null = null;
   private townLoopStarted = false;
   private labels = new Map<PlaceId, HTMLDivElement>();
-  private ambient = new Set<NpcId>();
+  private ambient = new Map<NpcId, symbol>();
   private ambientBusy = new Set<NpcId>();
   private fade: HTMLDivElement;
   private readonly doorHotspot = createDoorHotspot();
@@ -249,6 +266,13 @@ export class Game {
     container.appendChild(this.ui);
     this.applySettings();
     this.hud = new Hud(this.ui, () => this.save.settings.japanese);
+    this.wardrobe = new Wardrobe(this.ui, (id) => {
+      toggleReward(this.save, id);
+      this.player.setAccessories(this.save.rewards?.worn ?? []);
+      this.wardrobe.sync(this.save.rewards);
+      this.persist();
+    });
+    this.hud.buttons.insertBefore(this.wardrobe.button, this.hud.soundBtn);
     this.dialogue = new Dialogue(this.ui);
     this.asker = new AskPrompt(this.ui, { micAllowed: () => this.save.settings.mic, japanese: () => this.save.settings.japanese });
     this.draw = new DrawPanel(this.ui, {
@@ -262,6 +286,8 @@ export class Game {
     this.fade = h("div", { class: "passthrough", style: { position: "absolute", inset: "0", background: "#fff", opacity: "0", transition: "opacity .45s" } });
     this.ui.appendChild(this.fade);
     this.player = new Character(CAST.player.look);
+    if (this.save.rewards?.worn.length) this.player.setAccessories(this.save.rewards.worn);
+    this.wardrobe.sync(this.save.rewards);
     this.cast = {
       penny: new Character(CAST.penny.look),
       mori: new Character(CAST.mori.look),
@@ -427,6 +453,7 @@ export class Game {
       }
       if (this.followingRoom === this.room) this.updateFollow(this.room);
       if (!this.cutaway) this.updateDoorBubble();
+      this.updateAmbientTalkBubble();
     } else if (this.area === "town") {
       this.town.update(t);
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
@@ -593,6 +620,7 @@ export class Game {
   private bindInput() {
     this.bindKeys();
     this.hud.onTalkTaro = () => { void this.talkToTaro(); };
+    this.hud.onTalkAmbient = () => { if (this.nearbyTalker) void this.talkToAmbient(this.nearbyTalker); };
     this.hud.onDoorExit = (yes) => {
       if (!this.canUseDoor || this.doorExit !== "open") return;
       this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), true, "dismiss");
@@ -620,16 +648,27 @@ export class Game {
   }
 
   private roomPickables() {
-    return this.canUseDoor ? [...this.room.pickables, this.doorHotspot] : this.room.pickables;
+    const props = this.canUseDoor ? [...this.room.pickables, this.doorHotspot] : this.room.pickables;
+    return this.canAfterTalk ? [...props, ...this.afterTalkers().map((id) => this.cast[id].root)] : props;
   }
 
   private clickRoom(x: number, y: number) {
+    if (this.afterTalk) return;
     // A spot the game is waiting for wins over any other spot in front of it (desks and chairs overlap).
     const waited = this.slotWait ? this.room.pickables.filter((o) => this.slotWait?.ids.includes(o.userData.slot)) : [];
     const hit = (waited.length ? this.engine.pick(x, y, waited) : null) ?? this.engine.pick(x, y, this.roomPickables());
     if (hit?.object === this.doorHotspot) {
       void this.clickDoor();
       return;
+    }
+    if (hit && this.canAfterTalk) {
+      const talkers = this.afterTalkers();
+      for (let object: THREE.Object3D | null = hit.object; object; object = object.parent) {
+        const id = talkers.find((id) => this.cast[id].root === object);
+        if (!id) continue;
+        void this.talkToAmbient(id);
+        return;
+      }
     }
     const id = hit?.object.userData.slot as string | undefined;
     if (id && this.slotWait?.ids.includes(id)) {
@@ -968,6 +1007,8 @@ export class Game {
 
   /** Walk into a level room: the player at the door, the host at work, saved things in place. */
   enterRoom(place: RoomPlace) {
+    this.finishAfterTalk();
+    this.wardrobe.close();
     this.setTownMap(false);
     this.stopStrollers();
     this.player.speed = 1.7;
@@ -1011,6 +1052,9 @@ export class Game {
   }
 
   enterTown(from: PlaceId | null) {
+    this.finishAfterTalk();
+    this.wardrobe.close();
+    this.hud.setTalkBubble(null);
     this.area = "town";
     this.hud.setDoorBubble(null);
     this.engine.setScene(this.town.scene);
@@ -2112,25 +2156,187 @@ export class Game {
     this.hud.showPen(true);
   }
 
+  // ------------------------------------------------------------ restored-room conversations
+  private afterTalk: AfterTalkSession | null = null;
+  private readonly recentExchanges = new Map<string, number>();
+  private nearbyTalker: NpcId | null = null;
+  private readonly talkBubblePoint = new THREE.Vector3();
+
+  /** Read-only semantic state for browser coverage via __ms.game. */
+  get afterTalkState() {
+    return {
+      phase: this.afterTalk?.phase ?? "idle",
+      npc: this.afterTalk?.id ?? null,
+      nearby: this.nearbyTalker,
+      available: this.canAfterTalk ? this.afterTalkers() : [],
+      earned: this.save.rewards?.earned.slice() ?? [],
+      worn: this.save.rewards?.worn.slice() ?? []
+    };
+  }
+
+  private get canAfterTalk(): boolean {
+    if (!this.inLevelRoom || this.scripting || this.cutaway || this.slotWait || this.pickFlight ||
+      this.draw.isOpen || this.asker.open || this.doorWalk || this.doorExit === "open" ||
+      !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
+    const steps: readonly Step[] = this.save[this.place].steps;
+    for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
+    return true;
+  }
+
+  private isAfterTalker(id: NpcId): boolean {
+    const c = this.cast[id];
+    return c.root.parent === this.room.scene && c.root.visible &&
+      (this.ambient.has(id) || (this.place === "school" && CLASSMATES.includes(id) && c.seated));
+  }
+
+  private afterTalkers(): NpcId[] {
+    return [...(this.place === "school" ? CLASSMATES : this.ambient.keys())].filter((id) => this.isAfterTalker(id));
+  }
+
+  private updateAmbientTalkBubble() {
+    this.nearbyTalker = null;
+    if (this.canAfterTalk && !this.player.moving) {
+      let nearest = 1.8;
+      for (const id of this.place === "school" ? CLASSMATES : this.ambient.keys()) {
+        const c = this.cast[id];
+        if (!this.isAfterTalker(id) || c.moving) continue;
+        const distance = this.player.position.distanceTo(c.position);
+        if (distance > nearest) continue;
+        nearest = distance;
+        this.nearbyTalker = id;
+      }
+    }
+    const id = this.nearbyTalker;
+    if (!id) return this.hud.setTalkBubble(null);
+    const c = this.cast[id];
+    const point = this.talkBubblePoint.copy(c.position).setY((c.seated ? 1.3 : 1.65) * (c.look.scale ?? 1));
+    this.hud.setTalkBubble(this.engine.toScreen(point), CAST[id].name);
+  }
+
+  private async walkUpToAmbient(c: Character, signal: AbortSignal) {
+    if (this.player.position.distanceTo(c.position) <= 1.6) return;
+    const direction = Math.atan2(this.player.position.x - c.position.x, this.player.position.z - c.position.z);
+    const others = this.characters.filter((other) => other !== c && other !== this.player && other.root.parent === this.room.scene);
+    for (const radius of [1.15, 1.5, 0.85]) {
+      for (const angle of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, Math.PI]) {
+        const x = c.position.x + Math.sin(direction + angle) * radius;
+        const z = c.position.z + Math.cos(direction + angle) * radius;
+        if (this.room.nav.collides(x, z, this.player.radius) ||
+          others.some((other) => Math.hypot(other.position.x - x, other.position.z - z) < other.radius + this.player.radius)) continue;
+        await this.player.go(x, z);
+        if (signal.aborted || this.player.position.distanceTo(c.position) <= 1.6) return;
+      }
+    }
+  }
+
+  private async talkToAmbient(id: NpcId) {
+    if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
+    const c = this.cast[id];
+    const talk: AfterTalkSession = {
+      id, controller: new AbortController(), phase: "approaching",
+      seatedHeading: c.seated ? c.heading : null, resumeFollow: this.followingRoom === this.room
+    };
+    this.afterTalk = talk;
+    this.scripting = true;
+    this.keys.clear();
+    this.player.drive.set(0, 0);
+    this.player.stop();
+    c.holdPosition = true;
+    c.stop();
+    this.hud.setTalkBubble(null);
+    this.wardrobe.close();
+    this.wardrobe.button.disabled = true;
+    const { signal } = talk.controller;
+    const place = this.place;
+    const key = `${place}:${id}`;
+    const { index, exchange } = nextExchange(place, this.recentExchanges.get(key));
+    try {
+      await this.walkUpToAmbient(c, signal);
+      if (signal.aborted) return;
+      this.recentExchanges.set(key, index);
+      this.player.faceTo(c.position.x, c.position.z);
+      c.faceTo(this.player.position.x, this.player.position.z);
+      const view = this.talkView(this.player, c);
+      view.pos.lerp(view.look, -0.2);
+      this.focus(view, true);
+      talk.phase = "line";
+      await this.say(id, exchange.line.en, exchange.line.ja, signal);
+      if (signal.aborted || !exchange.answer) return;
+      const { options, distractors, help } = exchange.answer;
+      talk.phase = "answer";
+      await this.ask({
+        kind: options.length === 1 ? "command" : "choice", options, distractors,
+        question: { who: id, ...exchange.line }, help, briefRetry: true, signal,
+        hint: { en: "Good try! Let's say it together…", ja: "いいね！ いっしょに いってみよう…", say: PHRASES[options[0]].en }
+      });
+      if (signal.aborted) return;
+      if (unlockReward(this.save, PLACE_REWARD[place])) {
+        this.persist();
+        this.wardrobe.sync(this.save.rewards);
+        talk.phase = "reward";
+        this.effects.burst(this.player.position.clone().setY(1), 24, { life: 0.9, speed: 1.4 });
+        audio.sparkle(6);
+        this.wardrobe.showReward(PLACE_REWARD[place]);
+        this.log(`reward:${PLACE_REWARD[place]}`);
+        await wait(2.4);
+      } else {
+        talk.phase = "thanks";
+        await this.say(id, "Thank you!", "ありがとう！", signal);
+      }
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally {
+      if (this.afterTalk === talk) this.finishAfterTalk(true);
+    }
+  }
+
+  private finishAfterTalk(resume = false) {
+    const talk = this.afterTalk;
+    this.nearbyTalker = null;
+    if (!talk) return;
+    this.afterTalk = null;
+    talk.controller.abort();
+    const c = this.cast[talk.id];
+    c.holdPosition = false;
+    if (talk.seatedHeading !== null) {
+      c.faceHeading(talk.seatedHeading);
+      c.setBase("sit");
+    } else c.setBase("idle");
+    this.player.stop();
+    this.lastSpeaker = null;
+    this.dialogue.hide();
+    tts.cancel();
+    this.engine.setLensShift(0);
+    this.wardrobe.showReward(null);
+    this.wardrobe.button.disabled = false;
+    this.scripting = false;
+    if (!resume) return;
+    this.focus(this.room.views.overview);
+    if (talk.resumeFollow) this.startFollow();
+    if (this.ambient.delete(talk.id)) this.startAmbient(talk.id);
+  }
+
   // ------------------------------------------------------------ ambient shoppers
   startAmbient(id: NpcId) {
     if (this.ambient.has(id)) return;
-    this.ambient.add(id);
-    void this.ambientLoop(id);
+    const token = Symbol();
+    this.ambient.set(id, token);
+    void this.ambientLoop(id, token);
   }
 
   stopAmbient(id: NpcId) {
     this.ambient.delete(id);
   }
 
-  private async ambientLoop(id: NpcId) {
+  private async ambientLoop(id: NpcId, token: symbol) {
     const c = this.cast[id];
     const room = this.room;
     const place = this.place;
     const spots = room.ambientSpots;
     let n = Math.floor(Math.random() * spots.length);
-    while (this.ambient.has(id) && this.area === place) {
-      if (this.ambientBusy.has(id)) {
+    const active = () => this.ambient.get(id) === token && this.area === place;
+    while (active()) {
+      if (this.ambientBusy.has(id) || this.afterTalk?.id === id) {
         await wait(0.5);
         continue;
       }
@@ -2146,8 +2352,9 @@ export class Game {
       const [x, z, slot] = spots[n];
       const ok = await c.go(x + (Math.random() - 0.5) * 0.4, z + (Math.random() - 0.5) * 0.3);
       // Stepping aside for a scene interrupts the walk without ending the stroll.
-      if (!ok && this.ambientBusy.has(id) && this.ambient.has(id)) continue;
-      if (!ok || !this.ambient.has(id)) return;
+      if (!active()) return;
+      if (this.afterTalk?.id === id || (!ok && this.ambientBusy.has(id))) continue;
+      if (!ok) return;
       if (slot) {
         const f = room.slots[slot] ? room.slots[slot].anchors[0].p : room.spots[slot].face;
         c.faceTo(f.x, f.z);

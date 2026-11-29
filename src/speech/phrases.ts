@@ -65,7 +65,10 @@ export type PhraseId =
   | "iLikeBasketball"
   | "iLikeBadminton"
   | "iLikeBaseball"
-  | "letsPlay";
+  | "letsPlay"
+  | "yesHereYouAre"
+  | "iLikeEnglish"
+  | "iLikeMath";
 
 const HAVE = ["have", "has", "had", "half", "haf", "hab", "habu", "hav", "haven", "halve", "heave", "hove", "happen", "happened", "having", "havea", "of", "ever"];
 const PEN = ["pen", "pens", "pen's", "penn", "pin", "pins", "pan", "pans", "ben", "pain", "pent", "penny", "happen", "happened", "apen", "upen", "pem", "pend", "pain", "spen"];
@@ -174,5 +177,9 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   iLikeBasketball: { id: "iLikeBasketball", en: "I like basketball.", ja: "バスケットボールが すきです。", keys: [BASKETBALL] },
   iLikeBadminton: { id: "iLikeBadminton", en: "I like badminton.", ja: "バドミントンが すきです。", keys: [BADMINTON] },
   iLikeBaseball: { id: "iLikeBaseball", en: "I like baseball.", ja: "やきゅうが すきです。", keys: [BASEBALL] },
-  letsPlay: { id: "letsPlay", en: "Let's play!", ja: "あそぼう！", keys: [PLAY], distractors: ["thankYou", "hello"] }
+  letsPlay: { id: "letsPlay", en: "Let's play!", ja: "あそぼう！", keys: [PLAY], distractors: ["thankYou", "hello"] },
+  // Restored-room conversations. A short "yes" also works for the pencil handoff.
+  yesHereYouAre: { id: "yesHereYouAre", en: "Yes, I do. Here you are.", ja: "はい、もっています。どうぞ。", keys: [YES], forbid: NO },
+  iLikeEnglish: { id: "iLikeEnglish", en: "I like English.", ja: "えいごが すきです。", keys: [["english", "inglish", "england"]] },
+  iLikeMath: { id: "iLikeMath", en: "I like math.", ja: "さんすうが すきです。", keys: [["math", "maths", "mathematics", "mass"]] }
 };

@@ -4,6 +4,7 @@
  */
 
 import { sanitizeArt, type Art } from "../draw/art.ts";
+import { REWARDS, type RewardId } from "./afterTalk.ts";
 
 export type StoreStep = "pen" | "pencils" | "shelf" | "ken" | "crayons" | "books" | "taro";
 export const STORE_STEPS: StoreStep[] = ["pen", "pencils", "shelf", "ken", "crayons", "books", "taro"];
@@ -109,6 +110,7 @@ export interface SaveData {
     slots: Partial<Record<GymSlotKey, SlotSave>>;
   };
   settings: Settings;
+  rewards?: { earned: RewardId[]; worn: RewardId[] };
 }
 
 export const KEY = "ms.save.v1";
@@ -122,12 +124,34 @@ export function defaults(): SaveData {
     zoo: { steps: [], slots: {} },
     market: { steps: [], slots: {} },
     gym: { steps: [], slots: {} },
+    rewards: { earned: [], worn: [] },
     settings: { mic: true, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false }
   };
 }
 
 const isBool = (x: unknown): x is boolean => typeof x === "boolean";
 const isHex = (x: unknown): x is string => typeof x === "string" && /^#[0-9a-f]{6}$/i.test(x);
+
+export function unlockReward(save: SaveData, id: RewardId): boolean {
+  const rewards = save.rewards ??= { earned: [], worn: [] };
+  if (rewards.earned.includes(id)) return false;
+  rewards.earned.push(id);
+  return true;
+}
+
+export function toggleReward(save: SaveData, id: RewardId) {
+  const rewards = save.rewards;
+  if (!rewards?.earned.includes(id)) return;
+  const wasWorn = rewards.worn.includes(id);
+  rewards.worn = rewards.worn.filter((worn) => worn !== id && (wasWorn || !REWARDS[id].head || !REWARDS[worn].head));
+  if (!wasWorn) rewards.worn.push(id);
+}
+
+function rewardIds(value: unknown): RewardId[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((id): id is RewardId => typeof id === "string" && Object.hasOwn(REWARDS, id)))]
+    : [];
+}
 
 /** Rebuild a save from untrusted JSON, keeping only valid fields. */
 export function sanitize(raw: unknown): SaveData {
@@ -136,6 +160,11 @@ export function sanitize(raw: unknown): SaveData {
   const r = raw as Record<string, unknown>;
   if (r.v !== 1) return out;
   if (isBool(r.started)) out.started = r.started;
+  if (r.rewards && typeof r.rewards === "object") {
+    const { earned, worn } = r.rewards as Record<string, unknown>;
+    out.rewards = { earned: rewardIds(earned), worn: [] };
+    for (const id of rewardIds(worn)) toggleReward(out, id);
+  }
   const store = r.store as Record<string, unknown> | undefined;
   if (store && typeof store === "object") {
     if (Array.isArray(store.steps)) out.store.steps = STORE_STEPS.filter((s) => (store.steps as unknown[]).includes(s));
