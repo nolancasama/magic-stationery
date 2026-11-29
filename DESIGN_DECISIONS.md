@@ -519,3 +519,66 @@ pens. Accepted with these changes and additions:
   shop-row fronts (x -4.35, 2.5, 12.8) and their whole geometry now rotates with the heading, matching
   the collider. All four benches face their path: the store-rear bench had faced away from it, and the
   three others faced their hedges.
+
+## 2026-11-29 — Polish pass: visible stock, free zoo order, draw at once, staging, badminton, outdoor sports
+
+Requested by the user as one combined plan. Claude reviewed the plan and implemented it directly (the user
+said "no router"; the router had also found no worker available).
+
+- **Displays are stock.** `Game.takeFromSlot` hides one display copy and hands back an identical stand-in
+  (same drawing, tint and pose) to move; `returnToSlot` / `restockSlot` / `slotStock` complete it. The
+  supermarket's counting takes real copies off the crate (the root cause of the "duplicates": `hop()` made a
+  new copy and never touched the display). Mr. Green restocks a display after the customer pays (quietly,
+  off camera) and after the player's own shopping (shown), so later customers and the finished level see
+  full displays; saves are unchanged (rooms rebuild full). Reverses the old "the crates never run out
+  (magic)" rule. Also: the store's pencil/eraser/notebook for Taro leave their shelves; a zoo banana that is
+  eaten stays gone 9-16 s and then grows back (bamboo clumps are living plants and stay); the gym's soccer
+  ball, basketball, two rackets and the bat leave the cart/rack/board/bucket while in use and go back after.
+  Rejected: moving the display object itself (slot.items and saves would desync).
+- **Options are never read aloud on their own.** `Game.ask` passes `model: false` by default (it read every
+  option the first time a set was met and *disabled the mic meanwhile*). The 🔊 on each card plays that one
+  sentence; a second 🔊 replaces the first (no queue). Remedial reading after misses/silence reads only a
+  single target sentence and never locks the mic; a choice list gets "Tap 🔊 to listen" instead.
+- **Speech start:** the prompt says "Get ready…" (yellow mic) until the browser reports the microphone
+  open (`audiostart`, or any later sign of audio; fallback 1.2 s), then "Listening… Speak now!". Children
+  started speaking at "Listening…" before the mic was open and lost their first word. Root causes found for
+  first-try failures, app side: (1) the disabled mic during auto-reading, (2) the early "Listening…".
+  Real Chrome/Chromebook recognition is still untested (fake recogniser only).
+- **Zoo: the four habitats in any order.** After the welcome Mr. Oka asks "Which animals first/next? You
+  choose!" and the ★ visits each empty home; a click on any starts it (`zooOrder.ts`, pure + tested).
+  Kept: animal before its food inside a habitat, the favourite-animal talk last, a begun habitat (old save)
+  is finished first. Rejected: fully free slots (bananas before monkeys makes no story sense).
+- **Drawing opens at once.** `waitSlot` no longer waits for the walk: every slot click leads to a drawing or
+  writing panel, which opens immediately; `walkThen` records where people are going and `settleArrivals`
+  places anyone still walking at their spot, facing the slot, as the panel closes (zoo: Mr. Oka too).
+  `waitSlot(..., { walk: "wait" })` keeps the old behaviour if ever needed.
+- **Stage clearing** (`game/staging.ts`): when a scene starts (`npcEnter`, the zoo's walk-in visitors), every
+  non-participant within 1.1 m of the speaker's walk or the player steps aside to the nearest free nav
+  point off it; strollers keep off the stage for 25 s; the host and seated people stay put. Strollers that
+  step aside keep strolling (their loop no longer ends when interrupted for this).
+- **Bigger elephants and pandas:** drawings 1.34x (elephant fit 2.55 x 2.0 m) and 1.25x (panda 1.06 m);
+  models mode scale 2.15 / 1.5. Clearance radii only slightly up (elephant 0.8 → 0.82, pandas unchanged,
+  elephant gap 2.1 → 2.3, two shore points and one eating point nudged): the animals are flat drawings that
+  face the camera, and larger radii broke the hand-placed habitat points. Rejected: re-laying the habitats.
+- **Signs:** zoo exhibit-sign posts stand behind the board (they ran up through its readable face); the bus
+  stop pole stops at the disc's lower edge. Store/classroom/market signs are wall-mounted (no posts).
+- **Top-centre objective:** Japanese under the English, centred; the pill wraps (also fixes the known
+  overflow into the HUD buttons). The sports-day banner is centred over the SCHOOL sign.
+- **Gym: badminton, not tennis.** Badminton racket model (small oval head, long shaft), shuttlecock flying
+  cork-first in floaty arcs over a low net put up for the rally, phrase `iLikeBadminton` (keys incl.
+  badmington/badmitten/batminton; spaced variants are caught by the matcher's word joining), new racket
+  hint drawing (accepted by the real model, unit-tested). Save ids unchanged: step "tennis", slot "rackets".
+  Badminton is played by the **player and Taro**; baseball by the **player (bat) and Ken (pitch)**; Coach
+  Kato still hosts and asks.
+- **Soccer and baseball are outdoors** (`game/cutaway.ts`): the gym fades to the town scene (always built),
+  places the actors at `townLayout.CUTAWAY` spots with a fixed camera, plays the beat, fades back with
+  everyone restored. Soccer: Ken passes, the player scores in the schoolyard goal (its solid grey "net"
+  block became a line net). Baseball: Ken pitches, the player hits, the ball smashes the school's lower
+  right middle window (separate pane, cracked texture, glass sound, shards); a beat of nothing, then a
+  normal "Home run! Yay!". Nobody mentions it. The window is whole again in free roam (cutaway-only state,
+  not saved); home plate is cutaway-only. Rejected: a separate outdoor set inside the gym scene (a second
+  school model to keep in sync); a persistent broken window (a restoration game should not leave damage).
+- **Gym layout:** no indoor soccer goal (a vaulting box and blue mats fill that wall); hoops on steel wall
+  brackets (plate, arms, diagonal braces); the badminton board is centred under the SPORTS FESTIVAL sign,
+  framed, standing off the wall with a peg rail and a BADMINTON header; the bat bucket is centred between the
+  board and the ball rack with a label band that wraps the bucket.

@@ -43,6 +43,8 @@ const ENDPOINT_MS = 1000;
 /** Time to continue a recognisable prefix, including after an early browser endpoint. */
 const CONTINUE_MS = 3000;
 const SUCCESS_MS = 200;
+/** "Get ready…" turns into "Listening…" by this time even without the browser's audiostart. */
+const LIVE_FALLBACK_MS = 1200;
 
 export interface AskEnv {
   micAllowed(): boolean;
@@ -94,6 +96,8 @@ export class AskPrompt {
   /** Our own end-of-answer timer (continuous listening has no browser endpoint). */
   private quietTimer = 0;
   private acceptTimer = 0;
+  /** Shows "Listening…" if the browser never reports that the microphone opened. */
+  private liveTimer = 0;
   private stoppedByUs = false;
   private hintEl: HTMLDivElement;
   private timings?: SpeechTimings;
@@ -224,22 +228,27 @@ export class AskPrompt {
       this.clearSession();
       this.setStatus("Tap the mic and speak!", "マイクを おして、えいごで いってね！");
     }
+    // One sentence at a time: a second 🔊 press replaces the first instead of queueing.
+    tts.cancel();
     audio.duck(true);
     await tts.speak(text, voiceOf("narrator"));
     audio.duck(false);
   }
 
+  /**
+   * Read the target sentence aloud (only when asked for: `spec.model`, or as help after misses
+   * or silence). 2026-11-29: a list of choices is never read out (each card has its own 🔊),
+   * and the mic stays usable: pressing it stops the reading and listens at once (before, the
+   * mic was disabled for the whole reading and an early press was silently ignored).
+   */
   private async modelSentence() {
     if (this.modelled || !this.spec) return;
     this.modelled = true;
-    const texts = this.spec.options.map((id) => PHRASES[id].en);
-    const prompt = this.promptCount;
-    this.mic.disabled = true;
-    for (const t of texts) {
-      await this.speakModel(t);
-      if (prompt !== this.promptCount || !this.resolve) return;
+    if (this.spec.options.length !== 1) {
+      this.setStatus("Tap 🔊 to listen. Then say it!", "🔊 で きいてから いってみよう！");
+      return;
     }
-    this.mic.disabled = false;
+    await this.speakModel(PHRASES[this.spec.options[0]].en);
   }
 
   private tap(id: PhraseId, card: HTMLElement) {
@@ -309,8 +318,25 @@ export class AskPrompt {
     tts.cancel();
     audio.silence(true);
     this.stoppedByUs = false;
-    this.mic.className = "mic listening";
-    this.setStatus("Listening…", "きいているよ…");
+    // 2026-11-29: "Listening…" only once the microphone is really open (the browser's
+    // audiostart, a few hundred ms after the press): children start speaking when they see it,
+    // and words said before the mic opened were lost, failing the first try.
+    let live = false;
+    const goLive = () => {
+      if (live || !current() || this.stoppedByUs) return;
+      live = true;
+      window.clearTimeout(this.liveTimer);
+      this.mic.className = "mic listening";
+      this.setStatus("Listening… Speak now!", "きいているよ… はなしてね！");
+    };
+    if (prefix) goLive();
+    else {
+      this.mic.className = "mic starting";
+      this.setStatus("Get ready…", "じゅんびちゅう…");
+      // Some engines never report audiostart: do not keep the child waiting for it.
+      window.clearTimeout(this.liveTimer);
+      this.liveTimer = window.setTimeout(goLive, LIVE_FALLBACK_MS);
+    }
     this.onSession?.(prefix ? "continue" : "listening");
     if (!current()) return;
     const options = spec.options.map((id) => PHRASES[id]);
@@ -321,6 +347,7 @@ export class AskPrompt {
         onTiming: (mark) => {
           if (!current()) return;
           if (mark === "speechStart") speechEnded = false;
+          if (mark !== "recognitionStart") goLive();
           markSpeechTiming(timings, mark);
         },
         onResult: (raw, isFinal) => {
@@ -329,6 +356,9 @@ export class AskPrompt {
           const spoken = raw.map((a) => a.trim()).filter(Boolean);
           if (!spoken.length) return;
           markSpeechTiming(timings, isFinal ? "final" : "firstInterim");
+          live = true;
+          window.clearTimeout(this.liveTimer);
+          this.mic.className = "mic listening";
           const alts = prefix ? spoken.map((a) => `${prefix} ${a}`) : spoken;
           this.setStatus("I hear you…", "きこえているよ…");
           const heard = alts[0];
@@ -389,6 +419,7 @@ export class AskPrompt {
 
   private clearSession() {
     this.sessionId = null;
+    window.clearTimeout(this.liveTimer);
     this.clearQuiet();
     this.handle?.abort();
     this.handle = null;

@@ -29,6 +29,13 @@ export interface Place {
 
 export type District = "street" | "shops" | "campus" | "zoo";
 
+/**
+ * The school window the gym's baseball cutaway breaks (local to the school: the middle pane of
+ * the lower right block, world x 8.6: no sports-day bunting in front of it from the cutaway camera).
+ * It is whole again in free roam.
+ */
+export const SCHOOL_WINDOW = { x: 3.4, y: 1.25 };
+
 /** What the town shows of the player's progress. */
 export interface TownLife {
   progress: Record<PlaceId, number>;
@@ -140,6 +147,8 @@ const SPECS: PlaceSpec[] = [
           for (let i = 0; i < 3; i++) {
             const wx = x - 1.3 + (2.6 / 3) * (i + 0.5);
             p.box(0.7, 0.6, 0.06, "#ffffff", { p: [wx, y, d / 2 + 0.01] });
+            // The baseball window's glass is its own mesh (it breaks in the gym's cutaway).
+            if (Math.abs(wx - SCHOOL_WINDOW.x) < 1e-6 && y === SCHOOL_WINDOW.y) continue;
             p.box(0.56, 0.46, 0.07, "#bfe6ff", { p: [wx, y, d / 2 + 0.015] });
           }
         }
@@ -257,6 +266,9 @@ export class TownArea {
   private festival: THREE.Group;
   private balloons: THREE.Group;
   private lamps: THREE.Mesh;
+  /** The breakable school window: whole glass, and the broken pane shown instead. */
+  private windowWhole!: THREE.Mesh;
+  private windowCracked!: THREE.Mesh;
 
   constructor() {
     this.scene.background = new THREE.Color("#c9d6e3");
@@ -319,6 +331,7 @@ export class TownArea {
       const p = new Parts();
       const facade = s.build(p);
       group.add(p.mesh(worldMaterial({}, uniforms)));
+      if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
       const width = Math.min(facade.width * 0.82, s.signMax);
       const height = Math.min(0.55, facade.top - facade.bottom - 0.06);
       const map = signTexture(s.signText, { w: 512, h: Math.round(512 * height / width), bg: s.signColor, fg: "#ffffff", border: "#ffffff" });
@@ -417,7 +430,8 @@ export class TownArea {
     street.box(1.6, 0.08, 0.4, "#78909c", { p: [s.x, 0.42, s.z] });
     street.box(1.6, 0.3, 0.06, "#78909c", { p: [s.x, 0.66, s.z + 0.22] });
     for (const dx of [-0.65, 0.65]) street.box(0.06, 0.42, 0.3, "#607d8b", { p: [s.x + dx, 0.21, s.z] });
-    street.cyl(0.04, 0.04, 2.3, "#90a4ae", { p: [L.BUS_SIGN.x, 1.15, L.BUS_SIGN.z] }, 6);
+    // The pole stops at the disc's lower edge: nothing crosses the sign face (2026-11-29).
+    street.cyl(0.04, 0.04, 2.07, "#90a4ae", { p: [L.BUS_SIGN.x, 1.035, L.BUS_SIGN.z] }, 6);
     street.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [L.BUS_SIGN.x, 2.3, L.BUS_SIGN.z], r: [Math.PI / 2, 0, 0] }, 16);
     // Shop-row hedge stubs between the houses and the park.
     street.box(0.4, 0.7, 0.6, "#5b9b56", { p: [-16.8, 0.35, 0.9] });
@@ -468,9 +482,72 @@ export class TownArea {
     const g = L.GOAL;
     for (const dz of [-1.0, 1.0]) p.cyl(0.05, 0.05, 1.3, "#ffffff", { p: [g.x, 0.65, g.z + dz] }, 6);
     p.cyl(0.05, 0.05, 2.0, "#ffffff", { p: [g.x, 1.3, g.z], r: [Math.PI / 2, 0, 0] }, 6);
-    p.box(0.6, 1.2, 1.9, "#e0e0e0", { p: [g.x + 0.35, 0.65, g.z] });
+    // The net behind the mouth (east, inside the goal's collider): the outdoor soccer cutaway
+    // kicks the ball into it.
+    const back = g.x + 0.6;
+    for (let i = 0; i <= 8; i++) p.box(0.012, 1.3, 0.012, "#e8e8e8", { p: [back, 0.65, g.z - 1.0 + i * 0.25] });
+    for (let j = 0; j <= 5; j++) p.box(0.012, 0.012, 2.0, "#e8e8e8", { p: [back, 0.02 + j * 0.256, g.z] });
+    for (const dz of [-1.0, 1.0]) {
+      p.box(0.6, 0.012, 0.012, "#e8e8e8", { p: [g.x + 0.3, 1.3, g.z + dz] });
+      for (let i = 1; i < 3; i++) p.box(0.012, 1.3, 0.012, "#e8e8e8", { p: [g.x + i * 0.2, 0.65, g.z + dz] });
+    }
+    for (let i = 1; i < 3; i++) p.box(0.012, 0.012, 2.0, "#e8e8e8", { p: [g.x + i * 0.2, 1.3, g.z] });
+    // (A solid grey block used to stand in for the net: a ball could never go in.)
     // Flag poles for sports day stand all year.
     for (const [a, c] of L.BUNTING) for (const e of [a, c]) p.cyl(0.05, 0.05, L.BUNTING_Y + 0.3, "#b0bec5", { p: [e.x, (L.BUNTING_Y + 0.3) / 2, e.z] }, 6);
+  }
+
+  /** The glass of SCHOOL_WINDOW, whole and broken (local to the school group). */
+  private buildSchoolWindow(uniforms: RestoreUniforms): THREE.Group {
+    const d = L.PLACES.school.d;
+    const g = new THREE.Group();
+    const p = new Parts();
+    p.box(0.56, 0.46, 0.07, "#bfe6ff", { p: [SCHOOL_WINDOW.x, SCHOOL_WINDOW.y, d / 2 + 0.015] });
+    this.windowWhole = p.mesh(worldMaterial({}, uniforms));
+    // Broken: a jagged hole with cracks running out to the frame.
+    const c = document.createElement("canvas");
+    c.width = 160;
+    c.height = 132;
+    const x = c.getContext("2d")!;
+    x.fillStyle = "#bfe6ff";
+    x.fillRect(0, 0, 160, 132);
+    const hole: [number, number][] = [[70, 40], [86, 30], [92, 46], [108, 50], [98, 64], [104, 82], [84, 76], [72, 90], [66, 72], [50, 66], [62, 54], [54, 40]];
+    x.fillStyle = "#33414a";
+    x.beginPath();
+    hole.forEach(([hx, hy], i) => (i ? x.lineTo(hx, hy) : x.moveTo(hx, hy)));
+    x.closePath();
+    x.fill();
+    x.strokeStyle = "#ffffff";
+    x.lineWidth = 2.5;
+    for (const [hx, hy] of hole) {
+      const a = Math.atan2(hy - 60, hx - 80);
+      x.beginPath();
+      x.moveTo(hx, hy);
+      x.lineTo(hx + Math.cos(a) * 70 + Math.sin(a) * 10, hy + Math.sin(a) * 70 - Math.cos(a) * 10);
+      x.stroke();
+    }
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    this.windowCracked = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.46), worldBasicMaterial({ map }, uniforms));
+    this.windowCracked.position.set(SCHOOL_WINDOW.x, SCHOOL_WINDOW.y, d / 2 + 0.051);
+    this.windowCracked.visible = false;
+    g.add(this.windowWhole, this.windowCracked);
+    return g;
+  }
+
+  /** The baseball cutaway's gag: the window breaks (and is mended when the cutaway ends). */
+  setWindowBroken(broken: boolean) {
+    this.windowWhole.visible = !broken;
+    this.windowCracked.visible = broken;
+  }
+
+  get windowBroken(): boolean {
+    return this.windowCracked.visible;
+  }
+
+  /** World centre of the breakable window's glass. */
+  get schoolWindowAt(): THREE.Vector3 {
+    return this.windowCracked.getWorldPosition(new THREE.Vector3());
   }
 
   /** Sports-day flags across the schoolyard and a banner on the school. */
@@ -496,7 +573,9 @@ export class TownArea {
       new THREE.PlaneGeometry(4.2, 0.62),
       worldBasicMaterial({ map: signTexture("SPORTS DAY  うんどうかい", { w: 1024, h: 152, bg: "#e53935", fg: "#ffffff", border: "#fff59d" }), transparent: true }, this.districts.campus)
     );
-    banner.position.set(school.at.x - 3.2, 3.9, school.at.z + school.d / 2 + 0.06);
+    // Centred over the SCHOOL sign (which sits on the school's centre line), between the two
+    // upper window blocks (they start 2.1 m either side of centre, the banner is 4.2 m wide).
+    banner.position.set(school.at.x, 3.9, school.at.z + school.d / 2 + 0.06);
     g.add(banner);
     return g;
   }

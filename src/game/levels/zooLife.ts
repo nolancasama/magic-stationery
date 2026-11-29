@@ -394,6 +394,39 @@ function foodAt(life: Life, id: ZooSlotId, index: number) {
   return item && present(life, item) ? item : null;
 }
 
+/** Seconds an eaten banana stays gone before the banana tree grows it back. */
+export const BANANA_REGROW_S: [number, number] = [9, 16];
+
+/**
+ * An eaten banana is gone from its place (2026-11-29: what is eaten visibly disappears), then
+ * grows back with a twinkle. It stays reserved meanwhile so nobody eats an empty place. Leaving
+ * the zoo puts it back at once (the room is rebuilt on the next visit anyway).
+ */
+function regrowLater(life: Life, fruit: Made, home: THREE.Vector3, scale: THREE.Vector3) {
+  fruit.root.position.copy(home);
+  fruit.root.scale.copy(scale);
+  fruit.root.visible = false;
+  const back = () => {
+    fruit.root.visible = true;
+    fruit.root.scale.copy(scale);
+    life.bananas.delete(fruit);
+  };
+  const delay = animate(range(...BANANA_REGROW_S), () => {
+    if (life.closed) delay.cancel();
+  });
+  void delay.then(() => {
+    if (life.closed || fruit.root.parent !== life.g.zoo.scene) return back();
+    fruit.root.scale.setScalar(0.01);
+    fruit.root.visible = true;
+    life.g.effects.burst(home, 6, { colors: ["#fff59d", "#ffd54f"], speed: 0.45, size: 0.045 });
+    const grow = animate(0.55, (progress) => {
+      if (life.closed) grow.cancel();
+      else fruit.root.scale.copy(scale).multiplyScalar(Math.max(0.01, ease.out(progress)));
+    });
+    void grow.then(back);
+  });
+}
+
 async function eatBanana(life: Life, animal: Animal) {
   const bananas = ANCHORS.bananas.map((_, index) => foodAt(life, "bananas", (index + animal.index) % ANCHORS.bananas.length));
   const fruit = bananas.find((item) => item && !life.bananas.has(item));
@@ -405,6 +438,7 @@ async function eatBanana(life: Life, animal: Animal) {
   faceToward(animal, home);
   const hand = item.root.position.clone().lerp(vector(MONKEY.table, MONKEY.table.top), 0.2);
   hand.y = MONKEY.groundY + item.height * 0.5;
+  let eaten = false;
   try {
     if (!await motion(life, animal, 0.45, (progress) => {
       fruit.root.position.lerpVectors(home, hand, ease.inOut(progress));
@@ -415,13 +449,14 @@ async function eatBanana(life: Life, animal: Animal) {
       fruit.root.scale.copy(scale).multiplyScalar(Math.max(0.01, 1 - progress));
       item.inner.rotation.z = Math.sin(progress * Math.PI * 10) * 0.11;
     }, true)) return;
-    fruit.root.position.copy(home);
-    life.g.effects.burst(home, 6, { colors: ["#fff59d", "#ffd54f"], speed: 0.45, size: 0.045 });
-    await motion(life, animal, 0.55, (progress) => { fruit.root.scale.copy(scale).multiplyScalar(Math.max(0.01, ease.out(progress))); }, true);
+    eaten = true;
+    regrowLater(life, fruit, home, scale);
   } finally {
-    fruit.root.position.copy(home);
-    fruit.root.scale.copy(scale);
-    life.bananas.delete(fruit);
+    if (!eaten) {
+      fruit.root.position.copy(home);
+      fruit.root.scale.copy(scale);
+      life.bananas.delete(fruit);
+    }
     resetPose(animal);
   }
 }

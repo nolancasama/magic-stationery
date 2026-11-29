@@ -91,6 +91,37 @@ Working clone: ~/Projects/magic-stationery.
 - Review fix: an error while queued (e.g. Windows EBUSY on a lock file) now retries instead of
   running unlocked. Only an unusable lock folder runs unlocked.
 
+## Polish pass (2026-11-29, implemented by Claude directly, UNCOMMITTED in the working tree)
+- Plan from the user (21 items); decisions in DESIGN_DECISIONS 2026-11-29. Nothing committed or deployed yet.
+- Shared: `Game.takeFromSlot` / `returnToSlot` / `restockSlot` / `slotStock` (displays are stock: market
+  counting, store pack for Taro, gym equipment; zoo bananas regrow after 9-16 s); `waitSlot` no longer waits
+  for the walk (`walkThen` + `settleArrivals` place walkers when the draw/write panel closes);
+  `game/staging.ts` + `Game.clearStage` (NPCs step aside for a scene); `game/cutaway.ts` (+ `Game.cutaway`
+  flag in the frame loop) for outdoor beats; `Character.seated`; `audio.glass()`.
+- Speech: options never auto-read (`Game.ask` model:false), 🔊 replaces rather than queues, remedial reading
+  only for a single sentence and never locks the mic; "Get ready…" until audiostart (fallback 1.2 s).
+- Zoo: `levels/zooOrder.ts` (habitats in any order, chooser with cycling ★); elephants 1.34x, pandas 1.25x;
+  exhibit-sign posts behind the boards. Town: banner centred over SCHOOL; bus pole below the disc; goal has a
+  line net (solid block removed); breakable school window (`SCHOOL_WINDOW`, `TownArea.setWindowBroken`);
+  `townLayout.CUTAWAY` staging. HUD: objective Japanese under English (wraps).
+- Gym: badminton (racket model, `buildShuttlecock`, net for the rally, `iLikeBadminton`, new racket hint);
+  player + Taro rally; soccer/baseball as outdoor cutaways (player scores; player bats, Ken pitches, window
+  breaks, nobody comments); no indoor goal (vaulting box + mats); hoop wall brackets; badminton board centred
+  under the festival sign; bat bucket centred between board and rack with a wrapping BATS band. Save ids kept.
+- Evidence script: `scripts/polish-shots.mjs` (run inside the test lock; serves 4181).
+
+## Verification (exact — 2026-11-29 polish pass, working tree)
+- `npm run typecheck` clean; `npm test` 250/250 (new: zooOrder, staging, cutaway staging in townLayout,
+  speech start x4 incl. a known-bad check of the mic-press test, badminton matching, hint drawings vs the real
+  sketch model incl. a negative case).
+- Tier 1 `npm run e2e`: 21/22 passed (11.1 min, one worker, GTX 1080 ANGLE D3D11); the failure was zoo.spec
+  asserting play order on `save.steps`, which the save sorts canonically. Fixed to read the `step:` events;
+  then zoo.spec + gym.spec 2/2 (178 s, GPU) after also moving the breakable window to the lower row.
+- Screenshots judged (GPU): gym layout/board/bucket/hoops/vault, badminton rally (board shows 1 of 3), soccer
+  cutaway (ball in the net), baseball cutaway (broken window clear), crates after handoffs (tomatoes 1 of 5),
+  zoo animal sizes and signs, banner centred, objective pill two lines. No page errors.
+- Not tested: real microphone / Chrome recognition (fake recogniser only); real Chromebook performance.
+
 ## Town polish + Taro guide (2026-11-28, committed and deployed 2026-11-29, reviewed and accepted by Claude)
 - Taro walks the town from the start; click him (player walks up) or the "Talk to Taro" bubble when near.
   Lines from `game/townGuide.ts` (+ `townGuide.test.ts`): start → store, middle → tap choices of up to three
@@ -148,7 +179,6 @@ Working clone: ~/Projects/magic-stationery.
   sign pole still reads as leaning in the follow view (perspective, seen in the Taro start shot).
 - Counting camera: the crate and counter are in view but the customer's body hides their basket, so items are
   not seen landing. Fix idea: the customer holds the basket out toward the crate during counting (pose work).
-- Objective pill text overflows into the HUD buttons when long with Japanese (seen: "The shop is open!…").
 - Concurrent browser suites previously caused CPU starvation and timeouts. All browser runs now go
   through the machine-wide lock; never bypass it or stop another holder. See `AGENTS.md` for test routing.
 - The pen's speech bubble covers the canvas's top-left corner (hides line starts there; drawing still works).
@@ -166,11 +196,13 @@ Working clone: ~/Projects/magic-stationery.
   reviewed and accepted by Claude. Nothing in flight.
 
 ## Next Steps
+- (2026-11-29) Review and commit the polish pass, then deploy; play the gym cutaways and the zoo chooser once on a
+  real Chromebook (with the microphone: first-try rate and the "Get ready…" → "Listening…" timing).
 0. (Done 2026-11-28: town redesign + `?debug=1` committed e295bd2 and deployed; live site checked: town, map, debug panel, no page errors.)
 1. (Done 2026-11-28: zoo rebuild committed 3756b6b and deployed. `.ai/` is local delegation scratch — never commit.)
 1a. (Done 2026-11-29: town polish + Taro committed and pushed to main; Pages deploy via Actions.)
 2. On a real Chromebook: speak the short phrases ("Here you are.", "Do you have a pencil?", "Eight thirty.",
    "I like apples.") fluently and slowly; judge latency and the status line; turn mic off and finish a level.
-3. Counting camera / basket pose (Known Issues 1); objective pill overflow.
+3. Counting camera / basket pose (Known Issues 1).
 4. Then SPEC TODOs in the user's priority order: drawing-recognition reliability, preserving/animating the
    child's drawings, restoration persistence, NPC behaviour polish. No open-ended invention phase.

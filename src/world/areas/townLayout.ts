@@ -231,3 +231,24 @@ export const BUNTING: [P2, P2][] = [
   [{ x: 0.4, z: -7.6 }, { x: 10.4, z: -7.6 }]
 ];
 export const BUNTING_Y = 3.4;
+
+// ---------------------------------------------------------------- the gym's outdoor cutaways
+/**
+ * Soccer and baseball are outdoor sports: the gym cuts to the schoolyard for them
+ * (2026-11-29, `game/cutaway.ts`). Staged places and fixed cameras; the soccer ball goes into
+ * the schoolyard GOAL, the baseball through the school's lower right middle window (x 8.6).
+ */
+export const CUTAWAY = {
+  soccer: {
+    ken: { x: 12.2, z: -6.0 },
+    player: { x: 13.8, z: -5.1 },
+    view: { pos: { x: 10.1, y: 2.3, z: -0.9 }, look: { x: 14.0, y: 0.9, z: -6.2 } }
+  },
+  baseball: {
+    pitcher: { x: 8.6, z: -6.3 },
+    batter: { x: 8.25, z: -3.3 },
+    /** Home plate, in front of the batter (cutaway-only prop). */
+    plate: { x: 8.55, z: -3.05 },
+    view: { pos: { x: 13.0, y: 2.1, z: -1.4 }, look: { x: 8.3, y: 1.4, z: -6.6 } }
+  }
+};

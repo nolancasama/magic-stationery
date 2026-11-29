@@ -11,7 +11,8 @@
  * 6. The player shops: "What do you want?" — "I want ___, please." —
  *    "How many?" — "___, please." — Mr. Green counts them into the player's
  *    basket — "Here you are." — "Thank you." The supermarket is restored.
- * The food is the child's own drawings; the crates never run out (magic).
+ * The food is the child's own drawings. What a customer takes leaves the display (it shows
+ * fewer); Mr. Green restocks it after they pay (2026-11-29).
  */
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
@@ -189,6 +190,8 @@ async function serve(g: Game, o: Order) {
   c.emote("cheer", 1.4);
   await g.say(o.who, "**Thank you!**", "ありがとう！");
   await checkout(g, o.who, n);
+  // Mr. Green restocks once the customer has paid (the next shopper finds a full display).
+  void g.restockSlot(g.market.slots[o.food], 0.12, false);
   if (o.who === "penny") {
     await g.say("penny", "Bye! See you at my shop!", "バイバイ！ また わたしの おみせでね！");
     await g.npcLeave("penny");
@@ -266,8 +269,9 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
     while (state.count < state.want) addItem();
   }
   await hops;
-  if (extra) {
-    const item = await hop(g, slot, basket, want + 1, null);
+  // One too many (only possible while the display still has some left).
+  const item = extra ? await hop(g, slot, basket, want + 1, null) : null;
+  if (item) {
     c.emote("surprised", 1.0);
     g.hud.say(`Oops! ${wantWord}, please!`, `${NUMBERS_JA[want]} だよ！`, 2200);
     void tts.speak(`Oops! ${wantWord}, please!`, voiceOf(who));
@@ -293,15 +297,24 @@ function countView(slot: Slot, basket: THREE.Object3D): View {
   return { pos: mid.clone().add(new THREE.Vector3(0.35, 2.0, 2.1)), look: mid.setY(0.6) };
 }
 
-/** One item flies from the display into the basket (and stays in it). `who` counts it aloud. */
-async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: NpcId | null): Promise<THREE.Object3D> {
+interface Hopped {
+  root: THREE.Object3D;
+  /** The display place it was taken from (it goes back there). */
+  index: number;
+}
+
+/**
+ * One item leaves the display (which then shows one fewer) and flies into the basket, where it
+ * stays. `who` counts it aloud. Null when the display is empty.
+ */
+async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: NpcId | null): Promise<Hopped | null> {
   const id = slot.id as MarketSlotId;
-  const m = g.makeItem(slot.word, n, g.artFor(slot.word), null);
-  const a = slot.anchors[(n - 1) % slot.anchors.length];
-  const from = a.p.clone().add(new THREE.Vector3(0, 0.08, 0));
-  m.root.position.copy(from);
-  m.root.scale.setScalar(IN_BASKET[id]);
-  g.room.scene.add(m.root);
+  const taken = g.takeFromSlot(slot);
+  if (!taken) return null;
+  const m = taken.item;
+  const from = m.root.position.clone();
+  const fromScale = m.root.scale.x;
+  const fromRot = m.root.rotation.clone();
   audio.whoosh(0.25);
   const spot = BASKET_SPOTS[(n - 1) % BASKET_SPOTS.length];
   const to = new THREE.Vector3();
@@ -309,7 +322,8 @@ async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: 
     basket.localToWorld(to.copy(spot));
     m.root.position.lerpVectors(from, to, ease.inOut(k));
     m.root.position.y += arc(k) * 0.45;
-    m.root.rotation.y = k * Math.PI * 2;
+    m.root.scale.setScalar(fromScale + (IN_BASKET[id] - fromScale) * ease.inOut(k));
+    m.root.rotation.set(fromRot.x * (1 - k), fromRot.y + k * Math.PI * 2, fromRot.z * (1 - k));
   });
   basket.attach(m.root);
   m.root.position.copy(spot);
@@ -321,14 +335,17 @@ async function hop(g: Game, slot: Slot, basket: THREE.Object3D, n: number, who: 
     g.hud.say(said, NUMBERS_JA[n] ?? "", 1000);
     void tts.speak(said, voiceOf(who));
   }
-  return m.root;
+  return { root: m.root, index: taken.index };
 }
 
-async function hopBack(g: Game, slot: Slot, item: THREE.Object3D) {
+/** One too many: the item flies back to the place it came from and the display shows it again. */
+async function hopBack(g: Game, slot: Slot, hopped: Hopped) {
+  const item = hopped.root;
   const from = new THREE.Vector3();
   item.getWorldPosition(from);
   g.room.scene.attach(item);
-  const to = slot.anchors[0].p.clone().add(new THREE.Vector3(0, 0.1, 0));
+  const home = slot.items[hopped.index]?.root;
+  const to = (home ? home.getWorldPosition(new THREE.Vector3()) : slot.anchors[hopped.index].p.clone()).add(new THREE.Vector3(0, 0.02, 0));
   audio.whoosh(0.25);
   await animate(0.4, (k) => {
     item.position.lerpVectors(from, to, ease.inOut(k));
@@ -336,6 +353,7 @@ async function hopBack(g: Game, slot: Slot, item: THREE.Object3D) {
   });
   g.effects.twinkle(to, 0.15);
   g.room.scene.remove(item);
+  g.returnToSlot(slot, hopped.index);
 }
 
 /** The customer pays: the register beeps once per item. */
@@ -432,6 +450,8 @@ async function stepShopping(g: Game) {
   g.player.emote("cheer", 1.2);
   green.emote("laugh", 1.4);
   await g.say("green", "You're welcome!", "どういたしまして！");
+  // The display fills back up for the finale (shown, with the restoration's sparkle).
+  void g.restockSlot(slot);
   const before = placeProgress(g.save, "market");
   g.completeStep("shopping");
   g.progressed(new THREE.Vector3(0, 1, 0.4), before);

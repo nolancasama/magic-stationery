@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AskPrompt, markSpeechTiming, type SpeechTimings } from "../ui/ask.ts";
 import { Dialogue } from "../ui/dialogue.ts";
+import { tts } from "./tts.ts";
 import type { PhraseId } from "./phrases.ts";
 
 // The prompt needs only basic elements here. CSS and browser interaction are covered in fixes.spec.ts.
@@ -19,6 +20,8 @@ class Element extends EventTarget {
 type Step = { at: number; text?: string; final?: boolean; end?: boolean; speechEnd?: boolean };
 let scripts: Step[][];
 let sessions: FakeRecognition[];
+/** ms before the fake microphone opens (0: at once, like the Playwright fake). */
+let audioDelay = 0;
 
 /** Replay the same result and stop timing as the scripted Playwright recogniser. */
 class FakeRecognition {
@@ -33,7 +36,8 @@ class FakeRecognition {
   start() {
     sessions.push(this);
     const results: ({ transcript: string }[] & { isFinal: boolean })[] = [];
-    this.onaudiostart?.();
+    if (audioDelay) this.timers.push(window.setTimeout(() => this.onaudiostart?.(), audioDelay));
+    else this.onaudiostart?.();
     let speaking = false;
     for (const step of scripts.shift() ?? []) {
       this.timers.push(window.setTimeout(() => {
@@ -81,6 +85,7 @@ beforeEach(() => {
   parent = new Element() as unknown as HTMLElement;
   scripts = [];
   sessions = [];
+  audioDelay = 0;
 });
 
 afterEach(() => {
@@ -195,5 +200,57 @@ describe("speech prompt timing", () => {
     pressMic();
     await vi.advanceTimersByTimeAsync(800);
     expect(await next).toBe("hereYouAre");
+  });
+});
+
+describe("speech prompt start (2026-11-29 first-try fixes)", () => {
+  const statusOf = (prompt: AskPrompt) => (prompt as unknown as { status: { innerHTML: string } }).status.innerHTML;
+
+  it("says Get ready until the microphone is open, then Listening", async () => {
+    audioDelay = 400;
+    scripts = [[{ at: 900, text: "here you are" }]];
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    const answer = prompt.ask({ kind: "command", options: ["hereYouAre"] });
+    pressMic();
+    expect(statusOf(prompt)).toBe("Get ready…");
+    await vi.advanceTimersByTimeAsync(399);
+    expect(statusOf(prompt)).toBe("Get ready…");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statusOf(prompt)).toBe("Listening… Speak now!");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(await answer).toBe("hereYouAre");
+  });
+
+  it("shows Listening anyway when the browser never reports the microphone opening", async () => {
+    audioDelay = 60_000;
+    scripts = [[]];
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    void prompt.ask({ kind: "command", options: ["hereYouAre"] });
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1199);
+    expect(statusOf(prompt)).toBe("Get ready…");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statusOf(prompt)).toBe("Listening… Speak now!");
+  });
+
+  it("listens at once when the mic is pressed while the sentence is being read", async () => {
+    // Before: the mic was disabled for the whole reading and this press was ignored.
+    vi.spyOn(tts, "speak").mockImplementation(() => new Promise(() => {}));
+    scripts = [[{ at: 200, text: "here you are" }]];
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    const answer = prompt.ask({ kind: "command", options: ["hereYouAre"], model: true });
+    expect(tts.speak).toHaveBeenCalledTimes(1);
+    pressMic();
+    expect(sessions).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await answer).toBe("hereYouAre");
+  });
+
+  it("never reads a list of choices aloud", async () => {
+    const speak = vi.spyOn(tts, "speak").mockResolvedValue();
+    const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
+    void prompt.ask({ kind: "choice", options: ["likeYes", "likeNo"], model: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(speak).not.toHaveBeenCalled();
   });
 });

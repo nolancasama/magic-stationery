@@ -42,6 +42,7 @@ import { Effects } from "../world/effects.ts";
 import { Engine } from "../world/engine.ts";
 import { worldUniforms } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
+import { STAGE_MS, STAGE_R, inStage, pickAside, type P as StagePoint } from "./staging.ts";
 import { CAST, type CastId } from "./cast.ts";
 import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
@@ -132,9 +133,9 @@ const DISPLAY: Record<WordId, { fit: Fit; upright?: boolean; hinge?: boolean; en
   notebook: { fit: { w: 0.34, h: 0.38 }, entrance: "flutter", tilt: -(Math.PI / 2 - 0.95) },
   schoolbag: { fit: { w: 0.5, h: 0.55 }, entrance: "hop", tilt: 0 },
   desk: { fit: { w: 0.85, h: 0.68 }, entrance: "bounce", tilt: 0 },
-  elephant: { fit: { w: 1.9, h: 1.5 }, entrance: "hop", tilt: 0 },
+  elephant: { fit: { w: 2.55, h: 2.0 }, entrance: "hop", tilt: 0 },
   monkey: { fit: { w: 0.6, h: 0.66 }, entrance: "hop", tilt: 0 },
-  panda: { fit: { w: 0.85, h: 0.85 }, entrance: "hop", tilt: 0 },
+  panda: { fit: { w: 1.06, h: 1.06 }, entrance: "hop", tilt: 0 },
   penguin: { fit: { w: 0.42, h: 0.58 }, entrance: "hop", tilt: 0 },
   banana: { fit: { w: 0.26, h: 0.22 }, entrance: "drop", tilt: 0 },
   bamboo: { fit: { w: 0.34, h: 1.5 }, upright: true, entrance: "spin", tilt: 0 },
@@ -188,6 +189,8 @@ export class Game {
   readonly effects = new Effects();
   readonly store = new StoreArea();
   readonly town = new TownArea();
+  /** A level room's outdoor cutaway is showing the town scene (see cutaway.ts). */
+  cutaway = false;
   readonly ui: HTMLDivElement;
   readonly hud: Hud;
   readonly dialogue: Dialogue;
@@ -221,8 +224,6 @@ export class Game {
   private doorExit: DoorExitState = "ready";
   private doorWalk: Promise<boolean> | null = null;
   scripting = false;
-  /** Lines and asks seen this session (first meeting of a phrase is modelled aloud). */
-  private modelled = new Set<string>();
   readonly events: string[] = [];
   /** The child's artwork per display: arts, and which art each place shows. */
   readonly slotArt: Partial<Record<string, { arts: Art[]; src: number[] }>> = {};
@@ -411,8 +412,13 @@ export class Game {
     if (this.inLevelRoom) {
       this.room.update(t);
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.room.scene) c.update(dt);
+      if (this.cutaway) {
+        // A level's outdoor cutaway (cutaway.ts) plays in the town scene.
+        this.town.update(t);
+        for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
+      }
       if (this.followingRoom === this.room) this.updateFollow(this.room);
-      this.updateDoorBubble();
+      if (!this.cutaway) this.updateDoorBubble();
     } else if (this.area === "town") {
       this.town.update(t);
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
@@ -1061,7 +1067,7 @@ export class Game {
   }
 
   /** Once earned, the magic pen is always in the player's hand (also after a reload). */
-  private ensurePen() {
+  ensurePen() {
     if (!this.stepDone("pen") || this.player.hand.children.length) return;
     this.holdItem(this.player, "magicPen", buildMagicPen(), 0.75);
   }
@@ -1181,6 +1187,53 @@ export class Game {
     }
   }
 
+  // ------------------------------------------------------------ displays are stock (2026-11-29)
+  /**
+   * Take one copy off a display: the copy there is hidden and an identical one (same drawing,
+   * tint and pose) stands in its place for the caller to move, so the display visibly holds
+   * one fewer. Copies go front first (anchor order). Null when the display is empty.
+   */
+  takeFromSlot(slot: Slot): { index: number; item: Made } | null {
+    const index = slot.items.findIndex((m) => m && m.root.visible && m.root.parent);
+    if (index < 0) return null;
+    const src = slot.items[index];
+    const rec = this.slotArt[slot.id];
+    const art = rec?.arts[rec.src[index] ?? 0] ?? this.artFor(slot.word);
+    const item = this.makeItem(slot.word, index, art, src.tint ? "#" + src.tint.getHexString() : null);
+    src.root.updateMatrixWorld();
+    src.root.matrixWorld.decompose(item.root.position, item.root.quaternion, item.root.scale);
+    this.room.scene.add(item.root);
+    src.root.visible = false;
+    this.log(`took:${slot.id}:${index}`);
+    return { index, item };
+  }
+
+  /** How many copies a display shows right now. */
+  slotStock(slot: Slot): number {
+    return slot.items.filter((m) => m && m.root.visible && m.root.parent).length;
+  }
+
+  /** Show a taken copy again (it was put back). */
+  returnToSlot(slot: Slot, index: number) {
+    const m = slot.items[index];
+    if (m) m.root.visible = true;
+  }
+
+  /** Refill every taken copy, one pop at a time (the shopkeeper restocks between customers). */
+  async restockSlot(slot: Slot, stagger = 0.12, sound = true) {
+    const hidden = slot.items.map((m, i) => [m, i] as const).filter(([m]) => m && !m.root.visible);
+    let k = 0;
+    for (const [m] of hidden) {
+      await wait(k++ ? stagger : 0);
+      const scale = m.root.scale.clone();
+      m.root.visible = true;
+      if (sound) audio.pop(1.4 + k * 0.05);
+      this.effects.twinkle(m.root.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0.06, 0)), 0.12);
+      void animate(0.25, (t) => m.root.scale.copy(scale).multiplyScalar(Math.max(0.01, ease.out(t))));
+    }
+    if (hidden.length) this.log(`restocked:${slot.id}:${hidden.length}`);
+  }
+
   /** The first artwork drawn for a word (for gifts), if any. */
   artFor(word: WordId): Art | null {
     const id = WORD_SLOT[word];
@@ -1285,10 +1338,8 @@ export class Game {
     }
     this.dialogue.hide();
     this.engine.setLensShift(0.12);
-    const key = spec.options.join("+");
-    const model = spec.model ?? !this.modelled.has(key);
-    this.modelled.add(key);
-    const id = await this.asker.ask({ ...spec, model });
+    // Options are never read aloud on their own: each card has a 🔊 button for that (2026-11-29).
+    const id = await this.asker.ask({ ...spec, model: spec.model ?? false });
     this.log("said:" + id);
     return id;
   }
@@ -1325,8 +1376,13 @@ export class Game {
     return this.room.slots[id] ?? this.room.spots[id];
   }
 
-  /** Wait until the child clicks one of these slots or spots; the player walks there. */
-  async waitSlot<T extends string>(ids: T[], view: View = this.room.views.overview): Promise<T> {
+  /**
+   * Wait until the child clicks one of these slots or spots. The player sets off towards it,
+   * but the caller does not wait for the walk (2026-11-29: every click here opens a drawing or
+   * writing panel, which now opens at once); `settleArrivals` puts whoever is still on the way
+   * neatly at their place when the panel closes. `walk: "wait"` keeps the old full walk.
+   */
+  async waitSlot<T extends string>(ids: T[], view: View = this.room.views.overview, opts: { walk?: "wait" | "background" } = {}): Promise<T> {
     this.dialogue.hide();
     this.engine.setLensShift(0);
     this.focus(view);
@@ -1334,10 +1390,40 @@ export class Game {
     this.setMarker(null);
     const slot = this.room.slots[id];
     const spot = this.spotOf(id);
-    await this.player.go(spot.stand.x, spot.stand.z);
     const face = slot ? slot.anchors[0].p : this.room.spots[id].face;
-    this.player.faceTo(face.x, face.z);
+    const walk = this.walkThen(this.player, spot.stand.x, spot.stand.z, face);
+    if (opts.walk === "wait") await walk;
     return id;
+  }
+
+  /** Where people are walking to while a panel is open: placed there when it closes. */
+  private arrivals = new Map<Character, { x: number; z: number; face: { x: number; z: number } }>();
+
+  /**
+   * Walk somewhere, then face `face`; if a panel closes first, `settleArrivals` places the
+   * walker there at once instead (the walk was only on show while the child drew).
+   */
+  walkThen(c: Character, x: number, z: number, face: { x: number; z: number }): Promise<void> {
+    const target = { x, z, face };
+    this.arrivals.set(c, target);
+    return c.go(x, z).then((done) => {
+      if (this.arrivals.get(c) !== target) return;
+      this.arrivals.delete(c);
+      if (done) c.faceTo(face.x, face.z);
+    });
+  }
+
+  /** Everyone still walking to a `walkThen` target is placed there, facing it. */
+  settleArrivals() {
+    for (const [c, t] of this.arrivals) {
+      this.arrivals.delete(c);
+      if (c.root.parent !== this.room.scene) continue;
+      const far = Math.hypot(c.position.x - t.x, c.position.z - t.z) > 0.05;
+      if (far) {
+        c.stop();
+        c.place(t.x, t.z, Math.atan2(t.face.x - t.x, t.face.z - t.z));
+      } else c.faceTo(t.face.x, t.face.z);
+    }
   }
 
   /**
@@ -1440,6 +1526,7 @@ export class Game {
       this.log(`verdict:${word}:${verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         await this.draw.celebrate(w.en);
+        this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
         this.drawingWord = null;
@@ -1449,6 +1536,7 @@ export class Game {
       }
       if (verdict.kind === "surprise") {
         misses++;
+        this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
         await this.surprise(verdict.label, ev.drawing, ev.rect, near, word);
@@ -1577,6 +1665,7 @@ export class Game {
       this.log(`write:${target}:${verdict.kind}${verdict.kind === "other" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         await this.draw.celebrate(target);
+        this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
         this.writingTarget = null;
@@ -1709,11 +1798,57 @@ export class Game {
     c.router = (ax, az, bx, bz) => room.nav.route(ax, az, bx, bz);
   }
 
+  /** The current scene's stage (strollers keep off it until `until`). */
+  private stage: { path: StagePoint[]; until: number } | null = null;
+
+  /**
+   * Clear the stage for a scene (2026-11-29): everyone not taking part (`cast`) who stands within
+   * STAGE_R of `path` (the speaker's walk, then the player's place) steps aside to the nearest
+   * free place, and strollers keep off it for a while. The host and seated people stay put.
+   */
+  clearStage(cast: Character[], path: StagePoint[]) {
+    if (this.area === "town" || !path.length) return;
+    const room = this.room;
+    this.stage = { path, until: performance.now() + STAGE_MS };
+    const others = (Object.entries(this.cast) as [NpcId, Character][]).filter(
+      ([id, c]) => !cast.includes(c) && c !== this.player && c.root.parent === room.scene && id !== this.hostId
+    );
+    const people = [this.player, ...Object.values(this.cast)].filter((c) => c.root.parent === room.scene);
+    const claimed: StagePoint[] = [];
+    for (const [id, c] of others) {
+      if (c.seated || !inStage(c.position, path)) continue;
+      const free = (p: StagePoint) =>
+        !room.nav.collides(p.x, p.z, c.radius) &&
+        people.every((o) => o === c || Math.hypot(o.position.x - p.x, o.position.z - p.z) > c.radius + o.radius + 0.1) &&
+        claimed.every((q) => Math.hypot(q.x - p.x, q.z - p.z) > 0.7);
+      const to = pickAside(c.position, path, free);
+      if (!to) continue;
+      claimed.push(to);
+      const strolling = this.ambient.has(id);
+      if (strolling) this.ambientBusy.add(id);
+      this.log(`aside:${id}`);
+      const last = path[path.length - 1];
+      void c.go(to.x, to.z).then(async () => {
+        c.faceTo(last.x, last.z);
+        if (!strolling) return;
+        await wait(2 + Math.random() * 2);
+        this.ambientBusy.delete(id);
+      });
+    }
+  }
+
+  /** Whether a stroller should keep off this place (it is on the current stage). */
+  private onStage(x: number, z: number): boolean {
+    return !!this.stage && performance.now() < this.stage.until && inStage({ x, z }, this.stage.path, STAGE_R + 0.3);
+  }
+
   async npcEnter(id: NpcId, x: number, z: number, opts: { keepDoor?: boolean; frame?: boolean; walkView?: View } = {}) {
     const c = this.cast[id];
     const room = this.room;
     const door = room.door;
     this.ambient.delete(id);
+    const me = this.player?.position;
+    if (me) this.clearStage([c], [{ x: doorInsideX(door), z: door.z }, { x, z }, { x: me.x, z: me.z }]);
     // A suspended route can resume when walkTo resolves its pending waypoint.
     c.stop();
     this.inRoom(c);
@@ -1838,7 +1973,7 @@ export class Game {
       n = (n + 1 + Math.floor(Math.random() * 3)) % spots.length;
       // Keep clear of the player and of anyone taking part in a scene.
       const busy = [this.player, ...Object.entries(this.cast).filter(([k, c]) => !this.ambient.has(k as NpcId) && c.root.parent === room.scene).map(([, c]) => c)];
-      const near = (x: number, z: number) => busy.some((c) => Math.hypot(c.position.x - x, c.position.z - z) < 2.0);
+      const near = (x: number, z: number) => this.onStage(x, z) || busy.some((c) => Math.hypot(c.position.x - x, c.position.z - z) < 2.0);
       for (let tries = 0; tries < spots.length && near(spots[n][0], spots[n][1]); tries++) n = (n + 1) % spots.length;
       if (near(spots[n][0], spots[n][1])) {
         await wait(1.2);
@@ -1846,6 +1981,8 @@ export class Game {
       }
       const [x, z, slot] = spots[n];
       const ok = await c.go(x + (Math.random() - 0.5) * 0.4, z + (Math.random() - 0.5) * 0.3);
+      // Stepping aside for a scene interrupts the walk without ending the stroll.
+      if (!ok && this.ambientBusy.has(id) && this.ambient.has(id)) continue;
       if (!ok || !this.ambient.has(id)) return;
       if (slot) {
         const f = room.slots[slot] ? room.slots[slot].anchors[0].p : room.spots[slot].face;

@@ -127,6 +127,12 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
   const complete = page.locator("[data-test=complete-next]");
   const submitted = new Set<WordId>();
+  const SHOT_LINES: Record<string, string> = {
+    "Goal! Yay!": "soccer-goal", "Ready? Here it comes!": "baseball-ready", "Home run! Yay!": "baseball-window",
+    "That was fun! Thank you!": "badminton", "Let's play badminton!": "badminton-invite",
+    "Baseball! Let's play outside!": "back-before-baseball", "Do you like soccer?": "back-in-gym"
+  };
+  const shotsTaken = new Set<string>();
   const deadline = Date.now() + 400_000;
   let answered = 0;
   for (;;) {
@@ -161,6 +167,13 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
         }, word), { timeout: 15_000 }).toBe(`verdict:${word}:accept`);
       } else await page.waitForTimeout(120);
     } else if (await next.isVisible()) {
+      // MS_SHOTS=<dir>: evidence for a visual pass (both cutaways, the window, the badminton rally).
+      const line = (await page.locator(".dialogue:not(.hidden) .en").textContent())?.trim() ?? "";
+      const shot = SHOT_LINES[line];
+      if (process.env.MS_SHOTS && shot && !shotsTaken.has(shot)) {
+        shotsTaken.add(shot);
+        await page.screenshot({ path: `${process.env.MS_SHOTS}/gym-${shot}.png` });
+      }
       await next.click();
     } else await page.waitForTimeout(120);
   }
@@ -175,11 +188,27 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       modelReady: g.events.includes("model:ok"),
       speech: g.events.filter((event) => event.startsWith("said:")),
       entrances: w.gymEntrances,
-      finale: w.gymFinale
+      finale: w.gymFinale,
+      // 2026-11-29: soccer/baseball cutaways, the window gag, badminton, equipment taken and returned.
+      beats: g.events.filter((event) => /^(cutaway:|soccer:|baseball:|badminton:|took:)/.test(event)),
+      stock: Object.fromEntries(Object.entries(g.gym.slots).map(([id, slot]) => [id, [g.slotStock(slot), slot.anchors.length]])),
+      windowBroken: g.town.windowBroken,
+      playerInGym: g.player.root.parent === g.gym.scene,
+      scene: g.engine.scene === g.gym.scene
     };
   });
   expect(result.steps).toEqual(["coach", "soccer", "basketball", "tennis", "baseball", "festival"]);
   expect(result.slots).toEqual(["basketballs", "bats", "hoops", "rackets", "soccerBalls"]);
+  expect(result.beats).toEqual([
+    "took:soccerBalls:0", "cutaway:start", "soccer:goal", "cutaway:end",
+    "took:basketballs:0",
+    "took:rackets:0", "took:rackets:1", "badminton:rally",
+    "took:bats:0", "cutaway:start", "baseball:window", "cutaway:end"
+  ]);
+  for (const [id, [shown, places]] of Object.entries(result.stock)) expect(shown, id).toBe(places);
+  expect(result.windowBroken).toBe(false);
+  expect(result.playerInGym).toBe(true);
+  expect(result.scene).toBe(true);
   expect(result.modelReady).toBe(true);
   expect([...submitted]).toEqual(drawnWords);
   expect(answered).toBe(answers.length);
@@ -187,7 +216,7 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   for (const [who, line, x, z] of [
     ["ken", "Hi! A soccer ball!", -1.2, 1.0],
     ["yui", "Hello! Can I shoot?", -1.8, -0.6],
-    ["taro", "Hello! I want to play tennis!", -1.6, 0.4]
+    ["taro", "Hello! I want to play badminton!", -1.6, 0.4]
   ] as const) {
     const framing = result.entrances.find((entry) => entry.who === who && entry.line === line)?.framing;
     expect(framing, line).toMatchObject({
@@ -198,7 +227,7 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   }
   const taroLines = result.entrances.filter(({ who }) => who === "taro");
   expect(taroLines.map(({ line }) => line)).toEqual([
-    "Hello! I want to play tennis!", "Let's play tennis!", "That was fun! Thank you!"
+    "Hello! I want to play badminton!", "Let's play badminton!", "That was fun! Thank you!"
   ]);
   for (const { line, framing } of taroLines) {
     expect(framing, line).toMatchObject({ inGymScene: true, inRoomBounds: true, visible: true, inFrame: true });

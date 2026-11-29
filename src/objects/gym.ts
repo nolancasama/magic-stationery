@@ -58,20 +58,40 @@ export function buildHoop(tint: THREE.Color | null): Made {
   return m;
 }
 
+/** A badminton racket (2026-11-29, was tennis): grip, long thin shaft, small oval head. */
 export function buildRacket(tint: THREE.Color | null): Made {
-  const m = made("racket", 0.62, tint);
+  const m = made("racket", 0.66, tint);
   const c = col(tint, "#1e88e5");
   const p = new Parts();
-  // Handle at the bottom, the head above.
-  p.cyl(0.02, 0.022, 0.26, "#37474f", { p: [0, 0.13, 0] }, 8);
-  p.cyl(0.012, 0.012, 0.1, c, { p: [0, 0.3, 0] }, 6);
-  p.torus(0.13, 0.014, c, { p: [0, 0.47, 0], s: [1, 1.25, 1] }, Math.PI * 2, 6, 22);
-  for (let i = -2; i <= 2; i++) {
-    p.box(0.004, 0.3, 0.004, "#eceff1", { p: [i * 0.045, 0.47, 0] });
-    p.box(0.24, 0.004, 0.004, "#eceff1", { p: [0, 0.47 + i * 0.055, 0] });
-  }
+  // Grip at the bottom, then the long shaft and the small head above.
+  p.cyl(0.017, 0.019, 0.18, "#37474f", { p: [0, 0.09, 0] }, 8);
+  p.cyl(0.006, 0.006, 0.26, "#cfd8dc", { p: [0, 0.31, 0] }, 6);
+  p.cyl(0.012, 0.008, 0.04, c, { p: [0, 0.45, 0] }, 6);
+  p.torus(0.085, 0.008, c, { p: [0, 0.555, 0], s: [1, 1.25, 1] }, Math.PI * 2, 6, 22);
+  for (let i = -3; i <= 3; i++) p.box(0.002, 0.2 * Math.sqrt(1 - (i / 3.6) ** 2), 0.002, "#eceff1", { p: [i * 0.022, 0.555, 0] });
+  for (let i = -4; i <= 4; i++) p.box(0.16 * Math.sqrt(1 - (i / 4.6) ** 2), 0.002, 0.002, "#eceff1", { p: [0, 0.555 + i * 0.022, 0] });
   addMesh(m, p);
   return m;
+}
+
+/**
+ * A shuttlecock: white cork with a skirt of feathers. Origin at the cork; the skirt opens
+ * along +y (it flies cork first, so point -y along the flight).
+ */
+export function buildShuttlecock(): THREE.Group {
+  const p = new Parts();
+  p.sphere(0.022, "#fafafa", { p: [0, 0, 0], s: [1, 0.8, 1] }, 10, 6);
+  p.cyl(0.023, 0.023, 0.012, "#e53935", { p: [0, 0.012, 0] }, 10);
+  // The skirt: a ring of feather vanes and two rims.
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    p.box(0.018, 0.075, 0.003, "#ffffff", { p: [Math.sin(a) * 0.035, 0.055, Math.cos(a) * 0.035], r: [Math.cos(a) * 0.35, a, -Math.sin(a) * 0.35] });
+  }
+  p.torus(0.026, 0.002, "#eceff1", { p: [0, 0.035, 0], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 4, 16);
+  p.torus(0.048, 0.002, "#eceff1", { p: [0, 0.09, 0], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 4, 16);
+  const g = new THREE.Group();
+  g.add(p.mesh(vividMat));
+  return g;
 }
 
 export function buildBat(tint: THREE.Color | null): Made {
@@ -86,7 +106,7 @@ export function buildBat(tint: THREE.Color | null): Made {
   return m;
 }
 
-/** The small balls people play with (tennis: yellow, baseball: white). Origin at the centre. */
+/** The small balls people play with (baseball: white). Origin at the centre. */
 export function buildPlayBall(color: string, r = 0.05): THREE.Mesh {
   const p = new Parts();
   p.sphere(r, color, {}, 12, 8);

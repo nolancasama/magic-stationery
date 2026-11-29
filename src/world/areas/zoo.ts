@@ -510,7 +510,9 @@ export class ZooArea implements RoomArea {
     const { x, z } = habitat.sign;
     const board = new Parts();
     board.rbox(1.2, 0.3, 0.055, 0.025, "#c3a284", { p: [x, 0.79, z] }, 1);
-    for (const offset of [-0.38, 0.38]) board.box(0.06, 0.72, 0.07, wood, { p: [x + offset, 0.36, z] });
+    // The posts stand behind the board (it is fixed to their fronts), so nothing crosses the
+    // readable face (2026-11-29: they used to run up through its bottom edge).
+    for (const offset of [-0.38, 0.38]) board.box(0.06, 0.9, 0.06, wood, { p: [x + offset, 0.45, z - 0.057] });
     this.solid(board.mesh(worldMat), habitat.name + " sign frame");
     this.sign(habitat.name, 1.16, 0.27, habitat.color, [x, 0.79, z + 0.029]);
   }

@@ -6,10 +6,16 @@
  *    he kicks it into the goal. "Do you like soccer?" (both answers right).
  * 3. Basketball: draw a basketball and trace the hoop. Yui shoots: swish!
  *    "What sport do you like?" — "I like ___."
- * 4. Tennis: draw a racket. Taro: "Let's play tennis!" — "Yes, let's!" — he
- *    and Coach Kato rally with the child's rackets.
+ * 4. Badminton (2026-11-29, was tennis; the save step keeps the id "tennis"):
+ *    draw a racket. Taro: "Let's play badminton!" — "Yes, let's!" — he and the
+ *    player rally a shuttlecock over a net with the child's rackets.
  * 5. Baseball: draw a bat. The player asks Coach Kato "What sport do you
- *    like?" — "I like baseball!" — she pitches, Ken hits a home run.
+ *    like?" — "I like baseball!" — outside in front of the school Ken pitches,
+ *    the player hits, and the ball goes through a school window. Nobody says a
+ *    word about it.
+ * Soccer and baseball are outdoor sports: they cut to the schoolyard and back
+ * (`cutaway.ts`). Equipment people use leaves its cart, rack, board or bucket
+ * while it is in use.
  * 6. The sports festival: everyone from the town comes; the player says
  *    "Let's play!" The whole town is restored. This is the game's ending: it
  *    waits until the classroom, zoo and supermarket are restored too
@@ -20,14 +26,19 @@ import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { music } from "../../audio/music.ts";
 import { artToDrawing } from "../../draw/art.ts";
-import { buildPlayBall } from "../../objects/gym.ts";
+import { buildPlayBall, buildShuttlecock } from "../../objects/gym.ts";
 import type { Living } from "../../objects/living.ts";
+import type { Made } from "../../objects/made.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
-import { GOAL, KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
+import { KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
+import { CUTAWAY, GOAL as TOWN_GOAL } from "../../world/areas/townLayout.ts";
 import type { Character } from "../../world/characters.ts";
-import { animate, wait } from "../../world/tween.ts";
+import { Parts } from "../../world/parts.ts";
+import { vividMat } from "../../world/materials.ts";
+import { animate, arc, ease, wait } from "../../world/tween.ts";
+import { cutaway } from "../cutaway.ts";
 import { festivalOpen, GYM_SLOT_KEYS, placeProgress } from "../save.ts";
 import type { Game, NpcId } from "../game.ts";
 
@@ -38,13 +49,13 @@ export async function runGym(g: Game) {
   // Friends who have already played come back to the gym.
   if (g.stepDone("soccer")) player(g, "ken", -1.4, 1.2);
   if (g.stepDone("basketball")) player(g, "yui", -0.4, 1.6);
-  if (g.stepDone("tennis")) player(g, "taro", 1.2, 1.3);
+  if (g.stepDone("tennis")) player(g, "taro", 1.2, 1.3); // "tennis" = the badminton step
   await g.player.go(2.9, 1.9);
   g.player.faceTo(KATO_SPOT.x, KATO_SPOT.z);
   if (!g.stepDone("coach")) await stepCoach(g);
   if (!g.stepDone("soccer")) await stepSoccer(g);
   if (!g.stepDone("basketball")) await stepBasketball(g);
-  if (!g.stepDone("tennis")) await stepTennis(g);
+  if (!g.stepDone("tennis")) await stepBadminton(g);
   if (!g.stepDone("baseball")) await stepBaseball(g);
   const waiting = !g.stepDone("festival") && !festivalOpen(g.save);
   if (waiting) await festivalLater(g);
@@ -127,11 +138,11 @@ async function doYouLike(g: Game, who: NpcId, sport: string, ja: string) {
   }
 }
 
-const SPORT_OPTIONS: PhraseId[] = ["iLikeSoccer", "iLikeBasketball", "iLikeTennis", "iLikeBaseball"];
+const SPORT_OPTIONS: PhraseId[] = ["iLikeSoccer", "iLikeBasketball", "iLikeBadminton", "iLikeBaseball"];
 const SPORTS: Partial<Record<PhraseId, [string, string]>> = {
   iLikeSoccer: ["soccer", "サッカー"],
   iLikeBasketball: ["basketball", "バスケットボール"],
-  iLikeTennis: ["tennis", "テニス"],
+  iLikeBadminton: ["badminton", "バドミントン"],
   iLikeBaseball: ["baseball", "やきゅう"]
 };
 
@@ -146,6 +157,52 @@ function makeBall(g: Game, word: WordId, scale = 1): { obj: THREE.Group; rad: nu
   holder.scale.setScalar(scale);
   g.room.scene.add(holder);
   return { obj: holder, rad: (h / 2) * scale };
+}
+
+/**
+ * Take a piece of equipment off its display (2026-11-29: the cart, rack, board or bucket then
+ * shows one fewer) for someone to use. `put()` hangs it back. A fresh copy if it is empty.
+ */
+function takeGear(g: Game, id: GymSlotId): { m: Made; put: () => void } {
+  const slot = g.gym.slots[id];
+  const taken = g.takeFromSlot(slot);
+  if (!taken) return { m: g.makeItem(slot.word, 0, g.artFor(slot.word), null), put: () => {} };
+  const m = taken.item;
+  m.root.removeFromParent();
+  m.root.position.set(0, 0, 0);
+  m.root.rotation.set(0, 0, 0);
+  m.root.scale.setScalar(1);
+  return {
+    m,
+    put: () => {
+      m.root.removeFromParent();
+      g.returnToSlot(slot, taken.index);
+    }
+  };
+}
+
+/** A ball taken off its display, as a ball that spins about its own centre (see makeBall). */
+function takeBall(g: Game, id: GymSlotId, scale = 1): { obj: THREE.Group; rad: number; put: () => void } {
+  const { m, put } = takeGear(g, id);
+  const h = (m as Living).art ? (m as Living).h : m.height;
+  const holder = new THREE.Group();
+  m.root.position.set(0, -h / 2, 0);
+  holder.add(m.root);
+  holder.scale.setScalar(scale);
+  g.room.scene.add(holder);
+  return {
+    obj: holder,
+    rad: (h / 2) * scale,
+    put: () => {
+      holder.removeFromParent();
+      put();
+    }
+  };
+}
+
+/** The player puts the magic pen away to hold something (it comes back with `ensurePen`). */
+function freeHand(g: Game) {
+  g.player.emptyHand();
 }
 
 /** Fly from `from` to `to` in `dur` seconds, rising `apex` above the straight line, spinning. */
@@ -206,6 +263,7 @@ async function stepSoccer(g: Game) {
   await visit(g, "ken", -1.2, 1.0);
   await g.say("ken", "Hi! A **soccer ball**!", "やあ！ サッカーボールだ！");
   await letsPlay(g, "ken", "soccer", "サッカー");
+  await g.say("ken", "Let's play **outside**!", "そとで あそぼう！");
   await kick(g, g.cast.ken);
   g.player.faceTo(g.cast.ken.position.x, g.cast.ken.position.z);
   g.cast.ken.faceTo(g.player.position.x, g.player.position.z);
@@ -215,26 +273,45 @@ async function stepSoccer(g: Game) {
   g.completeStep("soccer");
 }
 
-/** Ken dribbles up and kicks the ball into the goal. */
+/**
+ * Outside in front of the school: Ken passes the child's soccer ball (taken from the gym's
+ * cart), the player kicks it into the schoolyard goal, then back to the gym.
+ */
 async function kick(g: Game, ken: Character) {
-  g.focus(VIEWS.goal);
-  const { obj: ball, rad } = makeBall(g, "soccerBall", 0.8);
-  const spot = v(-2.1, rad, 0.75);
-  ball.position.copy(spot);
-  await ken.go(spot.x + 0.45, spot.z + 0.05);
-  ken.faceTo(GOAL.x, GOAL.z);
-  await wait(0.3);
-  ken.emote("jump", 0.5);
-  audio.bounce(0.8);
-  const net = v(GOAL.x - 0.3, 0.45, GOAL.z + 0.1);
-  await flight(ball, spot, net, 0.25, 0.5, 14);
-  audio.whoosh(0.3);
-  g.effects.burst(net, 30, { colors: ["#ffffff", "#fdd835", "#66bb6a"], speed: 1.2, size: 0.05 });
-  audio.fanfare();
-  ken.emote("cheer", 1.8);
-  await bounceOut(ball, rad, v(0.6, 1.2, 0), 1.2);
-  await g.say("ken", "**Goal!** Yay!", "ゴール！ やったー！");
-  g.room.scene.remove(ball);
+  const S = CUTAWAY.soccer;
+  const goal = TOWN_GOAL;
+  const view = { pos: v(S.view.pos.x, S.view.pos.y, S.view.pos.z), look: v(S.view.look.x, S.view.look.y, S.view.look.z) };
+  const { obj: ball, rad, put } = takeBall(g, "soccerBalls", 0.8);
+  ball.removeFromParent(); // not shown in the gym during the fade; it appears outside
+  await cutaway(g, [
+    { c: ken, at: S.ken, face: S.player },
+    { c: g.player, at: S.player, face: goal }
+  ], view, async () => {
+    g.town.scene.add(ball);
+    const atKen = v(S.ken.x + 0.4, rad, S.ken.z + 0.25);
+    ball.position.copy(atKen);
+    await wait(0.6);
+    // The pass.
+    ken.emote("jump", 0.5);
+    audio.bounce(0.8);
+    const atPlayer = v(S.player.x + 0.35, rad, S.player.z - 0.1);
+    await flight(ball, atKen, atPlayer, 0.12, 0.7, 10);
+    g.player.faceTo(goal.x, goal.z);
+    await wait(0.35);
+    // The shot.
+    g.player.emote("jump", 0.5);
+    audio.bounce(0.7);
+    const net = v(goal.x + 0.45, 0.5, goal.z + 0.15);
+    await flight(ball, atPlayer, net, 0.35, 0.55, 14);
+    audio.whoosh(0.3);
+    g.effects.burst(net, 30, { colors: ["#ffffff", "#fdd835", "#66bb6a"], speed: 1.2, size: 0.05 });
+    audio.fanfare();
+    for (const c of [ken, g.player]) c.emote("cheer", 1.8);
+    await bounceOut(ball, rad, v(-0.5, 1.0, 0), 1.0);
+    await g.say("ken", "**Goal!** Yay!", "ゴール！ やったー！");
+    g.log("soccer:goal");
+  });
+  put();
 }
 
 // ---------------------------------------------------------------- 3. basketball
@@ -280,7 +357,8 @@ async function shoot(g: Game, yui: Character) {
   const ring = RINGS[0];
   await yui.go(ring.x + 0.6, ring.z + 1.6);
   yui.faceTo(ring.x, ring.z);
-  const { obj: ball, rad } = makeBall(g, "basketball", 0.7);
+  // Yui takes a ball from the rack (it has one fewer until the ball is put back).
+  const { obj: ball, rad, put } = takeBall(g, "basketballs", 0.7);
   const hands = yui.position.clone().add(v(0, 1.0, 0));
   ball.position.copy(hands);
   await wait(0.4);
@@ -295,62 +373,105 @@ async function shoot(g: Game, yui: Character) {
   yui.emote("cheer", 1.8);
   await bounceOut(ball, rad, v(0.4, 0.0, 1.2), 1.4);
   await g.say("yui", "**Nice shot!** Yay!", "ナイスシュート！ やったー！");
-  g.room.scene.remove(ball);
+  put();
 }
 
-// ---------------------------------------------------------------- 4. tennis
-async function stepTennis(g: Game) {
+// ---------------------------------------------------------------- 4. badminton (save step "tennis")
+async function stepBadminton(g: Game) {
   const kato = g.cast.kato;
   if (!g.slotDone("rackets")) {
     g.focus(VIEWS.wall);
     await g.say("kato", "Look, no **rackets**! Please draw a **racket**!", "ラケットが ない！ ラケットを かいて！");
-    await drawSlot(g, "rackets", ["Click the racket wall!", "ラケットの かべを クリック！"]);
+    await drawSlot(g, "rackets", ["Click the racket board!", "ラケットの ボードを クリック！"]);
     kato.emote("cheer", 1.4);
-    await g.say("kato", "**Rackets**! Let's play!", "ラケット！ あそぼう！");
+    await g.say("kato", "**Rackets**! Let's play **badminton**!", "ラケット！ バドミントンを しよう！");
   }
   await visit(g, "taro", -1.6, 0.4);
-  await g.say("taro", "Hello! I want to play **tennis**!", "こんにちは！ テニスが したい！");
-  await letsPlay(g, "taro", "tennis", "テニス");
-  await rally(g, g.cast.taro, kato);
+  await g.say("taro", "Hello! I want to play **badminton**!", "こんにちは！ バドミントンが したい！");
+  await letsPlay(g, "taro", "badminton", "バドミントン");
+  await rally(g, g.cast.taro);
   g.startAmbient("taro");
   g.completeStep("tennis");
 }
 
-/** Taro and Coach Kato hit a ball back and forth with the child's rackets. */
-async function rally(g: Game, a: Character, b: Character) {
+/** A low badminton net across the court's centre line (only up for the rally). */
+function buildNet(): THREE.Object3D {
+  const p = new Parts();
+  const z0 = -0.45;
+  const z1 = 1.45;
+  for (const z of [z0, z1]) {
+    p.cyl(0.025, 0.025, 1.25, "#eceff1", { p: [0, 0.625, z] }, 8);
+    p.cyl(0.12, 0.14, 0.05, "#546e7a", { p: [0, 0.025, z] }, 12);
+  }
+  p.box(0.015, 0.05, z1 - z0, "#fafafa", { p: [0, 1.2, (z0 + z1) / 2] });
+  for (let i = 0; i <= 18; i++) p.box(0.006, 0.42, 0.006, "#cfd8dc", { p: [0, 0.97, z0 + (i / 18) * (z1 - z0)] });
+  for (let j = 0; j < 5; j++) p.box(0.006, 0.006, z1 - z0, "#cfd8dc", { p: [0, 0.78 + j * 0.095, (z0 + z1) / 2] });
+  return p.mesh(vividMat);
+}
+
+/**
+ * Taro and the player rally a shuttlecock over the net with the child's rackets (taken from
+ * the racket board, hung back afterwards). It flies cork first in high, floaty arcs.
+ */
+async function rally(g: Game, taro: Character) {
+  const me = g.player;
   g.focus(VIEWS.court);
   const ends = [v(-1.7, 0, 0.5), v(1.7, 0, 0.5)];
-  await Promise.all([a.go(ends[0].x, ends[0].z), b.go(ends[1].x, ends[1].z)]);
-  a.faceTo(ends[1].x, ends[1].z);
-  b.faceTo(ends[0].x, ends[0].z);
-  for (const c of [a, b]) g.holdItem(c, "racket", g.makeItem("racket", 0, g.artFor("racket"), null), 0.6);
-  const ball = buildPlayBall("#d4e157");
-  g.room.scene.add(ball);
-  const hit = (c: Character) => c.position.clone().add(v(c === a ? 0.35 : -0.35, 0.9, 0));
-  let from = hit(a);
-  ball.position.copy(from);
+  await Promise.all([me.go(ends[0].x, ends[0].z), taro.go(ends[1].x, ends[1].z)]);
+  // The net goes up once both are at their ends (nobody walks through it).
+  const net = buildNet();
+  g.room.scene.add(net);
+  audio.pop(1.2);
+  g.effects.twinkle(v(0, 1.2, 0.5), 0.5);
+  me.faceTo(ends[1].x, ends[1].z);
+  taro.faceTo(ends[0].x, ends[0].z);
+  freeHand(g);
+  const gear = [takeGear(g, "rackets"), takeGear(g, "rackets")];
+  g.holdItem(me, "racket", gear[0].m, 0.6);
+  g.holdItem(taro, "racket", gear[1].m, 0.6);
+  const shuttle = buildShuttlecock();
+  shuttle.scale.setScalar(1.6);
+  g.room.scene.add(shuttle);
+  const hit = (c: Character) => c.position.clone().add(v(c === me ? 0.4 : -0.4, 1.05, 0));
+  const down = new THREE.Vector3(0, -1, 0);
+  const dir = new THREE.Vector3();
+  let from = hit(me);
+  shuttle.position.copy(from);
   for (let i = 0; i < 6; i++) {
-    const hitter = i % 2 === 0 ? a : b;
-    const other = i % 2 === 0 ? b : a;
+    const hitter = i % 2 === 0 ? me : taro;
+    const other = i % 2 === 0 ? taro : me;
     hitter.emote("give", 0.4);
-    audio.pop(1.6 + (i % 2) * 0.2);
+    audio.pop(1.9 + (i % 2) * 0.2);
     const to = hit(other);
-    await flight(ball, from, to, 0.7, 0.75, 6);
+    const start = from.clone();
+    const prev = start.clone();
+    // High and floaty: up fast, a slow drop (the feathers brake it).
+    await animate(1.05, (k) => {
+      const t = ease.out(k);
+      shuttle.position.lerpVectors(start, to, t);
+      shuttle.position.y += arc(t) * 1.2;
+      dir.subVectors(shuttle.position, prev);
+      if (dir.lengthSq() > 1e-8) shuttle.quaternion.setFromUnitVectors(down, dir.normalize());
+      prev.copy(shuttle.position);
+    });
     from = to;
   }
   audio.sparkle(4);
-  for (const c of [a, b]) c.emote("cheer", 1.4);
-  g.room.scene.remove(ball);
+  for (const c of [me, taro]) c.emote("cheer", 1.4);
+  shuttle.removeFromParent();
+  g.log("badminton:rally");
   await g.say("taro", "That was fun! **Thank you!**", "たのしかった！ ありがとう！");
-  for (const c of [a, b]) g.dropFromHand(c);
-  void b.go(KATO_SPOT.x, KATO_SPOT.z);
+  for (const c of [me, taro]) g.dropFromHand(c);
+  for (const t of gear) t.put();
+  g.ensurePen();
+  net.removeFromParent();
 }
 
 // ---------------------------------------------------------------- 5. baseball
 async function stepBaseball(g: Game) {
   const kato = g.cast.kato;
   if (!g.slotDone("bats")) {
-    g.focus(VIEWS.wall);
+    g.focus(VIEWS.bats);
     await g.say("kato", "The bat bucket is empty. Please draw a **bat**! Make it long!", "バットが ない！ バットを かいて！ ながーく！");
     await drawSlot(g, "bats", ["Click the bat bucket!", "バットの バケツを クリック！"]);
     kato.emote("cheer", 1.4);
@@ -364,42 +485,80 @@ async function stepBaseball(g: Game) {
   await g.ask({ kind: "command", options: ["whatSport"], question: { who: "kato", en: "…" }, help: "「What sport do you like?」と きこう" });
   kato.emote("cheer", 1.4);
   await g.say("kato", "I like **baseball**! Let's play! Ken, come here!", "やきゅうが すき！ やろう！ ケン、おいで！");
-  await homeRun(g, kato, g.cast.ken);
+  const ken = g.cast.ken;
+  g.stopAmbient("ken");
+  g.inRoom(ken);
+  await ken.go(KATO_SPOT.x + 1.9, KATO_SPOT.z + 0.4);
+  ken.faceTo(g.player.position.x, g.player.position.z);
+  g.player.faceTo(ken.position.x, ken.position.z);
+  ken.emote("wave", 1.0);
+  await g.say("ken", "Baseball! Let's play **outside**!", "やきゅう！ そとで やろう！");
+  await homeRun(g, ken);
   g.startAmbient("ken");
   g.completeStep("baseball");
 }
 
-/** Coach Kato pitches; Ken swings the child's bat; the ball flies out over the gym's back wall. */
-async function homeRun(g: Game, pitcher: Character, batter: Character) {
-  g.stopAmbient("ken");
-  g.inRoom(batter);
-  g.focus(VIEWS.court);
-  await Promise.all([pitcher.go(1.8, 0.4), batter.go(-1.4, 0.4)]);
-  pitcher.faceTo(-1.4, 0.4);
-  batter.faceTo(1.8, 0.4);
-  g.holdItem(batter, "bat", g.makeItem("bat", 0, g.artFor("bat"), null), 0.75);
-  const ball = buildPlayBall("#fafafa", 0.045);
-  g.room.scene.add(ball);
-  const release = pitcher.position.clone().add(v(-0.3, 1.2, 0));
-  const plate = batter.position.clone().add(v(0.35, 0.8, 0));
-  ball.position.copy(release);
-  await g.say("kato", "Ready? Here it comes!", "いくよ！");
-  g.dialogue.hide();
-  pitcher.emote("give", 0.5);
-  await flight(ball, release, plate, 0.15, 0.55, 12);
-  batter.emote("jump", 0.6);
-  audio.tone(196, 0.06, { type: "square", gain: 0.2 });
-  audio.bounce(2.2);
-  g.effects.burst(plate, 20, { colors: ["#ffffff", "#fdd835"], speed: 1.4, size: 0.05 });
-  // Up and away over the back wall.
-  const out = v(2.8, 5.6, -4.6);
-  await flight(ball, plate, out, 2.2, 1.3, 16);
-  g.room.scene.remove(ball);
-  audio.fanfare();
-  for (const c of [batter, pitcher, g.player]) c.emote("cheer", 1.8);
-  await g.say("ken", "**Home run!** Yay!", "ホームラン！ やったー！");
-  g.dropFromHand(batter);
-  void pitcher.go(KATO_SPOT.x, KATO_SPOT.z);
+/** Home plate for the cutaway (a white pentagon). */
+function buildPlate(): THREE.Object3D {
+  const s = new THREE.Shape([new THREE.Vector2(-0.2, 0), new THREE.Vector2(0.2, 0), new THREE.Vector2(0.2, 0.2), new THREE.Vector2(0, 0.38), new THREE.Vector2(-0.2, 0.2)]);
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color: "#fafafa" }));
+  m.rotation.x = -Math.PI / 2;
+  return m;
+}
+
+/**
+ * Outside in front of the school: Ken pitches, the player swings the child's bat (taken from
+ * the gym's bucket) and the ball smashes a school window. Nobody mentions it: a normal
+ * celebration, then back to the gym (the window is whole again in the town).
+ */
+async function homeRun(g: Game, pitcher: Character) {
+  const B = CUTAWAY.baseball;
+  const me = g.player;
+  const view = { pos: v(B.view.pos.x, B.view.pos.y, B.view.pos.z), look: v(B.view.look.x, B.view.look.y, B.view.look.z) };
+  const bat = takeGear(g, "bats");
+  await cutaway(g, [
+    { c: pitcher, at: B.pitcher, face: B.batter },
+    { c: me, at: B.batter, face: B.pitcher }
+  ], view, async () => {
+    const plate = buildPlate();
+    plate.position.set(B.plate.x, 0.02, B.plate.z);
+    plate.rotation.z = Math.PI;
+    g.town.scene.add(plate);
+    freeHand(g);
+    g.holdItem(me, "bat", bat.m, 0.75);
+    const ball = buildPlayBall("#fafafa", 0.045);
+    g.town.scene.add(ball);
+    const release = pitcher.position.clone().add(v(0, 1.2, 0.3));
+    const swing = me.position.clone().add(v(0.3, 0.8, -0.3));
+    ball.position.copy(release);
+    await wait(0.5);
+    await g.say("ken", "Ready? Here it comes!", "いくよ！");
+    g.dialogue.hide();
+    pitcher.emote("give", 0.5);
+    await flight(ball, release, swing, 0.15, 0.55, 12);
+    me.emote("jump", 0.6);
+    audio.tone(196, 0.06, { type: "square", gain: 0.2 });
+    audio.bounce(2.2);
+    g.effects.burst(swing, 20, { colors: ["#ffffff", "#fdd835"], speed: 1.4, size: 0.05 });
+    // High over Ken's head… and straight through the school window.
+    const glass = g.town.schoolWindowAt;
+    await flight(ball, swing, glass, 1.2, 0.95, 16);
+    ball.removeFromParent();
+    g.town.setWindowBroken(true);
+    g.log("baseball:window");
+    audio.glass();
+    g.effects.burst(glass, 36, { colors: ["#e3f6ff", "#bfe6ff", "#ffffff"], speed: 1.3, size: 0.05 });
+    // A beat of nothing at all, then everyone carries on as normal.
+    await wait(0.9);
+    audio.fanfare();
+    for (const c of [me, pitcher]) c.emote("cheer", 1.8);
+    await g.say("ken", "**Home run!** Yay!", "ホームラン！ やったー！");
+    g.dropFromHand(me);
+    plate.removeFromParent();
+  });
+  bat.put();
+  g.ensurePen();
+  void g.cast.kato.go(KATO_SPOT.x, KATO_SPOT.z);
 }
 
 // ---------------------------------------------------------------- 6. the sports festival

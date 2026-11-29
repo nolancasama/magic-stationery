@@ -285,6 +285,10 @@ export class Character {
   moving = false;
   /** A conversation partner stays where clicked while others walk around them. */
   holdPosition = false;
+  /** Sitting (at a desk, on a bench): scenes never move them aside. */
+  get seated(): boolean {
+    return this.basePose === "sit" || this.pose === "sit";
+  }
   collide: Collide | null = null;
   readonly radius: number;
   onStep: (() => void) | null = null;

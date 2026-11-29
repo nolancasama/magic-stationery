@@ -89,7 +89,8 @@ export class Hud {
       this.objective.classList.add("hidden");
       return;
     }
-    this.objective.innerHTML = `<span class="star">★</span><span>${en}</span>${ja && this.japanese() ? `<span class="ja">${ja}</span>` : ""}`;
+    // English on top, Japanese underneath, both centred beside the star.
+    this.objective.innerHTML = `<span class="star">★</span><span class="text"><span class="en">${en}</span>${ja && this.japanese() ? `<span class="ja">${ja}</span>` : ""}</span>`;
     this.objective.classList.remove("hidden");
   }
 

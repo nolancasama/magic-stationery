@@ -63,7 +63,7 @@ export type PhraseId =
   | "whatSport"
   | "iLikeSoccer"
   | "iLikeBasketball"
-  | "iLikeTennis"
+  | "iLikeBadminton"
   | "iLikeBaseball"
   | "letsPlay";
 
@@ -106,7 +106,7 @@ const FIVE = ["five", "5", "fife", "fight", "fine", "hive", "vibe", "fives", "fa
 const SPORT = ["sport", "sports", "spot", "spots", "support", "sporto", "supports", "spore"];
 const SOCCER = ["soccer", "socker", "sakka", "sucker", "shocker", "sokka", "sacca", "soccer's"];
 const BASKETBALL = ["basketball", "basketballs", "basket", "baskets", "basket ball"];
-const TENNIS = ["tennis", "tenis", "tennies", "dennis", "tenniss", "tennis's", "venice"];
+const BADMINTON = ["badminton", "badmington", "badmitton", "badmitten", "badminton's", "batminton", "batmitten", "bedminton", "badmin"];
 const BASEBALL = ["baseball", "baseballs", "base", "based", "bass", "baseboard", "base ball"];
 const PLAY = ["play", "plays", "played", "pray", "pre", "plate", "blay", "player", "lets play", "let's play"];
 
@@ -172,7 +172,7 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   whatSport: { id: "whatSport", en: "What sport do you like?", ja: "どんな スポーツが すきですか？", keys: [SPORT, LIKE], distractors: ["whatAnimal", "whatDoYouWant"] },
   iLikeSoccer: { id: "iLikeSoccer", en: "I like soccer.", ja: "サッカーが すきです。", keys: [SOCCER] },
   iLikeBasketball: { id: "iLikeBasketball", en: "I like basketball.", ja: "バスケットボールが すきです。", keys: [BASKETBALL] },
-  iLikeTennis: { id: "iLikeTennis", en: "I like tennis.", ja: "テニスが すきです。", keys: [TENNIS] },
+  iLikeBadminton: { id: "iLikeBadminton", en: "I like badminton.", ja: "バドミントンが すきです。", keys: [BADMINTON] },
   iLikeBaseball: { id: "iLikeBaseball", en: "I like baseball.", ja: "やきゅうが すきです。", keys: [BASEBALL] },
   letsPlay: { id: "letsPlay", en: "Let's play!", ja: "あそぼう！", keys: [PLAY], distractors: ["thankYou", "hello"] }
 };

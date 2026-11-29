@@ -292,17 +292,23 @@ async function stepTaro(g: Game) {
   ];
   for (const [q, ja, wrong, from, word] of pack) {
     await g.yesNo("taro", q, true, { en: wrong, ja: "ほんとう？ あそこに あるよ！" }, ja);
-    const src = g.store.slots[from].anchors[1].p.clone().add(new THREE.Vector3(0, 0.3, 0));
-    const item = g.makeItem(word, 2, g.artFor(word), null);
-    item.root.position.copy(src);
-    g.store.scene.add(item.root);
+    // The item comes off its display, which then shows one fewer (2026-11-29).
+    const taken = g.takeFromSlot(g.store.slots[from]);
+    const item = taken?.item ?? g.makeItem(word, 2, g.artFor(word), null);
+    if (!taken) {
+      item.root.position.copy(g.store.slots[from].anchors[1].p).add(new THREE.Vector3(0, 0.3, 0));
+      g.store.scene.add(item.root);
+    }
+    const src = item.root.position.clone();
+    const scale0 = item.root.scale.x;
+    const rot0 = item.root.rotation.clone();
     audio.whoosh(0.5);
     const top = bagAt.clone().add(new THREE.Vector3(0, 0.55, 0));
     await animate(0.75, (k) => {
       item.root.position.lerpVectors(src, top, ease.inOut(k));
       item.root.position.y += arc(k) * 0.8;
-      item.root.rotation.y = k * Math.PI * 3;
-      item.root.scale.setScalar(1 - 0.6 * ease.in(k));
+      item.root.rotation.set(rot0.x * (1 - k), rot0.y + k * Math.PI * 3, rot0.z * (1 - k));
+      item.root.scale.setScalar(scale0 * (1 - 0.6 * ease.in(k)));
     });
     g.store.scene.remove(item.root);
     audio.pop(1.4);

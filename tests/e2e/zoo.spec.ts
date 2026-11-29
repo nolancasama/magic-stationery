@@ -55,7 +55,8 @@ async function step(page: Page) {
     return;
   }
   if (s.waiting.startsWith("slot:")) {
-    const id = s.waiting.slice(5).split(",")[0];
+    // 2026-11-29: the habitats go in any order; pick the last one offered (penguins first).
+    const id = s.waiting.slice(5).split(",").at(-1)!;
     expect(await page.evaluate((i) => (window as unknown as { __ms: Api }).__ms.clickSlot(i), id)).toBe(true);
     return;
   }
@@ -95,9 +96,12 @@ test("Level 3 can be completed: elephants, monkeys and bananas, pandas and bambo
     await step(page);
   }
   const z = await zoo(page);
+  // The save lists steps in canonical order; the order they were played is in the step events.
   expect(z.steps).toEqual(["welcome", "elephants", "monkeys", "pandas", "penguins", "favorite"]);
   expect(z.slots.sort()).toEqual(["bamboo", "bananas", "elephants", "monkeys", "pandas", "penguins"]);
   const events = await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.events);
+  expect(events.filter((e) => e.startsWith("step:")).map((e) => e.slice(5)))
+    .toEqual(["welcome", "penguins", "pandas", "monkeys", "elephants", "favorite"]);
   for (const w of ["elephant", "monkey", "panda", "penguin", "banana"]) expect(events, w).toContain(`verdict:${w}:accept`);
   expect((await state(page)).stats.calls).toBeLessThan(140);
   expect(errors).toEqual([]);

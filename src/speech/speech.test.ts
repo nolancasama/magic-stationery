@@ -63,3 +63,17 @@ describe("accept or keep listening", () => {
     expect(judgeSpeech(["eight"], [P.itsEight, P.itsSeven])).toEqual({ kind: "match", id: "itsEight", heard: "eight" });
   });
 });
+
+describe("What sport do you like? (badminton replaced tennis, 2026-11-29)", () => {
+  const opts = [P.iLikeSoccer, P.iLikeBasketball, P.iLikeBadminton, P.iLikeBaseball];
+  it("hears badminton however the recogniser writes it", () => {
+    for (const t of ["I like badminton", "badminton", "I like bad minton", "I like badmington", "I like bat minton", "I like bad mitten", "badminton!"]) {
+      expect(judgeSpeech([t], opts), t).toMatchObject({ kind: "match", id: "iLikeBadminton" });
+    }
+  });
+  it("still tells the other sports apart", () => {
+    expect(judgeSpeech(["I like baseball"], opts)).toMatchObject({ kind: "match", id: "iLikeBaseball" });
+    expect(judgeSpeech(["I like soccer"], opts)).toMatchObject({ kind: "match", id: "iLikeSoccer" });
+    expect(judgeSpeech(["I like tennis"], opts).kind).not.toBe("match");
+  });
+});

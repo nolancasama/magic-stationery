@@ -1,7 +1,8 @@
 /**
  * Level 3 — Mr. Oka's Zoo (SPEC.md §7). Content and order only.
  *
- * 1. "Hello!" — the animals are erased.
+ * 1. "Hello!" — the animals are erased. Steps 2-5 (the four habitats) go in any order the
+ *    child picks (2026-11-29, `zooOrder.ts`); inside a habitat the animal comes before its food.
  * 2. Elephants: they walk and spray water. Yui: "Do you like elephants?"
  *    (the child's own preference: both answers are right).
  * 3. Monkeys swing in their tree; they are hungry: draw a banana; they eat.
@@ -22,6 +23,7 @@ import { animate, wait } from "../../world/tween.ts";
 import { placeProgress } from "../save.ts";
 import type { Game, NpcId } from "../game.ts";
 import { feedMonkeys, feedPandas, startZooLife, zooIntro } from "./zooLife.ts";
+import { HABITAT_STEPS, zooNext, type HabitatStep, type ZooNext } from "./zooOrder.ts";
 
 const view = (cam: Cam) => ({ pos: new THREE.Vector3(...cam.pos), look: new THREE.Vector3(...cam.look) });
 
@@ -38,10 +40,16 @@ export async function runZoo(g: Game) {
   if (g.stepDone("penguins")) visitor(g, "ken", "penguins");
   if (g.stepDone("favorite")) visitor(g, "taro", "monkeys");
   if (!g.stepDone("welcome")) await stepWelcome(g);
-  if (!g.stepDone("elephants")) await stepElephants(g);
-  if (!g.stepDone("monkeys")) await stepMonkeys(g);
-  if (!g.stepDone("pandas")) await stepPandas(g);
-  if (!g.stepDone("penguins")) await stepPenguins(g);
+  // The four habitats in any order the child likes (2026-11-29); one begun is finished first.
+  const steps: Record<HabitatStep, (g: Game, clicked: boolean) => Promise<void>> = {
+    elephants: stepElephants, monkeys: stepMonkeys, pandas: stepPandas, penguins: stepPenguins
+  };
+  for (;;) {
+    const next = zooNext((s) => g.stepDone(s), (s) => g.slotDone(s));
+    if (next.resume) await steps[next.resume](g, false);
+    else if (next.choose.length) await steps[await chooseHabitat(g, next.choose)](g, true);
+    else break;
+  }
   if (!g.stepDone("favorite")) {
     await stepFavorite(g);
     await finale(g);
@@ -63,20 +71,58 @@ function visitor(g: Game, id: NpcId, pen: PenId) {
   g.startAmbient(id);
 }
 
-async function drawSlot(g: Game, id: ZooSlotId, objective: [string, string], opts: { help?: number } = {}) {
+/** What the objective says when one habitat is left to pick. */
+const CLICK_HABITAT: Record<HabitatStep, [string, string]> = {
+  elephants: ["Click the elephant house!", "ぞうの おうちを クリック！"],
+  monkeys: ["Click the monkey tree!", "さるの きを クリック！"],
+  pandas: ["Click the panda garden!", "パンダの にわを クリック！"],
+  penguins: ["Click the penguin pool!", "ペンギンの プールを クリック！"]
+};
+
+/**
+ * The child picks the next habitat: Mr. Oka asks, the ★ visits each empty home in turn, and a
+ * click on any of them starts it (the player sets off; the drawing opens straight after Mr.
+ * Oka's line).
+ */
+async function chooseHabitat(g: Game, choose: ZooNext["choose"]): Promise<HabitatStep> {
+  const first = choose.length === HABITAT_STEPS.length;
+  if (choose.length > 1) {
+    g.focus(view(VIEWS.overview));
+    await sayOka(g,
+      first ? "Which **animals** first? You choose!" : "Which **animals** next? You choose!",
+      first ? "どの どうぶつから かく？ えらんでね！" : "つぎは どの どうぶつ？ えらんでね！");
+  }
+  const [en, ja] = choose.length > 1 ? ["Click an empty animal home!", "からっぽの どうぶつの おうちを クリック！"] : CLICK_HABITAT[choose[0].step];
+  const markers = choose.map((c) => g.zoo.slots[c.slot].marker);
+  g.objective(en, ja, markers[0]);
+  let shown = 0;
+  let t = 0;
+  const cycle = animate(Infinity, (_k, dt) => {
+    t += dt;
+    if (t < 1.3 || markers.length < 2 || !g.waitingFor.startsWith("slot:")) return;
+    t = 0;
+    shown = (shown + 1) % markers.length;
+    g.setMarker(markers[shown]);
+  });
+  const id = await g.waitSlot(choose.map((c) => c.slot), view(VIEWS.overview));
+  cycle.cancel();
+  g.objective(null);
+  return choose.find((c) => c.slot === id)!.step;
+}
+
+/**
+ * Draw one slot. Without `clicked` the child first clicks it; the drawing panel then opens at
+ * once while the player and Mr. Oka are still on their way (they are placed at the habitat
+ * when the panel closes).
+ */
+async function drawSlot(g: Game, id: ZooSlotId, objective: [string, string], opts: { help?: number; clicked?: boolean } = {}) {
   const slot = g.zoo.slots[id];
   const habitat = HABITATS[SLOT_PEN[id]];
-  g.objective(objective[0], objective[1], slot.marker);
-  const walk = g.waitSlot([id], view(habitat.view));
-  let okaWalk: Promise<boolean> | undefined;
-  const keeper = animate(Infinity, () => {
-    if (g.area === "zoo" && g.waitingFor === `slot:${id}`) return;
-    keeper.cancel();
-    if (g.area === "zoo") okaWalk = g.cast.oka.go(habitat.oka.x, habitat.oka.z);
-  });
-  await walk;
-  keeper.cancel();
-  await (okaWalk ?? g.cast.oka.go(habitat.oka.x, habitat.oka.z));
+  if (!opts.clicked) {
+    g.objective(objective[0], objective[1], slot.marker);
+    await g.waitSlot([id], view(habitat.view));
+  }
+  void g.walkThen(g.cast.oka, habitat.oka.x, habitat.oka.z, habitat.stand);
   const out = await g.drawFor(slot.word, slot, opts);
   await g.restore(id, out);
   g.focus(view(habitat.view));
@@ -104,6 +150,7 @@ async function npcVisit(g: Game, id: NpcId, spot: P2, player: P2, arrive?: P2) {
   const c = g.cast[id];
   const enter = async () => {
     if (!arrive) return g.npcEnter(id, spot.x, spot.z);
+    g.clearStage([c], [arrive, spot, player]);
     c.stop();
     g.inRoom(c);
     c.place(arrive.x, arrive.z, Math.PI);
@@ -135,13 +182,13 @@ async function stepWelcome(g: Game) {
 }
 
 // ---------------------------------------------------------------- 2. elephants
-async function stepElephants(g: Game) {
+async function stepElephants(g: Game, clicked: boolean) {
   const oka = g.cast.oka;
   const habitat = HABITATS.elephants;
   if (!g.slotDone("elephants")) {
     g.focus(view(habitat.view));
-    await sayOka(g, "First, the **elephants**. Please draw an **elephant**!", "まずは ぞう。ぞうを かいてね！");
-    await drawSlot(g, "elephants", ["Click the elephant house!", "ぞうの おうちを クリック！"], { help: 1 });
+    await sayOka(g, "The **elephants**! Please draw an **elephant**!", "ぞうだね。ぞうを かいてね！");
+    await drawSlot(g, "elephants", CLICK_HABITAT.elephants, { help: 1, clicked });
     oka.emote("cheer", 1.6);
     await sayOka(g, "**Elephants**! Look, they're spraying water!", "ぞうだ！ みて、みずを ふいてるよ！");
   }
@@ -153,12 +200,12 @@ async function stepElephants(g: Game) {
 }
 
 // ---------------------------------------------------------------- 3. monkeys and bananas
-async function stepMonkeys(g: Game) {
+async function stepMonkeys(g: Game, clicked: boolean) {
   const oka = g.cast.oka;
   if (!g.slotDone("monkeys")) {
     g.focus(view(VIEWS.monkeys));
     await sayOka(g, "My **monkeys**' tree is empty. Please draw a **monkey**!", "さるの きが からっぽ。さるを かいてね！");
-    await drawSlot(g, "monkeys", ["Click the monkey tree!", "さるの きを クリック！"]);
+    await drawSlot(g, "monkeys", CLICK_HABITAT.monkeys, { clicked });
     oka.emote("laugh", 1.6);
     await sayOka(g, "**Monkeys**! Ha ha!", "さるだ！ はは！");
   }
@@ -173,12 +220,12 @@ async function stepMonkeys(g: Game) {
 }
 
 // ---------------------------------------------------------------- 4. pandas and bamboo
-async function stepPandas(g: Game) {
+async function stepPandas(g: Game, clicked: boolean) {
   const oka = g.cast.oka;
   if (!g.slotDone("pandas")) {
     g.focus(view(VIEWS.pandas));
-    await sayOka(g, "Now the **pandas**! Please draw a **panda**!", "つぎは パンダ！ パンダを かいてね！");
-    await drawSlot(g, "pandas", ["Click the panda garden!", "パンダの にわを クリック！"]);
+    await sayOka(g, "The **pandas**! Please draw a **panda**!", "パンダだね！ パンダを かいてね！");
+    await drawSlot(g, "pandas", CLICK_HABITAT.pandas, { clicked });
     oka.emote("cheer", 1.4);
     await sayOka(g, "**Pandas**! So cute!", "パンダ！ かわいい！");
   }
@@ -192,13 +239,13 @@ async function stepPandas(g: Game) {
 }
 
 // ---------------------------------------------------------------- 5. penguins
-async function stepPenguins(g: Game) {
+async function stepPenguins(g: Game, clicked: boolean) {
   const oka = g.cast.oka;
   const habitat = HABITATS.penguins;
   if (!g.slotDone("penguins")) {
     g.focus(view(habitat.view));
-    await sayOka(g, "Last, the **penguins**! Please draw a **penguin**!", "さいごは ペンギン！ ペンギンを かいてね！");
-    await drawSlot(g, "penguins", ["Click the penguin pool!", "ペンギンの プールを クリック！"]);
+    await sayOka(g, "The **penguins**! Please draw a **penguin**!", "ペンギンだね！ ペンギンを かいてね！");
+    await drawSlot(g, "penguins", CLICK_HABITAT.penguins, { clicked });
     oka.emote("cheer", 1.4);
     await sayOka(g, "**Penguins**! Look, they can swim!", "ペンギン！ みて、およげるよ！");
   }

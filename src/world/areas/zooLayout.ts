@@ -122,14 +122,14 @@ export const HABITATS: Record<PenId, Habitat> = {
     color: "#8d9db0",
     rect: { minX: -11.75, maxX: -4.6, minZ: -8.75, maxZ: 3.9 },
     roam: { minX: -11.45, maxX: -4.9, minZ: -8.45, maxZ: 3.6 },
-    radius: 0.8,
+    radius: 0.82,
     view: { pos: [-8.0, 5.4, 10.4], look: [-8.0, 0.5, -1.0] },
     stand: { x: -8.2, z: 4.7 },
     oka: { x: -6.9, z: 4.85 },
     visitor: { x: -9.5, z: 4.9 },
     arrive: { x: -3.6, z: -0.6 },
     sign: { x: -5.6, z: 4.05 },
-    marker: [-8.0, 2.6, 0.5]
+    marker: [-8.0, 3.2, 0.5]
   },
   monkeys: {
     id: "monkeys",
@@ -159,7 +159,7 @@ export const HABITATS: Record<PenId, Habitat> = {
     visitor: null,
     arrive: null,
     sign: { x: 5.0, z: -2.25 },
-    marker: [8.0, 1.8, -5.0]
+    marker: [8.0, 2.1, -5.0]
   },
   penguins: {
     id: "penguins",
@@ -229,9 +229,9 @@ export const ELEPHANT = {
   hayRack: { minX: -5.9, maxX: -4.75, minZ: 2.55, maxZ: 3.75 } as Rect,
   /** Places they walk between. */
   poi: {
-    shoreS: { x: -9.6, z: 0.35 },
+    shoreS: { x: -9.6, z: 0.5 },
     shoreE: { x: -6.9, z: -1.8 },
-    shoreN: { x: -9.6, z: -3.95 },
+    shoreN: { x: -9.6, z: -4.1 },
     mud: { x: -6.4, z: 0.9 },
     shadeW: { x: -10.3, z: -4.7 },
     shadeE: { x: -5.9, z: -5.75 },
@@ -356,7 +356,7 @@ export const PANDA = {
   /** Bamboo stalk footprint (each bamboo anchor is an obstacle for the pandas). */
   bambooR: 0.15,
   poi: {
-    eatA: { x: 5.2, z: -7.3 },
+    eatA: { x: 5.3, z: -7.3 },
     eatB: { x: 8.0, z: -7.4 },
     eatC: { x: 10.35, z: -5.45 },
     rock: { x: 6.6, z: -6.75 },
@@ -427,8 +427,8 @@ export interface ZooAnchor {
  */
 export const ANCHORS: Record<ZooSlotId, ZooAnchor[]> = {
   elephants: [
-    { p: [-7.6, 0, 1.9], s: 1.6 },
-    { p: [-9.8, 0, 1.0], s: 1.6 }
+    { p: [-7.6, 0, 1.9], s: 2.15 },
+    { p: [-10.0, 0, 0.9], s: 2.15 }
   ],
   monkeys: [
     { p: CLIMB_NODES.b1end.p, node: "b1end" },
@@ -443,8 +443,8 @@ export const ANCHORS: Record<ZooSlotId, ZooAnchor[]> = {
     { p: [1.2, 0.62, -4.14], yaw: 1.8 }
   ],
   pandas: [
-    { p: [6.3, 0, -3.5], s: 1.2 },
-    { p: [9.4, 0, -3.8], s: 1.2 }
+    { p: [6.3, 0, -3.5], s: 1.5 },
+    { p: [9.4, 0, -3.8], s: 1.5 }
   ],
   bamboo: [
     { p: [5.15, 0, -8.05] },
@@ -459,10 +459,10 @@ export const ANCHORS: Record<ZooSlotId, ZooAnchor[]> = {
 
 /** Click boxes: footprint and height (the waited-for slot wins where they overlap). */
 export const HOTSPOTS: Record<ZooSlotId, Rect & { minY: number; maxY: number }> = {
-  elephants: { ...HABITATS.elephants.rect, minY: 0, maxY: 2.2 },
+  elephants: { ...HABITATS.elephants.rect, minY: 0, maxY: 2.8 },
   monkeys: { ...HABITATS.monkeys.rect, minY: 0, maxY: 4.2 },
   bananas: { minX: 0.2, maxX: 1.6, minZ: -4.45, maxZ: -3.4, minY: 0, maxY: 1.2 },
-  pandas: { ...HABITATS.pandas.rect, minY: 0, maxY: 1.4 },
+  pandas: { ...HABITATS.pandas.rect, minY: 0, maxY: 1.7 },
   bamboo: { ...HABITATS.pandas.rect, minY: 0, maxY: 1.8 },
   penguins: { ...HABITATS.penguins.rect, minY: 0, maxY: 1.0 }
 };

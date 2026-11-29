@@ -37,6 +37,7 @@ export type MarketSlotKey = "apples" | "oranges" | "tomatoes" | "carrots" | "mil
 export const MARKET_SLOT_KEYS: MarketSlotKey[] = ["apples", "oranges", "tomatoes", "carrots", "milk", "eggs"];
 
 /** Level 5, the Gym. */
+/** "tennis" is the badminton step (renamed in play 2026-11-29; the id stays for old saves). */
 export type GymStep = "coach" | "soccer" | "basketball" | "tennis" | "baseball" | "festival";
 export const GYM_STEPS: GymStep[] = ["coach", "soccer", "basketball", "tennis", "baseball", "festival"];
 export type GymSlotKey = "soccerBalls" | "basketballs" | "hoops" | "rackets" | "bats";

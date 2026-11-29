@@ -5,7 +5,7 @@ import {
 import { NavMap } from "../../world/nav.ts";
 
 type Random = () => number;
-export const elephantGap = 2.1;
+export const elephantGap = 2.3;
 export const distance = (from: P2, to: P2) => Math.hypot(to.x - from.x, to.z - from.z);
 export const choose = <T>(items: readonly T[], random: Random): T => items[Math.floor(random() * items.length)];
 

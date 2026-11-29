@@ -236,3 +236,31 @@ describe("town layout", () => {
     }
   });
 });
+
+describe("gym cutaways in the schoolyard", () => {
+  const places: [string, L.P2][] = [
+    ["soccer ken", L.CUTAWAY.soccer.ken], ["soccer player", L.CUTAWAY.soccer.player],
+    ["pitcher", L.CUTAWAY.baseball.pitcher], ["batter", L.CUTAWAY.baseball.batter], ["plate", L.CUTAWAY.baseball.plate]
+  ];
+  it.each(places)("%s stands on free schoolyard ground", (_name, p) => {
+    expect(p.x).toBeGreaterThan(L.SCHOOLYARD.minX + 0.5);
+    expect(p.x).toBeLessThan(L.SCHOOLYARD.maxX - 0.5);
+    expect(p.z).toBeGreaterThan(L.SCHOOLYARD.minZ + 0.5);
+    expect(p.z).toBeLessThan(L.SCHOOLYARD.maxZ - 0.5);
+    expect(nav.collides(p.x, p.z, 0.3)).toBe(false);
+  });
+
+  it("the soccer player kicks towards the goal mouth from in front of it", () => {
+    const { player } = L.CUTAWAY.soccer;
+    expect(player.x).toBeLessThan(L.GOAL.x - 1.0);
+    expect(Math.abs(player.z - L.GOAL.z)).toBeLessThan(0.9);
+  });
+
+  it("the batter faces the school with the pitcher between them", () => {
+    const { pitcher, batter } = L.CUTAWAY.baseball;
+    const schoolFront = L.PLACES.school.at.z + L.PLACES.school.d / 2;
+    expect(pitcher.z).toBeLessThan(batter.z);
+    expect(pitcher.z).toBeGreaterThan(schoolFront + 1.5);
+    expect(Math.abs(batter.x - 8.6)).toBeLessThan(0.6);
+  });
+});

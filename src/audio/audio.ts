@@ -122,6 +122,15 @@ class AudioEngine {
     src.stop(t + dur + 0.05);
   }
 
+  /** Breaking glass: a bright crash, then a few falling tinkles. */
+  glass() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.noise(0.4, { freq: 5200, q: 0.6, gain: 0.32, sweep: 2400 });
+    for (let i = 0; i < 6; i++) this.tone(2400 + ((i * 7) % 5) * 380, 0.07, { type: "triangle", gain: 0.06, at: t + 0.07 + i * 0.07 });
+  }
+
   // ---- effects -------------------------------------------------------------
 
   click() {
