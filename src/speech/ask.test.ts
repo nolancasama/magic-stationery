@@ -25,6 +25,7 @@ let audioDelay = 0;
 
 /** Replay the same result and stop timing as the scripted Playwright recogniser. */
 class FakeRecognition {
+  onstart?: () => void;
   onresult?: (event: unknown) => void;
   onend?: () => void;
   onaudiostart?: () => void;
@@ -35,6 +36,7 @@ class FakeRecognition {
 
   start() {
     sessions.push(this);
+    this.onstart?.();
     const results: ({ transcript: string }[] & { isFinal: boolean })[] = [];
     if (audioDelay) this.timers.push(window.setTimeout(() => this.onaudiostart?.(), audioDelay));
     else this.onaudiostart?.();
@@ -107,7 +109,60 @@ function openPrompt(options: PhraseId[] = ["itsEight", "itsEightThirty"]) {
   return { prompt, states, answer };
 }
 
+const marketFoods: PhraseId[] = ["wantApples", "wantOranges", "wantTomatoes", "wantCarrots", "wantEggs"];
+
 describe("speech prompt timing", () => {
+  it.each([
+    ["I want apples, please.", "wantApples"],
+    ["I want oranges, please.", "wantOranges"],
+    ["I want tomatoes, please.", "wantTomatoes"],
+    ["I want carrots, please.", "wantCarrots"],
+    ["I want eggs, please.", "wantEggs"],
+    ["Three, please.", "threePlease"]
+  ] as const)("resolves the complete interim %s without a success hold", async (text, id) => {
+    scripts = [[{ at: 100, text }, { at: 800, text, final: true }]];
+    const { answer } = openPrompt(id === "threePlease" ? ["onePlease", "threePlease"] : marketFoods);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await answer).toBe(id);
+    const timing = relativeTimings();
+    expect(timing.final).toBeUndefined();
+    expect(timing.promptResolved - timing.firstInterim).toBe(0);
+  });
+
+  it("keeps listening after 'I want' even if a lower-ranked alternative matches", async () => {
+    scripts = [[{ at: 1800, text: "I want apples, please." }]];
+    const { answer, states } = openPrompt(marketFoods);
+    pressMic();
+    sessions[0].onresult?.({ resultIndex: 0, results: [Object.assign([
+      { transcript: "I want" }, { transcript: "I want apples, please." }
+    ], { isFinal: false })] });
+    await vi.advanceTimersByTimeAsync(1799);
+    expect(states).toEqual(["listening"]);
+    expect(relativeTimings().firstMatchingTranscript).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await answer).toBe("wantApples");
+  });
+
+  it.each([false, true])("accepts apples without 'please' at once with the short hold (final: %s)", async (final) => {
+    scripts = [[{ at: 100, text: "I want apples", final }]];
+    const { answer } = openPrompt(marketFoods);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await answer).toBe("wantApples");
+    expect(relativeTimings()).toMatchObject({ firstMatchingTranscript: 100, accepted: 100, promptResolved: 300 });
+  });
+
+  it("does not accept a wrong food just because it ends in 'please'", async () => {
+    scripts = [[{ at: 100, text: "I want bananas, please." }, { at: 800, text: "I want bananas, please.", final: true }]];
+    const { states } = openPrompt(marketFoods);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1830);
+    expect(states).toEqual(["listening", "miss"]);
+    expect(relativeTimings().firstMatchingTranscript).toBeUndefined();
+    expect(relativeTimings().accepted).toBeUndefined();
+  });
+
   it("measures a matching interim, prompt resolution and the reply start", async () => {
     scripts = [[{ at: 100, text: "it's" }, { at: 300, text: "eight thirty" }, { at: 500, text: "eight thirty", final: true }]];
     const { answer } = openPrompt();
@@ -120,8 +175,8 @@ describe("speech prompt timing", () => {
     await vi.advanceTimersByTimeAsync(900);
     expect(await answer).toBe("itsEightThirty");
     expect(relativeTimings()).toEqual({
-      press: 0, recognitionStart: 0, audioStart: 0, soundStart: 100, speechStart: 100,
-      firstInterim: 100, firstMatchingInterim: 300, judgeDone: 300, accepted: 300,
+      press: 0, recognitionStart: 0, recognizerStarted: 0, audioStart: 0, listening: 0, soundStart: 100, speechStart: 100,
+      firstInterim: 100, firstMatchingInterim: 300, firstMatchingTranscript: 300, judgeDone: 300, accepted: 300,
       promptResolved: 500, npcLineStart: 500
     });
   });

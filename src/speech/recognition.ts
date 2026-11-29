@@ -24,6 +24,7 @@ interface Rec {
   onresult: ((e: RecEvent) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onstart: (() => void) | null;
   onaudiostart: (() => void) | null;
   onaudioend: (() => void) | null;
   onsoundstart: (() => void) | null;
@@ -55,7 +56,7 @@ export interface ListenHandlers {
   onTiming?(event: RecognitionTiming): void;
 }
 
-export type RecognitionTiming = "recognitionStart" | "audioStart" | "soundStart" | "speechStart";
+export type RecognitionTiming = "recognitionStart" | "recognizerStarted" | "audioStart" | "soundStart" | "speechStart";
 
 export interface ListenActivity {
   sound: boolean;
@@ -159,6 +160,9 @@ export const recognition = {
       if (!ended) h.onError(e.error);
     };
     rec.onend = () => end();
+    rec.onstart = () => {
+      if (!ended) h.onTiming?.("recognizerStarted");
+    };
     rec.onaudiostart = () => {
       if (!ended) h.onTiming?.("audioStart");
       updateActivity({ audio: true });
