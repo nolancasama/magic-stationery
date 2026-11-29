@@ -36,6 +36,18 @@ export const SEATS: { x: number; z: number }[] = [
 ];
 const CHAIR_DZ = 0.5;
 
+export const CLASS_GREETING = { x: 3.3, z: 1.65 };
+export const CLASS_PLAYER = { x: 3.55, z: 2.55 };
+export const CLASS_CHAIRS = SEATS.slice(0, 3).map(({ x, z }) => ({ x, z: z + 0.62 }));
+export const CLASS_APPROACHES = CLASS_CHAIRS.map(({ x, z }) => ({ x: x + 0.72, z }));
+
+/** Fill the front seats first. The pupils wait beside their own chairs until the chime. */
+export const CLASS_ROUTES = [
+  [CLASS_GREETING, { x: 2.65, z: 2.4 }, { x: 0.7, z: 2.4 }, { x: 0.7, z: 0.02 }, CLASS_APPROACHES[0]],
+  [CLASS_GREETING, { x: 2.65, z: 0.06 }, CLASS_APPROACHES[1]],
+  [CLASS_GREETING, { x: 2.65, z: 2.4 }, { x: 0.7, z: 2.4 }, CLASS_APPROACHES[2]]
+];
+
 /** The wall clock. */
 export const CLOCK = { x: 3.1, y: 1.85, z: -2.97, r: 0.62 };
 /** The alphabet strip above the blackboard. */
@@ -49,6 +61,10 @@ const OBSTACLES: Rect[] = [
   { minX: 3.55, maxX: 4.45, minZ: -2.95, maxZ: -2.15 }, // plant corner
   ...SEATS.map((s) => ({ minX: s.x - 0.42, maxX: s.x + 0.42, minZ: s.z - 0.3, maxZ: s.z + 0.28 }))
 ];
+
+export function classroomNav() {
+  return new NavMap(ROOM, OBSTACLES, 0.28);
+}
 
 export const VIEWS: RoomArea["views"] = {
   overview: { pos: v(0.25, 6.7, 9.7), look: v(0.15, 1.3, -0.95) },
@@ -101,7 +117,7 @@ export class ClassroomArea implements RoomArea {
     const sun = new THREE.DirectionalLight("#ffffff", 1.9);
     sun.position.set(-4, 9, 7);
     this.scene.add(sun);
-    this.nav = new NavMap(ROOM, OBSTACLES, 0.28);
+    this.nav = classroomNav();
     this.floor = this.buildRoom();
     this.buildBoard();
     this.buildTeacherDesk();

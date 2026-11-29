@@ -19,11 +19,13 @@ import { artToDrawing } from "../../draw/art.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
 import { AMBIENT, FAVORITE, FOUNTAIN, HABITATS, PLAZA, SLOT_PEN, VIEWS, type Cam, type P2, type PenId, type ZooSlotId } from "../../world/areas/zooLayout.ts";
-import { animate, wait } from "../../world/tween.ts";
+import { wait } from "../../world/tween.ts";
 import { placeProgress } from "../save.ts";
 import type { Game, NpcId } from "../game.ts";
+import { stageWalk } from "../staging.ts";
 import { feedMonkeys, feedPandas, startZooLife, zooIntro } from "./zooLife.ts";
 import { HABITAT_STEPS, zooNext, type HabitatStep, type ZooNext } from "./zooOrder.ts";
+import { choosePlace } from "./placeOrder.ts";
 
 const view = (cam: Cam) => ({ pos: new THREE.Vector3(...cam.pos), look: new THREE.Vector3(...cam.look) });
 
@@ -92,22 +94,11 @@ async function chooseHabitat(g: Game, choose: ZooNext["choose"]): Promise<Habita
       first ? "Which **animals** first? You choose!" : "Which **animals** next? You choose!",
       first ? "どの どうぶつから かく？ えらんでね！" : "つぎは どの どうぶつ？ えらんでね！");
   }
-  const [en, ja] = choose.length > 1 ? ["Click an empty animal home!", "からっぽの どうぶつの おうちを クリック！"] : CLICK_HABITAT[choose[0].step];
-  const markers = choose.map((c) => g.zoo.slots[c.slot].marker);
-  g.objective(en, ja, markers[0]);
-  let shown = 0;
-  let t = 0;
-  const cycle = animate(Infinity, (_k, dt) => {
-    t += dt;
-    if (t < 1.3 || markers.length < 2 || !g.waitingFor.startsWith("slot:")) return;
-    t = 0;
-    shown = (shown + 1) % markers.length;
-    g.setMarker(markers[shown]);
+  return choosePlace(g, choose, {
+    view: view(VIEWS.overview),
+    prompt: ["Click an empty animal home!", "からっぽの どうぶつの おうちを クリック！"],
+    single: (step) => CLICK_HABITAT[step]
   });
-  const id = await g.waitSlot(choose.map((c) => c.slot), view(VIEWS.overview));
-  cycle.cancel();
-  g.objective(null);
-  return choose.find((c) => c.slot === id)!.step;
 }
 
 /**
@@ -150,11 +141,12 @@ async function npcVisit(g: Game, id: NpcId, spot: P2, player: P2, arrive?: P2) {
   const c = g.cast[id];
   const enter = async () => {
     if (!arrive) return g.npcEnter(id, spot.x, spot.z);
-    g.clearStage([c], [arrive, spot, player]);
+    const route = g.room.nav.route(arrive.x, arrive.z, spot.x, spot.z).map(([x, z]) => ({ x, z }));
+    g.clearStage([c], [arrive, ...route, spot, player]);
     c.stop();
     g.inRoom(c);
     c.place(arrive.x, arrive.z, Math.PI);
-    await c.go(spot.x, spot.z);
+    await stageWalk(g, c, spot);
   };
   await Promise.all([enter(), g.player.go(player.x, player.z)]);
   c.faceTo(g.player.position.x, g.player.position.z);

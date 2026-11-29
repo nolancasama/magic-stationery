@@ -7,6 +7,7 @@ import {
   STORE_STEPS, ZOO_SLOT_KEYS, ZOO_STEPS
 } from "../../src/game/save.ts";
 import { WORDS, type WordId } from "../../src/recognition/vocab.ts";
+import { FESTIVAL_COACH, FESTIVAL_GUESTS, FESTIVAL_STUDENTS } from "../../src/world/areas/gym.ts";
 
 type Framing = ReturnType<Game["npcFraming"]>;
 interface TestWindow {
@@ -19,7 +20,6 @@ interface TestWindow {
   };
   gymSpeech: string;
   gymEntrances: { who: NpcId; line: string; framing: Framing }[];
-  gymFinale: Framing[];
 }
 
 const drawnWords = ["soccerBall", "basketball", "hoop", "racket", "bat"] as const;
@@ -113,6 +113,34 @@ function expectGrounded(cast: Awaited<ReturnType<typeof gymGrounding>>, required
   for (const [id, character] of Object.entries(cast)) expect(character, id).toEqual({ y: 0, seated: false });
 }
 
+async function expectAssembly(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    return game.events.includes("stage:assemble:gym") && game.events.includes("stage:assembled:gym");
+  }), { message: "HARNESS_PRECONDITION_FAILED - the festival assembly must finish before the start prompt" }).toBe(true);
+  const expected = [...FESTIVAL_STUDENTS, ...FESTIVAL_GUESTS, { id: "kato", ...FESTIVAL_COACH }] as const;
+  const assembly = await page.evaluate((spots) => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    return {
+      fallback: game.events.slice(game.events.indexOf("stage:assemble:gym")).filter((e) => /^(stage|enter):fallback:/.test(e)),
+      lineup: spots.map(({ id, x, z }) => {
+        const character = id === "player" ? game.player : game.cast[id];
+        return {
+          id,
+          arrived: character.root.parent === game.gym.scene && character.root.visible && character.model.visible && !character.moving,
+          distance: Math.hypot(character.position.x - x, character.position.z - z)
+        };
+      })
+    };
+  }, expected);
+  expect(assembly.fallback).toEqual([]);
+  for (const { id, arrived, distance } of assembly.lineup) {
+    expect(arrived, id).toBe(true);
+    expect(distance, id).toBeLessThanOrEqual(0.25);
+  }
+  await page.screenshot({ path: ".tmp/shots-d/gym-assembly.png" });
+}
+
 test("Level 5 restores the gym and starts the sports festival", async ({ page }) => {
   test.setTimeout(480_000);
   const errors: string[] = [];
@@ -147,16 +175,12 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     const g = w.__ms.game;
     const onSpeaking = g.dialogue.onSpeaking;
     w.gymEntrances = [];
-    w.gymFinale = [];
     g.dialogue.onSpeaking = (who, speaking) => {
       onSpeaking?.(who, speaking);
       if (!speaking) return;
       const line = g.dialogue.el.querySelector(".en")?.textContent ?? "";
       if (who === "ken" || who === "yui" || who === "taro") {
         w.gymEntrances.push({ who, line, framing: g.npcFraming(who) });
-      }
-      if (who === "kato" && line.startsWith("Everyone is here!")) {
-        w.gymFinale = (["ken", "yui", "taro"] as const).map((id) => g.npcFraming(id));
       }
     };
     return w.__ms.clickPlace("gym");
@@ -179,7 +203,7 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   let answered = 0;
   for (;;) {
     const s = await state(page);
-    if (Date.now() > deadline) throw new Error("Gym playthrough stalled at " + JSON.stringify(s));
+    if (Date.now() > deadline) throw new Error("HARNESS_PRECONDITION_FAILED - gym playthrough did not reach completion: " + JSON.stringify(s));
     if (!shotsTaken.has("npc-walk") && await page.evaluate(() => {
       const { game } = (window as unknown as TestWindow).__ms;
       const ken = game.cast.ken;
@@ -206,11 +230,21 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
         expectGrounded(await gymGrounding(page), ["ken", "kato"]);
         await shot(page, "back-in-gym");
       }
+      if (id === "letsPlay") await expectAssembly(page);
       await page.evaluate((text) => { (window as unknown as TestWindow).gymSpeech = text; }, transcript);
       await page.locator(".ask:not(.hidden) [data-test=mic]").click();
       await expect(page.locator(".ask")).toBeHidden({ timeout: 15_000 });
     } else if (s.waiting.startsWith("slot:")) {
-      const id = s.waiting.slice(5);
+      const ids = s.waiting.slice(5).split(",");
+      if (!shotsTaken.has("chooser")) {
+        expect(ids, "HARNESS_PRECONDITION_FAILED - the first gym chooser must offer four sports").toEqual([
+          "soccerBalls", "basketballs", "rackets", "bats"
+        ]);
+        await expect(page.locator("[data-test=objective] .en")).toHaveText("Which sport next? You choose!");
+        await page.screenshot({ path: ".tmp/shots-d/gym-chooser.png" });
+        shotsTaken.add("chooser");
+      }
+      const [id] = ids;
       expect(await page.evaluate((slot) => (window as unknown as TestWindow).__ms.clickSlot(slot), id), id).toBe(true);
     } else if (s.waiting === "draw") {
       const title = (await page.locator(".draw-head .title .word").textContent())?.trim() ?? "";
@@ -224,7 +258,9 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
           const events = (window as unknown as TestWindow).__ms.game.events;
           return events.find((event) => event.startsWith(`verdict:${id}:`));
         }, word), { timeout: 15_000 }).toBe(`verdict:${word}:accept`);
-      } else await page.waitForTimeout(120);
+      } else await expect.poll(async () => (await state(page)).waiting, {
+        timeout: 15_000, message: "HARNESS_PRECONDITION_FAILED - accepted gym drawing must close"
+      }).not.toBe("draw");
     } else if (await next.isVisible()) {
       // MS_SHOTS=<dir>: evidence for a visual pass (both cutaways, the window, the badminton rally).
       const line = (await page.locator(".dialogue:not(.hidden) .en").textContent())?.trim() ?? "";
@@ -241,7 +277,16 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
         await page.screenshot({ path: `${process.env.MS_SHOTS}/gym-${shot}.png` });
       }
       await next.click();
-    } else await page.waitForTimeout(120);
+    } else {
+      await page.waitForFunction(({ previous, observeKen }) => {
+        const { game } = (window as unknown as TestWindow).__ms;
+        const ken = game.cast.ken;
+        return game.waitingFor !== previous ||
+          !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost), [data-test=complete-next]") ||
+          (observeKen && !game.cutaway && ken.root.parent === game.gym.scene && ken.moving && ken.position.x < game.gym.door.x);
+      }, { previous: s.waiting, observeKen: !shotsTaken.has("npc-walk") }, { timeout: 25_000 })
+        .catch((cause: unknown) => { throw new Error("HARNESS_PRECONDITION_FAILED - the next gym interaction was not ready", { cause }); });
+    }
   }
 
   expect(shotsTaken.has("npc-walk"), "HARNESS_PRECONDITION_FAILED - Ken must be observed walking into the gym").toBe(true);
@@ -255,7 +300,6 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       modelReady: g.events.includes("model:ok"),
       speech: g.events.filter((event) => event.startsWith("said:")),
       entrances: w.gymEntrances,
-      finale: w.gymFinale,
       // 2026-11-29: soccer/baseball cutaways, the window gag, badminton, equipment taken and returned.
       beats: g.events.filter((event) => /^(cutaway:|soccer:|baseball:|badminton:|took:)/.test(event)),
       stock: Object.fromEntries(Object.entries(g.gym.slots).map(([id, slot]) => [id, [g.slotStock(slot), slot.anchors.length]])),
@@ -298,10 +342,6 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   ]);
   for (const { line, framing } of taroLines) {
     expect(framing, line).toMatchObject({ inGymScene: true, inRoomBounds: true, visible: true, inFrame: true });
-  }
-  expect(result.finale).toHaveLength(3);
-  for (const framing of result.finale) {
-    expect(framing).toMatchObject({ inGymScene: true, inRoomBounds: true, visible: true, moving: false });
   }
   expectGrounded(await gymGrounding(page), ["ken", "yui", "taro", "kato", "mori", "penny", "oka", "green"]);
   await page.click("[data-test=town]");
