@@ -112,6 +112,8 @@ export const SANDBOX: P2 = { x: -14.6, z: -4.0 };
 export const SLIDE: P2 = { x: -12.0, z: -4.4 };
 export const BARS: P2 = { x: 16.0, z: -2.0 };
 export const GOAL: P2 = { x: 15.8, z: -5.4 };
+export const SCHOOL_WINDOW = { x: 3.4, y: 1.25 };
+export const WINDOW_ONLOOKER: P2 = { x: 9.25, z: -8.0 };
 
 /** Trees: x, z, size, kind. */
 export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [

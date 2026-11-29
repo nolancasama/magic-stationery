@@ -1,6 +1,7 @@
 /** Play Level 5 from an unlocked save, using the gym drawing fixtures and a fake browser recogniser. */
 import { expect, test, type Page } from "@playwright/test";
 import type { Game, NpcId } from "../../src/game/game.ts";
+import type { P2 } from "../../src/world/areas/townLayout.ts";
 import {
   defaults, GLYPH_KEYS, MARKET_SLOT_KEYS, MARKET_STEPS, SCHOOL_STEPS, SLOT_KEYS,
   STORE_STEPS, ZOO_SLOT_KEYS, ZOO_STEPS
@@ -12,7 +13,7 @@ interface TestWindow {
   __ms: {
     game: Game;
     state(): { area: string | null; waiting: string; dialogue: string | null };
-    clickPlace(id: "gym" | "market"): boolean;
+    clickPlace(id: "gym" | "market" | "school"): boolean;
     clickSlot(id: string): boolean;
     drawExample(word: WordId): boolean;
   };
@@ -78,6 +79,40 @@ async function installFakeSpeech(page: Page) {
 
 const state = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state());
 
+async function townReady(page: Page) {
+  await expect.poll(async () => {
+    const more = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await more.isVisible()) await more.click();
+    return (await state(page)).waiting;
+  }, { timeout: 30_000, message: "HARNESS_PRECONDITION_FAILED - town must be ready for travel" }).toBe("place");
+}
+
+async function shot(page: Page, name: string) {
+  if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/gym-${name}.png` });
+}
+
+async function townShot(page: Page, name: string, pos: P2 & { y: number }, look: typeof pos) {
+  if (!process.env.MS_SHOTS) return;
+  await page.evaluate(({ pos, look }) => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    game.townMap = true;
+    game.engine.focus(pos, look, true);
+  }, { pos, look });
+  await shot(page, name);
+  await page.evaluate(() => { (window as unknown as TestWindow).__ms.game.townMap = false; });
+}
+
+const gymGrounding = (page: Page) => page.evaluate(() => {
+  const { game } = (window as unknown as TestWindow).__ms;
+  return Object.fromEntries(Object.entries(game.cast).filter(([, character]) => character.root.parent === game.gym.scene)
+    .map(([id, character]) => [id, { y: character.position.y, seated: character.seated }]));
+});
+
+function expectGrounded(cast: Awaited<ReturnType<typeof gymGrounding>>, required: string[]) {
+  expect(Object.keys(cast), "HARNESS_PRECONDITION_FAILED - expected cast must be in the gym").toEqual(expect.arrayContaining(required));
+  for (const [id, character] of Object.entries(cast)) expect(character, id).toEqual({ y: 0, seated: false });
+}
+
 test("Level 5 restores the gym and starts the sports festival", async ({ page }) => {
   test.setTimeout(480_000);
   const errors: string[] = [];
@@ -87,7 +122,15 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   await page.evaluate((data) => localStorage.setItem("ms.save.v1", JSON.stringify(data)), save);
   await page.reload();
   await page.click("[data-test=continue]");
-  await expect.poll(async () => (await state(page)).waiting, { timeout: 20_000 }).toBe("place");
+  await townReady(page);
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.clickPlace("school")),
+    "HARNESS_PRECONDITION_FAILED - completed school must be open").toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    return game.area === "school" && !game.scripting && (["ken", "yui", "taro"] as const).every((id) => game.cast[id].pose === "sit");
+  }), { timeout: 20_000, message: "HARNESS_PRECONDITION_FAILED - school cast must have sat" }).toBe(true);
+  await page.click("[data-test=town]");
+  await townReady(page);
   // The reported bug: Taro shops in the supermarket first, and the route he was walking there came back
   // in the gym doorway. Visit the market while the shoppers wander, then leave mid-route.
   expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.clickPlace("market"))).toBe(true);
@@ -97,12 +140,8 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     return !g.scripting && g.cast.taro.moving;
   }), { timeout: 30_000 }).toBe(true);
   await page.click("[data-test=town]");
-  // Back in town the narrator may say the place is back in colour: read on until a place can be picked.
-  await expect.poll(async () => {
-    const more = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-    if (await more.isVisible()) await more.click();
-    return (await state(page)).waiting;
-  }, { timeout: 30_000 }).toBe("place");
+  await townReady(page);
+  await townShot(page, "goal-yard", { x: 12.4, y: 1.7, z: -3.6 }, { x: 16.0, y: 0.7, z: -5.4 });
   expect(await page.evaluate(() => {
     const w = window as unknown as TestWindow;
     const g = w.__ms.game;
@@ -130,6 +169,9 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   const SHOT_LINES: Record<string, string> = {
     "Goal! Yay!": "soccer-goal", "Ready? Here it comes!": "baseball-ready", "Home run! Yay!": "baseball-window",
     "That was fun! Thank you!": "badminton", "Let's play badminton!": "badminton-invite",
+    "Two hoops! Wonderful!": "hoops-basketball", "Look, no rackets! Please draw a racket!": "rackets-erased",
+    "Rackets! Let's play badminton!": "rackets-restored", "Hi! A soccer ball!": "npc-idle",
+    "Today is the sports festival… but look! Everything is erased!": "hoops-overview",
     "Baseball! Let's play outside!": "back-before-baseball", "Do you like soccer?": "back-in-gym"
   };
   const shotsTaken = new Set<string>();
@@ -138,6 +180,15 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   for (;;) {
     const s = await state(page);
     if (Date.now() > deadline) throw new Error("Gym playthrough stalled at " + JSON.stringify(s));
+    if (!shotsTaken.has("npc-walk") && await page.evaluate(() => {
+      const { game } = (window as unknown as TestWindow).__ms;
+      const ken = game.cast.ken;
+      return !game.cutaway && ken.root.parent === game.gym.scene && ken.moving && ken.position.x < game.gym.door.x;
+    })) {
+      expectGrounded(await gymGrounding(page), ["ken", "kato"]);
+      shotsTaken.add("npc-walk");
+      await shot(page, "npc-walk");
+    }
     if (await complete.isVisible()) {
       await complete.click();
       break;
@@ -147,6 +198,14 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       expect(answer).toBeDefined();
       const [id, transcript] = answer;
       await expect(page.locator(`.ask:not(.hidden) [data-phrase="${id}"]`)).toBeVisible();
+      if (id === "likeYes") {
+        expect(await page.evaluate(() => {
+          const { game } = (window as unknown as TestWindow).__ms;
+          return !game.cutaway && game.events.includes("cutaway:end") && game.engine.scene === game.gym.scene;
+        }), "HARNESS_PRECONDITION_FAILED - soccer cutaway must have returned to the gym").toBe(true);
+        expectGrounded(await gymGrounding(page), ["ken", "kato"]);
+        await shot(page, "back-in-gym");
+      }
       await page.evaluate((text) => { (window as unknown as TestWindow).gymSpeech = text; }, transcript);
       await page.locator(".ask:not(.hidden) [data-test=mic]").click();
       await expect(page.locator(".ask")).toBeHidden({ timeout: 15_000 });
@@ -172,12 +231,20 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       const shot = SHOT_LINES[line];
       if (process.env.MS_SHOTS && shot && !shotsTaken.has(shot)) {
         shotsTaken.add(shot);
+        const view = shot.startsWith("rackets-") ? "wall" : shot === "hoops-basketball" ? "hoops" : shot === "hoops-overview" ? "overview" : null;
+        if (view) {
+          await page.evaluate((view) => {
+            const { game } = (window as unknown as TestWindow).__ms;
+            game.focus(game.gym.views[view], true);
+          }, view);
+        }
         await page.screenshot({ path: `${process.env.MS_SHOTS}/gym-${shot}.png` });
       }
       await next.click();
     } else await page.waitForTimeout(120);
   }
 
+  expect(shotsTaken.has("npc-walk"), "HARNESS_PRECONDITION_FAILED - Ken must be observed walking into the gym").toBe(true);
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.scripting)).toBe(false);
   const result = await page.evaluate(() => {
     const w = window as unknown as TestWindow;
@@ -206,7 +273,7 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     "took:bats:0", "cutaway:start", "baseball:window", "cutaway:end"
   ]);
   for (const [id, [shown, places]] of Object.entries(result.stock)) expect(shown, id).toBe(places);
-  expect(result.windowBroken).toBe(false);
+  expect(result.windowBroken).toBe(true);
   expect(result.playerInGym).toBe(true);
   expect(result.scene).toBe(true);
   expect(result.modelReady).toBe(true);
@@ -236,5 +303,22 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   for (const framing of result.finale) {
     expect(framing).toMatchObject({ inGymScene: true, inRoomBounds: true, visible: true, moving: false });
   }
+  expectGrounded(await gymGrounding(page), ["ken", "yui", "taro", "kato", "mori", "penny", "oka", "green"]);
+  await page.click("[data-test=town]");
+  await townReady(page);
+  const windowState = () => page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    return { broken: game.town.windowBroken, onlooker: game.town.windowOnlookerVisible };
+  });
+  const windowView = { pos: { x: 11.3, y: 1.9, z: -6.2 }, look: { x: 8.9, y: 1.05, z: -8.5 } };
+  expect(await windowState()).toEqual({ broken: true, onlooker: true });
+  await townShot(page, "window-town", windowView.pos, windowView.look);
+  await page.reload();
+  await page.click("[data-test=continue]");
+  await townReady(page);
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.save.gym.steps.includes("baseball")),
+    "HARNESS_PRECONDITION_FAILED - baseball completion must reload from the save").toBe(true);
+  expect(await windowState()).toEqual({ broken: true, onlooker: true });
+  await townShot(page, "window-reloaded", windowView.pos, windowView.look);
   expect(errors).toEqual([]);
 });

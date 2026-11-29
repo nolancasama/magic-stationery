@@ -8,11 +8,17 @@
  * their lamps light, and sports-day flags go up when the festival is ready.
  */
 import * as THREE from "three";
+import { load } from "../../game/save.ts";
+import { addSchoolyardGoal } from "../../objects/gym.ts";
+import { Character } from "../characters.ts";
 import { makeRestoreUniforms, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
 import type { NavMap } from "../nav.ts";
 import { Parts, shade } from "../parts.ts";
 import { signTexture } from "../signs.ts";
 import * as L from "./townLayout.ts";
+
+export { SCHOOL_WINDOW } from "./townLayout.ts";
+const { SCHOOL_WINDOW } = L;
 
 export type PlaceId = L.PlaceId;
 
@@ -28,13 +34,6 @@ export interface Place {
 }
 
 export type District = "street" | "shops" | "campus" | "zoo";
-
-/**
- * The school window the gym's baseball cutaway breaks (local to the school: the middle pane of
- * the lower right block, world x 8.6: no sports-day bunting in front of it from the cutaway camera).
- * It is whole again in free roam.
- */
-export const SCHOOL_WINDOW = { x: 3.4, y: 1.25 };
 
 /** What the town shows of the player's progress. */
 export interface TownLife {
@@ -269,6 +268,8 @@ export class TownArea {
   /** The breakable school window: whole glass, and the broken pane shown instead. */
   private windowWhole!: THREE.Mesh;
   private windowCracked!: THREE.Mesh;
+  private onlooker: Character | null = null;
+  private lastUpdate = 0;
 
   constructor() {
     this.scene.background = new THREE.Color("#c9d6e3");
@@ -351,6 +352,11 @@ export class TownArea {
     }
     this.places = places;
     this.nav = L.townNav();
+    try {
+      this.setWindowBroken(load(window.localStorage).gym.steps.includes("baseball"));
+    } catch {
+      this.setWindowBroken(false);
+    }
   }
 
   // ------------------------------------------------------------ building
@@ -479,20 +485,8 @@ export class TownArea {
     const b = L.BARS;
     for (const dx of [-0.8, 0, 0.8]) p.cyl(0.04, 0.04, 1.2, "#90a4ae", { p: [b.x + dx, 0.6, b.z] }, 6);
     p.cyl(0.025, 0.025, 1.6, "#cfd8dc", { p: [b.x, 1.05, b.z], r: [0, 0, Math.PI / 2] }, 6);
-    const g = L.GOAL;
-    for (const dz of [-1.0, 1.0]) p.cyl(0.05, 0.05, 1.3, "#ffffff", { p: [g.x, 0.65, g.z + dz] }, 6);
-    p.cyl(0.05, 0.05, 2.0, "#ffffff", { p: [g.x, 1.3, g.z], r: [Math.PI / 2, 0, 0] }, 6);
-    // The net behind the mouth (east, inside the goal's collider): the outdoor soccer cutaway
-    // kicks the ball into it.
-    const back = g.x + 0.6;
-    for (let i = 0; i <= 8; i++) p.box(0.012, 1.3, 0.012, "#e8e8e8", { p: [back, 0.65, g.z - 1.0 + i * 0.25] });
-    for (let j = 0; j <= 5; j++) p.box(0.012, 0.012, 2.0, "#e8e8e8", { p: [back, 0.02 + j * 0.256, g.z] });
-    for (const dz of [-1.0, 1.0]) {
-      p.box(0.6, 0.012, 0.012, "#e8e8e8", { p: [g.x + 0.3, 1.3, g.z + dz] });
-      for (let i = 1; i < 3; i++) p.box(0.012, 1.3, 0.012, "#e8e8e8", { p: [g.x + i * 0.2, 0.65, g.z + dz] });
-    }
-    for (let i = 1; i < 3; i++) p.box(0.012, 0.012, 2.0, "#e8e8e8", { p: [g.x + i * 0.2, 1.3, g.z] });
-    // (A solid grey block used to stand in for the net: a ball could never go in.)
+    p.rbox(2.05, 0.02, 2.65, 0.009, "#8fb568", { p: [L.GOAL.x - 0.02, 0.033, L.GOAL.z] });
+    addSchoolyardGoal(p, L.GOAL.x, L.GOAL.z);
     // Flag poles for sports day stand all year.
     for (const [a, c] of L.BUNTING) for (const e of [a, c]) p.cyl(0.05, 0.05, L.BUNTING_Y + 0.3, "#b0bec5", { p: [e.x, (L.BUNTING_Y + 0.3) / 2, e.z] }, 6);
   }
@@ -535,14 +529,30 @@ export class TownArea {
     return g;
   }
 
-  /** The baseball cutaway's gag: the window breaks (and is mended when the cutaway ends). */
+  /** The baseball cutaway breaks the pane; completed saves rebuild it broken. */
   setWindowBroken(broken: boolean) {
     this.windowWhole.visible = !broken;
     this.windowCracked.visible = broken;
+    if (broken && !this.onlooker) {
+      const { x, z } = L.WINDOW_ONLOOKER;
+      const glass = this.schoolWindowAt;
+      const person = new Character({ skin: "#edb58b", hair: "#3c3033", hairStyle: "short", shirt: "#9b67bd", legs: "#41647e", shoes: "#55403a" });
+      person.place(x, z, Math.atan2(glass.x - x, glass.z - z));
+      person.position.y = 0.04;
+      person.setBase("scratch");
+      person.update(1 / 12);
+      this.scene.add(person.root);
+      this.onlooker = person;
+    }
+    if (this.onlooker) this.onlooker.root.visible = broken;
   }
 
   get windowBroken(): boolean {
     return this.windowCracked.visible;
+  }
+
+  get windowOnlookerVisible(): boolean {
+    return this.onlooker?.root.visible ?? false;
   }
 
   /** World centre of the breakable window's glass. */
@@ -635,6 +645,8 @@ export class TownArea {
   }
 
   update(t: number) {
+    if (this.onlooker?.root.visible) this.onlooker.update(Math.min(t - this.lastUpdate, 0.05));
+    this.lastUpdate = t;
     if (!this.balloons.visible) return;
     for (const b of this.balloons.children) b.position.y = 4.1 + Math.sin(t * 1.3 + (b.userData.phase as number)) * 0.08;
   }

@@ -24,7 +24,7 @@ export interface Look {
   scale?: number;
 }
 
-export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit";
+export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit";
 
 export type Collide = (x: number, z: number, radius: number) => boolean;
 
@@ -73,6 +73,20 @@ const SLEEVE_CENTER = 0.13;
 const HAND_RADIUS = 0.062;
 const HAND_CENTER = 0.29;
 const ARM_GAP = 0.003;
+const SHOE_HEIGHT = 0.08;
+const SHOE_DEPTH = 0.19;
+const SHOE_RADIUS = 0.035;
+const SHOE_Y = -0.31;
+const SHOE_Z = 0.03;
+
+function shoeBottom(leg: THREE.Group): number {
+  const pitch = leg.rotation.x;
+  const cos = Math.cos(pitch), sin = Math.sin(pitch);
+  const radius = SHOE_RADIUS * 0.999;
+  return leg.position.y + SHOE_Y * cos + SHOE_Z * sin
+    - (SHOE_HEIGHT / 2 - radius) * Math.abs(cos)
+    - (SHOE_DEPTH / 2 - radius) * Math.abs(sin) - radius;
+}
 
 // Shared scratch space. Pose clearance checks are synchronous and allocate nothing per frame.
 const propBox = new THREE.Box3();
@@ -250,7 +264,7 @@ function buildLeg(look: Look): THREE.BufferGeometry {
   if (look.shorts) p.cyl(0.08, 0.08, 0.1, look.legs, { p: [0, -0.04, 0] }, 10);
   p.capsule(0.066, 0.17, legCol, { p: [0, -0.15, 0] });
   if (look.skirt || look.shorts) p.cyl(0.07, 0.07, 0.07, "#ffffff", { p: [0, -0.27, 0] }, 10);
-  p.rbox(0.13, 0.08, 0.19, 0.035, look.shoes, { p: [0, -0.31, 0.03] });
+  p.rbox(0.13, SHOE_HEIGHT, SHOE_DEPTH, SHOE_RADIUS, look.shoes, { p: [0, SHOE_Y, SHOE_Z] });
   return p.build();
 }
 
@@ -363,6 +377,11 @@ export class Character {
     this.root.position.set(x, 0, z);
     this.heading = this.headingGoal = heading;
     this.root.rotation.y = heading;
+    if (this.basePose === "sit") this.basePose = "idle";
+    this.pose = this.basePose;
+    this.poseUntil = 0;
+    this.hop = 0;
+    this.applyPose(1 / 12);
   }
 
   faceTo(x: number, z: number) {
@@ -736,7 +755,7 @@ export class Character {
   private applyPose(dt: number) {
     const t = this.time;
     const pose = this.moving ? "walk" : this.pose;
-    let aLx = 0, aLz = 0.1, aRx = 0, aRz = 0.1, lL = 0, lR = 0, hx = 0, hy = 0, hz = 0, bodyY = 0, lift = 0;
+    let aLx = 0, aLz = 0.1, aRx = 0, aRz = 0.1, lL = 0, lR = 0, hx = 0, hy = 0, hz = 0, headLean = 0, bodyY = 0, lift = 0;
     const breathe = Math.sin(t * 1.8) * 0.012;
     switch (pose) {
       case "walk": {
@@ -745,7 +764,6 @@ export class Character {
         lR = -s * 0.6;
         aLx = -s * 0.5;
         aRx = s * 0.5;
-        bodyY = Math.abs(Math.cos(this.walkPhase)) * 0.035;
         break;
       }
       case "talk":
@@ -798,6 +816,14 @@ export class Character {
         hz = 0.18;
         hx = -0.08;
         break;
+      case "scratch": {
+        const rub = Math.max(0, Math.cos(t * 2.4)) * Math.sin(t * 19);
+        aRx = 0.14 + rub * 0.13;
+        aRz = 2.82 + rub * 0.03;
+        headLean = 1;
+        hz = 0.11 * Math.max(0, Math.sin(t * 1.2));
+        break;
+      }
       case "surprised":
         aLz = 1.1;
         aRz = 1.1;
@@ -833,6 +859,8 @@ export class Character {
     const lerp = THREE.MathUtils.lerp;
     this.legL.rotation.x = lerp(this.legL.rotation.x, lL, k);
     this.legR.rotation.x = lerp(this.legR.rotation.x, lR, k);
+    this.head.position.x = lerp(this.head.position.x, headLean * 0.045, k);
+    this.head.position.y = lerp(this.head.position.y, 0.74 + headLean * 0.025, k);
     this.head.rotation.x = lerp(this.head.rotation.x, hx, k);
     this.head.rotation.y = lerp(this.head.rotation.y, hy, k);
     this.head.rotation.z = lerp(this.head.rotation.z, hz, k);
@@ -841,7 +869,8 @@ export class Character {
     this.applyArmPose(this.armL, -1, lerp(this.armL.rotation.x, aLx, k), lerp(this.armL.rotation.z, -aLz, k), this.carriedBounds);
     this.applyArmPose(this.armR, 1, lerp(this.armR.rotation.x, aRx, k), lerp(this.armR.rotation.z, aRz, k), this.heldBounds);
     this.hop = lerp(this.hop, lift, k);
-    this.model.position.y = bodyY + this.hop;
+    const groundY = pose === "sit" ? 0 : -Math.min(shoeBottom(this.legL), shoeBottom(this.legR)) * this.model.scale.y;
+    this.model.position.y = groundY + bodyY + this.hop;
     // A carried basket hangs upright from the hand whatever the arm does (exact inverse of the arm's XYZ turn).
     if (this.carrier) this.carrier.rotation.set(-this.armL.rotation.x, -this.armL.rotation.y, -this.armL.rotation.z, "ZYX");
   }
