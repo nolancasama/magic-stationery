@@ -18,7 +18,6 @@ import { cutaway } from "../cutaway.ts";
 import type { DrawOutcome, Game, NpcId } from "../game.ts";
 import { graphicsUnits, MAX_DESIGNS, PRODUCT_KINDS, type Design, type ProductKind } from "../save.ts";
 import { signTextureOf } from "../shopDecor.ts";
-import { choosePlace } from "./placeOrder.ts";
 
 type Line = [string, string];
 interface Order {
@@ -90,14 +89,62 @@ export async function runGraphics(g: Game) {
     g.syncShops();
     await revealSign(g, track);
   }
+  // Return control to the town loop: while the child chooses the next order, 🏠 and the shop door
+  // work (the graphics shop is optional; orders can wait for another day, 2026-12-02).
+  void orders(g, track, completing);
+}
+
+/** Like choosePlace, but resolves null when the child goes home (🏠 or the door) instead of choosing. */
+async function chooseOrder(g: Game, pending: ProductKind[]): Promise<ProductKind | null> {
+  let leaving = false;
+  const leave = () => {
+    if (g.scripting) return;
+    leaving = true;
+    g.cancelPick();
+  };
+  g.hud.townBtn.addEventListener("click", leave, true);
+  g.dialogue.hide();
+  g.engine.setLensShift(0);
+  g.focus(VIEWS.overview);
+  const markers = pending.map((kind) => g.graphics.spots[kind].marker);
+  const [en, ja] = pending.length > 1
+    ? ["Choose a display for the next order!", "つぎの ちゅうもんは どれに する？"] as const
+    : [`Click the ${PRODUCT_NAMES[pending[0]][0].toLowerCase()} display!`, `${PRODUCT_NAMES[pending[0]][1]}の うりばを クリック！`] as const;
+  g.objective(en, ja, markers[0]);
+  let index = 0;
+  let elapsed = 0;
+  const cycle = animate(Infinity, (_k, dt) => {
+    elapsed += dt;
+    if (elapsed < 1.3 || markers.length < 2 || !g.waitingFor.startsWith("slot:")) return;
+    elapsed = 0;
+    index = (index + 1) % markers.length;
+    g.setMarker(markers[index]);
+  });
+  g.scripting = false;
+  try {
+    const id = (await g.pickSlot(pending)) as ProductKind | "";
+    if (leaving || !id) return null;
+    g.scripting = true;
+    const spot = g.graphics.spots[id];
+    void g.walkThen(g.player, spot.stand.x, spot.stand.z, spot.face);
+    return id;
+  } finally {
+    g.hud.townBtn.removeEventListener("click", leave, true);
+    cycle.cancel();
+    g.setMarker(null);
+    g.objective(null);
+  }
+}
+
+async function orders(g: Game, track: Track, completing: boolean) {
   const pending = PRODUCT_KINDS.filter((kind) => !g.stepDone(kind));
   while (pending.length) {
     track("orders");
-    const kind = await choosePlace(g, pending.map((step) => ({ step, slot: step })), {
-      view: VIEWS.overview,
-      prompt: ["Choose a display for the next order!", "つぎの ちゅうもんは どれに する？"],
-      single: (id) => [`Click the ${PRODUCT_NAMES[id][0].toLowerCase()} display!`, `${PRODUCT_NAMES[id][1]}の うりばを クリック！`]
-    });
+    const kind = await chooseOrder(g, pending);
+    if (!kind) {
+      g.scripting = false;
+      return;
+    }
     await serveOrder(g, kind, track);
     pending.splice(pending.indexOf(kind), 1);
   }

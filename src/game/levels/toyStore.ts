@@ -86,24 +86,10 @@ type Challenge = (typeof CHALLENGES)[number]["level"];
 export async function runToyStore(g: Game) {
   g.scripting = true;
   if (!g.stepDone("toyIntro")) await intro(g);
-  const complete = () => TOY_KINDS.every((kind) => g.stepDone(kind));
-  if (!complete()) {
-    while (!complete()) {
-      const selected = await chooseToy(g, false);
-      if (!selected || selected === "free") continue;
-      if (g.stepDone(selected)) await displayMenu(g, selected);
-      else await serve(g, selected);
-    }
-    shopState("celebration");
-    g.focus(VIEWS.overview, true);
-    if (!g.hostAway) {
-      g.cast.tomo.emote("cheer", 2.1);
-      await g.say("tomo", "Wonderful! My toy store is full!", "すばらしい！ おもちゃやが いっぱいに なったよ！");
-      await g.say("tomo", "Now you can make your own toys!", "こんどは じぶんの おもちゃを つくれるよ！");
-    }
-  }
-  // Return control to the town loop so Home and the shop door work during a shelf wait.
-  void restoredShop(g);
+  // Return control to the town loop at once: while the child chooses a display, 🏠 and the shop
+  // door work (the toy store is optional and its orders can wait for another day, 2026-12-02);
+  // during an order they stay blocked as in every level.
+  void shop(g);
 }
 
 async function intro(g: Game) {
@@ -120,7 +106,9 @@ async function intro(g: Game) {
   g.completeStep("toyIntro");
 }
 
-async function restoredShop(g: Game) {
+const complete = (g: Game) => TOY_KINDS.every((kind) => g.stepDone(kind));
+
+async function shop(g: Game) {
   let leaving = false;
   const leave = () => {
     if (g.scripting) return;
@@ -131,18 +119,32 @@ async function restoredShop(g: Game) {
   try {
     while (!leaving) {
       g.scripting = false;
-      const selected = await chooseToy(g, true);
+      const done = complete(g);
+      const selected = await chooseToy(g, done);
       if (!selected || leaving) break;
       g.scripting = true;
       g.player.stop();
       if (selected === "free") await freeMenu(g);
-      else await displayMenu(g, selected);
+      else if (g.stepDone(selected)) await displayMenu(g, selected);
+      else {
+        await serve(g, selected);
+        if (!done && complete(g)) await celebrate(g);
+      }
     }
   } finally {
     g.hud.townBtn.removeEventListener("click", leave, true);
     g.scripting = false;
     shopState("idle");
   }
+}
+
+async function celebrate(g: Game) {
+  shopState("celebration");
+  g.focus(VIEWS.overview, true);
+  if (g.hostAway) return;
+  g.cast.tomo.emote("cheer", 2.1);
+  await g.say("tomo", "Wonderful! My toy store is full!", "すばらしい！ おもちゃやが いっぱいに なったよ！");
+  await g.say("tomo", "Now you can make your own toys!", "こんどは じぶんの おもちゃを つくれるよ！");
 }
 
 /** The same cycling marker as choosePlace, with a no-walk pick so the order starts at the counter. */

@@ -203,18 +203,20 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   yesICan: { id: "yesICan", en: "Yes, I can.", ja: "はい、できます。", keys: [YES], forbid: ["can't", "cant", "cannot", "no"] },
   noICant: { id: "noICant", en: "No, I can't.", ja: "いいえ、できません。", keys: [NO.concat(["can't", "cant", "cannot", "kent"])], forbid: ["yes", "yeah", "yep", "yup"] },
   // ---- Toy store (2026-12-02): add toy-store phrases below this line only.
+  // Shared with the graphics shop (both shops ask it): "what" and a colour word; "want" may be lost.
   whatColourDoYouWant: {
     id: "whatColourDoYouWant", en: "What colour do you want?", ja: "なにいろが ほしいですか？",
-    keys: [["colour", "color", "colours", "colors", "collar", "kala", "karā"]],
+    keys: [WHAT, ["colour", "color", "colours", "colors", "collar", "caller", "kala", "karā"]],
     distractors: ["whatDoYouWant", "howMany"]
   },
   yesItCan: {
     id: "yesItCan", en: "Yes, it can!", ja: "うん、できるよ！",
     keys: [YES], forbid: [...NO, "can't", "cant", "cannot"]
   },
+  // Shared with the graphics shop: "you" and "welcome" (so "Welcome to the shop!" is not it).
   youreWelcome: {
     id: "youreWelcome", en: "You're welcome!", ja: "どういたしまして！",
-    keys: [["welcome", "welcomed", "wellcome", "well come", "welcom", "welkum"]],
+    keys: [[...YOU, "yourewelcome", "you'rewelcome"], ["welcome", "welcomed", "wellcome", "well come", "welcom", "welkum", "yourewelcome", "you'rewelcome"]],
     distractors: ["thankYou", "hello"]
   },
   jump: { id: "jump", en: "Jump!", ja: "ジャンプ！", keys: [["jump", "jumps", "jamp", "jomp"]], distractors: ["walk", "stop"] },
@@ -223,19 +225,6 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   stop: { id: "stop", en: "Stop!", ja: "とまって！", keys: [["stop", "stops", "stap", "s top"]], distractors: ["jump", "turn"] },
   // ---- end toy store
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
-  whatColourDoYouWant: {
-    id: "whatColourDoYouWant",
-    en: "What colour do you want?",
-    ja: "なにいろが ほしいですか？",
-    keys: [WHAT, ["colour", "color", "colours", "colors", "caller", "collar"], WANT],
-    distractors: ["whatDoYouWant", "whatAnimal"]
-  },
-  youreWelcome: {
-    id: "youreWelcome",
-    en: "You're welcome!",
-    ja: "どういたしまして！",
-    keys: [[...YOU, "yourewelcome", "you'rewelcome"], ["welcome", "well come", "welcom", "yourewelcome", "you'rewelcome"]],
-    distractors: ["thankYou", "hereYouAre"]
-  },
+  // (whatColourDoYouWant and youreWelcome are shared: defined in the toy-store block.)
   // ---- end graphics shop
 };
