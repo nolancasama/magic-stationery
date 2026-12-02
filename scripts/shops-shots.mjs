@@ -30,9 +30,17 @@ const art = (i) => [panda, apple][i % 2];
 
 const slots = (keys, n = 3) => Object.fromEntries(keys.map((k) => [k, { tints: Array(n).fill(null) }]));
 const store = { steps: ["pen", "pencils", "shelf", "ken", "crayons", "books", "taro"], slots: slots(["pencilCup", "erasers", "scissors", "rulers", "crayons", "books", "notebooks", "schoolbags"]) };
+// Toys the child shaped themselves (Design.body): a fish kite, a bus, a busy top face, a striped handle.
+const ring = (...p) => [...p, p[0], p[1]];
+const bodies = {
+  kite: { w: 220, h: 240, lw: 9, strokes: [{ c: "#8e24aa", p: ring(110, 8, 205, 90, 150, 170, 190, 232, 110, 205, 30, 232, 70, 170, 15, 90) }, { c: "#e53935", p: circle(110, 100, 30) }] },
+  car: { w: 300, h: 130, lw: 9, strokes: [{ c: "#1e88e5", p: ring(8, 120, 8, 30, 40, 8, 240, 8, 290, 70, 290, 120) }, { c: "#1e88e5", p: ring(40, 60, 40, 28, 100, 28, 100, 60) }, { c: "#e53935", p: circle(170, 70, 26) }] },
+  top: { w: 220, h: 220, lw: 9, strokes: [{ c: "#e53935", p: circle(110, 110, 100) }, { c: "#1e88e5", p: circle(110, 110, 50) }, { c: "#43a047", p: [10, 110, 210, 110] }] },
+  kendama: { w: 200, h: 170, lw: 9, strokes: [{ c: "#e53935", p: circle(60, 80, 45) }, { c: "#1e88e5", p: [120, 20, 190, 90, 120, 150] }] }
+};
 const toyKinds = ["kite", "car", "top", "kendama", "plush"];
 const colours = { kite: null, car: "#e53935", top: "#fdd835", kendama: "#1e88e5", plush: null };
-const toys = (n) => ({ steps: ["toyIntro", ...toyKinds], designs: Object.fromEntries(toyKinds.map((k, i) => [k, Array.from({ length: n }, (_, j) => ({ art: art(i + j), color: j ? ["#43a047", "#8e24aa", "#fb8c00"][j - 1] : colours[k] }))])), shown: {}, kendama: 3, records: {} });
+const toys = (n) => ({ steps: ["toyIntro", ...toyKinds], designs: Object.fromEntries(toyKinds.map((k, i) => [k, Array.from({ length: n }, (_, j) => ({ art: art(i + j), color: j ? ["#43a047", "#8e24aa", "#fb8c00"][j - 1] : colours[k], ...(bodies[k] && j < 2 ? { body: bodies[k] } : {}) }))])), shown: {}, kendama: 3, records: {} });
 const products = ["tshirt", "poster", "banner", "balloon", "tote"];
 const pcol = { tshirt: "#1e88e5", poster: null, banner: "#fff59d", balloon: "#ff7043", tote: null };
 const sign = { name: "MAGIC PRINTS", method: "typed", letters: [], free: null, deco: panda, decoAt: { x: 0.02, y: 0.08, w: 0.16, h: 0.84 }, bg: "#fff59d", fg: "#e91e63", layout: { x: 0.56, y: 0.5, s: 1 } };
@@ -51,7 +59,7 @@ async function load(save, query = "") {
 }
 
 const TOWN = {
-  west: [-19.5, 5.6], toys: [-22, 5.8], meadow: [-21.4, -1.3], east: [15.5, 5.8], gym: [12, -6.2], board: [3.4, 5.4], store: [-9, 5.6]
+  west: [-19.5, 5.6], toys: [-22, 5.8], meadow: [-21.4, -1.3], east: [15.5, 5.8], gym: [12, -6.2], board: [2.2, 9.0], store: [-9, 5.6]
 };
 for (const stage of ["start", "full"]) {
   if (only.length && !only.some((o) => o.includes(stage))) continue;
@@ -90,6 +98,27 @@ for (const room of ["toys", "graphics"]) {
       await page.screenshot({ path: `${out}/${room}-${stage}-${view}.png` });
     }
     console.log(room, stage, "draw calls", await page.evaluate(() => window.__ms.game.engine.renderer.info.render.calls));
+  }
+}
+// Close-ups of the geometry that used to flicker or overlap, two camera positions each (2026-12-02).
+const CLOSE = {
+  toys: { pinwheels: [[-2.2, 1.9, 1.2], [-2.2, 1.4, -1]], rug: [[-0.3, 2.2, 2.6], [-0.3, 0, -0.6]] },
+  graphics: { printer: [[-0.8, 1.9, 0.2], [-0.8, 1, -2.4]] }
+};
+for (const [room, shots] of Object.entries(CLOSE)) {
+  if (!want(`close-${room}`)) continue;
+  await load(SAVES.full, `&scene=${room}`);
+  await page.waitForFunction(() => window.__ms?.state().area !== null, null, { timeout: 30000 });
+  // timed-mechanic: scene build and first frames.
+  await page.waitForTimeout(1500);
+  for (const [name, [pos, look]] of Object.entries(shots)) for (const i of [0, 1]) {
+    await page.evaluate(([pos, look, i]) => {
+      const v = window.__ms.game.room.views.overview;
+      window.__ms.game.focus({ pos: v.pos.clone().set(pos[0] + i * 0.5, pos[1] + i * 0.3, pos[2]), look: v.look.clone().set(...look) }, true);
+    }, [pos, look, i]);
+    // timed-mechanic: let animated displays move.
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: `${out}/close-${room}-${name}-${i}.png` });
   }
 }
 console.log(errors.length ? "page errors: " + errors.join(" | ") : "no page errors");

@@ -10,8 +10,9 @@
  *
  * Canvas units are pixels; every sprite records its own anchor points.
  */
-import type { Art } from "../draw/art.ts";
+import { renderArt, type Art } from "../draw/art.ts";
 import { drawArtInto } from "../draw/artTexture.ts";
+import { interior } from "../draw/fill.ts";
 import type { Design, ToyKind } from "../game/save.ts";
 
 /** Natural body colours when the customer did not ask for one. */
@@ -40,6 +41,239 @@ export function tone(hex: string, k: number): string {
   return "#" + ch.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
 }
 
+// ------------------------------------------------------------------ the child's own toy shape
+type Box = { x: number; y: number; w: number; h: number };
+
+/** Where `art` lands when fitted into `box` (proportions kept), centred or standing on the box's floor. */
+export function fitArt(art: Art, box: Box, align: "center" | "bottom" = "center"): Box {
+  const s = Math.min(box.w / Math.max(1, art.w), box.h / Math.max(1, art.h));
+  const w = art.w * s, h = art.h * s;
+  return { x: box.x + (box.w - w) / 2, y: align === "bottom" ? box.y + box.h - h : box.y + (box.h - h) / 2, w, h };
+}
+
+/** The art's lines and fills drawn at `at` (no automatic fill: the toy's own colour shows through). */
+function paintArt(g: CanvasRenderingContext2D, art: Art, at: Box) {
+  const r = renderArt(art, Math.ceil(Math.max(at.w, at.h)), { autoFill: false });
+  g.drawImage(r.canvas, at.x, at.y, at.w, at.h);
+}
+
+/**
+ * Where a drawing goes on a tall narrow handle: as wide as the handle, repeated down it when it is not
+ * tall itself (a pattern wrapped round the stick). Fitting it once would shrink a round or wide drawing
+ * to a mark nobody can see.
+ */
+export function handleRows(art: { w: number; h: number }, box: Box): Box[] {
+  const one = fitArt({ ...art, lw: 1, strokes: [] }, box);
+  const n = Math.max(1, Math.min(6, Math.floor(box.h / (one.h * 1.08))));
+  const step = box.h / n;
+  return Array.from({ length: n }, (_, i) => ({ ...one, y: box.y + step * (i + 0.5) - one.h / 2 }));
+}
+
+/** The art with every line at least `px` pixels wide once drawn at `at`. */
+function withMinLine(art: Art, at: Box, px: number): Art {
+  const min = (px * art.w) / at.w;
+  return { ...art, lw: Math.max(art.lw, min), strokes: art.strokes.map((s) => (s.w ? { ...s, w: Math.max(s.w, min) } : s)) };
+}
+
+/** A copy of a mask canvas in one colour. */
+function tinted(mask: HTMLCanvasElement, colour: string): HTMLCanvasElement {
+  const [c, g] = canvas(mask.width, mask.height);
+  g.drawImage(mask, 0, 0);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = colour;
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
+/** Monotone-chain convex hull of grid points. */
+function hull(points: [number, number][]): [number, number][] {
+  const p = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: [number, number][] = [];
+  for (const q of p) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], q) <= 0) lower.pop();
+    lower.push(q);
+  }
+  const upper: [number, number][] = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p[i]) <= 0) upper.pop();
+    upper.push(p[i]);
+  }
+  return lower.slice(0, -1).concat(upper.slice(0, -1));
+}
+
+export interface BodyShape {
+  /** Opaque wherever the toy's body is. */
+  mask: HTMLCanvasElement;
+  /** Where the art itself is drawn. */
+  at: Box;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** The body's lowest pixel row in column x (canvas px), or -1. */
+  bottomAt(x: number): number;
+  /** True when the child's lines did not enclose a usable shape and the outline round them was used. */
+  hulled: boolean;
+}
+
+/**
+ * The toy's body as the child drew it: every area their lines close, plus the lines themselves.
+ * Small gaps close (lines thickened for the test). When the lines enclose little (an open doodle, a
+ * stick figure), the shape is the outline round everything they drew, so no drawing is ever lost and
+ * the toy still has a body. Null when nothing was drawn.
+ */
+export function bodyShape(art: Art, W: number, H: number, box: Box, align: "center" | "bottom" = "center"): BodyShape | null {
+  if (!art.strokes.length) return null;
+  const at = fitArt(art, box, align);
+  const [, lg] = canvas(W, H);
+  paintArt(lg, art, at);
+  const alpha = lg.getImageData(0, 0, W, H).data;
+  const line = new Uint8Array(W * H);
+  let count = 0;
+  for (let i = 0; i < W * H; i++) if (alpha[i * 4 + 3] > 40) { line[i] = 1; count++; }
+  if (count < 12) return null;
+  // Thicken the lines by r px so an outline with a small gap still closes.
+  const r = Math.max(2, Math.round(Math.min(W, H) * 0.014));
+  let fat = line;
+  for (let pass = 0; pass < r; pass++) {
+    const next = fat.slice();
+    for (let i = 0; i < W * H; i++) {
+      if (fat[i]) continue;
+      const x = i % W;
+      if ((x > 0 && fat[i - 1]) || (x < W - 1 && fat[i + 1]) || (i >= W && fat[i - W]) || (i < W * (H - 1) && fat[i + W])) next[i] = 1;
+    }
+    fat = next;
+  }
+  const inside = interior(fat, W, H);
+  const body = new Uint8Array(W * H);
+  let area = 0;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < W * H; i++) {
+    if (inside[i] || fat[i]) { body[i] = 1; area++; }
+    if (line[i] && (i % 3 === 0)) pts.push([i % W, (i / W) | 0]);
+  }
+  const outline = hull(pts);
+  let hullArea = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const [x1, y1] = outline[i], [x2, y2] = outline[(i + 1) % outline.length];
+    hullArea += x1 * y2 - x2 * y1;
+  }
+  hullArea = Math.abs(hullArea) / 2;
+  const [mc, mg] = canvas(W, H);
+  const hulled = outline.length >= 3 && area < hullArea * 0.45;
+  if (hulled) {
+    // Rounded outline round the whole drawing, plus the thickened lines (nothing pokes out).
+    mg.fillStyle = "#000";
+    mg.strokeStyle = "#000";
+    mg.lineWidth = r * 2;
+    mg.beginPath();
+    outline.forEach(([x, y], i) => (i ? mg.lineTo(x, y) : mg.moveTo(x, y)));
+    mg.closePath();
+    mg.fill();
+    mg.stroke();
+    const img = mg.getImageData(0, 0, W, H);
+    for (let i = 0; i < W * H; i++) if (fat[i]) img.data[i * 4 + 3] = 255;
+    mg.putImageData(img, 0, 0);
+  } else {
+    const img = mg.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) if (body[i]) img.data[i * 4 + 3] = 255;
+    mg.putImageData(img, 0, 0);
+  }
+  const m = mg.getImageData(0, 0, W, H).data;
+  let minX = W, minY = H, maxX = -1, maxY = -1;
+  for (let i = 0; i < W * H; i++) {
+    if (m[i * 4 + 3] < 128) continue;
+    const x = i % W, y = (i / W) | 0;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  if (maxX < 0) return null;
+  return {
+    mask: mc, at, bounds: { minX, minY, maxX, maxY }, hulled,
+    bottomAt(x: number) {
+      const cx = Math.max(0, Math.min(W - 1, Math.round(x)));
+      for (let y = H - 1; y >= 0; y--) if (m[(y * W + cx) * 4 + 3] >= 128) return y;
+      return -1;
+    }
+  };
+}
+
+/** The body in its colour with a dark edge all round (the felt/paper edge of a real toy). */
+function paintBody(g: CanvasRenderingContext2D, shape: BodyShape, colour: string, edge = 4, inside?: (g: CanvasRenderingContext2D) => void) {
+  const ink = tinted(shape.mask, INK);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    g.drawImage(ink, Math.cos(a) * edge, Math.sin(a) * edge);
+  }
+  const fill = tinted(shape.mask, colour);
+  if (inside) {
+    const fg = fill.getContext("2d")!;
+    fg.globalCompositeOperation = "source-atop";
+    inside(fg);
+  }
+  g.drawImage(fill, 0, 0);
+}
+
+/**
+ * Faint guides for the "make your toy" drawing step: where the toy's body goes, and the fixed
+ * parts the game adds (wheels, the kendama's cups). Never part of the drawing.
+ */
+export function drawToyGuide(kind: ToyKind, g: CanvasRenderingContext2D, W: number, H: number) {
+  g.save();
+  g.strokeStyle = "rgba(90,80,140,0.5)";
+  g.fillStyle = "rgba(90,80,140,0.12)";
+  g.lineWidth = Math.max(3, Math.min(W, H) * 0.008);
+  g.setLineDash([g.lineWidth * 3, g.lineWidth * 2.5]);
+  const cx = W / 2, cy = H / 2, s = Math.min(W, H);
+  g.beginPath();
+  if (kind === "kite") {
+    g.moveTo(cx, cy - s * 0.42);
+    g.lineTo(cx + s * 0.32, cy - s * 0.1);
+    g.lineTo(cx, cy + s * 0.42);
+    g.lineTo(cx - s * 0.32, cy - s * 0.1);
+    g.closePath();
+    g.stroke();
+  } else if (kind === "car") {
+    const w = Math.min(W * 0.8, s * 1.3), h = s * 0.36, x = cx - w / 2, y = cy - h * 0.55;
+    g.roundRect(x, y + h * 0.35, w, h * 0.65, h * 0.2);
+    g.moveTo(x + w * 0.25, y + h * 0.35);
+    g.lineTo(x + w * 0.35, y);
+    g.lineTo(x + w * 0.68, y);
+    g.lineTo(x + w * 0.8, y + h * 0.35);
+    g.stroke();
+    // The wheels come with the car: shown solid and faint, where they will go.
+    g.setLineDash([]);
+    for (const k of [0.22, 0.78]) {
+      g.beginPath();
+      g.arc(x + w * k, y + h * 1.02, h * 0.24, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+  } else if (kind === "top") {
+    g.arc(cx, cy, s * 0.42, 0, Math.PI * 2);
+    g.stroke();
+  } else if (kind === "kendama") {
+    // The handle to decorate (tall), with the cross-piece's cups faintly above it.
+    const w = s * 0.24, h = s * 0.74;
+    g.roundRect(cx - w / 2, cy - h * 0.42, w, h, w * 0.3);
+    g.stroke();
+    g.setLineDash([]);
+    g.beginPath();
+    g.arc(cx - w * 1.25, cy - h * 0.5, w * 0.42, 0, Math.PI * 2);
+    g.arc(cx + w * 1.15, cy - h * 0.5, w * 0.3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+
+/** Where the customer's recognised picture sits on the paper for the "make your toy" step (fractions). */
+export const BASE_BOX: Partial<Record<ToyKind, Box>> = {
+  kite: { x: 0.36, y: 0.3, w: 0.28, h: 0.34 },
+  car: { x: 0.38, y: 0.4, w: 0.24, h: 0.22 },
+  top: { x: 0.33, y: 0.28, w: 0.34, h: 0.44 }
+};
+
 /** A light sticker behind the art, so a red apple still reads on a red car. */
 function sticker(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   g.save();
@@ -65,6 +299,34 @@ export interface KiteSprite {
 /** A diamond kite: the child's picture is its face, two crossing spars behind, a dark edge. */
 export function kiteSprite(d: Design): KiteSprite {
   const W = 240, H = 300;
+  const shape = d.body ? bodyShape(d.body, W, H, { x: 12, y: 10, w: W - 24, h: H - 22 }) : null;
+  if (shape && d.body) {
+    // The child's own kite: the shape they drew is the sail; spars cross it, the tail hangs from its
+    // lowest point and the string's bridle meets it a little above the middle.
+    const [c, g] = canvas(W, H);
+    const colour = d.color ?? TOY_COLOURS.kite;
+    const { minX, minY, maxX, maxY } = shape.bounds;
+    const mx = (minX + maxX) / 2;
+    const crossY = minY + (maxY - minY) * 0.36;
+    paintBody(g, shape, colour, 4, (fg) => {
+      fg.strokeStyle = "rgba(120,80,40,0.42)";
+      fg.lineWidth = 6;
+      fg.beginPath();
+      fg.moveTo(mx, minY);
+      fg.lineTo(mx, maxY);
+      fg.moveTo(minX, crossY);
+      fg.lineTo(maxX, crossY);
+      fg.stroke();
+    });
+    paintArt(g, d.body, shape.at);
+    const tailY = shape.bottomAt(mx);
+    return {
+      canvas: c,
+      tail: { x: mx / W, y: (tailY >= 0 ? tailY : maxY) / H },
+      bridle: { x: mx / W, y: crossY / H },
+      colour
+    };
+  }
   const [c, g] = canvas(W, H);
   const top = { x: W / 2, y: 8 }, right = { x: W - 8, y: 100 }, bottom = { x: W / 2, y: H - 8 }, left = { x: 8, y: 100 };
   const colour = d.color ?? TOY_COLOURS.kite;
@@ -169,6 +431,20 @@ export function carSprite(d: Design): CarSprite {
   const W = 340, H = 180;
   const colour = d.color ?? TOY_COLOURS.car;
   const [c, g] = canvas(W, H);
+  const shape = d.body ? bodyShape(d.body, W, H, { x: 8, y: 4, w: W - 16, h: H - 40 }, "bottom") : null;
+  if (shape && d.body) {
+    // The child's own car body standing on two standard wheels, set under the body at its ends.
+    const { minX, maxX, maxY } = shape.bounds;
+    const span = maxX - minX;
+    const wheelR = Math.round(Math.max(18, Math.min(32, span * 0.11)));
+    const wheels = [minX + span * 0.2, maxX - span * 0.2].map((x) => {
+      const bottom = shape.bottomAt(x);
+      return { x, y: Math.min(H - wheelR - 2, (bottom >= 0 ? bottom : maxY) - wheelR * 0.15) };
+    });
+    paintBody(g, shape, colour);
+    paintArt(g, d.body, shape.at);
+    return { body: c, wheel: wheelSprite(wheelR, colour), wheels, wheelR };
+  }
   const wheels = [{ x: 84, y: 140 }, { x: 262, y: 140 }];
   const wheelR = 32;
   // Cabin with two windows.
@@ -224,6 +500,11 @@ export function carSprite(d: Design): CarSprite {
   // The child's picture on the door.
   sticker(g, 116, 68, 128, 66, 14);
   drawArtInto(g, d.art, 116, 68, 128, 66, { pad: 0.05 });
+  return { body: c, wheel: wheelSprite(wheelR, colour), wheels, wheelR };
+}
+
+/** One wheel: tyre, rim, five spokes and a hub in the car's colour (a turning wheel is seen to turn). */
+function wheelSprite(wheelR: number, colour: string): HTMLCanvasElement {
   const [wc, wg] = canvas(wheelR * 2 + 4, wheelR * 2 + 4);
   const o = wheelR + 2;
   wg.fillStyle = "#263238";
@@ -248,7 +529,7 @@ export function carSprite(d: Design): CarSprite {
   wg.beginPath();
   wg.arc(o, o, wheelR * 0.18, 0, Math.PI * 2);
   wg.fill();
-  return { body: c, wheel: wc, wheels, wheelR };
+  return wc;
 }
 
 /** Draw the car with its left end at (x, y - height) and its wheels turned by `spin` radians. */
@@ -291,16 +572,31 @@ export function topSprite(d: Design): TopSprite {
     g.closePath();
     g.fill();
   }
-  g.fillStyle = "#ffffff";
-  g.beginPath();
-  g.arc(o, o, o * 0.74, 0, Math.PI * 2);
-  g.fill();
-  g.save();
-  g.beginPath();
-  g.arc(o, o, o * 0.74, 0, Math.PI * 2);
-  g.clip();
-  drawArtInto(g, d.art, o - o * 0.62, o - o * 0.62, o * 1.24, o * 1.24, { pad: 0.02 });
-  g.restore();
+  if (d.body) {
+    // The child's whole design is the top's face: only a thin striped rim is left round it.
+    const face = o * 0.9;
+    g.fillStyle = colour;
+    g.beginPath();
+    g.arc(o, o, face, 0, Math.PI * 2);
+    g.fill();
+    g.save();
+    g.beginPath();
+    g.arc(o, o, face, 0, Math.PI * 2);
+    g.clip();
+    paintArt(g, d.body, fitArt(d.body, { x: o - face * 0.97, y: o - face * 0.97, w: face * 1.94, h: face * 1.94 }));
+    g.restore();
+  } else {
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.arc(o, o, o * 0.74, 0, Math.PI * 2);
+    g.fill();
+    g.save();
+    g.beginPath();
+    g.arc(o, o, o * 0.74, 0, Math.PI * 2);
+    g.clip();
+    drawArtInto(g, d.art, o - o * 0.62, o - o * 0.62, o * 1.24, o * 1.24, { pad: 0.02 });
+    g.restore();
+  }
   g.strokeStyle = INK;
   g.lineWidth = 6;
   g.beginPath();
@@ -384,7 +680,9 @@ export function kendamaSprite(d: Design): KendamaSprite {
   // Handle with the base cup at the bottom.
   g.fillStyle = WOOD;
   g.beginPath();
-  g.roundRect(cx - 17, crossY, 34, 214, 12);
+  // A handle the child decorated is a little thicker, so their drawing can be seen.
+  const handleW = d.body ? 48 : 34;
+  g.roundRect(cx - handleW / 2, crossY, handleW, 214, 12);
   g.fill();
   g.stroke();
   g.beginPath();
@@ -429,9 +727,24 @@ export function kendamaSprite(d: Design): KendamaSprite {
   const bigR = 40, smallR = 30;
   cup(cx - 70, bigR, -1);
   cup(cx + 66, smallR, 1);
-  // The child's picture on the handle too, small (the ball carries the big one).
-  sticker(g, cx - 15, crossY + 50, 30, 52, 8);
-  drawArtInto(g, d.art, cx - 15, crossY + 50, 30, 52, { pad: 0.04 });
+  if (d.body) {
+    // The child's handle design over the whole handle (below the cross-piece), clipped to it.
+    const handle = { x: cx - handleW / 2, y: crossY + 24, w: handleW, h: 190 };
+    g.save();
+    g.beginPath();
+    g.roundRect(handle.x + 2, handle.y, handle.w - 4, handle.h, 10);
+    g.clip();
+    g.fillStyle = "rgba(255,255,255,0.35)";
+    g.fillRect(handle.x, handle.y, handle.w, handle.h);
+    const rows = handleRows(d.body, { x: handle.x + 5, y: handle.y + 4, w: handle.w - 10, h: handle.h - 24 });
+    const lined = withMinLine(d.body, rows[0], 4);
+    for (const at of rows) paintArt(g, lined, at);
+    g.restore();
+  } else {
+    // The child's picture on the handle too, small (the ball carries the big one).
+    sticker(g, cx - 15, crossY + 50, 30, 52, 8);
+    drawArtInto(g, d.art, cx - 15, crossY + 50, 30, 52, { pad: 0.04 });
+  }
   const ballR = 46;
   const [bc, bg] = canvas(ballR * 2 + 6, ballR * 2 + 6);
   const o = ballR + 3;
@@ -440,16 +753,26 @@ export function kendamaSprite(d: Design): KendamaSprite {
   bg.beginPath();
   bg.arc(o, o, ballR, 0, Math.PI * 2);
   bg.fill();
-  bg.fillStyle = "#ffffff";
-  bg.beginPath();
-  bg.arc(o, o + 4, ballR * 0.7, 0, Math.PI * 2);
-  bg.fill();
-  bg.save();
-  bg.beginPath();
-  bg.arc(o, o + 4, ballR * 0.7, 0, Math.PI * 2);
-  bg.clip();
-  drawArtInto(bg, d.art, o - ballR * 0.62, o + 4 - ballR * 0.62, ballR * 1.24, ballR * 1.24, { pad: 0.02 });
-  bg.restore();
+  if (d.body) {
+    // A designed kendama: the picture covers the whole ball (no white sticker).
+    bg.save();
+    bg.beginPath();
+    bg.arc(o, o, ballR - 2, 0, Math.PI * 2);
+    bg.clip();
+    paintArt(bg, d.art, fitArt(d.art, { x: o - ballR * 0.86, y: o - ballR * 0.78, w: ballR * 1.72, h: ballR * 1.7 }));
+    bg.restore();
+  } else {
+    bg.fillStyle = "#ffffff";
+    bg.beginPath();
+    bg.arc(o, o + 4, ballR * 0.7, 0, Math.PI * 2);
+    bg.fill();
+    bg.save();
+    bg.beginPath();
+    bg.arc(o, o + 4, ballR * 0.7, 0, Math.PI * 2);
+    bg.clip();
+    drawArtInto(bg, d.art, o - ballR * 0.62, o + 4 - ballR * 0.62, ballR * 1.24, ballR * 1.24, { pad: 0.02 });
+    bg.restore();
+  }
   // The hole the spike goes into (at the top), and a shine.
   bg.fillStyle = "#3e2723";
   bg.beginPath();

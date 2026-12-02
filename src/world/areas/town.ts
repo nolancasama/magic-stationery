@@ -747,18 +747,24 @@ export class TownArea {
     kite.position.set(k.x, k.y, k.z);
     kite.visible = false;
     this.scene.add(kite);
-    // The noticeboard between the house and the supermarket: two posts, a roof, a cork board.
+    // The noticeboard on the verge by the bus stop: two posts, a roof, a cork board (built facing +z
+    // in its own frame, then turned by `ry`).
     const nb = L.NOTICEBOARD;
+    const stand = new THREE.Group();
+    stand.position.set(nb.x, 0, nb.z);
+    stand.rotation.y = nb.ry;
     const board = new Parts();
-    for (const sx of [-1, 1]) board.box(0.08, 1.9, 0.08, "#6d4c41", { p: [nb.x + sx * (nb.w / 2 - 0.04), 0.95, nb.z] });
-    board.box(nb.w, 0.95, 0.06, "#8d6e63", { p: [nb.x, 1.38, nb.z] }).box(nb.w - 0.08, 0.87, 0.065, "#e3c49a", { p: [nb.x, 1.38, nb.z] });
-    board.box(nb.w + 0.2, 0.08, 0.3, "#5d4037", { p: [nb.x, 1.92, nb.z + 0.04], r: [0.25, 0, 0] });
-    this.scene.add(board.mesh(worldMaterial({}, this.districts.shops)));
+    for (const sx of [-1, 1]) board.box(0.08, 1.9, 0.08, "#6d4c41", { p: [sx * (nb.w / 2 - 0.04), 0.95, 0] });
+    // Cork inset 1 cm proud of the frame (the old 5 mm overlap shared faces at a distance).
+    board.box(nb.w, 0.95, 0.06, "#8d6e63", { p: [0, 1.38, 0] }).box(nb.w - 0.08, 0.87, 0.02, "#e3c49a", { p: [0, 1.38, 0.035] });
+    board.box(nb.w + 0.2, 0.08, 0.3, "#5d4037", { p: [0, 1.92, 0.04], r: [0.25, 0, 0] });
+    stand.add(board.mesh(worldMaterial({}, this.districts.shops)));
     const poster = new THREE.Group();
-    poster.position.set(nb.x, 1.0, nb.z + 0.05);
+    poster.position.set(0, 1.0, 0.06);
     poster.scale.setScalar(0.88);
     poster.visible = false;
-    this.scene.add(poster);
+    stand.add(poster);
+    this.scene.add(stand);
     // The banner on the gym's front wall, left of the door.
     const gym = L.PLACES.gym;
     const banner = new THREE.Group();

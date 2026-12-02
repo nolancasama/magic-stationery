@@ -150,8 +150,11 @@ export class ToyStoreArea implements RoomArea {
     // Right wall, door gap from z 1.0 to 2.4.
     addIndoorDoorWall(p, "#fbe9cb", { color: "#b5835a", x: 4.48, depth: 0.05, height: 0.9 });
     // A round rug in the middle (under the top table) and a mat at the door.
-    p.cyl(1.35, 1.35, 0.02, "#f6c453", { p: [TABLE_TOP.x, 0.025, TABLE_TOP.z] }, 28).cyl(1.15, 1.15, 0.021, "#e8453c", { p: [TABLE_TOP.x, 0.027, TABLE_TOP.z] }, 28);
-    p.cyl(0.95, 0.95, 0.022, "#f6c453", { p: [TABLE_TOP.x, 0.029, TABLE_TOP.z] }, 28);
+    // 2026-12-02: one yellow rug (top at y 0.03, 1 cm above the floorboards' 0.02) with a flat red band 7 mm above it. The old
+    // three stacked cylinders had tops 2.5 mm apart and the table base's top on the same plane as
+    // the upper one (both y 0.04), which flickered as the camera moved.
+    p.cyl(1.35, 1.35, 0.02, "#f6c453", { p: [TABLE_TOP.x, 0.02, TABLE_TOP.z] }, 28);
+    p.add(new THREE.RingGeometry(0.95, 1.15, 28, 1), "#e8453c", { p: [TABLE_TOP.x, 0.037, TABLE_TOP.z], r: [-Math.PI / 2, 0, 0] });
     p.rbox(1.0, 0.02, 1.3, 0.1, "#8d6e63", { p: [3.75, 0.03, 1.7] }, 2);
     const mesh = p.mesh(worldMat);
     this.solid(mesh);
@@ -220,7 +223,8 @@ export class ToyStoreArea implements RoomArea {
     const t = TABLE_TOP;
     p.cyl(TABLE_R, TABLE_R, 0.06, "#c88a56", { p: [t.x, t.y - 0.03, t.z] }, 28);
     p.torus(TABLE_R - 0.02, 0.025, "#8a5a36", { p: [t.x, t.y + 0.01, t.z], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 6, 32);
-    p.cyl(0.08, 0.12, t.y - 0.06, "#8a5a36", { p: [t.x, (t.y - 0.06) / 2, t.z] }, 10).cyl(0.36, 0.36, 0.04, "#8a5a36", { p: [t.x, 0.02, t.z] }, 18);
+    // The base stands on the rug (its top well above the band's, its bottom inside the rug, so no shared faces).
+    p.cyl(0.08, 0.12, t.y - 0.06, "#8a5a36", { p: [t.x, (t.y - 0.06) / 2, t.z] }, 10).cyl(0.36, 0.36, 0.04, "#8a5a36", { p: [t.x, 0.041, t.z] }, 18);
     // Car table: a low table with a painted road and a ramp.
     p.box(1.7, 0.06, 0.7, "#c88a56", { p: [2.15, 0.62, 0.9] });
     for (const x of [1.4, 2.9]) for (const z of [0.62, 1.18]) p.box(0.06, 0.6, 0.06, "#8a5a36", { p: [x, 0.3, z] });
@@ -288,11 +292,18 @@ export class ToyStoreArea implements RoomArea {
       const stick = new Parts();
       stick.cyl(0.012, 0.012, 0.5, "#8a5a36", { p: [x, 1.25, z] }, 5);
       this.scene.add(stick.mesh(worldMat));
+      // Four thin wedge sails, each inside its own quarter turn (no two blades share any area, so
+      // nothing is coplanar), with a round hub in front (2026-12-02: the old crossing boxes flickered).
       const w = new Parts();
+      const sail = new THREE.Shape();
+      sail.moveTo(0.012, 0.004);
+      sail.lineTo(0.15, 0.012);
+      sail.quadraticCurveTo(0.13, 0.09, 0.075, 0.12);
+      sail.closePath();
       for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2;
-        w.box(0.15, 0.08, 0.01, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [Math.cos(a) * 0.07, Math.sin(a) * 0.07, 0], r: [0, 0, a + 0.5] });
+        w.extrude(sail, 0.006, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [0, 0, -0.003], r: [0, 0, (i * Math.PI) / 2] });
       }
+      w.sphere(0.022, "#fafafa", { p: [0, 0, 0.012] }, 10, 6);
       const wheel = w.mesh(worldMat);
       wheel.position.set(x, 1.5, z + 0.02);
       pinwheels.add(wheel);

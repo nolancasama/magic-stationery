@@ -199,7 +199,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .draw-veil.hidden { display: none; }
 .draw-panel {
   width: 960px; max-width: 96vw; height: 640px; max-height: 94vh; border-radius: 30px; background: #fff6e4; box-shadow: 0 18px 50px rgba(0,0,0,.45);
-  display: grid; grid-template-columns: 1fr 230px; grid-template-rows: auto 1fr auto; gap: 10px 14px; padding: 14px 18px 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 230px; grid-template-rows: auto 1fr auto; gap: 10px 14px; padding: 14px 18px 16px;
   position: relative;
 }
 .draw-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
@@ -221,6 +221,11 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 }
 .draw-panel.writing [data-test="draw-fill"] { visibility: hidden; }
 .paper-wrap.pen-cursor canvas.ink { cursor: crosshair; }
+/* Product-colour paper (2026-12-02): the drawing goes on a blue T-shirt, a red car... */
+.paper-wrap.tinted .paper-lines { opacity: .25; }
+.paper-tag { position: absolute; left: 12px; bottom: 10px; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,.92); color: #3d3359; font-weight: 700; font-size: 15px; box-shadow: 0 2px 6px rgba(0,0,0,.18); pointer-events: none; }
+.paper-tag .ja { display: block; font-size: 12px; font-weight: 600; opacity: .8; }
+.paper-tag.hidden { display: none; }
 .paper-wrap.fill-cursor canvas.ink { cursor: cell; }
 .pen-bubble {
   position: absolute; left: 14px; top: 12px; max-width: 70%; padding: 8px 14px; border-radius: 16px; background: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.15);
@@ -253,12 +258,12 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .width-btn { flex: 1; height: 50px; border: none; border-radius: 14px; background: #fff; box-shadow: 0 3px 0 #eadbbd; display: flex; align-items: center; justify-content: center; padding: 0; }
 .width-btn i { display: block; border-radius: 50%; background: #2f3a75; }
 .width-btn.sel { background: #e8f0ff; box-shadow: 0 3px 0 #8fb0ee, inset 0 0 0 3px #5c7fd6; transform: translateY(-2px); }
-.palette { grid-column: 1; display: flex; gap: 8px; align-items: flex-end; height: 64px; padding-left: 4px; }
+.palette { grid-column: 1; display: flex; gap: 5px; align-items: flex-end; height: 64px; padding-left: 4px; }
 .crayon-btn { width: 50px; height: 58px; border: none; background: none; padding: 0; position: relative; transition: transform .15s; }
 .crayon-btn svg { width: 100%; height: 100%; }
 .crayon-btn.sel { transform: translateY(-9px); }
 .crayon-btn.want::after { content: "★"; position: absolute; top: -20px; left: 50%; transform: translateX(-50%); color: var(--gold); font-size: 20px; text-shadow: 0 1px 0 #b8860b; }
-.palette .color-name { margin-left: 10px; font-size: 18px; font-weight: 800; align-self: center; min-width: 110px; }
+.palette .color-name { margin-left: 10px; font-size: 18px; font-weight: 800; align-self: center; min-width: 0; }
 .palette .color-name .ja { font-size: 12px; color: var(--ink-soft); display: block; }
 .draw-panel.celebrate canvas.ink { filter: drop-shadow(0 0 10px #ffd54f) drop-shadow(0 0 22px #ffb300); transition: filter .3s; }
 .word-pop {

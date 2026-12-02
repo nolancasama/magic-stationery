@@ -66,11 +66,15 @@ async function clickTaro(page: Page, distance = 1.4) {
     }
     return null;
   });
-  await expect.poll(point).not.toBeNull();
-  const p = await point();
-  if (!p) throw new Error("Taro is outside the follow camera");
-  await page.mouse.move(p.x, p.y);
-  await expect(page.locator(".scene-canvas")).toHaveCSS("cursor", "pointer");
+  // Taro keeps strolling: aim again until the pointer is really on him, not at where he was.
+  let p: { x: number; y: number } | null = null;
+  await expect.poll(async () => {
+    p = await point();
+    if (!p) return "Taro is outside the follow camera";
+    await page.mouse.move(p.x, p.y);
+    return page.locator(".scene-canvas").evaluate((el) => new Promise<string>((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => done(getComputedStyle(el).cursor)))));
+  }, { intervals: [50, 100] }).toBe("pointer");
   if (distance === 4) {
     const actualDistance = await page.evaluate(() => {
       const g = (window as unknown as { __ms: Api }).__ms.game;
@@ -79,7 +83,7 @@ async function clickTaro(page: Page, distance = 1.4) {
     expect(actualDistance).toBeGreaterThan(3.5);
     expect(actualDistance).toBeLessThan(4.5);
   }
-  await page.mouse.click(p.x, p.y);
+  await page.mouse.click(p!.x, p!.y);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.state().townGuide.talk)).toBe("talking");
   const stopped = await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.state().townGuide);
   expect(stopped.moving).toBe(false);

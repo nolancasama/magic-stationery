@@ -74,9 +74,10 @@ export function chooseColour(g: Game, kind: ProductKind, wanted?: Crayon): Promi
   });
 }
 
-type MenuAction = { action: "new" | "back" } | { action: "edit" | "show"; index: number };
+type MenuAction = { action: "new" | "back" } | { action: "edit" | "show" | "wear"; index: number };
 
-export function productMenu(g: Game, kind: ProductKind, designs: Design[], shown: number): Promise<MenuAction> {
+/** `worn`: the T-shirt design the player has on (T-shirts get a Wear button per design). */
+export function productMenu(g: Game, kind: ProductKind, designs: Design[], shown: number, worn: number | null = null): Promise<MenuAction> {
   const { root, choices } = picker(g, PRODUCT_NAMES[kind]);
   const list = h("div", { class: "gfx-design-list" });
   choices.before(list);
@@ -91,9 +92,15 @@ export function productMenu(g: Game, kind: ProductKind, designs: Design[], shown
       const show = button(index === shown ? ["Showing", "てんじちゅう"] : ["Show", "てんじする"],
         () => select({ action: "show", index }), { aria: `Show Design ${number}` });
       show.setAttribute("aria-pressed", String(index === shown));
-      list.append(h("div", { class: "gfx-design" }, designThumbnail(kind, design), name,
-        h("div", { class: "gfx-design-actions" },
-          button(["Edit", "かきなおす"], () => select({ action: "edit", index }), { aria: `Edit Design ${number}` }), show)));
+      const actions = h("div", { class: "gfx-design-actions" },
+        button(["Edit", "かきなおす"], () => select({ action: "edit", index }), { aria: `Edit Design ${number}` }), show);
+      if (kind === "tshirt") {
+        const wear = button(index === worn ? ["Wearing", "きている"] : ["Wear it", "きる"],
+          () => select({ action: "wear", index }), { aria: `Wear Design ${number}` });
+        wear.setAttribute("aria-pressed", String(index === worn));
+        actions.append(wear);
+      }
+      list.append(h("div", { class: "gfx-design" }, designThumbnail(kind, design), name, actions));
     });
     choices.append(button(["New Design", "あたらしく つくる"], () => select({ action: "new" }), { primary: true }),
       button(["Back", "もどる"], () => select({ action: "back" })));

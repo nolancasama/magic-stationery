@@ -9,7 +9,7 @@ import type { Game, RoomPlace } from "../game/game.ts";
 import { ROOM_PLACES } from "../game/game.ts";
 import { debugUnlock, placeProgress } from "../game/save.ts";
 import { animSpeed, setAnimSpeed } from "../world/tween.ts";
-import { getSpeechAttempts } from "./ask.ts";
+import { getSpeechAttempts, summarizeSpeechAttempts } from "./ask.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
 const NAMES: Record<RoomPlace, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics" };
@@ -143,7 +143,14 @@ export function installDebugPanel(game: Game) {
       `player ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`,
       `fps ${game.engine.fps.toFixed(0)}  draw calls ${game.engine.renderer.info.render.calls}`
     ].join("\n");
-    speechInfo.textContent = JSON.stringify(getSpeechAttempts(), null, 2);
+    const attempts = getSpeechAttempts();
+    speechInfo.textContent = [
+      "summary (median / p95 ms from the press)",
+      JSON.stringify(summarizeSpeechAttempts(attempts), null, 1),
+      "",
+      "attempts",
+      JSON.stringify(attempts, null, 2)
+    ].join("\n");
   }, 400);
 
   window.addEventListener("keydown", (e) => {

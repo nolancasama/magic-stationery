@@ -2,12 +2,15 @@ import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
 import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
 import type { WordId } from "../../recognition/vocab.ts";
-import { PHRASES, type PhraseId } from "../../speech/phrases.ts";
-import { toyPicture } from "../../toys/toyArt.ts";
+import type { PhraseId } from "../../speech/phrases.ts";
+import { BASE_BOX, drawToyGuide, TOY_COLOURS, toyPicture } from "../../toys/toyArt.ts";
+import type { PaperSpec } from "../../ui/drawPanel.ts";
+import { talkOrder, type OrderTalk } from "../orderTalk.ts";
+import { TOY_TALKS } from "../shopOrders.ts";
 import type { PlayResult } from "../../ui/playStage.ts";
 import { CUSTOMER_SPOT, ORDER_SPOT, TOMO_SPOT, VIEWS } from "../../world/areas/toyStore.ts";
 import { animate, wait } from "../../world/tween.ts";
-import type { Game, NpcId } from "../game.ts";
+import type { DrawOutcome, Game, NpcId } from "../game.ts";
 import { MAX_DESIGNS, TOY_KINDS, toyUnits, type Design, type ToyKind } from "../save.ts";
 import { playCar } from "../toys/car.ts";
 import { createToy } from "../toys/creation.ts";
@@ -15,7 +18,7 @@ import { withFreeDesign } from "../toys/designs.ts";
 import { shopState } from "../toys/harness.ts";
 import { playKendama } from "../toys/kendama.ts";
 import { playKite } from "../toys/kite.ts";
-import { playPlush } from "../toys/plush.ts";
+import { playPlush, type PlushCommand } from "../toys/plush.ts";
 import { shopButton, shopMenu, type Line, type ShopOption } from "../toys/shopMenu.ts";
 import { playTop } from "../toys/top.ts";
 
@@ -23,48 +26,47 @@ interface Order {
   who: NpcId;
   word: WordId;
   colour?: string;
-  request: Line;
-  answer?: Line;
+  /** The conversation: a general request first, then only questions about what is missing. */
+  talk: OrderTalk;
   can: Line;
   start?: Line;
   success?: Line;
 }
 
 const ORDERS: Record<ToyKind, Order> = {
-  kite: {
-    who: "taro", word: "elephant",
-    request: ["I want a kite with an elephant!", "ぞうの えの たこが ほしいな！"],
-    can: ["Can it fly?", "とべるかな？"]
-  },
+  kite: { who: "taro", word: "elephant", talk: TOY_TALKS.kite, can: ["Can it fly?", "とべるかな？"] },
   car: {
-    who: "ken", word: "apple", colour: "red",
-    request: ["I want a red car with an apple!", "りんごの えが ついた あかい くるまが ほしいな！"],
-    answer: ["Red, please!", "あかに してね！"],
+    who: "ken", word: "apple", colour: "red", talk: TOY_TALKS.car,
     can: ["Can it go fast?", "はやく はしれるかな？"],
     start: ["Let's race!", "レースを しよう！"]
   },
   top: {
-    who: "yui", word: "soccerBall", colour: "yellow",
-    request: ["I want a yellow top with a soccer ball!", "サッカーボールの えが ついた きいろい こまが ほしいな！"],
-    answer: ["Yellow, please!", "きいろに してね！"],
+    who: "yui", word: "soccerBall", colour: "yellow", talk: TOY_TALKS.top,
     can: ["Can it spin?", "まわせるかな？"],
     start: ["Let's try!", "やってみよう！"],
     success: ["It's spinning!", "まわってる！"]
   },
   kendama: {
-    who: "green", word: "penguin", colour: "blue",
-    request: ["I want a blue kendama with a penguin!", "ペンギンの えが ついた あおい けんだまが ほしいな！"],
-    answer: ["Blue, please!", "あおに してね！"],
+    who: "green", word: "penguin", colour: "blue", talk: TOY_TALKS.kendama,
     can: ["Can you catch it?", "たまを キャッチ できるかな？"],
     start: ["Let's try!", "やってみよう！"]
   },
   plush: {
-    who: "oka", word: "panda",
-    request: ["I want a panda!", "パンダの ぬいぐるみが ほしいな！"],
-    can: ["Can it jump?", "ジャンプ できるかな？"],
+    who: "oka", word: "panda", talk: TOY_TALKS.plush,
+    can: ["Can it move?", "うごけるかな？"],
     success: ["Great! It listened to you!", "すごい！ いうことを きいてくれたね！"]
   }
 };
+
+/** The "make your toy" step after the customer's picture (kendama: the handle; plush: none). */
+const SHAPE: Record<Exclude<ToyKind, "plush">, { title: Line; say: string }> = {
+  kite: { title: ["Now draw your kite round the picture!", "たこの かたちを かこう！ えの まわりに かいてね。"], say: "Draw your kite!" },
+  car: { title: ["Now draw your car round the picture!", "くるまの からだを かこう！ タイヤは つくよ。"], say: "Draw your car!" },
+  top: { title: ["Now decorate your spinning top!", "こまを かざろう！ まるの なかに かいてね。"], say: "Decorate your top!" },
+  kendama: { title: ["Now decorate the kendama handle!", "けんだまの もつところを かざろう！"], say: "Decorate the handle!" }
+};
+const KENDAMA_WOOD = "#e8c493";
+const PLUSH_COMMANDS = ["jump", "walk", "turn", "stop"] as const;
 
 const NAMES: Record<ToyKind, Line> = {
   kite: ["Kite", "たこ"],
@@ -180,7 +182,9 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
     g.ui.append(launch);
   }
   try {
-    const picked = await g.pickSlot(TOY_KINDS);
+    // Idle: in the restored shop the owner and visitors stay talkable while this waits (the general
+    // talk rules still require every order done, so nothing changes before that).
+    const picked = await g.pickSlot(TOY_KINDS, { idle: true });
     return making ? "free" : (picked as ToyKind | "") || null;
   } finally {
     cycle.cancel();
@@ -189,12 +193,39 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
   }
 }
 
+/** The toy's colour under the pen (product colour, never the ink): "Red car". */
+function paperFor(kind: ToyKind, colour: Crayon | null): PaperSpec | undefined {
+  if (kind === "plush") return undefined;
+  const [name, ja] = NAMES[kind];
+  if (kind === "kendama") return { color: KENDAMA_WOOD, en: "Kendama handle — any pen colour!", ja: "けんだまの もつところ・ペンは どの いろでも いいよ" };
+  const hex = colour?.hex ?? TOY_COLOURS[kind];
+  const en = colour ? `${colour.en[0].toUpperCase()}${colour.en.slice(1)} ${name.toLowerCase()}` : `Your ${name.toLowerCase()}`;
+  return { color: hex, en: `${en} — any pen colour!`, ja: `${colour ? colour.ja + "の " : ""}${ja}・ペンは どの いろでも いいよ` };
+}
+
+/**
+ * The child makes the toy itself (2026-12-02 overhaul): after the customer's picture, a free drawing
+ * with a faint guide. Kite / car / top: the picture is on the paper (locked, scaled into place) and
+ * the child draws the toy round it; the drawn shape becomes the toy. Kendama: the handle's design.
+ * Null when the child closes the panel (the picture alone then makes the toy).
+ */
+async function shapeToy(g: Game, kind: ToyKind, colour: Crayon | null, picture: DrawOutcome | null): Promise<DrawOutcome | null> {
+  if (kind === "plush") return null;
+  const { title, say } = SHAPE[kind];
+  return g.drawFree({ ...g.toys.spots[kind], view: VIEWS.workbench }, {
+    title: title[0], ja: title[1], say,
+    base: kind === "kendama" || !picture ? undefined : picture.drawing,
+    fitBase: kind === "kendama" ? undefined : BASE_BOX[kind],
+    guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H)
+  }, { paper: paperFor(kind, colour) });
+}
+
 async function speak(g: Game, who: NpcId | "player", line: Line) {
   await g.say(who, ...line);
 }
 
-async function sayAnswer(g: Game, who: NpcId, id: PhraseId, question: Line) {
-  await g.ask({ kind: "command", options: [id], question: { who, en: question[0], ja: question[1] } });
+async function sayAnswer(g: Game, who: NpcId, id: PhraseId, question: Line, help?: string) {
+  await g.ask({ kind: "command", options: [id], question: { who, en: question[0], ja: question[1] }, help });
 }
 
 async function colourChoice(g: Game, kind: ToyKind, wanted?: Crayon) {
@@ -228,22 +259,24 @@ async function serve(g: Game, kind: ToyKind) {
     g.player.faceTo(customer.position.x, customer.position.z);
     customer.faceTo(g.player.position.x, g.player.position.z);
     g.focus(g.talkView(g.player, customer));
-    await g.say(who, "Hello!", "こんにちは！");
-    await speak(g, who, order.request);
+    shopState("talk", kind);
+    await talkOrder(g, who, order.talk);
     const wanted = CRAYONS.find((crayon) => crayon.id === order.colour);
-    await sayAnswer(g, who, wanted ? "whatColourDoYouWant" : "whatDoYouWant", wanted
-      ? ["Ask about the colour.", "どの いろか きいてみよう。"]
-      : ["Ask what the customer wants.", "なにが ほしいか きいてみよう。"]);
-    await speak(g, who, order.answer ?? order.request);
     const colour = wanted ? await colourChoice(g, kind, wanted) : null;
     if (wanted && !colour) return;
     shopState("drawing", kind);
-    const drawn = await g.drawFor(order.word, { ...g.toys.spots[kind], view: VIEWS.workbench });
+    const paper = paperFor(kind, colour);
+    const drawn = await g.drawFor(order.word, { ...g.toys.spots[kind], view: VIEWS.workbench }, { paper });
+    shopState("shaping", kind);
+    const shaped = await shapeToy(g, kind, colour, drawn);
     const design: Design = { art: artFromDrawing(drawn.drawing), color: colour?.hex ?? null };
-    await createToy(g, kind, drawn, design, who);
+    if (shaped) design.body = artFromDrawing(shaped.drawing);
+    else if (kind !== "plush" && kind !== "kendama") design.body = design.art;
+    await createToy(g, kind, shaped ?? drawn, design, who);
     g.focus(g.talkView(g.player, customer));
     await speak(g, who, order.can);
-    await sayAnswer(g, who, kind === "kendama" ? "yesICan" : "yesItCan", order.can);
+    await sayAnswer(g, who, kind === "kendama" ? "yesICan" : "yesItCan", order.can,
+      kind === "kendama" ? "「Yes, I can.」と こたえよう" : "「Yes, it can!」と こたえよう");
     if (order.start) await speak(g, who, order.start);
     const result = await tryToy(g, kind, design, 1, who);
     if (!result) return;
@@ -255,10 +288,10 @@ async function serve(g: Game, kind: ToyKind) {
       ? ["I win!", "かった！"]
       : ["Good race!", "いい レースだったね！"]);
     if (kind === "kendama") await g.say("player", "I did it!", "できた！");
-    await sayAnswer(g, who, "hereYouAre", ["Give the toy to the customer.", "おもちゃを わたそう。"]);
+    await sayAnswer(g, who, "hereYouAre", ["Give the toy to the customer.", "おもちゃを わたそう。"], "わたすときは「Here you are.」");
     g.player.emote("give", 1);
     await g.say(who, "Thank you!", "ありがとう！");
-    await sayAnswer(g, who, "youreWelcome", ["Thank you!", "ありがとう！"]);
+    await sayAnswer(g, who, "youreWelcome", ["Thank you!", "ありがとう！"], "「You're welcome!」と こたえよう");
     const before = toyUnits(g.save);
     const toys = g.save.toys;
     toys.designs[kind] = [design, ...(toys.designs[kind] ?? []).slice(1)];
@@ -285,12 +318,13 @@ async function tryToy(g: Game, kind: ToyKind, design: Design, challenge: Challen
   if (kind === "car") return playCar(g, design);
   if (kind === "top") return playTop(g, design);
   if (kind === "kendama") return playKendama(g, design, challenge);
-  return playPlush(g, design, who ? async (command, signal) => {
-    const phrase = PHRASES[command];
-    await g.ask({
-      kind: "command", options: [command], signal,
-      question: { who, en: `Say “${phrase.en}”`, ja: `「${phrase.en}」と いってね！` }
+  return playPlush(g, design, who ? async (signal) => {
+    const said = await g.ask({
+      kind: "choice", options: [...PLUSH_COMMANDS], signal,
+      question: { who, en: "Tell your toy what to do!", ja: "ぬいぐるみに めいれいしよう！" },
+      help: "「Jump!」「Walk!」「Turn!」「Stop!」の どれかを いおう"
     });
+    return said as PlushCommand;
   } : undefined);
 }
 
@@ -387,13 +421,37 @@ async function makeFree(g: Game, kind: ToyKind) {
   if (kind !== "plush" && !colour) return;
   shopState("drawing", kind);
   const [name, ja] = NAMES[kind];
-  const drawn = await g.drawFree({ ...g.toys.spots[kind], view: VIEWS.workbench }, {
-    title: kind === "plush" ? "Draw your stuffed animal!" : `Draw a picture for your ${name.toLowerCase()}!`,
-    ja: `${ja}の えを かこう！`,
-    say: "Draw anything you like!"
-  });
-  if (!drawn) return;
-  const design: Design = { art: artFromDrawing(drawn.drawing), color: colour?.hex ?? null };
+  const spot = { ...g.toys.spots[kind], view: VIEWS.workbench };
+  let drawn: DrawOutcome | null;
+  let design: Design;
+  if (kind === "kendama" || kind === "plush") {
+    // Kendama: the ball's picture first, then the handle. Plush: the animal itself.
+    drawn = await g.drawFree(spot, {
+      title: kind === "plush" ? "Draw your stuffed animal!" : "Draw a picture for the kendama ball!",
+      ja: kind === "plush" ? "ぬいぐるみを かこう！" : "けんだまの たまの えを かこう！",
+      say: "Draw anything you like!"
+    }, kind === "kendama"
+      ? { paper: { color: colour?.hex ?? TOY_COLOURS.kendama, en: "Kendama ball — any pen colour!", ja: "けんだまの たま・ペンは どの いろでも いいよ" } }
+      : {});
+    if (!drawn) return;
+    design = { art: artFromDrawing(drawn.drawing), color: colour?.hex ?? null };
+    if (kind === "kendama") {
+      shopState("shaping", kind);
+      const handle = await shapeToy(g, kind, colour, null);
+      if (handle) design.body = artFromDrawing(handle.drawing);
+    }
+  } else {
+    // Kite / car / top: one drawing is the whole toy (its shape and everything on it).
+    drawn = await g.drawFree(spot, {
+      title: `Make your ${name.toLowerCase()}! Draw it and decorate it.`,
+      ja: `${ja}を つくろう！ かたちも もようも かいてね。`,
+      say: `Draw your ${name.toLowerCase()}!`,
+      guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H)
+    }, { paper: paperFor(kind, colour) });
+    if (!drawn) return;
+    const art = artFromDrawing(drawn.drawing);
+    design = { art, color: colour?.hex ?? null, body: art };
+  }
   await createToy(g, kind, drawn, design);
   const result = await tryToy(g, kind, design, 1);
 

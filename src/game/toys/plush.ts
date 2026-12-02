@@ -122,7 +122,12 @@ function artBottom(sprite: HTMLCanvasElement) {
   return 0.9;
 }
 
-export function playPlush(game: Game, design: Design, askCommand?: (command: PlushCommand, signal: AbortSignal) => Promise<void>) {
+/**
+ * `askCommand` (a customer is watching): the child says any of the four commands and the toy does
+ * that one (2026-12-02 speech investigation: a fixed expected word, under "Say three commands", made
+ * correct but different commands count as misses). Three commands finish the play.
+ */
+export function playPlush(game: Game, design: Design, askCommand?: (signal: AbortSignal) => Promise<PlushCommand>) {
   const sprite = plushSprite(design);
   const bottom = artBottom(sprite);
   const commands = Object.keys(COMMAND_LABELS) as PlushCommand[];
@@ -141,14 +146,14 @@ export function playPlush(game: Game, design: Design, askCommand?: (command: Plu
     canRetry: () => !asking,
     state: () => ({
       ...s,
-      command: s.phase === "awaiting" ? LESSON[s.completed] : s.command,
+      command: s.phase === "awaiting" ? (askCommand ? null : LESSON[s.completed]) : s.command,
       animation: s.command ? plushMotion(s.command).animation : s.idle >= 5 ? "sleep" : "idle",
       lift: plushPose(s).lift
     }),
     status: () => {
       if (s.phase === "finished") return { en: "Well done!", ja: "よくできたね！" };
       if (s.command) return COMMAND_LABELS[s.command];
-      if (askCommand) return COMMAND_LABELS[LESSON[s.completed]];
+      if (askCommand) return { en: `Jump, walk, turn or stop? (${s.completed} / 3)`, ja: `ジャンプ・あるく・まわる・とまる (${s.completed} / 3)` };
       return { en: `${s.completed} / 3 moves`, ja: `${s.completed} / 3 できたよ` };
     },
     update: (dt, input) => {
@@ -162,9 +167,8 @@ export function playPlush(game: Game, design: Design, askCommand?: (command: Plu
       if (askCommand && s.phase === "awaiting" && !asking) {
         asking = true;
         stage.setPromptActive(true);
-        const expected = LESSON[s.completed];
-        void askCommand(expected, stage.signal).then(() => {
-          if (!stage.signal.aborted) heard = expected;
+        void askCommand(stage.signal).then((said) => {
+          if (!stage.signal.aborted) heard = said;
         }).catch((err: unknown) => {
           if (!stage.signal.aborted) {
             console.error("Toy Store command failed", err);

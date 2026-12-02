@@ -5,7 +5,11 @@ import { artFromDrawing, artToDrawing } from "../../draw/art.ts";
 import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
 import { chooseColour, chooseProduct, confirmTarget, graphicChoice, pickReplacement, productMenu } from "../../graphics/designStudio.ts";
 import { PRODUCT_NAMES, putFreeDesign } from "../../graphics/designs.ts";
-import { buildProduct, type Product } from "../../objects/products.ts";
+import { buildProduct, PRODUCT_COLOURS, type Product } from "../../objects/products.ts";
+import type { PaperSpec } from "../../ui/drawPanel.ts";
+import { chooseShirt } from "../../ui/wardrobe.ts";
+import { talkOrder, type OrderTalk } from "../orderTalk.ts";
+import { GFX_TALKS } from "../shopOrders.ts";
 import { flySketch } from "../../objects/transform.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
@@ -19,26 +23,32 @@ import type { DrawOutcome, Game, NpcId } from "../game.ts";
 import { graphicsUnits, MAX_DESIGNS, PRODUCT_KINDS, type Design, type ProductKind } from "../save.ts";
 import { signTextureOf } from "../shopDecor.ts";
 
-type Line = [string, string];
 interface Order {
   who: NpcId;
   word: WordId;
-  request: Line;
+  /** General request first, then only the missing details (2026-12-02 overhaul). */
+  talk: OrderTalk;
   colour?: Crayon;
 }
 
+const crayon = (id: string) => CRAYONS.find((c) => c.id === id)!;
+
 const ORDERS: Record<ProductKind, Order> = {
-  tshirt: { who: "ken", word: "panda", colour: CRAYONS.find((c) => c.id === "blue")!,
-    request: ["I want a **blue T-shirt** with a **panda**!", "パンダの えが ついた あおい Tシャツが ほしいな！"] },
-  poster: { who: "mori", word: "apple",
-    request: ["I want a **poster** with an **apple**!", "りんごの えが ついた ポスターが ほしいです！"] },
-  banner: { who: "kato", word: "soccerBall",
-    request: ["I want a **banner** with a **soccer ball**!", "サッカーボールの えが ついた バナーが ほしいな！"] },
-  balloon: { who: "yui", word: "monkey", colour: CRAYONS.find((c) => c.id === "orange")!,
-    request: ["I want an **orange balloon** with a **monkey**!", "さるの えが ついた オレンジいろの ふうせんが ほしいな！"] },
-  tote: { who: "penny", word: "penguin",
-    request: ["Do you have a **bag** with a **penguin**?", "ペンギンの えが ついた バッグは ありますか？"] }
+  tshirt: { who: "ken", word: "panda", colour: crayon("blue"), talk: GFX_TALKS.tshirt },
+  poster: { who: "mori", word: "apple", talk: GFX_TALKS.poster },
+  banner: { who: "kato", word: "soccerBall", talk: GFX_TALKS.banner },
+  balloon: { who: "yui", word: "monkey", colour: crayon("orange"), talk: GFX_TALKS.balloon },
+  tote: { who: "penny", word: "penguin", talk: GFX_TALKS.tote }
 };
+
+/** The product's colour under the pen: the T-shirt is the paper; the pens can be any colour. */
+function productPaper(kind: ProductKind, color: string | null): PaperSpec {
+  const hex = color ?? PRODUCT_COLOURS[kind];
+  const named = CRAYONS.find((c) => c.hex === hex);
+  const [name, ja] = PRODUCT_NAMES[kind];
+  const en = named ? `${named.en[0].toUpperCase()}${named.en.slice(1)} ${name.toLowerCase()}` : `Your ${name.toLowerCase()}`;
+  return { color: hex, en: `${en} — any pen colour!`, ja: `${named ? named.ja + "の " : ""}${ja}・ペンは どの いろでも いいよ` };
+}
 
 type Phase =
   | "intro" | "sign" | "sign-reveal" | "orders" | "entering" | "asking" | "colour"
@@ -85,9 +95,11 @@ export async function runGraphics(g: Game) {
     g.focus(desk.view);
     void g.walkThen(g.player, desk.stand.x, desk.stand.z, desk.marker);
     g.save.graphics.sign = await designSign(g, desk);
+    const before = graphicsUnits(g.save);
     if (!g.completeStep("sign")) saveRefused(g);
     g.syncShops();
     await revealSign(g, track);
+    g.progressed(desk.marker, before.done / before.total);
   }
   // Return control to the town loop: while the child chooses the next order, 🏠 and the shop door
   // work (the graphics shop is optional; orders can wait for another day, 2026-12-02).
@@ -160,8 +172,61 @@ async function orders(g: Game, track: Track, completing: boolean) {
   g.engine.setLensShift(0);
   g.focus(VIEWS.overview);
   g.objective(null);
-  installStudioButton(g, track);
-  track("ready");
+  await shopFloor(g, track);
+}
+
+/**
+ * The restored shop in free roam (2026-12-02 overhaul): clicking any product display opens its
+ * design menu (new, edit, show, and for T-shirts wear), the Free Design button opens the studio, and
+ * people, Ms. Iro included, can be clicked and talked to meanwhile (an idle pick). Ends when the
+ * child leaves (🏠 or the door).
+ */
+async function shopFloor(g: Game, track: Track) {
+  let leaving = false;
+  let studio = false;
+  const leave = () => {
+    if (g.scripting) return;
+    leaving = true;
+    g.cancelPick();
+  };
+  const button = h("button", { type: "button", class: "gfx-open-studio", "aria-label": "Free Design" }, "Free Design");
+  button.onclick = () => {
+    if (g.area !== "graphics" || g.scripting) return;
+    audio.click();
+    studio = true;
+    g.cancelPick();
+  };
+  g.hud.townBtn.addEventListener("click", leave, true);
+  g.hud.buttons.prepend(button);
+  try {
+    while (!leaving && g.area === "graphics") {
+      g.scripting = false;
+      studio = false;
+      track("ready");
+      const id = (await g.pickSlot(PRODUCT_KINDS, { idle: true })) as ProductKind | "";
+      if (leaving || g.area !== "graphics" || (!id && !studio)) break;
+      g.scripting = true;
+      button.disabled = true;
+      try {
+        if (studio) await freeDesign(g, track);
+        else {
+          const spot = g.graphics.spots[id as ProductKind];
+          void g.walkThen(g.player, spot.stand.x, spot.stand.z, spot.face);
+          g.focus(VIEWS[id as ProductKind]);
+          await productLoop(g, id as ProductKind, track);
+        }
+      } finally {
+        button.disabled = false;
+        g.dialogue.hide();
+        g.engine.setLensShift(0);
+        g.focus(VIEWS.overview);
+      }
+    }
+  } finally {
+    g.hud.townBtn.removeEventListener("click", leave, true);
+    button.remove();
+    g.scripting = false;
+  }
 }
 
 async function revealSign(g: Game, track: Track) {
@@ -190,7 +255,7 @@ function ask(g: Game, who: NpcId, options: PhraseId[], en: string, help: string)
 }
 
 async function serveOrder(g: Game, kind: ProductKind, track: Track) {
-  const { who, word, request, colour } = ORDERS[kind];
+  const { who, word, talk, colour } = ORDERS[kind];
   const customer = g.cast[who];
   let sample: Product | undefined;
   let copy: THREE.Object3D | undefined;
@@ -207,22 +272,19 @@ async function serveOrder(g: Game, kind: ProductKind, track: Track) {
     g.focus(talkView);
     customer.emote("wave", 1.2);
     track("asking", kind);
-    await g.say(who, "Hello!", "こんにちは！");
-    await ask(g, who, ["whatDoYouWant"], "Hello!", "なにが ほしいか きこう。「What do you want?」");
-    await g.say(who, ...request);
-    if (kind === "tote") await ask(g, who, ["yesIDo"], "Do you have a bag with a penguin?", "「Yes, I do.」と こたえよう。");
+    await talkOrder(g, who, talk);
 
     let color: string | null = null;
     if (colour) {
-      await ask(g, who, ["whatColourDoYouWant"], `I want a ${PRODUCT_NAMES[kind][0].toLowerCase()}!`, "いろを きこう。「What colour do you want?」");
-      await g.say(who, `${colour.en[0].toUpperCase() + colour.en.slice(1)}, please!`, `${colour.ja}を おねがいします！`);
       g.dialogue.hide();
       track("colour", kind);
       color = await chooseColour(g, kind, colour);
     }
 
     track("required", kind);
-    const required = await g.drawFor(word, g.graphics.spots[kind]);
+    // The product's colour is the paper; the picture's pens are the child's choice.
+    const paper = productPaper(kind, color);
+    const required = await g.drawFor(word, g.graphics.spots[kind], { paper });
     track("add-more", kind);
     const add = await graphicChoice(g, ["Add more? Draw anything you like!", "もっと かく？ すきなものを かいてね！"], [
       { value: true, label: ["Add more", "もっと かく"], primary: true },
@@ -231,7 +293,7 @@ async function serveOrder(g: Game, kind: ProductKind, track: Track) {
     if (add) track("decoration", kind);
     const drawing = (add ? await g.drawFree(g.graphics.desk, {
       title: "Draw anything you like!", ja: "すきなものを かいてね！", say: "Let's add more!", base: required.drawing
-    }) : null) ?? required;
+    }, { paper }) : null) ?? required;
     const design = { art: artFromDrawing(drawing.drawing), color };
     sample = buildProduct(kind, design);
     await printProduct(g, sample, drawing, 0, track);
@@ -251,8 +313,12 @@ async function serveOrder(g: Game, kind: ProductKind, track: Track) {
     (g.save.graphics.designs[kind] ??= [])[0] = design;
     g.graphics.keepPrint(design, sample);
     sample = undefined;
+    const before = graphicsUnits(g.save);
     if (!g.completeStep(kind)) saveRefused(g);
     g.syncShops();
+    // Colour comes back now, in this visit (2026-12-02: it only showed after leaving and coming back,
+    // because the order never ran the shared restoration step).
+    g.progressed(g.graphics.spots[kind].marker, before.done / before.total);
     track("leaving", kind);
     g.engine.setLensShift(0);
     g.focus(g.room.views.door);
@@ -342,46 +408,39 @@ function saveRefused(g: Game) {
   g.hud.say("We couldn't save this. You can still keep playing!", "ほぞん できなかったけど、まだ あそべるよ！");
 }
 
-/** Attach one studio entry button for the current shop visit. */
-function installStudioButton(g: Game, track: Track) {
-  const button = h("button", { type: "button", class: "gfx-open-studio", "aria-label": "Free Design" }, "Free Design");
-  g.hud.buttons.prepend(button);
-  const observePlace = new MutationObserver(() => {
-    if (g.area === "graphics") return;
-    button.remove();
-    observePlace.disconnect();
-  });
-  observePlace.observe(g.hud.place, { childList: true, subtree: true });
-  button.onclick = async () => {
-    if (g.area !== "graphics" || g.scripting) return;
-    g.scripting = true;
-    button.disabled = true;
-    audio.click();
-    try {
-      await freeDesign(g, track);
-    } finally {
-      g.scripting = false;
-      button.disabled = false;
-      g.focus(VIEWS.overview);
-      track("ready");
-      button.focus();
-    }
-  };
-}
-
 async function freeDesign(g: Game, track: Track) {
   for (;;) {
     track("studio");
     const kind = await chooseProduct(g);
     if (!kind) return;
-    const gfx = g.save.graphics;
-    for (;;) {
+    await productLoop(g, kind, track);
+  }
+}
+
+/** One product's menu, until Back: new designs, edits, which one is shown, which shirt to wear. */
+async function productLoop(g: Game, kind: ProductKind, track: Track) {
+  const gfx = g.save.graphics;
+  for (;;) {
       track("studio", kind);
       const previous = gfx.designs[kind];
       const designs = previous ?? [];
       const shown = gfx.shown[kind] ?? 0;
-      const action = await productMenu(g, kind, designs, shown);
+      const action = await productMenu(g, kind, designs, shown, kind === "tshirt" ? gfx.shirt : null);
       if (action.action === "back") break;
+      if (action.action === "wear") {
+        const before = gfx.shirt;
+        const worn = g.save.rewards?.worn.slice();
+        chooseShirt(g.save, action.index);
+        if (g.persist()) {
+          g.syncShops();
+          g.player.emote("cheer", 1.2);
+        } else {
+          gfx.shirt = before;
+          if (worn && g.save.rewards) g.save.rewards.worn = worn;
+          saveRefused(g);
+        }
+        continue;
+      }
       if (action.action === "show") {
         if (action.index === shown) continue;
         const before = gfx.shown[kind];
@@ -395,7 +454,6 @@ async function freeDesign(g: Game, track: Track) {
       }
       const editing = action.action === "edit" ? action.index : null;
       await makeFreeDesign(g, kind, designs, editing, shown, track);
-    }
   }
 }
 
@@ -407,7 +465,7 @@ async function makeFreeDesign(g: Game, kind: ProductKind, designs: Design[], edi
   track("studio-draw", kind);
   const out = await g.drawFree(g.graphics.desk, {
     title: "Free Design", ja: "じゆうに デザイン", say: "Draw anything you like!", base, editableBase: true
-  });
+  }, { paper: productPaper(kind, color) });
   if (!out) return;
   const design = { art: artFromDrawing(out.drawing), color, free: true };
   const product = buildProduct(kind, design);

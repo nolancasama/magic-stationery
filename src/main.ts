@@ -14,6 +14,7 @@ import { glyphExample } from "./recognition/glyphs.ts";
 import { Recognizer } from "./recognition/recognizer.ts";
 import type { WordId } from "./recognition/vocab.ts";
 import { tts } from "./speech/tts.ts";
+import { summarizeSpeechAttempts } from "./ui/ask.ts";
 import { installDebugPanel, loadDebugUnlock } from "./ui/debugPanel.ts";
 import { titleScreen } from "./ui/screens.ts";
 import type { PlaceId } from "./world/areas/town.ts";
@@ -166,6 +167,7 @@ function exposeHooks(game: Game) {
   const api = {
     game,
     speechAttempts: () => game.asker.speechAttempts(),
+    speechSummary: () => summarizeSpeechAttempts(game.asker.speechAttempts()),
     state: () => ({
       area: game.area,
       waiting: game.waitingFor,

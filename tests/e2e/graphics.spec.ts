@@ -4,6 +4,9 @@ import type { Drawing } from "../../src/draw/drawing.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults, MAX_DESIGNS, PRODUCT_KINDS, SLOT_KEYS, STORE_STEPS, type ProductKind, type SignMethod } from "../../src/game/save.ts";
 import type { WordId } from "../../src/recognition/vocab.ts";
+import { exchanges } from "../../src/game/orderTalk.ts";
+import { GFX_TALKS } from "../../src/game/shopOrders.ts";
+import { PHRASES } from "../../src/speech/phrases.ts";
 import { GYM_BANNER, NOTICEBOARD, PLACES, TOWN_BALLOON } from "../../src/world/areas/townLayout.ts";
 
 interface SignState {
@@ -223,19 +226,27 @@ async function customerShot(page: Page, npc: "ken" | "penny", name: string) {
   await shot(page, name);
 }
 
+/** Every sentence the child said during the current order, in order. */
+const asked: string[] = [];
+
+/** The questions a child asks for this order: only the details the customer has not given. */
+function expectedQuestions(kind: keyof typeof GFX_TALKS) {
+  const talk = GFX_TALKS[kind];
+  return [...(talk.reply ? [PHRASES[talk.reply.phrase].en] : []), ...exchanges(talk).map((e) => PHRASES[e.question].en), "Here you are.", "You're welcome!"];
+}
+
 async function talkUntil(page: Page, check: () => Promise<boolean>, description: string) {
   await reached(async () => {
     if (await check()) return true;
     if (await waiting(page) === "ask") {
-      const cards = page.locator(".ask .say-card.tappable");
-      const prompt = await page.locator(".ask .q").textContent() ?? "";
-      const phrase = prompt.includes("Is it ready?") ? "Here you are."
-        : prompt.includes("Thank you!") ? "You're welcome!"
-        : prompt.includes("Do you have a bag") ? "Yes, I do."
-        : prompt.includes("I want a") ? "What colour do you want?"
-        : "What do you want?";
-      const card = cards.filter({ hasText: phrase }).first();
-      if (await card.isVisible()) await card.click({ timeout: 1000 }).catch(() => {});
+      // The prompt's own matcher decides: the one sentence it accepts is the right answer. "What do
+      // you want?" goes first because "What colour/picture do you want?" would also satisfy it.
+      const said = await page.evaluate(() => {
+        const ms = (window as unknown as { __ms: { say(text: string): boolean } }).__ms;
+        return ["Here you are.", "You're welcome!", "Yes, I do.", "What do you want?", "What colour do you want?", "What picture do you want?"]
+          .find((text) => ms.say(text)) ?? null;
+      });
+      if (said) asked.push(said);
     } else await dismissLine(page);
     return false;
   }, Boolean, description, 40_000);
@@ -243,6 +254,7 @@ async function talkUntil(page: Page, check: () => Promise<boolean>, description:
 
 async function playOrder(page: Page, order: typeof ORDERS[number]) {
   const { kind, word, npc } = order;
+  asked.length = 0;
   await until(page, async () => (await waiting(page)).replace(/^slot:/, "").split(",").includes(kind), `${kind} is available in the order chooser`);
   expect(await page.evaluate((id) => (window as unknown as TestWindow).__ms.clickSlot(id), kind),
     `HARNESS_PRECONDITION_FAILED - ${kind} can be selected`).toBe(true);
@@ -283,6 +295,15 @@ async function playOrder(page: Page, order: typeof ORDERS[number]) {
     await shot(page, "09-printing");
   } else await skip.click();
   await talkUntil(page, async () => (await graphics(page)).steps.includes(kind), `the ${kind} handoff completes`);
+  await talkUntil(page, async () => asked.length >= expectedQuestions(kind).length, `the ${kind} thanks are answered`);
+  expect(asked, `${kind}: questions only about missing details`).toEqual(expectedQuestions(kind));
+  // Colour comes back during this visit (no leaving and re-entering).
+  // (Before 2026-12-02 the room's level stayed at its entry value until the child left and came back.)
+  const levels = await page.evaluate(() => {
+    const g = (window as unknown as TestWindow).__ms.game;
+    return { room: (g.graphics as unknown as { level: number }).level, saved: g.save.graphics.steps.filter((s) => s !== "gfxIntro").length / 6 };
+  });
+  expect(levels.room).toBeCloseTo(levels.saved, 5);
   const result = (await graphics(page)).designs[kind];
   expect(result).toHaveLength(1);
   expect(result?.[0]).toMatchObject({ art: { strokes: expect.any(Array) } });
@@ -356,6 +377,13 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
     return g.cast.iro.root.parent === g.graphics.scene;
   })).toBe(true);
   await takeDisplayShots(page);
+  // 2026-12-02: a finished display is clickable and opens its own menu (Free Design stays a shortcut).
+  await until(page, async () => (await waiting(page)) === `slot:${PRODUCT_KINDS.join(",")}`, "the restored shop waits for any display");
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.clickSlot("poster"))).toBe(true);
+  await studioControl(page, "New Design");
+  await shot(page, "21a-poster-display-menu");
+  await (await studioControl(page, "Back")).click();
+  await until(page, async () => (await waiting(page)) === `slot:${PRODUCT_KINDS.join(",")}`, "back to the shop floor after the display menu");
   await freeDesign.click();
   await (await studioControl(page, "T-shirt")).click();
   const order = (await graphics(page)).designs.tshirt?.[0];

@@ -4,7 +4,10 @@ import { artFromDrawing } from "../../src/draw/art.ts";
 import { CRAYONS, type Drawing } from "../../src/draw/drawing.ts";
 import type { Game } from "../../src/game/game.ts";
 import { MAX_DESIGNS, SLOT_KEYS, STORE_STEPS, TOY_KINDS, type ToyKind, type ToySave } from "../../src/game/save.ts";
+import { exchanges } from "../../src/game/orderTalk.ts";
+import { TOY_TALKS } from "../../src/game/shopOrders.ts";
 import { exampleFor } from "../../src/recognition/examples.ts";
+import { PHRASES } from "../../src/speech/phrases.ts";
 import type { WordId } from "../../src/recognition/vocab.ts";
 
 interface Stage {
@@ -38,15 +41,18 @@ interface Harness {
   };
 }
 
-const ORDERS: Record<ToyKind, { word: WordId; label: string; request: string; colour?: string }> = {
-  car: { word: "apple", label: "apple", request: "I want a red car with an apple!", colour: "red" },
-  kite: { word: "elephant", label: "elephant", request: "I want a kite with an elephant!" },
-  plush: { word: "panda", label: "panda", request: "I want a panda!" },
-  kendama: { word: "penguin", label: "penguin", request: "I want a blue kendama with a penguin!", colour: "blue" },
-  top: { word: "soccerBall", label: "soccer ball", request: "I want a yellow top with a soccer ball!", colour: "yellow" }
+const ORDERS: Record<ToyKind, { word: WordId; label: string; colour?: string }> = {
+  car: { word: "apple", label: "apple", colour: "red" },
+  kite: { word: "elephant", label: "elephant" },
+  plush: { word: "panda", label: "panda" },
+  kendama: { word: "penguin", label: "penguin", colour: "blue" },
+  top: { word: "soccerBall", label: "soccer ball", colour: "yellow" }
 };
 
 const ART_COLOUR = "#dd167c";
+/** The child's own toy shape drawn round the picture (2026-12-02 overhaul). */
+const SHAPE_COLOUR = "#0b6fa4";
+const SHAPE: Drawing = { strokes: [{ color: SHAPE_COLOUR, points: [[128, 4], [250, 110], [128, 250], [6, 110], [128, 4]] }] };
 const FREE_COLOURS = ["#137b78", "#be4b17", "#534bbb", "#238e36"];
 const SAVE_KEY = "ms.save.v1";
 const SAVE = {
@@ -193,9 +199,14 @@ async function startOrder(page: Page, kind: ToyKind) {
     }), { timeout: 8_000, intervals: [25, 50], message: precondition("Ken is walking into the Toy Store") }).toBe(true);
     await screenshot(page, "01-customer-entering");
   }
+  // A general request, then only the missing details: no line repeats the order.
+  const talk = TOY_TALKS[kind];
   await line(page, "Hello!");
-  await line(page, order.request);
-  await answer(page, order.colour ? "What colour do you want?" : "What do you want?");
+  await line(page, talk.opening[0]);
+  for (const step of exchanges(talk)) {
+    await answer(page, PHRASES[step.question].en);
+    await line(page, step.answer[0]);
+  }
   if (order.colour) {
     const swatch = `toy-colour-${order.colour}`;
     await throughDialogue(page, () => button(page, swatch).isVisible(), `${order.colour} swatch is offered`);
@@ -214,6 +225,14 @@ async function startOrder(page: Page, kind: ToyKind) {
   expect(drawing, precondition(`drawing fixture for ${order.word}`)).not.toBeNull();
   drawing!.strokes[0].color = ART_COLOUR;
   const art = await injectDrawing(page, drawing!, order.label);
+  if (kind !== "plush") {
+    // The "make your toy" step: a free drawing with a guide (and, except kendama, the picture locked on it).
+    const title = page.locator(".draw-head .title");
+    await throughDialogue(page, async () => (await title.textContent())?.startsWith("Now ") ?? false, `${kind} shape step`);
+    await expect(button(page, "paper-tag")).toBeVisible();
+    if (kind === "car") await screenshot(page, "02a-make-your-car");
+    await injectDrawing(page, SHAPE);
+  }
   if (kind === "car") {
     await expect.poll(() => page.evaluate(() => {
       const { __ms: { game }, __ms_toys: toys } = window as unknown as Harness;
@@ -239,8 +258,13 @@ async function finishOrder(page: Page, kind: ToyKind, art: ReturnType<typeof art
   const save = await saved(page);
   const colour = CRAYONS.find((c) => c.id === ORDERS[kind].colour)?.hex ?? null;
   expect(save.steps).toContain(kind);
-  expect(save.designs[kind]).toEqual([{ art, color: colour }]);
+  expect(save.designs[kind]).toHaveLength(1);
+  expect(save.designs[kind]![0]).toMatchObject({ art, color: colour });
+  // The child's toy shape is saved with it (none for the plush: the drawing is the animal).
+  if (kind === "plush") expect(save.designs[kind]![0].body).toBeUndefined();
+  else expect(save.designs[kind]![0].body?.strokes.some((s) => s.c === SHAPE_COLOUR)).toBe(true);
   expect(await shelf(page, kind, ART_COLOUR)).toEqual({ mainVisible: true, visible: 1, painted: true, opacity: 1 });
+  if (kind !== "plush") expect((await shelf(page, kind, SHAPE_COLOUR)).painted, `${kind} shows the child's own shape`).toBe(true);
 }
 
 async function shelf(page: Page, kind: ToyKind, ink: string) {
@@ -393,8 +417,9 @@ async function commandPlush(page: Page) {
   expect(hop!.lift, precondition("the plush is off the floor")).toBeGreaterThan(40);
   await screenshot(page, "09-plush-jump");
   await advance(page, 2);
-  for (const command of ["Walk!", "Turn!", "Stop!"]) {
-    await answer(page, command, command === "Walk!");
+  // Any command works: the child chooses (Jump first here, which the old fixed order refused).
+  for (const command of ["Jump!", "Turn!", "Walk!"]) {
+    await answer(page, command, command === "Jump!");
     await stageIs(page, "plush", "animating");
     await advance(page, 3);
   }
@@ -468,6 +493,23 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   }), { message: precondition("shelf overview camera has settled") }).toBeLessThan(0.1);
   await screenshot(page, "10-full-shelves");
 
+  // 2026-12-02: the owner can be talked to in the completed shop while the displays wait for a click.
+  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.available), {
+    message: precondition("Mr. Tomo is talkable while the shelves wait")
+  }).toContain("tomo");
+  const tomo = await page.evaluate(() => {
+    const { game } = (window as unknown as Harness).__ms;
+    return game.engine.toScreen(game.cast.tomo.position.clone().setY(1.1));
+  });
+  await page.mouse.click(tomo!.x, tomo!.y);
+  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.npc)).toBe("tomo");
+  await answer(page, "Yes, I do.");
+  await throughDialogue(page, () => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.earned.includes("toyCrown")),
+    "the Toy Crown conversation finished");
+  await throughDialogue(page, () => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.phase === "idle"), "talk ended");
+  // The shelves are still clickable afterwards (no orphaned wait).
+  await chooser(page);
+
   await clickButton(page, "town");
   await enterToyStore(page, false);
   await chooser(page);
@@ -528,7 +570,7 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await clickButton(page, "toy-show-yes");
   await showButton(page, "toy-make-car");
   const replaced = await saved(page);
-  expect(replaced.designs.car).toEqual([full[0], full[1], { ...full[2], art: replacement }, full[3]]);
+  expect(replaced.designs.car).toEqual([full[0], full[1], { ...full[2], art: replacement, body: replacement }, full[3]]);
   expect(replaced.shown.car).toBe(2);
   expect(await shelf(page, "car", FREE_COLOURS[3])).toMatchObject({ visible: MAX_DESIGNS, painted: true });
   await clickButton(page, "toy-menu-done");

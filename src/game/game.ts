@@ -25,7 +25,7 @@ import { tts } from "../speech/tts.ts";
 import { AskPrompt, type AskSpec } from "../ui/ask.ts";
 import { Dialogue, plain, type Speaker } from "../ui/dialogue.ts";
 import { h } from "../ui/dom.ts";
-import { DrawPanel, type FreeDrawing } from "../ui/drawPanel.ts";
+import { DrawPanel, type FreeDrawing, type PaperSpec } from "../ui/drawPanel.ts";
 import { Hud } from "../ui/hud.ts";
 import { chooseShirt, normalizeBodyClothes, toggleWardrobeReward, Wardrobe } from "../ui/wardrobe.ts";
 import { placeLabel, settingsDialog } from "../ui/screens.ts";
@@ -129,6 +129,8 @@ export interface DrawOptions {
   color?: string;
   /** The colour asked for (crayon task). */
   colorWord?: Crayon | null;
+  /** The product's colour under the drawing (toy store / graphics shop). */
+  paper?: PaperSpec;
 }
 
 /** Copy colours used when the magic fills a display. */
@@ -243,7 +245,11 @@ export class Game {
   private toyArea: ToyStoreArea | null = null;
   private graphicsArea: GraphicsArea | null = null;
   private marker: THREE.Vector3 | null = null;
-  private slotWait: { ids: string[]; resolve: (id: string) => void; pick?: boolean } | null = null;
+  /**
+   * `idle`: a restored optional shop waiting for a display click in free roam (2026-12-02): people,
+   * the owner included, can still be clicked and talked to while it waits.
+   */
+  private slotWait: { ids: string[]; resolve: (id: string) => void; pick?: boolean; idle?: boolean } | null = null;
   private pickedIndex: number | undefined;
   private pickFlight: Slot | null = null;
   private readonly characters: Character[];
@@ -1630,9 +1636,9 @@ export class Game {
    * child clicks a display again and again (counting food into a basket) while a speaking
    * prompt stays open. Resolves "" when `cancelPick()` ends the wait.
    */
-  pickSlot(ids: string[]): Promise<string> {
+  pickSlot(ids: string[], opts: { idle?: boolean } = {}): Promise<string> {
     this.pickedIndex = undefined;
-    return new Promise((resolve) => (this.slotWait = { ids, resolve, pick: true }));
+    return new Promise((resolve) => (this.slotWait = { ids, resolve, pick: true, idle: opts.idle }));
   }
 
   get lastPickIndex(): number | undefined { return this.pickedIndex; }
@@ -1745,12 +1751,12 @@ export class Game {
    * ladder; every finished drawing is accepted. `base` (a recognised picture) stays on the paper.
    * Resolves null if the child closes the panel (the caller decides what that means).
    */
-  async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string } = {}): Promise<DrawOutcome | null> {
+  async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string; paper?: PaperSpec } = {}): Promise<DrawOutcome | null> {
     this.drawingWord = null;
     this.focus(near.view);
     this.dialogue.hide();
     this.engine.setLensShift(0);
-    this.draw.open({ word: "", wordWithArticle: "", ja: "", help: 0, example: null, color: opts.color, touchpadPen: this.save.settings.touchpadPen, free });
+    this.draw.open({ word: "", wordWithArticle: "", ja: "", help: 0, example: null, color: opts.color, touchpadPen: this.save.settings.touchpadPen, free, paper: opts.paper });
     this.engine.renderEvery = 2;
     const ev = await this.draw.next();
     this.engine.renderEvery = 1;
@@ -1785,7 +1791,8 @@ export class Game {
         color: opts.color,
         colorWord: opts.colorWord ?? null,
         touchpadPen: this.save.settings.touchpadPen,
-        firstTime: opts.firstTime && misses === 0
+        firstTime: opts.firstTime && misses === 0,
+        paper: opts.paper
       });
       this.engine.renderEvery = 2;
       this.objective(goal, goalJa);
@@ -2390,7 +2397,7 @@ export class Game {
     if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
     if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
-    if (!this.inLevelRoom || this.slotWait || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
+    if (!this.inLevelRoom || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
     return true;

@@ -10,6 +10,8 @@
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
 type ToyPhraseId =
   | "whatColourDoYouWant"
+  | "whatPictureDoYouWant"
+  | "whatAnimalDoYouWant"
   | "yesItCan"
   | "youreWelcome"
   | "jump"
@@ -128,7 +130,13 @@ const SOCCER = ["soccer", "socker", "sakka", "sucker", "shocker", "sokka", "sacc
 const BASKETBALL = ["basketball", "basketballs", "basket", "baskets", "basket ball"];
 const BADMINTON = ["badminton", "badmington", "badmitton", "badmitten", "badminton's", "batminton", "batmitten", "bedminton", "badmin"];
 const BASEBALL = ["baseball", "baseballs", "base", "based", "bass", "baseboard", "base ball"];
-const PLAY = ["play", "plays", "played", "pray", "pre", "plate", "blay", "player", "lets play", "let's play"];
+// Toy store / graphics shop.
+const PICTURE = ["picture", "pictures", "picture's", "pitcher", "pitchers", "pikcha", "pickture", "pictur", "pictures'", "pic", "pics", "pick", "picked", "pitch", "fixture", "mixture"];
+const JUMP = ["jump", "jumps", "jumped", "jumping", "jamp", "jomp", "dump", "chump", "champ", "jam", "junk", "jumbo", "jumpy"];
+const WALK = ["walk", "walks", "walked", "walking", "wok", "work", "woke", "wak", "wall", "warp", "walker", "talk", "hawk"];
+const TURN = ["turn", "turns", "turned", "turning", "tern", "torn", "term", "tan", "tarn", "ton", "tone", "town", "learn", "earn", "burn", "fern", "churn"];
+const STOP = ["stop", "stops", "stopped", "stopping", "stap", "s top", "stomp", "stock", "stuff", "stab", "stub", "shop", "top", "spot"];
+const PLAY = ["play","plays", "played", "pray", "pre", "plate", "blay", "player", "lets play", "let's play"];
 
 export const PHRASES: Record<PhraseId, Phrase> = {
   doYouHavePen: {
@@ -219,10 +227,22 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     keys: [[...YOU, "yourewelcome", "you'rewelcome"], ["welcome", "welcomed", "wellcome", "well come", "welcom", "welkum", "yourewelcome", "you'rewelcome"]],
     distractors: ["thankYou", "hello"]
   },
-  jump: { id: "jump", en: "Jump!", ja: "ジャンプ！", keys: [["jump", "jumps", "jamp", "jomp"]], distractors: ["walk", "stop"] },
-  walk: { id: "walk", en: "Walk!", ja: "あるいて！", keys: [["walk", "walks", "wok", "work"]], distractors: ["jump", "turn"] },
-  turn: { id: "turn", en: "Turn!", ja: "まわって！", keys: [["turn", "turns", "tern"]], distractors: ["walk", "stop"] },
-  stop: { id: "stop", en: "Stop!", ja: "とまって！", keys: [["stop", "stops", "stap", "s top"]], distractors: ["jump", "turn"] },
+  // Order questions (2026-12-02 overhaul): each one asks for a detail the customer has not given yet.
+  whatPictureDoYouWant: {
+    id: "whatPictureDoYouWant", en: "What picture do you want?", ja: "どんな えが ほしいですか？",
+    keys: [WHAT, PICTURE], distractors: ["whatColourDoYouWant", "howMany"]
+  },
+  whatAnimalDoYouWant: {
+    id: "whatAnimalDoYouWant", en: "What animal do you want?", ja: "どの どうぶつが ほしいですか？",
+    keys: [WHAT, ANIMAL], distractors: ["whatColourDoYouWant", "howMany"]
+  },
+  // Plush commands: one short word, said alone by a child, is where recognisers mishear most
+  // (2026-12-02 speech investigation). Variants are what Chrome writes for these words; none of
+  // them is another command, so the four stay distinguishable when all four are on offer.
+  jump: { id: "jump", en: "Jump!", ja: "ジャンプ！", keys: [JUMP], distractors: ["walk", "stop"] },
+  walk: { id: "walk", en: "Walk!", ja: "あるいて！", keys: [WALK], distractors: ["jump", "turn"] },
+  turn: { id: "turn", en: "Turn!", ja: "まわって！", keys: [TURN], distractors: ["walk", "stop"] },
+  stop: { id: "stop", en: "Stop!", ja: "とまって！", keys: [STOP], distractors: ["jump", "turn"] },
   // ---- end toy store
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
   // (whatColourDoYouWant and youreWelcome are shared: defined in the toy-store block.)

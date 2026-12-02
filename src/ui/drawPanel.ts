@@ -43,6 +43,18 @@ export interface DrawSpec {
    * leave it): a customer's recognised picture, with decorations added around it.
    */
   free?: FreeDrawing;
+  /**
+   * The product the drawing goes on (2026-12-02 overhaul): the paper takes the product's colour
+   * (a blue T-shirt is blue paper) and a label says the pens can be any colour. Product colour and
+   * ink colour are separate choices.
+   */
+  paper?: PaperSpec;
+}
+
+export interface PaperSpec {
+  color: string;
+  en: string;
+  ja: string;
 }
 
 export interface FreeDrawing {
@@ -51,6 +63,10 @@ export interface FreeDrawing {
   say: string;
   base?: Drawing;
   editableBase?: boolean;
+  /** Fit the (locked) base into this part of the paper (fractions of width / height). */
+  fitBase?: { x: number; y: number; w: number; h: number };
+  /** Faint guide lines under the drawing (a toy's outline, where its wheels go); never part of it. */
+  guide?: (g: CanvasRenderingContext2D, W: number, H: number) => void;
 }
 
 export interface Guess {
@@ -82,6 +98,7 @@ export class DrawPanel {
   private stencil: HTMLCanvasElement;
   private bubble: HTMLDivElement;
   private padHint: HTMLDivElement;
+  private paperTag: HTMLDivElement;
   private example: HTMLDivElement;
   private exampleCanvas: HTMLCanvasElement;
   private finishBtn: HTMLButtonElement;
@@ -127,7 +144,8 @@ export class DrawPanel {
     this.ink = h("canvas", { class: "ink", "data-test": "draw-canvas" });
     this.bubble = h("div", { class: "pen-bubble" });
     this.padHint = h("div", { class: "pad-hint" });
-    this.wrap = h("div", { class: "paper-wrap pen-cursor" }, h("div", { class: "paper-lines" }), this.stencil, this.ink, this.bubble, this.padHint);
+    this.paperTag = h("div", { class: "paper-tag hidden", "data-test": "paper-tag" });
+    this.wrap = h("div", { class: "paper-wrap pen-cursor" }, h("div", { class: "paper-lines" }), this.stencil, this.ink, this.bubble, this.padHint, this.paperTag);
     const tool = (ico: string, en: string, ja: string, test: string, on: () => void, extra = "") => {
       const b = h("button", { class: `tool ${extra}`, "data-test": test }, h("span", { class: "ico" }, ico), h("span", {}, en, h("span", { class: "ja" }, ja)));
       b.addEventListener("click", () => {
@@ -237,7 +255,32 @@ export class DrawPanel {
         : `Draw ${spec.wordWithArticle.replace(spec.word, `<span class="word">${spec.word}</span>`)}!`;
     this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : `「${spec.ja}」を かこう！`) : "";
     this.veil.classList.remove("hidden");
+    const paper = spec.paper;
+    this.wrap.style.background = paper ? paper.color : "";
+    this.wrap.classList.toggle("tinted", !!paper);
+    this.paperTag.classList.toggle("hidden", !paper);
+    if (paper) {
+      this.paperTag.innerHTML = `${paper.en}${this.deps.japanese() ? `<span class="ja">${paper.ja}</span>` : ""}`;
+    }
     this.fit();
+    const fitTo = fr?.fitBase && this.strokes.length ? bounds(this.strokes.map((s) => s.points)) : null;
+    if (fitTo && fr?.fitBase) {
+      // The recognised picture, scaled into its place on the toy (it stays locked).
+      const { width, height } = this.canvasRect;
+      const box = { x: fr.fitBase.x * width, y: fr.fitBase.y * height, w: fr.fitBase.w * width, h: fr.fitBase.h * height };
+      const bw = Math.max(1, fitTo.maxX - fitTo.minX), bh = Math.max(1, fitTo.maxY - fitTo.minY);
+      const scale = Math.min(box.w / bw, box.h / bh);
+      const x0 = box.x + (box.w - bw * scale) / 2 - fitTo.minX * scale;
+      const y0 = box.y + (box.h - bh * scale) / 2 - fitTo.minY * scale;
+      for (const stroke of this.strokes) {
+        stroke.points = stroke.points.map(([x, y]) => [x0 + x * scale, y0 + y * scale]);
+        stroke.width = Math.max(2, (stroke.width ?? LINE) * Math.min(1, scale));
+      }
+      for (const fill of this.fills) {
+        fill.x = x0 + fill.x * scale;
+        fill.y = y0 + fill.y * scale;
+      }
+    }
     const crop = fr?.editableBase && bounds(this.strokes.map((s) => s.points));
     if (crop) {
       const maxX = Math.max(1, crop.maxX);
@@ -531,6 +574,13 @@ export class DrawPanel {
     const g = this.stencil.getContext("2d") as CanvasRenderingContext2D;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.stencil.width, this.stencil.height);
+    const guide = this.spec?.free?.guide;
+    if (guide) {
+      g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      guide(g, this.stencil.width / this.dpr, this.stencil.height / this.dpr);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      return;
+    }
     const ex = this.spec?.example;
     if (this.help < 2 || !ex) return;
     const W = this.stencil.width;

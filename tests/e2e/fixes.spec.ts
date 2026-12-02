@@ -239,7 +239,7 @@ test("the first mic press after an NPC line survives TTS cancellation settling a
   expect(result.attempts[0].retryCount).toBeLessThanOrEqual(1);
   expect(result.starts).toBeLessThanOrEqual(2);
   expect(result.sessions).toBe(1);
-  expect(result.statuses.some(({ text }) => text.startsWith("Getting ready..."))).toBe(true);
+  expect(result.statuses.some(({ text }) => text.startsWith("Getting ready…"))).toBe(true);
   const ready = result.statuses.filter(({ text }) => text.startsWith("Speak now!"));
   expect(ready.length).toBeGreaterThan(0);
   expect(ready.every(({ at }) => at >= result.timing.audioStart!)).toBe(true);

@@ -9,12 +9,48 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Toy Store and Graphics Shop (DESIGN_DECISIONS 2026-12-02); live site checked in a browser (all seven places in the
 town, toy store intro, no page errors). Pre-push: typecheck clean, 524/524 unit, Tier 1 e2e 31/31 (16.2 min, one
 worker, Apple A18 Pro ANGLE Metal) and fixes + graphics specs 18/18 after the last draw-panel tweak.
-Public repo, GitHub Pages via Actions. Working clone: ~/Projects/magic-stationery.
+Public repo, GitHub Pages via Actions. Working clone: ~/Projects/ESL-Games/magic-stationery.
 
 **Models:**
 - Sketch model (`public/models/sketch-model.bin`, 138 Quick, Draw! classes): int8 top-1 79.9%, top-3 93.2%.
 - Glyph model (`public/models/glyph-model.bin`, 0-9 / a-z / A-Z / scribble): top-1 80.9%, top-3 96.4% on
   unseen writers; Level 2 characters accepted first try 93-100%.
+
+## Toy Store / Graphics Shop / speech overhaul (2026-12-02/03, Claude directly; DESIGN_DECISIONS 2026-12-02)
+User plan (14 parts) reviewed and implemented by Claude without the router (user: "no router do yourself").
+Plan decisions: accepted most; toy creation = recognised picture, then a free "make your toy" drawing with a faint
+guide whose own shape becomes the toy (kendama: second drawing decorates the handle; plush unchanged); spinning top
+keeps the soccer-ball picture but the customer clearly asks for a *spinning top*; plush panda (the "panda directions"
+activity) accepts any of Jump/Walk/Turn/Stop; rejected "Do you want a…?" / quantity questions for toy orders.
+**What changed:**
+- Orders: `game/orderTalk.ts` (structured details product/colour/picture, `exchanges()` asks only what is missing,
+  `talkOrder` runner) + data in `game/shopOrders.ts` (TOY_TALKS, GFX_TALKS) + `orderTalk.test.ts`. New phrases
+  `whatPictureDoYouWant`, `whatAnimalDoYouWant`; wider plush command variants.
+- Toys: `Design.body?: Art` (save.ts, sanitised; old saves keep the classic look); `toyArt.ts` `bodyShape` (closed
+  regions of the child's lines, hull fallback), body-mode kite/car/top/kendama sprites, `drawToyGuide`, `BASE_BOX`;
+  `levels/toyStore.ts` `shapeToy` step, free mode makes the whole toy; plush `playPlush(askCommand(signal))`.
+- Draw panel: `FreeDrawing.guide` / `fitBase`, `DrawSpec.paper` (product colour paper + "any pen colour" tag);
+  `drawFor`/`drawFree` pass `paper` (toys and all graphics products, incl. Free Design).
+- Owner talk: `pickSlot(ids, { idle: true })` lets after-talk run while a restored shop waits (toy store uses it).
+- Graphics: `g.progressed()` after the sign and each order (root cause of the grey shop until re-entry);
+  `shopFloor` idle loop: clicking any display opens its menu (`productLoop`), Free Design button kept,
+  T-shirt menu gets "Wear it".
+- Speech (`ui/ask.ts`): ready cue on real audiostart (`audio.listenCue`), fallback says "Listening… say it!" (not
+  "Speak now!"), "Getting ready… wait!", nudge at 2.5 s without speech ("Say it again — I'm listening!"), silent
+  session ends at 6.5 s (was 9 s cap), attempt `context`/`outcome`, `summarizeSpeechAttempts` (median/p95) in the
+  `?debug=1` panel and `__ms.speechSummary()`; `tts.msSinceSpeech()`.
+- Geometry: pinwheels, rug (1 cm above the floorboards), tote opening, printer tray; noticeboard by the bus-stop
+  bench, facing the follow camera (south) so the child's poster shows.
+- Found in the rendered check (2026-12-03) and fixed: kendama handle drawing was too small to see (`handleRows`:
+  thicker handle, min line width, pattern repeats); the drawing panel's side tools overflowed its right edge
+  (grid `minmax(0, 1fr)`); shorter "Now draw your ..." titles.
+- Evidence: `scripts/shops-shots.mjs` (now with child-shaped toys and `close-` geometry shots).
+- Verification (exact, 2026-12-03, GTX 1080 ANGLE D3D11, one worker): typecheck clean; 581/581 unit. Full Tier 1
+  28/31 (17.9 min); the three: fixes.spec expected the old "Getting ready..." text (updated), town.spec aimed at
+  where a strolling Taro had been (test now re-aims), market.spec `enter:fallback:penny` (Known Issues). Then
+  fixes + town 19/19 and market + town x3 12/12. Full Tier 1 not re-run after those test-only edits.
+- Committed and pushed to `main` 2026-12-03 (user confirmed); Pages deploys via Actions.
+Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 
 ## Toy Store and Graphics Shop (2026-12-02; branch `shops`, see DESIGN_DECISIONS 2026-12-02)
 - Two optional places on an extended shop row (west: toy store, bakery, toy meadow; east: graphics
@@ -274,7 +310,8 @@ Public repo, GitHub Pages via Actions. Working clone: ~/Projects/magic-stationer
 - Thin lines read small from the overview camera; drawn desks look spindly.
 - Real Chromebook touchpad, microphone and Chrome recognition untested (fake recogniser only).
 - market.spec: one `enter:fallback:penny` (Penny's entrance walk missed her spot) in a full Tier 1 run on
-  2026-11-30; 3 later solo runs passed. Watch for it.
+  2026-11-30 and again on 2026-12-03; 3 later solo runs passed each time. The recovery lands her on a free spot,
+  so play continues. Cause not diagnosed (probably a stroller in her path).
 - Checkout: the key press reads only faintly from the existing checkout camera (hand at the raised keypad).
 - Zoo: penguins can briefly overlap while walking past each other (resting places are reserved).
 - Zoo: performance on a real Chromebook unmeasured (SwiftShader only); the scene is ~118 draw calls.
@@ -291,6 +328,8 @@ Public repo, GitHub Pages via Actions. Working clone: ~/Projects/magic-stationer
   doorway crossings (Claude). Speech and visual slices ran in worktrees, now merged and removed. Nothing in flight.
 
 ## Next Steps
+- (2026-12-03) On a real
+  Chromebook with a microphone: make one toy of each kind, and read the speech summary in `?debug=1`.
 - (2026-11-30) Corrective pass committed and pushed to main (Pages deploy via Actions): speech one-press startup + in-memory
   diagnostics (`?debug=1`, `window.__ms.speechAttempts()`), owners inside until the first exit then at
   `OWNER_STATIONS` in town with outdoor rewards, register key presses, pencil hat fit, shared door casings,

@@ -887,3 +887,46 @@ now reports a refused save so new artwork can tell the child. New Game resets bo
 - **Glyphs:** every A–Z / a–z target has a path to acceptance (case variants with the same shape count
   for each other; the help ladder ends in acceptance after assistance); this is letter-by-letter
   checking only, never whole-word recognition.
+
+### 2026-12-02 — Toy Store / Graphics Shop / speech overhaul (user plan, reviewed and implemented by Claude)
+- **Customer conversations are structured orders** (`game/orderTalk.ts`, data in `game/shopOrders.ts`): a
+  customer opens with a general request ("I want a toy!") or names the product; the child asks only about
+  details still missing (product → colour → picture), and each answer gives exactly that detail. No line
+  repeats the order. New phrases "What picture do you want?" and "What animal do you want?" (plush).
+  *Rejected:* "Do you want a…?" and quantity questions in these orders (longer, no new information); a free
+  AI conversation backend.
+- **The child makes the toy, not a sticker.** After the recognised picture, a free "make your toy" drawing
+  with a faint guide (car wheels shown where they go). Kite / car / top: the picture is locked and scaled into
+  place, the child draws the toy round it, and the toy's body is the shape their lines enclose
+  (`toyArt.bodyShape`; an open doodle falls back to the outline round everything, so no drawing is ever lost).
+  Kite: sail = that shape, spars/tail/bridle placed from it. Car: body = that shape, two standard wheels set
+  under its ends. Top: the whole design fills the disc (thin striped rim). Kendama: the picture covers the
+  whole ball; a second drawing decorates the handle (made thicker, lines at least 4 px, and a drawing that
+  is not tall repeats down it like a wrapped pattern, because fitted once it was too small to see); cups/spike geometry stays fixed. Plush unchanged. Saved
+  as `Design.body`; older saves without it keep the classic look. Recognition still judges only the
+  requested picture, never the toy shape. *Rejected:* recognising hand-drawn toy shapes; 3D toys.
+- **Spinning top keeps its soccer-ball picture** (a recognisable target that suits a disc), but the
+  customer now clearly asks for "a spinning top" before the picture. *Rejected:* dropping the picture.
+- **Product colour is the paper.** The drawing panel's paper takes the product's colour with a tag ("Blue
+  T-shirt — any pen colour!"); ink colour is free. Applies to toys and every graphics product.
+- **Restored optional shops are free roam with idle waits**: `pickSlot(ids, { idle: true })` lets the owner
+  and visitors be clicked and talked to while displays wait. Graphics shop: clicking any display opens its
+  menu (new / edit / show, T-shirts also "Wear it"); the Free Design button stays as a shortcut.
+- **Graphics shop restores colour during the visit**: the sign and each order call `Game.progressed` (they
+  never did, so the room stayed grey until re-entry).
+- **Plush commands (the "panda directions" report)**: any of Jump / Walk / Turn / Stop is accepted and
+  the toy does what was said (it used to demand one fixed word under the instruction "Say three commands");
+  single-word recogniser variants widened.
+- **Speech prompt**: a soft cue and "Speak now!" only on real `audiostart`; the no-audiostart fallback says
+  "Listening… say it!"; "Getting ready… wait!" before that. If nothing is heard 2.5 s after going live
+  (speech said at the press is lost before capture), the same session asks "Say it again — I'm listening!"
+  instead of running out into "press again"; a session with nothing heard ends at 6.5 s (was the 9 s cap).
+  Once speech starts nothing is shortened (slow speakers keep the 3 s word gap). Diagnostics: per-press
+  context (press number in the prompt, ms since the game last spoke), outcome, and a median / p95 summary
+  (`?debug=1`, `__ms.speechSummary()`); transcripts cut to 40 chars, memory only. *Rejected:* auto-listening
+  when a prompt opens (risks hearing the NPC); globally shorter windows.
+- **Geometry**: toy store rug = one disc 1 cm above the floorboards + a flat band (the table base shared the old top layer's plane);
+  pinwheels = four non-overlapping wedge sails + hub; tote opening = recessed rim walls (old trim box shared
+  the body's top face); printer tray 20 cm left, clear of the indicator panel (output point follows);
+  noticeboard moved to the verge west of the bus-stop recess (screen-left of the bench), facing south towards the follow camera, so the child sees their poster.
+  *Rejected:* facing the pavement (rendered check: only the blank back was ever visible).

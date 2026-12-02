@@ -303,9 +303,9 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     const prompt = new AskPrompt(parent, { micAllowed: () => true, japanese: () => false });
     const answer = prompt.ask({ kind: "command", options: ["hereYouAre"] });
     pressMic();
-    expect(statusOf(prompt)).toBe("Getting ready...");
+    expect(statusOf(prompt)).toBe("Getting ready… wait!");
     await vi.advanceTimersByTimeAsync(399);
-    expect(statusOf(prompt)).toBe("Getting ready...");
+    expect(statusOf(prompt)).toBe("Getting ready… wait!");
     await vi.advanceTimersByTimeAsync(1);
     expect(statusOf(prompt)).toBe("Speak now!");
     await vi.advanceTimersByTimeAsync(800);
@@ -319,9 +319,9 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     void prompt.ask({ kind: "command", options: ["hereYouAre"] });
     pressMic();
     await vi.advanceTimersByTimeAsync(449);
-    expect(statusOf(prompt)).toBe("Getting ready...");
+    expect(statusOf(prompt)).toBe("Getting ready… wait!");
     await vi.advanceTimersByTimeAsync(1);
-    expect(statusOf(prompt)).toBe("Speak now!");
+    expect(statusOf(prompt)).toBe("Listening… say it!");
   });
 
   it("never announces readiness while native onstart is still pending", async () => {
@@ -331,9 +331,9 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     void prompt.ask({ kind: "command", options: ["hereYouAre"] });
     pressMic();
     await vi.advanceTimersByTimeAsync(2449);
-    expect(statusOf(prompt)).toBe("Getting ready...");
+    expect(statusOf(prompt)).toBe("Getting ready… wait!");
     await vi.advanceTimersByTimeAsync(1);
-    expect(statusOf(prompt)).toBe("Speak now!");
+    expect(statusOf(prompt)).toBe("Listening… say it!");
   });
 
   it("does not announce readiness while a failed startup waits for native onend", async () => {
@@ -503,5 +503,87 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     void prompt.ask({ kind: "choice", options: ["likeYes", "likeNo"], model: true });
     await vi.advanceTimersByTimeAsync(100);
     expect(speak).not.toHaveBeenCalled();
+  });
+});
+
+describe("speech investigation fixes (2026-12-02)", () => {
+  const statusOf = (prompt: AskPrompt) => (prompt as unknown as { status: { innerHTML: string } }).status.innerHTML;
+
+  it("asks to say it again in the same session when nothing is heard after the mic opens", async () => {
+    // The child spoke at the press, before audio capture: then repeats when nudged. One press.
+    scripts = [[{ at: 3200, text: "Here you are.", final: true }]];
+    const { prompt, answer } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(statusOf(prompt)).toContain("Speak now!");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statusOf(prompt)).toContain("Say it again");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await answer).toBe("hereYouAre");
+    const attempt = getSpeechAttempts().at(-1)!;
+    expect(attempt.timings.nudge).toBe(2500);
+    expect(attempt.outcome).toBe("accepted");
+    expect(sessions).toHaveLength(1);
+  });
+
+  it("ends a silent session at 6.5 s instead of the 9 s cap, as silence", async () => {
+    scripts = [[]];
+    const { prompt, states } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(6499);
+    expect(states).toEqual(["listening"]);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(states).toEqual(["listening", "silence"]);
+    expect(statusOf(prompt)).toContain("couldn't hear");
+    expect(getSpeechAttempts().at(-1)!.outcome).toBe("silence");
+  });
+
+  it("never cuts off slow speech: once speech starts, no silence end", async () => {
+    // "Here… you… are" with 1.8 s pauses between the words (past the 6.5 s silence mark overall is fine too).
+    scripts = [[{ at: 1500, text: "here" }, { at: 3300, text: "here you" }, { at: 5100, text: "here you are", final: true }]];
+    const { answer } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(5600);
+    expect(await answer).toBe("hereYouAre");
+  });
+
+  it("records heard-but-rejected attempts and the press context", async () => {
+    scripts = [[{ at: 200, text: "banana", final: true }]];
+    const { states } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(states).toEqual(["listening", "miss"]);
+    const attempt = getSpeechAttempts().at(-1)!;
+    expect(attempt.outcome).toBe("rejected");
+    expect(attempt.context).toMatchObject({ press: 1 });
+    expect(attempt.events.some((e) => e.event === "matcherRejected")).toBe(true);
+  });
+
+  it("accepts any plush command the child chooses", async () => {
+    scripts = [[{ at: 150, text: "turn", final: true }]];
+    const { answer } = openPrompt(["jump", "walk", "turn", "stop"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await answer).toBe("turn");
+  });
+});
+
+describe("speech attempt summary", () => {
+  it("groups first and later presses, after TTS or not, with median and p95", async () => {
+    const { percentiles, summarizeSpeechAttempts } = await import("../ui/ask.ts");
+    expect(percentiles([])).toBeNull();
+    expect(percentiles([100, 200, 300, 400, 1000])).toEqual({ n: 5, median: 300, p95: 1000 });
+    const make = (press: number, msSinceTts: number | null, audioStart: number, accepted?: number) => ({
+      id: press, retryCount: 0, events: [], context: { prompt: 1, press, msSinceTts },
+      timings: { press: 0, audioStart, ...(accepted !== undefined ? { accepted } : {}) },
+      outcome: accepted !== undefined ? "accepted" as const : "silence" as const
+    });
+    const s = summarizeSpeechAttempts([make(1, 200, 900), make(2, 9000, 300, 1200), make(1, null, 400, 1500)]);
+    expect(s.all.presses).toBe(3);
+    expect(s.firstPress.presses).toBe(2);
+    expect(s.laterPress.audioReady).toEqual({ n: 1, median: 300, p95: 300 });
+    expect(s.afterTts.presses).toBe(1);
+    expect(s.noTts.accepted).toEqual({ n: 2, median: 1200, p95: 1500 });
+    expect(s.all.silence).toBe(1);
   });
 });

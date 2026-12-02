@@ -69,7 +69,13 @@ export const GRAPHICS_SIGN_ASPECT = GRAPHICS_SIGN.w / GRAPHICS_SIGN.h;
  * noticeboard between the house and the supermarket, the banner on the gym's front wall left of
  * its door, the balloon tied beside the graphics shop, the kite over the toy meadow.
  */
-export const NOTICEBOARD = { x: 3.3, z: 4.05, w: 0.9 };
+/**
+ * 2026-12-02: moved from the shop row (3.3, 4.05) to the verge beside the south pavement, just west
+ * of the bus-stop recess (screen-left of the bench in the follow view). It stands on the grass edge,
+ * outside the pedestrian strip. Its board faces south (`ry` 0): the follow camera always looks from the
+ * south, so facing the street would show the child only its back, never their poster.
+ */
+export const NOTICEBOARD = { x: 1.15, z: 10.3, w: 0.9, ry: 0 };
 export const GYM_BANNER = { x: 11.7, top: 1.98, scale: 0.75 };
 export const TOWN_BALLOON = { x: 18.55, z: 4.35 };
 

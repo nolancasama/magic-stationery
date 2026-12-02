@@ -153,6 +153,14 @@ class AudioEngine {
     this.noise(dur, { freq: 400, sweep: 3500, q: 1.2, gain: 0.18, attack: dur * 0.5 });
   }
 
+  /** The microphone is really listening now (two soft rising notes; not speech, never transcribed). */
+  listenCue() {
+    const now = this.ctx?.currentTime;
+    if (now === undefined) return;
+    this.tone(660, 0.07, { type: "sine", gain: 0.09, at: now });
+    this.tone(990, 0.09, { type: "sine", gain: 0.09, at: now + 0.08 });
+  }
+
   pop(pitch = 1) {
     this.tone(520 * pitch, 0.14, { type: "sine", gain: 0.22, glide: 180 * pitch });
     this.noise(0.05, { freq: 3000, q: 0.8, gain: 0.06 });

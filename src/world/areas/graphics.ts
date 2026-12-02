@@ -30,7 +30,7 @@ export const IRO_SPOT = { x: -3.45, z: -1.8 };
 export const CUSTOMER_SPOT = { x: -1.8, z: -0.1 };
 export const ORDER_SPOT = { x: -1.2, z: 0.8 };
 /** The printer's output tray: printed artwork comes out here. */
-export const PRINTER_OUT = v(-0.8, 1.05, -2.1);
+export const PRINTER_OUT = v(-0.95, 1.05, -2.1);
 /** Where the artwork flies in (the printer's feed slot). */
 export const PRINTER_IN = v(-0.8, 1.55, -2.55);
 /** The design desk's top (where the design sparkles before it flies to the printer). */
@@ -195,8 +195,8 @@ export class GraphicsArea implements RoomArea {
     p.rbox(1.9, 1.05, 0.75, 0.06, "#eceff1", { p: [cx, 0.62, -2.55] }, 2);
     p.box(1.9, 0.1, 0.78, "#37474f", { p: [cx, 0.1, -2.55] });
     p.box(1.4, 0.05, 0.05, "#263238", { p: [cx, 1.13, -2.17] });
-    // Output tray.
-    p.box(1.2, 0.03, 0.42, "#b0bec5", { p: [cx, 0.98, -2.0], r: [-0.18, 0, 0] });
+    // Output tray, 20 cm left of centre so it no longer covers the indicator panel (2026-12-02).
+    p.box(1.2, 0.03, 0.42, "#b0bec5", { p: [cx - 0.2, 0.98, -2.0], r: [-0.18, 0, 0] });
     // CMYK ink tanks.
     ["#00bcd4", "#ec407a", "#ffeb3b", "#263238"].forEach((c, i) => p.box(0.12, 0.3, 0.04, c, { p: [cx - 0.7 + i * 0.15, 0.55, -2.17] }));
     // The roll holder.

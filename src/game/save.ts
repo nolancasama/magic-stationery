@@ -69,6 +69,12 @@ export interface Design {
   color: string | null;
   /** Made in free mode (no customer). */
   free?: boolean;
+  /**
+   * The toy the child drew around the picture (2026-12-02 overhaul): kite / car / top, the whole drawing
+   * (picture included) whose own shape becomes the toy; kendama, the handle's decoration. Older saves
+   * have none and keep the classic toy look.
+   */
+  body?: Art;
 }
 
 export interface ToySave {
@@ -346,6 +352,8 @@ function sanitizeDesign(raw: unknown): Design | null {
   if (!art) return null;
   const out: Design = { art, color: isHex(d.color) ? d.color : null };
   if (d.free === true) out.free = true;
+  const body = d.body === undefined ? null : sanitizeArt(d.body);
+  if (body) out.body = body;
   return out;
 }
 

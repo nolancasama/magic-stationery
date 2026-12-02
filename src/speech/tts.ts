@@ -42,10 +42,14 @@ if (synth) {
   synth.addEventListener?.("voiceschanged", chooseVoice);
 }
 
+/** performance.now() when the game last stopped talking (speech diagnostics: mic presses right after a line). */
+let quietSince: number | null = null;
+
 function setSpeaking(delta: number) {
   const before = speaking > 0;
   speaking = Math.max(0, speaking + delta);
   const now = speaking > 0;
+  if (before && !now && typeof performance !== "undefined") quietSince = performance.now();
   if (before !== now) listeners.forEach((l) => l(now));
 }
 
@@ -64,6 +68,12 @@ export const tts = {
 
   isSpeaking(): boolean {
     return speaking > 0;
+  },
+
+  /** Milliseconds since the game last spoke (0 while speaking, null if it never has). */
+  msSinceSpeech(): number | null {
+    if (speaking > 0) return 0;
+    return quietSince === null ? null : performance.now() - quietSince;
   },
 
   /** 1 = normal classroom speed, < 1 = slower. */

@@ -177,8 +177,13 @@ function tote(d: Design | null): Product {
   const root = new THREE.Group();
   const { w, h, d: depth, handle } = TOTE;
   const p = new Parts();
-  p.box(w, h, depth, colour, { p: [0, -handle - h / 2, 0] });
-  p.box(w + 0.004, 0.04, depth + 0.004, shade(colour, 0.85), { p: [0, -handle - 0.02, 0] });
+  // 2026-12-02: the body stops 4 cm below the top; a rim of four thin walls stands on it, so the
+  // opening is a real recess (the old trim box shared the body's top face and flickered).
+  const rimH = 0.04, wall = 0.012;
+  p.box(w, h - rimH, depth, colour, { p: [0, -handle - rimH - (h - rimH) / 2, 0] });
+  const rim = shade(colour, 0.85);
+  for (const sz of [-1, 1]) p.box(w, rimH, wall, rim, { p: [0, -handle - rimH / 2, sz * (depth / 2 - wall / 2)] });
+  for (const sx of [-1, 1]) p.box(wall, rimH, depth - wall * 2, rim, { p: [sx * (w / 2 - wall / 2), -handle - rimH / 2, 0] });
   for (const sz of [-1, 1]) p.torus(handle, 0.012, shade(colour, 0.7), { p: [0, -handle, sz * depth * 0.3] }, Math.PI, 5, 12);
   root.add(p.mesh(vividMat));
   const textures: THREE.Texture[] = [];
