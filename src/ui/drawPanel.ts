@@ -37,6 +37,12 @@ export interface DrawSpec {
    * worksheet-style writing lines.
    */
   writing?: { title: string; ja: string; say: string };
+  /**
+   * Free drawing (2026-12-02: toy store and graphics shop designs): anything is accepted, the pen
+   * never guesses, Finish is always ready. `base` is already on the paper and stays (Undo and Clear
+   * leave it): a customer's recognised picture, with decorations added around it.
+   */
+  free?: { title: string; ja: string; say: string; base?: Drawing };
 }
 
 export interface Guess {
@@ -194,10 +200,15 @@ export class DrawPanel {
     return !this.veil.classList.contains("hidden");
   }
 
+  /** Strokes and fills at the start of `strokes` / `fills` that Undo and Clear keep (free mode's base). */
+  private locked = { strokes: 0, fills: 0 };
+
   open(spec: DrawSpec) {
     this.spec = spec;
-    this.strokes = [];
-    this.fills = [];
+    const base = spec.free?.base;
+    this.strokes = base ? base.strokes.map((st) => ({ color: st.color, points: st.points.slice(), width: st.width })) : [];
+    this.fills = base?.fills ? base.fills.map((f) => ({ ...f })) : [];
+    this.locked = { strokes: this.strokes.length, fills: this.fills.length };
     this.actions = [];
     this.setFillMode(false);
     this.current = null;
@@ -208,12 +219,13 @@ export class DrawPanel {
     const cw = spec.colorWord;
     const wr = spec.writing;
     this.panel.classList.toggle("writing", !!wr);
-    this.title.innerHTML = wr
+    const fr = spec.free;
+    this.title.innerHTML = fr ? fr.title : wr
       ? wr.title.replace(spec.word, `<span class="word">${spec.word}</span>`)
       : cw
         ? `Draw a <span style="color:${cw.hex}">${cw.en}</span> <span class="word">${spec.word}</span>!`
         : `Draw ${spec.wordWithArticle.replace(spec.word, `<span class="word">${spec.word}</span>`)}!`;
-    this.titleJa.textContent = this.deps.japanese() ? (wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : `「${spec.ja}」を かこう！`) : "";
+    this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : `「${spec.ja}」を かこう！`) : "";
     this.veil.classList.remove("hidden");
     this.fit();
     this.pick(CRAYONS.find((c) => c.hex === spec.color) ?? this.color, false);
@@ -221,9 +233,10 @@ export class DrawPanel {
     this.help = 0;
     this.setHelp(spec.help);
     this.setTouchpad(spec.touchpadPen, false);
-    if (wr) this.setBubble(spec.firstTime ? "Write it big, on the lines!" : wr.say, spec.firstTime ? "せんに あわせて おおきく かいてね。できたら ✨ をおしてね！" : "");
+    if (fr) this.setBubble(fr.say, "すきなように かいてね！ できたら ✨ をおしてね！");
+    else if (wr) this.setBubble(spec.firstTime ? "Write it big, on the lines!" : wr.say, spec.firstTime ? "せんに あわせて おおきく かいてね。できたら ✨ をおしてね！" : "");
     else this.setBubble(spec.firstTime ? "Draw with your mouse or finger!" : `Draw ${spec.wordWithArticle}!`, spec.firstTime ? "マウスや ゆびで かいてね。できたら ✨ をおしてね！" : "");
-    this.finishBtn.classList.remove("ready");
+    this.finishBtn.classList.toggle("ready", !!fr);
     this.redraw();
     this.speakPrompt();
   }
@@ -231,7 +244,7 @@ export class DrawPanel {
   private speakPrompt() {
     const spec = this.spec;
     if (!spec) return;
-    const text = spec.writing ? spec.writing.say : spec.colorWord ? `Draw a ${spec.colorWord.en} ${spec.word}!` : `Draw ${spec.wordWithArticle}!`;
+    const text = spec.free ? spec.free.say : spec.writing ? spec.writing.say : spec.colorWord ? `Draw a ${spec.colorWord.en} ${spec.word}!` : `Draw ${spec.wordWithArticle}!`;
     void tts.speak(text, PEN_VOICE);
   }
 
@@ -497,6 +510,7 @@ export class DrawPanel {
   }
 
   private undo() {
+    if (!this.actions.length) return;
     const last = this.actions.pop();
     if (last === "f") this.fills.pop();
     else this.strokes.pop();
@@ -508,14 +522,14 @@ export class DrawPanel {
   }
 
   private clear() {
-    this.strokes = [];
-    this.fills = [];
+    this.strokes = this.strokes.slice(0, this.locked.strokes);
+    this.fills = this.fills.slice(0, this.locked.fills);
     this.actions = [];
     this.current = null;
     this.penDown = false;
     this.updatePadHint();
     this.redraw();
-    this.finishBtn.classList.remove("ready");
+    this.finishBtn.classList.toggle("ready", !!this.spec?.free);
     this.setBubble("Let's draw!", "");
   }
 
@@ -567,7 +581,7 @@ export class DrawPanel {
   }
 
   private runGuess(pause: boolean) {
-    if (!this.spec || !this.strokes.length) return;
+    if (!this.spec || this.spec.free || !this.strokes.length) return;
     const g = this.deps.guess(this.drawing);
     this.finishBtn.classList.toggle("ready", !!g?.isTarget);
     if (!g) return;

@@ -798,3 +798,70 @@ User plan (supersedes the 3D schoolbag); implemented by Claude directly (user: n
   a following entrance cancels the pending close. `keepDoor` still forces it to stay open.
   Group entrances stay sequential (each awaits the previous arrival), so nobody crowds the threshold.
   *Rejected:* a larger collision radius for everyone (affects all navigation).
+
+## 2026-12-02 — Toy Store and Graphics Shop (two user plans; reviewed by Claude, visual architecture by Claude)
+
+Two optional places on the shop row: the **Toy Store** at the west end, the **Graphics Shop** at the
+east end. Both open with the stationery store's tutorial (`middleOpen`) and never gate the sports
+festival (`festivalOpen` still checks only store, school, zoo, market).
+
+**Town (Claude).** The street extends west (BOUNDS.minX -17 → -26.6) and east (17 → 19.6).
+West to east: TOY STORE (x -22.9) · bakery (scenery, x -18.6) · house x -14.6 (kept) · STATIONERY
+STORE. The house at x 15.4 became the GRAPHICS SHOP (x 16.0); the house at 11.6 still separates it
+from the supermarket. Trees that stood in the extension moved out (x -19.2/-19.4/19.0 → -28.4/-28.6/
+21.8), none removed. The **toy meadow** (fenced lawn behind the toy store, gate in its east fence)
+is reached by extending the park path west; the park, playground, zoo and the area behind the
+stationery store are untouched. Follow camera look.x -18.2..11.8; the map pulled back (y 44) to
+show both ends. Walks between the two end shops reach ~41 m (the core five places stay < 34 m;
+map quick travel covers the ends). Town decorations: kite over the meadow, poster on a new
+noticeboard between the house and the supermarket, banner on the gym's front wall left of its
+door, balloon tied beside the graphics shop, Ken wears his printed T-shirt, Ms. Penny carries her
+tote (`game/shopDecor.ts`).
+
+**Owners.** Mr. Tomo (toy store; grandfather, red apron, round glasses) and Ms. Iro (graphics
+shop; violet bun, yellow apron). They use the existing owner rules unchanged (inside through the
+completion visit, to `OWNER_STATIONS` on the first exit after). Rewards: Toy crown ("Do you like
+toys?") and Artist beret ("Do you like drawing?"), head slot, once each via `PLACE_REWARD`.
+
+**Customers are the existing cast**, not new NPCs (they already have voices, entrances and town
+lives). Toy orders: kite — Taro, "a kite with an **elephant**"; car — Ken, "a red car with an apple";
+top — Yui, "a yellow top with a soccer ball"; kendama — Mr. Green, "a blue kendama with a penguin";
+plush — Mr. Oka, "a panda". Graphics orders: T-shirt — Ken, "a blue T-shirt with a panda"; poster —
+Ms. Mori, "a poster with an apple"; banner — Coach Kato, "a banner with a soccer ball"; balloon —
+Yui, "an orange balloon with a **monkey**"; tote — Ms. Penny, "Do you have a bag with a penguin?".
+*Changed from the plans:* the kite asks for an elephant and the balloon for a monkey, so no
+order repeats the panda (both plans used it twice).
+
+**2D toys (firm).** `toys/toyArt.ts` draws every toy from the child's real Art: diamond kite with
+spars and tail, side-view car with separate spinning wheels and the picture on a door sticker,
+spinning top (picture on the disc, turns with it, wobble = tilt), kendama (ken with big/small cups
+and spike, separate ball carrying the picture, string drawn between), plush (the drawing with a
+felt edge). Shelves show the same pictures on standing cut-outs / wall pieces; displays fill up
+(main + three more). No 3D geometry from drawings.
+
+**Play.** Kite flying is outdoors: a cutaway to the meadow (`townLayout.KITE`), the kite a flat
+textured plane steered in a vertical plane (2D controls). Car, top, kendama and plush use one
+shared 2D play stage (a canvas overlay). Directional control never depends on speech; speech is
+used for the short English exchanges with the mic-free tap fallback.
+
+**Graphics products (3D, printed).** `objects/products.ts`: T-shirt on a mannequin uses the
+character torso shape and the same curved chest-print patch characters wear (`CHEST_PRINT`,
+`Character.setShirt`), poster, waving banner, balloon with a front print cap (never wrapped round
+the sphere), tote with a front print. One texture per design, never per frame.
+
+**Sign.** `graphics/signArt.ts` renders a `SignDesign` (typed / per-letter handwriting / freehand,
+decorations with their position `decoAt`, colours, layout, two-line wrap before shrinking) for the
+designer preview, the board outside and the copy inside. Names are free (≤ 20 chars); the seven
+examples are only suggestions.
+
+**Recognition never restricts creativity.** Commissions recognise only the requested picture
+(`Game.drawFor`), then decorations are free (`Game.drawFree` with that picture locked on the paper:
+Undo/Clear keep it). Free modes never recognise. Shop-name letters are checked one target letter at
+a time against the glyph model (A–Z, a–z) with the existing help ladder; never claimed as word
+recognition.
+
+**Save.** `toys` and `graphics` sections (optional in old saves, sanitised, `v` stays 1): steps,
+designs per kind (`Design {art, color, free?}`, max 4 per kind; the child chooses which to replace
+when full), display choice, kendama challenge level, records, sign, the player's shirt. `store()`
+now reports a refused save so new artwork can tell the child. New Game resets both.
+*Rejected:* generating 3D toys from drawings; new NPC customers; a fixed shop-name list.

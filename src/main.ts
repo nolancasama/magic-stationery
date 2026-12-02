@@ -5,7 +5,7 @@
 import "./ui/styles.css";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
-import { Game } from "./game/game.ts";
+import { Game, ROOM_PLACES } from "./game/game.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
 import { defaults, festivalOpen, placeProgress } from "./game/save.ts";
@@ -65,7 +65,7 @@ async function boot() {
 
   // Debug views for screenshot passes: ?scene=store|school|zoo|market|gym[&fill=1][&view=counter]
   const scene = params.get("scene");
-  if (scene === "store" || scene === "school" || scene === "zoo" || scene === "market" || scene === "gym") {
+  if (scene === "store" || scene === "school" || scene === "zoo" || scene === "market" || scene === "gym" || scene === "toys" || scene === "graphics") {
     await modelReady;
     game.enterRoom(scene, true);
     game.hud.setVisible(true);
@@ -110,7 +110,7 @@ async function boot() {
         game.hud.say("Just a moment!", "ちょっと まってね！");
         return;
       }
-      const who: Record<string, [string, string]> = { store: ["Ms. Penny", "ペニーさん"], school: ["Ms. Mori", "もり先生"], zoo: ["Mr. Oka", "おかさん"], market: ["Mr. Green", "グリーンさん"], gym: ["Coach Kato", "かとう コーチ"] };
+      const who: Record<string, [string, string]> = { store: ["Ms. Penny", "ペニーさん"], school: ["Ms. Mori", "もり先生"], zoo: ["Mr. Oka", "おかさん"], market: ["Mr. Green", "グリーンさん"], gym: ["Coach Kato", "かとう コーチ"], toys: ["Mr. Tomo", "トモさん"], graphics: ["Ms. Iro", "イロさん"] };
       const [en, ja] = who[game.area];
       game.hud.say(`Let's help ${en} first!`, `まず ${ja}を たすけよう！`);
       return;
@@ -127,7 +127,7 @@ async function boot() {
     if (next) game.objective(next.en, next.ja, next.place ? game.town.places[next.place].label.clone().add({ x: 0, y: 0.9, z: 0 }) : null);
     else game.objective(null);
     const picked = await game.waitPlace();
-    if (picked !== "store" && picked !== "school" && picked !== "zoo" && picked !== "market" && picked !== "gym") continue;
+    if (!(ROOM_PLACES as string[]).includes(picked)) continue;
     game.setMarker(null);
     const door = game.town.places[picked].door;
     if (!game.takeQuickTravel()) await game.player.go(door.x, door.z);
@@ -140,7 +140,7 @@ async function boot() {
     if (placeProgress(game.save, picked) >= 1 && !announced.has(picked)) {
       announced.add(picked);
       game.scripting = true;
-      const name: Record<string, [string, string]> = { school: ["School", "がっこう"], zoo: ["Zoo", "どうぶつえん"], market: ["Supermarket", "スーパー"] };
+      const name: Record<string, [string, string]> = { school: ["School", "がっこう"], zoo: ["Zoo", "どうぶつえん"], market: ["Supermarket", "スーパー"], toys: ["Toy Store", "おもちゃや"], graphics: ["Graphics Shop", "グラフィックショップ"] };
       if (picked === "store") {
         await game.say("narrator", "Look! The **Stationery Store** is back in colour!", "みて！ ぶんぼうぐやに いろが もどった！");
         await game.say("narrator", "Now you can go **anywhere** in town! Where do you want to go?", "まちの どこにでも いけるよ！ どこに いく？");

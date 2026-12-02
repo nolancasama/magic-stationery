@@ -13,6 +13,8 @@ import { runMarket } from "./market.ts";
 import { runSchool } from "./school.ts";
 import { runZoo } from "./zoo.ts";
 import { runStore } from "./store.ts";
+import { runToyStore } from "./toyStore.ts";
+import { runGraphics } from "./graphics.ts";
 
 export interface LevelDef {
   place: PlaceId;
@@ -48,6 +50,18 @@ export const LEVELS: Record<PlaceId, LevelDef> = {
     place: "gym",
     focus: "Let's play soccer! Yes, let's! Do you like soccer? What sport do you like? I like ___. Sports equipment, physics.",
     run: runGym,
+    open: middleOpen
+  },
+  toys: {
+    place: "toys",
+    focus: "I want a ... with a ... What colour do you want? Can it fly? Yes, it can. Let's play! Here you are.",
+    run: runToyStore,
+    open: middleOpen
+  },
+  graphics: {
+    place: "graphics",
+    focus: "What is your shop's name? I want a ... with a ... Do you have a ...? What colour? Letters A-Z. Here you are.",
+    run: runGraphics,
     open: middleOpen
   }
 };

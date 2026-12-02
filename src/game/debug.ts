@@ -2,11 +2,15 @@
  * Debug mode (`?debug=1`): build saves at any stage of the game. Pure save
  * editing; the panel (ui/debugPanel.ts) applies them and reloads.
  */
-import { artFromDrawing } from "../draw/art.ts";
+import { artFromDrawing, type Art } from "../draw/art.ts";
 import { glyphExample } from "../recognition/glyphs.ts";
 import {
   defaults,
   GLYPH_CHARS,
+  GRAPHICS_STEPS,
+  PRODUCT_KINDS,
+  TOY_KINDS,
+  TOY_STEPS,
   GYM_SLOT_KEYS,
   GYM_STEPS,
   MARKET_SLOT_KEYS,
@@ -38,7 +42,29 @@ export function completePlace(s: SaveData, place: RoomPlace) {
     s.school = { steps: [...SCHOOL_STEPS], slots: fill(SCHOOL_SLOT_KEYS), glyphs };
   } else if (place === "zoo") s.zoo = { steps: [...ZOO_STEPS], slots: fill(ZOO_SLOT_KEYS) };
   else if (place === "market") s.market = { steps: [...MARKET_STEPS], slots: fill(MARKET_SLOT_KEYS) };
+  else if (place === "toys") completeToys(s);
+  else if (place === "graphics") completeGraphics(s);
   else s.gym = { steps: [...GYM_STEPS], slots: fill(GYM_SLOT_KEYS) };
+}
+
+/** A child-like scribble standing in for real artwork in debug saves. */
+function debugArt(seed: number): Art {
+  const c = ["#e53935", "#1e88e5", "#43a047", "#fb8c00", "#8e24aa"][seed % 5];
+  return { w: 120, h: 120, lw: 9, strokes: [
+    { c, p: [60, 10, 100, 40, 95, 90, 60, 110, 25, 90, 20, 40, 60, 10] },
+    { c: "#2f3a75", p: [45, 50, 46, 52] }, { c: "#2f3a75", p: [75, 50, 76, 52] }, { c: "#2f3a75", p: [42, 75, 60, 88, 78, 75] }
+  ] };
+}
+
+function completeToys(s: SaveData) {
+  s.toys = { ...defaults().toys, steps: [...TOY_STEPS], kendama: 1 };
+  TOY_KINDS.forEach((k, i) => (s.toys.designs[k] = [{ art: debugArt(i), color: null }]));
+}
+
+function completeGraphics(s: SaveData) {
+  s.graphics = { ...defaults().graphics, steps: [...GRAPHICS_STEPS] };
+  s.graphics.sign = { name: "MAGIC PRINTS", method: "typed", letters: Array(12).fill(null), free: null, deco: null, decoAt: null, bg: "#fff59d", fg: "#e91e63", layout: { x: 0.5, y: 0.5, s: 1 } };
+  PRODUCT_KINDS.forEach((k, i) => (s.graphics.designs[k] = [{ art: debugArt(i + 2), color: null }]));
 }
 
 export function resetPlace(s: SaveData, place: RoomPlace) {

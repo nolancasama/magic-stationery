@@ -8,7 +8,7 @@ import { blobShadow, vividMat } from "./materials.ts";
 import { Parts, shade, type Col } from "./parts.ts";
 
 export type HairStyle = "short" | "bob" | "pigtails" | "bun" | "spiky";
-export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilHat" | "starBadge" | "animalEars" | "sportsHeadband";
+export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilHat" | "starBadge" | "animalEars" | "sportsHeadband" | "toyCrown" | "artistBeret";
 
 export interface Look {
   skin: Col;
@@ -191,7 +191,7 @@ function buildHead(look: Look): THREE.BufferGeometry {
   const style = look.hairStyle;
   const extras = look.extras ?? [];
   const pencilHat = extras.includes("pencilHat");
-  const hatted = extras.includes("cap") || extras.includes("yellowHat") || pencilHat;
+  const hatted = extras.includes("cap") || extras.includes("yellowHat") || pencilHat || extras.includes("artistBeret");
   const scalp = new THREE.SphereGeometry(0.288, 18, 8, 0, Math.PI * 2, 0, style === "bob" ? Math.PI * 0.62 : Math.PI * 0.55);
   scalp.rotateX(-0.55);
   scalp.translate(0, 0.005, -0.01);
@@ -252,6 +252,27 @@ function buildHead(look: Look): THREE.BufferGeometry {
     p.sphere(0.043, red, { p: [0.137, 0.137, -0.258] }, 8, 6);
     p.box(0.042, 0.135, 0.014, red, { p: [0.16, 0.071, -0.295], r: [0.26, 0, 0.28] });
   }
+  if (extras.includes("toyCrown")) {
+    // A toy crown: a gold band with five points, each tipped with a coloured bead, and two gems in front.
+    const gold = "#ffc928";
+    p.cyl(0.235, 0.25, 0.09, gold, { p: [0, 0.2, -0.01], r: [-0.12, 0, 0] }, 20);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const x = Math.sin(a) * 0.235, z = Math.cos(a) * 0.235 - 0.01;
+      const y = 0.29 - Math.cos(a) * 0.03;
+      p.cone(0.055, 0.12, gold, { p: [x, y, z] }, 4);
+      p.sphere(0.03, ["#e53935", "#1e88e5", "#43a047", "#8e24aa", "#fb8c00"][i], { p: [x, y + 0.07, z] }, 8, 6);
+    }
+    p.sphere(0.034, "#e53935", { p: [0, 0.2, 0.235], s: [1, 1, 0.5] }, 8, 6);
+    for (const sx of [-1, 1]) p.sphere(0.024, "#1e88e5", { p: [sx * 0.11, 0.21, 0.21], s: [1, 1, 0.5] }, 8, 6);
+  }
+  if (extras.includes("artistBeret")) {
+    // A soft beret tipped to one side, with the little stalk on top.
+    const red = "#d0434b";
+    p.sphere(0.31, red, { p: [0.03, 0.17, -0.02], r: [-0.1, 0, -0.22], s: [1, 0.36, 1] }, 18, 8);
+    p.cyl(0.25, 0.26, 0.04, shade(red, 0.8), { p: [0, 0.13, 0], r: [-0.1, 0, -0.12] }, 18);
+    p.cyl(0.014, 0.02, 0.06, shade(red, 0.75), { p: [0.1, 0.3, -0.02], r: [0, 0, -0.3] }, 6);
+  }
   if (extras.includes("bows")) {
     for (const sx of [-1, 1]) {
       p.sphere(0.05, ec, { p: [sx * 0.31, 0.06, -0.06], s: [1.4, 0.8, 0.6] });
@@ -260,6 +281,29 @@ function buildHead(look: Look): THREE.BufferGeometry {
   const g = p.build();
   g.translate(0, hy, 0);
   return g;
+}
+
+/**
+ * The printable front of the shirt (graphics shop T-shirts): a curved patch on the torso band, above a
+ * hoodie pocket and below the collar. Its UVs span the patch; textures are made at PRINT_ASPECT
+ * (arc width / height) so the child's art keeps its proportions.
+ */
+export const CHEST_PRINT = { bottom: 0.5, top: 0.69, arc: 1.7, lift: 0.004 };
+const bandRadius = (y: number) => THREE.MathUtils.lerp(SHIRT.bottomWidth, SHIRT.topWidth, (y - SHIRT.bottom) / (SHIRT.top - SHIRT.bottom));
+export const PRINT_ASPECT = (CHEST_PRINT.arc * bandRadius((CHEST_PRINT.bottom + CHEST_PRINT.top) / 2)) / (CHEST_PRINT.top - CHEST_PRINT.bottom);
+
+export function chestPrintGeometry(): THREE.BufferGeometry {
+  const c = CHEST_PRINT;
+  const g = new THREE.CylinderGeometry(bandRadius(c.top) + c.lift, bandRadius(c.bottom) + c.lift, c.top - c.bottom, 14, 1, true, -c.arc / 2, c.arc);
+  g.translate(0, (c.top + c.bottom) / 2, 0);
+  return g;
+}
+
+/** The chest print as a mesh in body space (a child of the body mesh, so it follows every pose). */
+export function chestPrintMesh(map: THREE.Texture): THREE.Mesh {
+  const m = new THREE.Mesh(chestPrintGeometry(), new THREE.MeshLambertMaterial({ map, transparent: true, alphaTest: 0.05, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.name = "chestPrint";
+  return m;
 }
 
 function buildBody(look: Look): THREE.BufferGeometry {
@@ -470,14 +514,59 @@ export class Character {
     if (this.poseUntil <= this.time) this.pose = pose;
   }
 
+  private worn: { extras: readonly Extra[]; apronColor?: Col } = { extras: [] };
+  private shirtColor: Col | null = null;
+  private print: THREE.Mesh | null = null;
+
   /** Merge outfit details into the existing body and head draw calls. */
   setAccessories(extras: readonly Extra[], apronColor?: Col) {
-    const look = { ...this.look, apronColor: apronColor ?? this.look.apronColor, extras: [...(this.look.extras ?? []), ...extras] };
-    this.hasApron = look.extras.includes("apron");
+    this.worn = { extras: [...extras], apronColor };
+    this.rebuildOutfit();
+  }
+
+  /**
+   * A printed T-shirt (graphics shop, 2026-12-02): the shirt takes `color` (null = the usual shirt) and
+   * `print` (a texture at PRINT_ASPECT, or null) sits on the chest and follows every pose. An apron
+   * covers the chest, so it hides the print. The caller owns the texture.
+   */
+  setShirt(color: Col | null, print: THREE.Texture | null) {
+    this.shirtColor = color;
+    if (this.print) {
+      this.print.removeFromParent();
+      this.print.geometry.dispose();
+      (this.print.material as THREE.Material).dispose();
+      this.print = null;
+    }
+    if (print) {
+      this.print = chestPrintMesh(print);
+      this.body.add(this.print);
+    }
+    this.rebuildOutfit();
+  }
+
+  get shirtPrinted(): boolean {
+    return !!this.print?.visible;
+  }
+
+  private rebuildOutfit() {
+    const look: Look = {
+      ...this.look,
+      shirt: this.shirtColor ?? this.look.shirt,
+      apronColor: this.worn.apronColor ?? this.look.apronColor,
+      extras: [...(this.look.extras ?? []), ...this.worn.extras]
+    };
+    this.hasApron = look.extras!.includes("apron");
+    if (this.print) this.print.visible = !this.hasApron;
     this.head.geometry.dispose();
     this.body.geometry.dispose();
     this.head.geometry = buildHead(look);
     this.body.geometry = buildBody(look);
+    const arm = buildArm(look);
+    for (const g of [this.armL, this.armR]) {
+      const mesh = g.children.find((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh && c !== this.hand)!;
+      if (g === this.armL) mesh.geometry.dispose();
+      mesh.geometry = arm;
+    }
   }
 
   walkTo(x: number, z: number): Promise<void> {

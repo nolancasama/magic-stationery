@@ -10,10 +10,12 @@
 import * as THREE from "three";
 import { addSchoolyardGoal } from "../../objects/gym.ts";
 import { Character } from "../characters.ts";
-import { makeRestoreUniforms, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
+import { makeRestoreUniforms, vividMat, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
 import type { NavMap } from "../nav.ts";
 import { Parts, shade } from "../parts.ts";
 import { signTexture } from "../signs.ts";
+import { buildProduct, type Product } from "../../objects/products.ts";
+import type { Design, ProductKind } from "../../game/save.ts";
 import * as L from "./townLayout.ts";
 
 export { SCHOOL_WINDOW } from "./townLayout.ts";
@@ -26,6 +28,7 @@ export interface Place {
   name: string;
   ja: string;
   group: THREE.Group;
+  sign: THREE.Mesh;
   uniforms: RestoreUniforms;
   door: { x: number; z: number };
   label: THREE.Vector3;
@@ -103,6 +106,144 @@ function neighbour(p: Parts, x: number, z: number, w: number, d: number, wall: s
   p.box(0.9, 0.6, 0.06, "#ffffff", { p: [x + w * 0.2, 1.45, z + d / 2 + 0.02] });
   p.box(0.76, 0.48, 0.07, "#cfe8f7", { p: [x + w * 0.2, 1.45, z + d / 2 + 0.025] });
   p.box(w + 0.1, 0.08, 0.1, shade(wall, 0.8), { p: [x, 0.04, z + d / 2 + 0.02] });
+}
+
+/** A diamond kite on a shop window (flat, facing the street). */
+function windowKite(p: Parts, x: number, y: number, z: number, s: number, color: string) {
+  p.box(0.36 * s, 0.36 * s, 0.02, color, { p: [x, y, z], r: [0, 0, Math.PI / 4] });
+  p.box(0.012, 0.5 * s, 0.025, "#7a5236", { p: [x, y, z + 0.005] });
+  p.box(0.5 * s, 0.012, 0.025, "#7a5236", { p: [x, y, z + 0.005] });
+  for (let i = 0; i < 3; i++) p.box(0.07 * s, 0.05 * s, 0.02, ["#e53935", "#fdd835", "#1e88e5"][i], { p: [x + Math.sin(i * 1.4) * 0.05, y - 0.3 * s - i * 0.1 * s, z] });
+}
+
+/** The toy store (2026-12-02): a traditional neighbourhood toy shop, wood and red-and-yellow stripes. */
+function buildToyStore(p: Parts): Facade {
+  const facade = house(p, 4.8, 3.2, 3.4, "#fff2d0", "#e8453c");
+  const fz = 1.7;
+  // Wooden corner posts and a beam under the sign.
+  for (const x of [-2.33, 2.33]) p.box(0.18, 3.2, 0.16, "#a0643c", { p: [x, 1.6, fz + 0.04] });
+  p.box(4.84, 0.12, 0.14, "#a0643c", { p: [0, 2.42, fz + 0.05] });
+  // The big display window: a sky-blue backdrop with toys in front of it, framed in wood.
+  const wx = -0.95;
+  p.box(2.66, 1.56, 0.06, "#8a5a36", { p: [wx, 1.27, fz + 0.02] });
+  p.box(2.46, 1.36, 0.07, "#dff1fb", { p: [wx, 1.29, fz + 0.03] });
+  p.box(2.8, 0.08, 0.26, "#8a5a36", { p: [wx, 0.5, fz + 0.12] });
+  windowKite(p, wx - 0.8, 1.62, fz + 0.09, 1, "#e53935");
+  windowKite(p, wx - 0.1, 1.74, fz + 0.09, 0.9, "#1e88e5");
+  windowKite(p, wx + 0.66, 1.6, fz + 0.09, 1, "#fdd835");
+  // A teddy bear, a toy car and a spinning top on the sill.
+  const tz = fz + 0.16;
+  p.sphere(0.16, "#b07a4a", { p: [wx + 0.62, 0.7, tz] }, 10, 8).sphere(0.12, "#b07a4a", { p: [wx + 0.62, 0.93, tz] }, 10, 8);
+  for (const sx of [-1, 1]) p.sphere(0.05, "#8d5a33", { p: [wx + 0.62 + sx * 0.09, 1.04, tz] }, 6, 5);
+  p.sphere(0.04, "#f3d9b8", { p: [wx + 0.62, 0.9, tz + 0.1] }, 6, 5);
+  p.rbox(0.44, 0.14, 0.18, 0.05, "#e53935", { p: [wx - 0.75, 0.66, tz] }).box(0.22, 0.1, 0.16, "#ef9a9a", { p: [wx - 0.78, 0.77, tz] });
+  for (const dx of [-0.13, 0.13]) p.cyl(0.055, 0.055, 0.2, "#263238", { p: [wx - 0.75 + dx, 0.58, tz], r: [Math.PI / 2, 0, 0] }, 10);
+  p.cone(0.15, 0.18, "#fdd835", { p: [wx - 0.08, 0.66, tz], r: [Math.PI, 0, 0] }, 10).cyl(0.16, 0.16, 0.05, "#43a047", { p: [wx - 0.08, 0.77, tz] }, 12);
+  p.cyl(0.02, 0.02, 0.1, "#a0643c", { p: [wx - 0.08, 0.84, tz] }, 6);
+  // Wooden sliding door with glass, and a short red noren over it.
+  const dx = L.PLACES.toys.door.x - L.PLACES.toys.at.x;
+  p.box(1.04, 2.1, 0.08, "#8a5a36", { p: [dx, 1.05, fz + 0.02] });
+  p.box(0.4, 1.56, 0.09, "#cfe8f7", { p: [dx - 0.22, 1.18, fz + 0.025] }).box(0.4, 1.56, 0.09, "#cfe8f7", { p: [dx + 0.22, 1.18, fz + 0.025] });
+  for (let i = 0; i < 3; i++) p.box(0.32, 0.36, 0.025, "#e8453c", { p: [dx - 0.34 + i * 0.34, 1.93, fz + 0.1] });
+  // Striped awning over the window and the door.
+  for (let i = 0; i < 9; i++) p.box(0.535, 0.42, 0.6, i % 2 ? "#ffd54f" : "#e8453c", { p: [-2.14 + i * 0.535, 2.2, fz + 0.3], r: [0.55, 0, 0] });
+  // On the roof: a giant spinning top and a pinwheel.
+  const roof = 3.45;
+  p.cone(0.62, 0.55, "#ffca28", { p: [-1.1, roof + 0.3, 0.1], r: [Math.PI, 0, 0] }, 14);
+  p.cyl(0.66, 0.66, 0.16, "#e8453c", { p: [-1.1, roof + 0.62, 0.1] }, 18).cyl(0.5, 0.52, 0.03, "#ffffff", { p: [-1.1, roof + 0.71, 0.1] }, 18);
+  p.cyl(0.07, 0.08, 0.36, "#a0643c", { p: [-1.1, roof + 0.88, 0.1] }, 8);
+  p.cyl(0.035, 0.035, 1.2, "#a0643c", { p: [1.4, roof + 0.6, 0.6] }, 6);
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + 0.4;
+    p.box(0.42, 0.22, 0.02, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [1.4 + Math.cos(a) * 0.2, roof + 1.2 + Math.sin(a) * 0.2, 0.64], r: [0, 0, a + 0.5] });
+  }
+  return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: facade.frontZ };
+}
+
+/** The graphics shop (2026-12-02): white walls, CMYK stripes, a paint splash, and a big empty signboard. */
+function buildGraphicsShop(p: Parts): Facade {
+  house(p, 4.4, 3.3, 3.4, "#fbfbfb", "#37474f");
+  const fz = 1.7;
+  // Printer's colours along the bottom of the wall.
+  ["#00bcd4", "#ec407a", "#ffeb3b", "#455a64"].forEach((c, i) => p.box(4.42, 0.09, 0.04, c, { p: [0, 0.16 + i * 0.09, fz + 0.01] }));
+  // Big display window: a T-shirt and two posters on show.
+  const wx = -0.85;
+  p.box(2.5, 1.56, 0.06, "#37474f", { p: [wx, 1.25, fz + 0.02] });
+  p.box(2.3, 1.36, 0.07, "#e9f7fb", { p: [wx, 1.26, fz + 0.03] });
+  p.box(0.62, 0.66, 0.03, "#ffffff", { p: [wx - 0.55, 1.15, fz + 0.08] });
+  for (const sx of [-1, 1]) p.box(0.24, 0.2, 0.03, "#ffffff", { p: [wx - 0.55 + sx * 0.36, 1.38, fz + 0.08], r: [0, 0, sx * -0.6] });
+  p.sphere(0.13, "#ec407a", { p: [wx - 0.55, 1.18, fz + 0.1], s: [1, 1, 0.2] }, 10, 6).sphere(0.07, "#00bcd4", { p: [wx - 0.45, 1.28, fz + 0.11], s: [1, 1, 0.2] }, 8, 5);
+  p.box(0.5, 0.68, 0.03, "#37474f", { p: [wx + 0.2, 1.3, fz + 0.08] }).box(0.42, 0.6, 0.035, "#ffeb3b", { p: [wx + 0.2, 1.3, fz + 0.08] });
+  p.sphere(0.12, "#43a047", { p: [wx + 0.2, 1.36, fz + 0.1], s: [1, 1, 0.2] }, 10, 6);
+  p.box(0.5, 0.68, 0.03, "#37474f", { p: [wx + 0.82, 1.3, fz + 0.08] }).box(0.42, 0.6, 0.035, "#b3e5fc", { p: [wx + 0.82, 1.3, fz + 0.08] });
+  p.cone(0.14, 0.24, "#ec407a", { p: [wx + 0.82, 1.32, fz + 0.1] }, 5);
+  // Glass door.
+  const dx = L.PLACES.graphics.door.x - L.PLACES.graphics.at.x;
+  p.box(1.02, 2.1, 0.08, "#37474f", { p: [dx, 1.05, fz + 0.02] }).box(0.84, 1.9, 0.09, "#d8f1fa", { p: [dx, 1.08, fz + 0.025] });
+  p.box(0.06, 0.4, 0.06, "#b0bec5", { p: [dx - 0.32, 1.05, fz + 0.09] });
+  // Paint splash running down the right-hand corner.
+  for (const [x, y, r, c] of [[2.0, 2.0, 0.2, "#ec407a"], [1.86, 1.72, 0.09, "#ec407a"], [2.06, 1.5, 0.06, "#ec407a"], [1.9, 2.18, 0.12, "#00bcd4"], [2.08, 2.24, 0.08, "#ffeb3b"]] as const) {
+    p.sphere(r, c, { p: [x, y, fz + 0.02], s: [1, 1, 0.12] }, 10, 6);
+  }
+  p.box(0.06, 0.3, 0.02, "#ec407a", { p: [1.96, 1.83, fz + 0.025] });
+  // The signboard: a dark frame; the sign itself is the child's (TownArea.setGraphicsSign).
+  const sg = L.GRAPHICS_SIGN;
+  const signY = 2.66;
+  p.box(sg.w + 0.16, sg.h + 0.16, 0.1, "#37474f", { p: [0, signY, fz + 0.05] });
+  // On the roof: a giant paintbrush dipped in magenta, and three paint pots.
+  const roof = 3.55;
+  p.cyl(0.07, 0.09, 2.0, "#ffca28", { p: [-0.3, roof + 0.32, 0.2], r: [0, 0, Math.PI / 2 - 0.25] }, 8);
+  p.cyl(0.11, 0.1, 0.18, "#b0bec5", { p: [0.72, roof + 0.58, 0.2], r: [0, 0, Math.PI / 2 - 0.25] }, 8);
+  p.cone(0.14, 0.42, "#ec407a", { p: [1.0, roof + 0.66, 0.2], r: [0, 0, -Math.PI / 2 - 0.25] }, 8);
+  ["#00bcd4", "#ec407a", "#ffeb3b"].forEach((c, i) => {
+    p.cyl(0.2, 0.18, 0.3, "#eceff1", { p: [-1.5 + i * 0.5, roof + 0.15, -0.6] }, 12);
+    p.cyl(0.18, 0.18, 0.02, c, { p: [-1.5 + i * 0.5, roof + 0.31, -0.6] }, 12);
+  });
+  return { width: sg.w, bottom: signY - sg.h / 2, top: signY + sg.h / 2, frontZ: fz + 0.1 };
+}
+
+/** The bakery between the toy store and the house (scenery): a cream shop front with a blue awning. */
+function bakery(p: Parts, b: typeof L.BAKERY) {
+  const h = 2.5;
+  const fz = b.z + b.d / 2;
+  p.box(b.w, h, b.d, "#fbe9d0", { p: [b.x, h / 2, b.z] });
+  gable(p, b.w + 0.4, b.d + 0.5, 1.0, "#9a5c48", b.x, h, b.z);
+  p.box(1.5, 1.0, 0.06, "#8a5a36", { p: [b.x - 0.45, 1.25, fz + 0.02] }).box(1.36, 0.86, 0.07, "#fff8e8", { p: [b.x - 0.45, 1.25, fz + 0.025] });
+  for (let i = 0; i < 4; i++) p.capsule(0.07, 0.16, ["#d7a86e", "#c8894f", "#e0b47c", "#c8894f"][i], { p: [b.x - 0.9 + i * 0.3, 1.05, fz + 0.09], r: [0, 0, Math.PI / 2] });
+  p.box(0.8, 1.6, 0.06, "#6d4c41", { p: [b.x + 0.8, 0.8, fz + 0.02] });
+  for (let i = 0; i < 6; i++) p.box(0.5, 0.36, 0.45, i % 2 ? "#ffffff" : "#5c7fb5", { p: [b.x - 1.25 + i * 0.5, 1.98, fz + 0.22], r: [0.55, 0, 0] });
+  p.box(b.w + 0.1, 0.08, 0.1, "#cdb79a", { p: [b.x, 0.04, fz + 0.02] });
+}
+
+/** The graphics shop's board before the child makes a sign: blank, with a faint dashed outline. */
+function blankSignTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = Math.round(512 / L.GRAPHICS_SIGN_ASPECT);
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#f4f1ea";
+  g.fillRect(0, 0, c.width, c.height);
+  g.setLineDash([14, 10]);
+  g.lineWidth = 5;
+  g.strokeStyle = "#c9c2b4";
+  g.strokeRect(14, 14, c.width - 28, c.height - 28);
+  g.fillStyle = "#c9c2b4";
+  g.font = `bold ${Math.round(c.height * 0.42)}px Arial, sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText("?", c.width / 2, c.height / 2);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Shop products and toys out in town (`TownArea.setShopDecor`). */
+export interface TownDecor {
+  /** The finished kite flying over the toy meadow (a texture of `toyArt.toyPicture("kite")`-style art). */
+  kite: THREE.Texture | null;
+  poster: Design | null;
+  banner: Design | null;
+  balloon: Design | null;
 }
 
 const SPECS: PlaceSpec[] = [
@@ -238,6 +379,26 @@ const SPECS: PlaceSpec[] = [
     }
   },
   {
+    id: "toys",
+    name: "Toy Store",
+    ja: "おもちゃや",
+    label: 4.9,
+    signText: "TOY STORE",
+    signColor: "#e8453c",
+    signMax: 3.2,
+    build: buildToyStore
+  },
+  {
+    id: "graphics",
+    name: "Graphics Shop",
+    ja: "グラフィックショップ",
+    label: 5.0,
+    signText: "",
+    signColor: "#ffffff",
+    signMax: L.GRAPHICS_SIGN.w,
+    build: buildGraphicsShop
+  },
+  {
     id: "gym",
     name: "Gym",
     ja: "たいいくかん",
@@ -280,6 +441,8 @@ export class TownArea {
   private windowCracked!: THREE.Mesh;
   private onlooker: Character | null = null;
   private lastUpdate = 0;
+  private decor!: { kite: THREE.Group; kiteFace: THREE.Mesh; poster: THREE.Group; banner: THREE.Group; balloon: THREE.Group; products: Partial<Record<ProductKind, Product>> };
+  private graphicsSign: THREE.Texture | null = null;
 
   constructor() {
     this.scene.background = new THREE.Color("#c9d6e3");
@@ -343,9 +506,10 @@ export class TownArea {
       const facade = s.build(p);
       group.add(p.mesh(worldMaterial({}, uniforms)));
       if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
-      const width = Math.min(facade.width * 0.82, s.signMax);
-      const height = Math.min(0.55, facade.top - facade.bottom - 0.06);
-      const map = signTexture(s.signText, { w: 512, h: Math.round(512 * height / width), bg: s.signColor, fg: "#ffffff", border: "#ffffff" });
+      const custom = s.id === "graphics";
+      const width = custom ? L.GRAPHICS_SIGN.w : Math.min(facade.width * 0.82, s.signMax);
+      const height = custom ? L.GRAPHICS_SIGN.h : Math.min(0.55, facade.top - facade.bottom - 0.06);
+      const map = custom ? blankSignTexture() : signTexture(s.signText, { w: 512, h: Math.round(512 * height / width), bg: s.signColor, fg: "#ffffff", border: "#ffffff" });
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(width, height), worldBasicMaterial({ map, transparent: true }, uniforms));
       sign.position.set(0, (facade.bottom + facade.top) / 2, facade.frontZ + 0.035);
       group.add(sign);
@@ -360,10 +524,11 @@ export class TownArea {
       hot.userData.place = s.id;
       this.scene.add(hot);
       const label = new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
-      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, uniforms, door: { ...lay.door }, label, hotspot: hot };
+      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, sign, uniforms, door: { ...lay.door }, label, hotspot: hot };
     }
     this.places = places;
     this.nav = L.townNav();
+    this.decor = this.buildShopDecor();
     // Window and onlooker follow the save: Game.enterTown sets them on every visit.
     this.setWindowBroken(false);
   }
@@ -392,6 +557,11 @@ export class TownArea {
     // Paths from the pavement to the doors (round the backs of the shop row).
     flat(street, { x: L.PLACES.store.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
     flat(street, { x: L.PLACES.market.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
+    flat(street, { x: L.PLACES.toys.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
+    flat(street, { x: L.PLACES.graphics.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
+    // The toy meadow: a lighter lawn, and the park path continued to its gate.
+    flat(street, area(L.TOY_MEADOW), 0.012, "#a6d88a");
+    flat(street, area(L.MEADOW_PATH), 0.02, "#e8dcc6");
     // The schoolyard: packed earth with a white running track.
     flat(campus, area(L.SCHOOLYARD), 0.02, "#e4cfa3");
     flat(campus, area({ minX: L.SCHOOLYARD.minX, maxX: L.SCHOOLYARD.maxX, minZ: -11.9, maxZ: L.SCHOOLYARD.minZ }), 0.022, "#e8dcc6");
@@ -404,6 +574,8 @@ export class TownArea {
 
   private buildStreetThings(street: Parts, shops: Parts) {
     for (const [x, z, w, d, wall, roof] of L.HOUSES) neighbour(shops, x, z, w, d, wall, roof);
+    bakery(shops, L.BAKERY);
+    this.buildMeadow(street);
     for (const [x, z, w, d, wall, roof] of L.FAR_HOUSES) {
       neighbour(street, x, z, w, d, wall, roof);
       // Low garden walls in front (they face away: the camera sees their backs).
@@ -538,6 +710,107 @@ export class TownArea {
     return g;
   }
 
+  /** The toy meadow: a white picket fence round three sides (a gate in the east side), a windsock. */
+  private buildMeadow(p: Parts) {
+    const m = L.TOY_MEADOW;
+    const fence = (x0: number, z0: number, x1: number, z1: number) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const n = Math.max(1, Math.round(len / 0.5));
+      for (let i = 0; i <= n; i++) p.box(0.08, 0.7, 0.08, "#fafafa", { p: [x0 + ((x1 - x0) * i) / n, 0.35, z0 + ((z1 - z0) * i) / n] });
+      const r: [number, number, number] = [0, Math.atan2(x1 - x0, z1 - z0), 0];
+      for (const y of [0.28, 0.55]) p.box(0.04, 0.06, len, "#eeeeee", { p: [(x0 + x1) / 2, y, (z0 + z1) / 2], r });
+    };
+    fence(m.minX, m.minZ, m.minX, 0.3);
+    fence(m.minX, m.minZ, m.maxX, m.minZ);
+    fence(m.maxX, m.minZ, m.maxX, L.MEADOW_GATE.minZ);
+    fence(m.maxX, L.MEADOW_GATE.maxZ, m.maxX, 0.3);
+    // Gate posts with a little arch.
+    for (const z of [L.MEADOW_GATE.minZ, L.MEADOW_GATE.maxZ]) p.box(0.14, 1.9, 0.14, "#e8453c", { p: [m.maxX, 0.95, z] });
+    p.box(0.16, 0.16, L.MEADOW_GATE.maxZ - L.MEADOW_GATE.minZ + 0.3, "#ffd54f", { p: [m.maxX, 1.95, (L.MEADOW_GATE.minZ + L.MEADOW_GATE.maxZ) / 2] });
+    // A windsock on a pole in the far corner.
+    p.cyl(0.04, 0.05, 2.8, "#b0bec5", { p: [m.minX + 0.7, 1.4, m.minZ + 0.6] }, 8);
+    for (let i = 0; i < 4; i++) p.cyl(0.16 - i * 0.025, 0.14 - i * 0.025, 0.22, i % 2 ? "#ffffff" : "#ff7043", { p: [m.minX + 0.85 + i * 0.21, 2.65, m.minZ + 0.6], r: [0, 0, Math.PI / 2] }, 10);
+  }
+
+  /** Product and toy decorations in town; hidden until the child makes them. */
+  private buildShopDecor() {
+    // The kite over the meadow: a face plane, its string down to a peg, and a short tail.
+    const kite = new THREE.Group();
+    const kiteFace = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.0), new THREE.MeshLambertMaterial({ transparent: true, alphaTest: 0.05, side: THREE.DoubleSide }));
+    kite.add(kiteFace);
+    const k = L.MEADOW_KITE;
+    const peg = new THREE.Vector3(L.TOY_MEADOW.maxX - 1.4 - k.x, -k.y, 1.6);
+    const string = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, peg.length(), 4), new THREE.MeshBasicMaterial({ color: "#5d4037" }));
+    string.position.copy(peg).multiplyScalar(0.5);
+    string.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), peg.clone().normalize());
+    kite.add(string);
+    kite.position.set(k.x, k.y, k.z);
+    kite.visible = false;
+    this.scene.add(kite);
+    // The noticeboard between the house and the supermarket: two posts, a roof, a cork board.
+    const nb = L.NOTICEBOARD;
+    const board = new Parts();
+    for (const sx of [-1, 1]) board.box(0.08, 1.9, 0.08, "#6d4c41", { p: [nb.x + sx * (nb.w / 2 - 0.04), 0.95, nb.z] });
+    board.box(nb.w, 0.95, 0.06, "#8d6e63", { p: [nb.x, 1.38, nb.z] }).box(nb.w - 0.08, 0.87, 0.065, "#e3c49a", { p: [nb.x, 1.38, nb.z] });
+    board.box(nb.w + 0.2, 0.08, 0.3, "#5d4037", { p: [nb.x, 1.92, nb.z + 0.04], r: [0.25, 0, 0] });
+    this.scene.add(board.mesh(worldMaterial({}, this.districts.shops)));
+    const poster = new THREE.Group();
+    poster.position.set(nb.x, 1.0, nb.z + 0.05);
+    poster.scale.setScalar(0.88);
+    poster.visible = false;
+    this.scene.add(poster);
+    // The banner on the gym's front wall, left of the door.
+    const gym = L.PLACES.gym;
+    const banner = new THREE.Group();
+    banner.position.set(L.GYM_BANNER.x, L.GYM_BANNER.top, gym.at.z + 3.6 / 2 + 0.05);
+    banner.scale.setScalar(L.GYM_BANNER.scale);
+    banner.visible = false;
+    this.scene.add(banner);
+    const balloon = new THREE.Group();
+    balloon.position.set(L.TOWN_BALLOON.x, 0, L.TOWN_BALLOON.z);
+    const weight = new Parts();
+    weight.cyl(0.09, 0.11, 0.12, "#78909c", { p: [0, 0.06, 0] }, 10);
+    balloon.add(weight.mesh(vividMat));
+    balloon.visible = false;
+    this.scene.add(balloon);
+    return { kite, kiteFace, poster, banner, balloon, products: {} };
+  }
+
+  /**
+   * The child's sign on the graphics shop (a texture at GRAPHICS_SIGN_ASPECT), or null for the blank
+   * board. The caller owns the texture; the previous one is disposed here.
+   */
+  setGraphicsSign(map: THREE.Texture | null) {
+    const mat = this.places.graphics.sign.material as THREE.MeshBasicMaterial;
+    if (this.graphicsSign && this.graphicsSign !== map) this.graphicsSign.dispose();
+    this.graphicsSign = map;
+    mat.map = map ?? blankSignTexture();
+    mat.needsUpdate = true;
+  }
+
+  /** Show the shops' products and toys around town (from the save, on every town visit). */
+  setShopDecor(d: TownDecor) {
+    const dec = this.decor;
+    const kiteMat = dec.kiteFace.material as THREE.MeshLambertMaterial;
+    if (kiteMat.map && kiteMat.map !== d.kite) kiteMat.map.dispose();
+    kiteMat.map = d.kite;
+    kiteMat.needsUpdate = true;
+    dec.kite.visible = !!d.kite;
+    const place = (kind: ProductKind, holder: THREE.Group, design: Design | null) => {
+      dec.products[kind]?.dispose();
+      dec.products[kind]?.root.removeFromParent();
+      delete dec.products[kind];
+      holder.visible = !!design;
+      if (!design) return;
+      const prod = buildProduct(kind, design);
+      holder.add(prod.root);
+      dec.products[kind] = prod;
+    };
+    place("poster", dec.poster, d.poster);
+    place("banner", dec.banner, d.banner);
+    place("balloon", dec.balloon, d.balloon);
+  }
+
   /** The baseball cutaway breaks the pane; the game keeps it broken once baseball is done (`Game.enterTown`). */
   setWindowBroken(broken: boolean) {
     this.windowWhole.visible = !broken;
@@ -663,6 +936,12 @@ export class TownArea {
   update(t: number) {
     if (this.onlooker?.root.visible) this.onlooker.update(Math.min(t - this.lastUpdate, 0.05));
     this.lastUpdate = t;
+    for (const prod of Object.values(this.decor.products)) prod?.update(t);
+    if (this.decor.kite.visible) {
+      const k = L.MEADOW_KITE;
+      this.decor.kite.position.set(k.x + Math.sin(t * 0.5) * 0.4, k.y + Math.sin(t * 0.83) * 0.25, k.z);
+      this.decor.kiteFace.rotation.z = Math.sin(t * 1.1) * 0.12;
+    }
     if (!this.balloons.visible) return;
     for (const b of this.balloons.children) b.position.y = 4.1 + Math.sin(t * 1.3 + (b.userData.phase as number)) * 0.08;
   }

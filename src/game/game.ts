@@ -35,6 +35,8 @@ import { ClassroomArea } from "../world/areas/classroom.ts";
 import { ZooArea } from "../world/areas/zoo.ts";
 import { MarketArea } from "../world/areas/market.ts";
 import { GymArea } from "../world/areas/gym.ts";
+import { ToyStoreArea } from "../world/areas/toyStore.ts";
+import { GraphicsArea } from "../world/areas/graphics.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
 import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS } from "../world/areas/townLayout.ts";
 import { GLYPH_POLICY, glyphExample, glyphName, glyphNameJa, glyphScore, judgeGlyph, splitGlyphs, type GlyphVerdict } from "../recognition/glyphs.ts";
@@ -50,6 +52,7 @@ import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorE
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
+import { clearTownCarry, dressCast, dressPlayer, syncGraphicsDisplays, syncToyDisplays, syncTownDecor } from "./shopDecor.ts";
 import {
   festivalOpen,
   middleOpen,
@@ -57,6 +60,10 @@ import {
   GYM_SLOT_KEYS,
   GYM_STEPS,
   gymUnits,
+  TOY_STEPS,
+  toyUnits,
+  GRAPHICS_STEPS,
+  graphicsUnits,
   MARKET_SLOT_KEYS,
   MARKET_STEPS,
   marketUnits,
@@ -80,13 +87,14 @@ import {
   type Step,
 } from "./save.ts";
 
-export type NpcId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro";
-/** The level rooms (places with a scene of their own), in unlock order. */
-export type RoomPlace = "store" | "school" | "zoo" | "market" | "gym";
-export const ROOM_PLACES: RoomPlace[] = ["store", "school", "zoo", "market", "gym"];
-const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato" };
+export type NpcId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro";
+/** The level rooms (places with a scene of their own), in unlock order. The toy store and the graphics
+ *  shop (2026-12-02) are optional: they never gate the sports festival. */
+export type RoomPlace = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics";
+export const ROOM_PLACES: RoomPlace[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics"];
+export const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro" };
 const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
-  store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS
+  store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS, toys: TOY_STEPS, graphics: GRAPHICS_STEPS
 };
 const CLASSMATES: readonly NpcId[] = ["ken", "yui", "taro"];
 
@@ -233,6 +241,8 @@ export class Game {
   private zooArea: ZooArea | null = null;
   private marketArea: MarketArea | null = null;
   private gymArea: GymArea | null = null;
+  private toyArea: ToyStoreArea | null = null;
+  private graphicsArea: GraphicsArea | null = null;
   private marker: THREE.Vector3 | null = null;
   private slotWait: { ids: string[]; resolve: (id: string) => void; pick?: boolean } | null = null;
   private pickedIndex: number | undefined;
@@ -304,11 +314,15 @@ export class Game {
       kato: new Character(CAST.kato.look),
       ken: new Character(CAST.ken.look),
       yui: new Character(CAST.yui.look),
-      taro: new Character(CAST.taro.look)
+      taro: new Character(CAST.taro.look),
+      tomo: new Character(CAST.tomo.look),
+      iro: new Character(CAST.iro.look)
     };
     this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode,
       undefined, (art, tint) => this.makeItem("schoolbag", 0, art, tint)));
     this.characters = [this.player, ...Object.values(this.cast)];
+    dressCast(this.save, this.cast);
+    dressPlayer(this.save, this.player);
     this.obstruction = new ObstructionFade(this.characters);
     this.player.onStep = () => audio.step();
     this.dialogue.onSpeaking = (who, on) => {
@@ -380,7 +394,19 @@ export class Game {
     return (this.gymArea ??= new GymArea());
   }
 
+  /** The toy store scene is built the first time it is needed. */
+  get toys(): ToyStoreArea {
+    return (this.toyArea ??= new ToyStoreArea());
+  }
+
+  /** The graphics shop scene is built the first time it is needed. */
+  get graphics(): GraphicsArea {
+    return (this.graphicsArea ??= new GraphicsArea());
+  }
+
   areaOf(place: RoomPlace): RoomArea {
+    if (place === "toys") return this.toys;
+    if (place === "graphics") return this.graphics;
     if (place === "store") return this.store;
     if (place === "school") return this.school;
     if (place === "zoo") return this.zoo;
@@ -402,6 +428,8 @@ export class Game {
     if (place === "school") return { steps: this.save.school.steps, slots: this.save.school.slots, order: SCHOOL_STEPS, keys: SCHOOL_SLOT_KEYS };
     if (place === "zoo") return { steps: this.save.zoo.steps, slots: this.save.zoo.slots, order: ZOO_STEPS, keys: ZOO_SLOT_KEYS };
     if (place === "market") return { steps: this.save.market.steps, slots: this.save.market.slots, order: MARKET_STEPS, keys: MARKET_SLOT_KEYS };
+    if (place === "toys") return { steps: this.save.toys.steps, slots: this.save.toys.slots, order: TOY_STEPS, keys: [] };
+    if (place === "graphics") return { steps: this.save.graphics.steps, slots: this.save.graphics.slots, order: GRAPHICS_STEPS, keys: [] };
     return { steps: this.save.gym.steps, slots: this.save.gym.slots, order: GYM_STEPS, keys: GYM_SLOT_KEYS };
   }
 
@@ -410,6 +438,8 @@ export class Game {
     if ((STORE_STEPS as Step[]).includes(step)) return "store";
     if ((SCHOOL_STEPS as Step[]).includes(step)) return "school";
     if ((ZOO_STEPS as Step[]).includes(step)) return "zoo";
+    if ((TOY_STEPS as Step[]).includes(step)) return "toys";
+    if ((GRAPHICS_STEPS as Step[]).includes(step)) return "graphics";
     return (MARKET_STEPS as Step[]).includes(step) ? "market" : "gym";
   }
 
@@ -1113,6 +1143,8 @@ export class Game {
     this.player.place(room.door.x - 0.6, room.door.z, -Math.PI / 2);
     if (!this.hostAway) this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
     this.rebuildSlots();
+    this.syncShops();
+    clearTownCarry(this.cast.penny);
     this.setRoomLevel(this.roomLevel(), true);
     this.focus(room.views.overview, true);
     this.hud.setVisible(true);
@@ -1163,6 +1195,7 @@ export class Game {
     this.hud.showMap(true);
     this.updateTownFollow(true);
     this.startStrollers();
+    this.syncShops();
     if (newlyComplete && from) {
       const owner = this.cast[HOSTS[from]];
       owner.faceTo(this.player.position.x, this.player.position.z);
@@ -1193,11 +1226,25 @@ export class Game {
     music.start();
   }
 
+  /**
+   * The toy store's and graphics shop's displays and everything made there that shows elsewhere
+   * (Ken's shirt, the player's own shirt): from the save. Level scripts call this after saving a design.
+   */
+  syncShops() {
+    if (this.area === "toys") syncToyDisplays(this.toys, this.save);
+    if (this.area === "graphics") syncGraphicsDisplays(this.graphics, this.save);
+    if (this.area === "town") syncTownDecor(this.town, this.save, this.cast.penny);
+    dressCast(this.save, this.cast);
+    dressPlayer(this.save, this.player);
+  }
+
   /** Restoration units of a level room (HUD stars and town labels). */
   unitsOf(place: RoomPlace): { done: number; total: number } {
     if (place === "store") return { done: SLOT_KEYS.filter((k) => this.save.store.slots[k]).length, total: SLOT_KEYS.length };
     if (place === "school") return schoolUnits(this.save);
     if (place === "zoo") return zooUnits(this.save);
+    if (place === "toys") return toyUnits(this.save);
+    if (place === "graphics") return graphicsUnits(this.save);
     return place === "market" ? marketUnits(this.save) : gymUnits(this.save);
   }
 
@@ -1248,6 +1295,12 @@ export class Game {
     } else if (this.place === "market") {
       const u = marketUnits(this.save);
       this.hud.setPlace("Green's Supermarket", "グリーンさんの スーパー", u.done, u.total);
+    } else if (this.place === "toys") {
+      const u = toyUnits(this.save);
+      this.hud.setPlace("Tomo's Toy Store", "トモさんの おもちゃや", u.done, u.total);
+    } else if (this.place === "graphics") {
+      const u = graphicsUnits(this.save);
+      this.hud.setPlace("Graphics Shop", "グラフィックショップ", u.done, u.total);
     } else {
       const u = gymUnits(this.save);
       this.hud.setPlace("The Gym", "たいいくかん", u.done, u.total);
@@ -1677,6 +1730,31 @@ export class Game {
   }
 
   private drawingWord: WordId | null = null;
+
+  /**
+   * Draw anything (2026-12-02: toy and product designs, decorations): no recognition, no help
+   * ladder; every finished drawing is accepted. `base` (a recognised picture) stays on the paper.
+   * Resolves null if the child closes the panel (the caller decides what that means).
+   */
+  async drawFree(near: Spot, free: { title: string; ja: string; say: string; base?: Drawing }, opts: { color?: string } = {}): Promise<DrawOutcome | null> {
+    this.drawingWord = null;
+    this.focus(near.view);
+    this.dialogue.hide();
+    this.engine.setLensShift(0);
+    this.draw.open({ word: "", wordWithArticle: "", ja: "", help: 0, example: null, color: opts.color, touchpadPen: this.save.settings.touchpadPen, free });
+    this.engine.renderEvery = 2;
+    const ev = await this.draw.next();
+    this.engine.renderEvery = 1;
+    if (ev.kind === "cancel") {
+      this.draw.hide();
+      return null;
+    }
+    this.log("verdict:free:accept");
+    await this.draw.celebrate("Great");
+    this.settleArrivals();
+    await this.draw.leave();
+    return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: "nomodel" };
+  }
 
   /** The full drawing loop for one target: help ladder, surprises, unclear tries. */
   async drawFor(word: WordId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome> {
@@ -2663,6 +2741,7 @@ export function capital(s: string): string {
 
 /** Why a built place is still closed (only the shop comes first; then every place is open). */
 export function lockedWhy(id: PlaceId): { en: string; ja: string } {
+  // (Every place but the store opens with the store's tutorial, the new shops included.)
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }
 

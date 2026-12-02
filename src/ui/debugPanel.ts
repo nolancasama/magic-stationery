@@ -12,7 +12,7 @@ import { animSpeed, setAnimSpeed } from "../world/tween.ts";
 import { getSpeechAttempts } from "./ask.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
-const NAMES: Record<RoomPlace, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym" };
+const NAMES: Record<RoomPlace, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics" };
 
 /** Read before the game starts, so the first town already shows everything open. */
 export function loadDebugUnlock() {

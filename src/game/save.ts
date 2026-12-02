@@ -44,7 +44,78 @@ export const GYM_STEPS: GymStep[] = ["coach", "soccer", "basketball", "tennis", 
 export type GymSlotKey = "soccerBalls" | "basketballs" | "hoops" | "rackets" | "bats";
 export const GYM_SLOT_KEYS: GymSlotKey[] = ["soccerBalls", "basketballs", "hoops", "rackets", "bats"];
 
-export type Step = StoreStep | SchoolStep | ZooStep | MarketStep | GymStep;
+/** The Toy Store (2026-12-02): an introduction, then five toy orders in any order. */
+export type ToyKind = "kite" | "car" | "top" | "kendama" | "plush";
+export const TOY_KINDS: ToyKind[] = ["kite", "car", "top", "kendama", "plush"];
+export type ToyStep = "toyIntro" | ToyKind;
+export const TOY_STEPS: ToyStep[] = ["toyIntro", ...TOY_KINDS];
+
+/** The Graphics Shop (2026-12-02): the sign, then five product orders in any order. */
+export type ProductKind = "tshirt" | "poster" | "banner" | "balloon" | "tote";
+export const PRODUCT_KINDS: ProductKind[] = ["tshirt", "poster", "banner", "balloon", "tote"];
+export type GraphicsStep = "gfxIntro" | "sign" | ProductKind;
+export const GRAPHICS_STEPS: GraphicsStep[] = ["gfxIntro", "sign", ...PRODUCT_KINDS];
+
+export type Step = StoreStep | SchoolStep | ZooStep | MarketStep | GymStep | ToyStep | GraphicsStep;
+
+/** Saved designs per toy / product kind (bounded: the child picks one to replace when full). */
+export const MAX_DESIGNS = 4;
+
+/** A toy or a printed product: the child's artwork and the colour they chose for the body. */
+export interface Design {
+  /** The whole artwork (for a commission: the requested picture and any decorations, one coordinate space). */
+  art: Art;
+  /** Body colour (#rrggbb) chosen by the child; null = the kind's natural colour. */
+  color: string | null;
+  /** Made in free mode (no customer). */
+  free?: boolean;
+}
+
+export interface ToySave {
+  steps: ToyStep[];
+  slots: Partial<Record<string, SlotSave>>;
+  /** designs[kind][0] is the customer order's toy; later entries are free-mode toys. */
+  designs: Partial<Record<ToyKind, Design[]>>;
+  /** Which design each display shows (index into designs[kind]; default 0). */
+  shown: Partial<Record<ToyKind, number>>;
+  /** Kendama challenges cleared: 0 none, 1 big cup, 2 small cup, 3 spike. */
+  kendama: number;
+  /** Best play records (optional): kite seconds, car race seconds, top seconds, plush commands. */
+  records: Partial<Record<ToyKind, number>>;
+}
+
+export const SIGN_NAME_MAX = 20;
+export type SignMethod = "typed" | "letters" | "free";
+
+/** The graphics shop's sign, rebuilt into a texture on load (never saved as an image). */
+export interface SignDesign {
+  /** The shop's name as typed (letters mode: the target letters). Free mode: an optional label ("" = none). */
+  name: string;
+  method: SignMethod;
+  /** Letters mode: one entry per character of `name`; handwritten art, or null for a magic (font) letter / space. */
+  letters: (Art | null)[];
+  /** Freehand mode: the whole drawn sign. */
+  free: Art | null;
+  /** Decorations drawn on the sign (any picture; never recognised). */
+  deco: Art | null;
+  /** Where the decorations' crop sits on the sign (0..1 of its width and height): `Art` is cropped. */
+  decoAt: { x: number; y: number; w: number; h: number } | null;
+  bg: string;
+  fg: string;
+  /** Name block centre (0..1 of the sign) and scale (1 = fit). */
+  layout: { x: number; y: number; s: number };
+}
+
+export interface GraphicsSave {
+  steps: GraphicsStep[];
+  slots: Partial<Record<string, SlotSave>>;
+  sign: SignDesign | null;
+  /** designs[kind][0] is the customer order's product; later entries are free designs. */
+  designs: Partial<Record<ProductKind, Design[]>>;
+  shown: Partial<Record<ProductKind, number>>;
+  /** The player's own T-shirt (index into designs.tshirt), or null. */
+  shirt: number | null;
+}
 
 export interface SlotSave {
   /** Crayon colour (hex) of each filled anchor; null = natural colours. */
@@ -109,6 +180,9 @@ export interface SaveData {
     steps: GymStep[];
     slots: Partial<Record<GymSlotKey, SlotSave>>;
   };
+  /** Optional in old saves: `sanitize` fills defaults. */
+  toys: ToySave;
+  graphics: GraphicsSave;
   settings: Settings;
   rewards?: { earned: RewardId[]; worn: RewardId[] };
 }
@@ -124,6 +198,8 @@ export function defaults(): SaveData {
     zoo: { steps: [], slots: {} },
     market: { steps: [], slots: {} },
     gym: { steps: [], slots: {} },
+    toys: { steps: [], slots: {}, designs: {}, shown: {}, kendama: 0, records: {} },
+    graphics: { steps: [], slots: {}, sign: null, designs: {}, shown: {}, shirt: null },
     rewards: { earned: [], worn: [] },
     settings: { mic: true, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false }
   };
@@ -198,6 +274,26 @@ export function sanitize(raw: unknown): SaveData {
     if (Array.isArray(gym.steps)) out.gym.steps = GYM_STEPS.filter((s) => (gym.steps as unknown[]).includes(s));
     sanitizeSlots(gym.slots, GYM_SLOT_KEYS, out.gym.slots);
   }
+  const toys = r.toys as Record<string, unknown> | undefined;
+  if (toys && typeof toys === "object") {
+    const t = out.toys;
+    if (Array.isArray(toys.steps)) t.steps = TOY_STEPS.filter((s) => (toys.steps as unknown[]).includes(s));
+    t.designs = sanitizeDesigns(toys.designs, TOY_KINDS);
+    t.shown = sanitizeShown(toys.shown, TOY_KINDS, t.designs);
+    if (typeof toys.kendama === "number" && Number.isInteger(toys.kendama)) t.kendama = Math.max(0, Math.min(3, toys.kendama));
+    const rec = toys.records as Record<string, unknown> | undefined;
+    if (rec && typeof rec === "object") for (const k of TOY_KINDS) if (typeof rec[k] === "number" && Number.isFinite(rec[k]) && (rec[k] as number) >= 0) t.records[k] = rec[k] as number;
+  }
+  const gfx = r.graphics as Record<string, unknown> | undefined;
+  if (gfx && typeof gfx === "object") {
+    const g = out.graphics;
+    if (Array.isArray(gfx.steps)) g.steps = GRAPHICS_STEPS.filter((s) => (gfx.steps as unknown[]).includes(s));
+    g.sign = sanitizeSign(gfx.sign);
+    g.designs = sanitizeDesigns(gfx.designs, PRODUCT_KINDS);
+    g.shown = sanitizeShown(gfx.shown, PRODUCT_KINDS, g.designs);
+    const shirts = g.designs.tshirt?.length ?? 0;
+    if (typeof gfx.shirt === "number" && Number.isInteger(gfx.shirt) && gfx.shirt >= 0 && gfx.shirt < shirts) g.shirt = gfx.shirt;
+  }
   const st = r.settings as Record<string, unknown> | undefined;
   if (st && typeof st === "object") {
     const s = out.settings;
@@ -243,6 +339,71 @@ function sanitizeSlots<K extends string>(raw: unknown, keys: readonly K[], out: 
   }
 }
 
+function sanitizeDesign(raw: unknown): Design | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = raw as Record<string, unknown>;
+  const art = sanitizeArt(d.art);
+  if (!art) return null;
+  const out: Design = { art, color: isHex(d.color) ? d.color : null };
+  if (d.free === true) out.free = true;
+  return out;
+}
+
+function sanitizeDesigns<K extends string>(raw: unknown, kinds: readonly K[]): Partial<Record<K, Design[]>> {
+  const out: Partial<Record<K, Design[]>> = {};
+  const r = raw as Record<string, unknown> | undefined;
+  if (!r || typeof r !== "object") return out;
+  for (const k of kinds) {
+    if (!Array.isArray(r[k])) continue;
+    const list = (r[k] as unknown[]).slice(0, MAX_DESIGNS).map(sanitizeDesign).filter((d): d is Design => d !== null);
+    if (list.length) out[k] = list;
+  }
+  return out;
+}
+
+function sanitizeShown<K extends string>(raw: unknown, kinds: readonly K[], designs: Partial<Record<K, Design[]>>): Partial<Record<K, number>> {
+  const out: Partial<Record<K, number>> = {};
+  const r = raw as Record<string, unknown> | undefined;
+  if (!r || typeof r !== "object") return out;
+  for (const k of kinds) {
+    const v = r[k];
+    if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < (designs[k]?.length ?? 0)) out[k] = v;
+  }
+  return out;
+}
+
+function sanitizeBox(raw: unknown): SignDesign["decoAt"] {
+  const b = raw as Record<string, unknown> | undefined;
+  if (!b || typeof b !== "object") return null;
+  const ok = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= -0.5 && v <= 1.5;
+  if (![b.x, b.y, b.w, b.h].every(ok) || (b.w as number) <= 0 || (b.h as number) <= 0) return null;
+  return { x: b.x as number, y: b.y as number, w: b.w as number, h: b.h as number };
+}
+
+export function sanitizeSign(raw: unknown): SignDesign | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (r.method !== "typed" && r.method !== "letters" && r.method !== "free") return null;
+  const name = typeof r.name === "string" ? r.name.replace(/[^A-Za-z0-9 .,!?&'-]/g, "").slice(0, SIGN_NAME_MAX) : "";
+  const letters = Array.isArray(r.letters) ? (r.letters as unknown[]).slice(0, SIGN_NAME_MAX).map(sanitizeArt) : [];
+  while (letters.length < name.length) letters.push(null);
+  const free = sanitizeArt(r.free);
+  if (r.method === "free" ? !free : !name.trim()) return null;
+  const l = r.layout as Record<string, unknown> | undefined;
+  const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  return {
+    name,
+    method: r.method,
+    letters: letters.slice(0, name.length),
+    free,
+    deco: sanitizeArt(r.deco),
+    decoAt: sanitizeBox(r.decoAt),
+    bg: isHex(r.bg) ? r.bg : "#ffffff",
+    fg: isHex(r.fg) ? r.fg : "#2f3a75",
+    layout: { x: clamp(l?.x, 0, 1, 0.5), y: clamp(l?.y, 0, 1, 0.5), s: clamp(l?.s, 0.4, 1.6, 1) }
+  };
+}
+
 export interface Storage {
   getItem(k: string): string | null;
   setItem(k: string, v: string): void;
@@ -259,11 +420,14 @@ export function load(storage: Storage | null): SaveData {
   }
 }
 
-export function store(storage: Storage | null, data: SaveData): void {
+/** False when the browser refused the save (private mode / quota): callers that add artwork tell the child. */
+export function store(storage: Storage | null, data: SaveData): boolean {
   try {
     storage?.setItem(KEY, JSON.stringify(data));
+    return true;
   } catch {
     /* private mode / quota: play on without saving */
+    return false;
   }
 }
 
@@ -320,7 +484,20 @@ export function festivalOpen(data: SaveData): boolean {
   return debugUnlock.all || (["store", "school", "zoo", "market"] as const).every((p) => placeProgress(data, p) >= 1);
 }
 
-export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym"): number {
+/** Toy Store restoration units: one per toy order (the first successful play completes it). */
+export function toyUnits(data: SaveData): { done: number; total: number } {
+  return { done: TOY_KINDS.filter((k) => data.toys.steps.includes(k)).length, total: TOY_KINDS.length };
+}
+
+/** Graphics Shop restoration units: the sign and one per product order. */
+export function graphicsUnits(data: SaveData): { done: number; total: number } {
+  const steps = data.graphics.steps;
+  return { done: (steps.includes("sign") ? 1 : 0) + PRODUCT_KINDS.filter((k) => steps.includes(k)).length, total: PRODUCT_KINDS.length + 1 };
+}
+
+export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics"): number {
+  if (place === "toys") { const u = toyUnits(data); return u.done / u.total; }
+  if (place === "graphics") { const u = graphicsUnits(data); return u.done / u.total; }
   if (place === "store") return storeProgress(data);
   if (place === "school") return schoolProgress(data);
   const u = place === "zoo" ? zooUnits(data) : place === "market" ? marketUnits(data) : gymUnits(data);

@@ -102,10 +102,32 @@ describe("town layout", () => {
   });
 
   it("the farthest walk between two places stays short enough for a lesson (< 34 m)", () => {
+    const core = ids.filter((id) => id !== "toys" && id !== "graphics");
     let worst = 0;
-    for (const a of ids) for (const b of ids) if (a < b) worst = Math.max(worst, length(L.PLACES[a].door, L.PLACES[b].door));
+    for (const a of core) for (const b of core) if (a < b) worst = Math.max(worst, length(L.PLACES[a].door, L.PLACES[b].door));
     expect(worst).toBeLessThan(34);
     expect(worst).toBeGreaterThan(18);
+  });
+
+  it("the shops at either end of the street are a walk along it, and the map travels there (< 44 m)", () => {
+    // 2026-12-02: the plan puts the toy store at the west end and the graphics shop at the east end.
+    let worst = 0;
+    for (const a of ids) for (const b of ids) if (a < b) worst = Math.max(worst, length(L.PLACES[a].door, L.PLACES[b].door));
+    expect(worst).toBeLessThan(44);
+    expect(length(L.PLACES.store.door, L.PLACES.toys.door)).toBeLessThan(15);
+    expect(length(L.PLACES.market.door, L.PLACES.graphics.door)).toBeLessThan(10);
+  });
+
+  it("the toy store is not beside the stationery store, and the meadow is reached from the park path", () => {
+    const store = L.PLACES.store, toys = L.PLACES.toys;
+    expect(store.at.x - store.w / 2 - (toys.at.x + toys.w / 2)).toBeGreaterThan(6);
+    expect(reaches({ x: -10, z: -2.2 }, { x: -21.4, z: -1.3 })).toBe(true);
+    expect(reaches(L.PLACES.toys.door, { x: -21.4, z: -1.3 })).toBe(true);
+    for (const p of [L.KITE.player, L.KITE.customer]) expect(nav.collides(p.x, p.z, nav.agentRadius)).toBe(false);
+    // The graphics shop stands where the last house was, and the house at x 11.6 still separates it from the market.
+    expect(L.HOUSES.some(([x]) => x === 11.6)).toBe(true);
+    expect(L.HOUSES.some(([x]) => x === 15.4)).toBe(false);
+    expect(L.HOUSES.some(([x]) => x === -14.6)).toBe(true);
   });
 
   it("buildings are not crowded: at least 0.8 m between footprints, a clear apron before each door", () => {
@@ -245,7 +267,7 @@ describe("town layout", () => {
 
   it("large scenery has separate footprints clear of buildings and other scenery", () => {
     const scenery = L.sceneryFootprints();
-    expect(scenery).toHaveLength(5 + L.VENDING.length + L.BEDS.length);
+    expect(scenery).toHaveLength(6 + L.VENDING.length + L.BEDS.length);
     for (let i = 0; i < scenery.length; i++) {
       const a = scenery[i];
       expect(L.obstacles().rects, `${a.name} collider`).toContainEqual(a.rect);

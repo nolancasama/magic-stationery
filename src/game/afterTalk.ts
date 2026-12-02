@@ -17,14 +17,17 @@ export const REWARDS = {
   starBadge: { en: "Gold star badge", ja: "きんの ほしバッジ", icon: "⭐", slot: "accessory" },
   animalEars: { en: "Animal ears", ja: "どうぶつの みみ", icon: "🐼", slot: "head" },
   shopApron: { en: "Shop apron", ja: "おみせの エプロン", icon: "🧑‍🍳", slot: "body" },
-  sportsHeadband: { en: "Sports headband", ja: "はちまき", icon: "🎽", slot: "head" }
+  sportsHeadband: { en: "Sports headband", ja: "はちまき", icon: "🎽", slot: "head" },
+  toyCrown: { en: "Toy crown", ja: "おもちゃの かんむり", icon: "👑", slot: "head" },
+  artistBeret: { en: "Artist beret", ja: "がかの ベレーぼう", icon: "🎨", slot: "head" }
 } as const satisfies Record<string, { en: string; ja: string; icon: string; slot: RewardSlot }>;
 
 export type RewardId = keyof typeof REWARDS;
 
 /** How each reward is drawn on the player (character extras; the shop apron is green). */
 export const REWARD_EXTRA: Record<RewardId, Extra> = {
-  pencilHat: "pencilHat", starBadge: "starBadge", animalEars: "animalEars", shopApron: "apron", sportsHeadband: "sportsHeadband"
+  pencilHat: "pencilHat", starBadge: "starBadge", animalEars: "animalEars", shopApron: "apron", sportsHeadband: "sportsHeadband",
+  toyCrown: "toyCrown", artistBeret: "artistBeret"
 };
 export const SHOP_APRON_COLOR = "#43a047";
 
@@ -38,7 +41,8 @@ export const OLD_REWARD_IDS: Record<string, RewardId> = {
 };
 
 export const PLACE_REWARD: Record<RoomPlace, RewardId> = {
-  store: "pencilHat", school: "starBadge", zoo: "animalEars", market: "shopApron", gym: "sportsHeadband"
+  store: "pencilHat", school: "starBadge", zoo: "animalEars", market: "shopApron", gym: "sportsHeadband",
+  toys: "toyCrown", graphics: "artistBeret"
 };
 
 export interface Line { en: string; ja: string }
@@ -62,7 +66,7 @@ export interface Talk {
   reward?: RewardId;
 }
 
-const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato" };
+const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro" };
 
 /** Each host's challenge: the reward's English. */
 const CHALLENGE: Record<RoomPlace, { lines: Line[]; question: Question }> = {
@@ -106,6 +110,22 @@ const CHALLENGE: Record<RoomPlace, { lines: Line[]; question: Question }> = {
       options: ["iLikeSoccer", "iLikeBasketball", "iLikeBadminton", "iLikeBaseball"], help: "すきな スポーツ：「I like ___.」",
       reply: { default: { en: "Nice! Let's play **together**!", ja: "いいね！ いっしょに あそぼう！" } }
     }
+  },
+  toys: {
+    lines: [{ en: "My shop is **full** of toys again!", ja: "おみせが また おもちゃで いっぱい！" }],
+    question: {
+      line: { en: "Do you like **toys**?", ja: "おもちゃは すきですか？" },
+      options: ["yesIDo"], distractors: ["noIDont", "thankYou"], help: "すきなら「Yes, I do.」",
+      reply: { default: { en: "Me too! Here is a **crown** for you!", ja: "わたしも！ かんむりを どうぞ！" } }
+    }
+  },
+  graphics: {
+    lines: [{ en: "Everyone loves your **designs**!", ja: "みんな あなたの デザインが だいすき！" }],
+    question: {
+      line: { en: "Do you like **drawing**?", ja: "えを かくのは すきですか？" },
+      options: ["yesIDo"], distractors: ["noIDont", "thankYou"], help: "すきなら「Yes, I do.」",
+      reply: { default: { en: "I knew it! You are an **artist**!", ja: "やっぱり！ あなたは アーティストだね！" } }
+    }
   }
 };
 
@@ -139,6 +159,16 @@ const PLACE_TALK: Record<RoomPlace, Talk[]> = {
     ask({ en: "Let's play!", ja: "あそぼう！" }, ["letsYes"], "「Yes, let's!」", { distractors: ["hello", "thankYou"] }),
     ask({ en: "What **sport** do you like?", ja: "どんな スポーツが すきですか？" }, ["iLikeSoccer", "iLikeBasketball", "iLikeBadminton", "iLikeBaseball"], "「I like ___.」"),
     thanks("Thank you for playing with us!", "いっしょに あそんでくれて ありがとう！")
+  ],
+  toys: [
+    ask({ en: "Do you like **kites**?", ja: "たこは すきですか？" }, ["likeYes", "likeNo"], "「Yes, I do.」／「No, I don't.」"),
+    ask({ en: "Let's play!", ja: "あそぼう！" }, ["letsYes"], "「Yes, let's!」", { distractors: ["hello", "thankYou"] }),
+    thanks("Your toys make everyone **smile**!", "あなたの おもちゃで みんな にこにこ！")
+  ],
+  graphics: [
+    ask({ en: "Do you like **colours**?", ja: "いろは すきですか？" }, ["likeYes", "likeNo"], "「Yes, I do.」／「No, I don't.」"),
+    ask({ en: "Do you have a **pencil**?", ja: "えんぴつを もっていますか？" }, ["yesIDo"], "「Yes, I do.」", { distractors: ["noIDont"] }),
+    thanks("Look at the **sign**! It's beautiful!", "かんばんを みて！ きれいだね！")
   ]
 };
 
@@ -183,7 +213,9 @@ const REACTION: Record<RewardId, Line> = {
   starBadge: { en: "A **gold star**! Great!", ja: "きんの ほし！ すごい！" },
   animalEars: { en: "I like your **ears**!", ja: "その みみ、かわいい！" },
   shopApron: { en: "Nice **apron**!", ja: "すてきな エプロン！" },
-  sportsHeadband: { en: "Cool **headband**!", ja: "はちまき、かっこいい！" }
+  sportsHeadband: { en: "Cool **headband**!", ja: "はちまき、かっこいい！" },
+  toyCrown: { en: "Wow, a **crown**! Like a king!", ja: "わあ、かんむり！ おうさまみたい！" },
+  artistBeret: { en: "What a cool **beret**!", ja: "ベレーぼう、かっこいい！" }
 };
 
 /** The place's host (the challenge giver). */

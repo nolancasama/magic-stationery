@@ -14,14 +14,16 @@
  */
 import { NavMap, type Oval, type Rect } from "../nav.ts";
 
-export type PlaceId = "store" | "school" | "zoo" | "market" | "gym";
+export type PlaceId = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics";
 export interface P2 {
   x: number;
   z: number;
 }
 
 /** Where the player may walk. The far pavement is the southern edge. */
-export const BOUNDS: Rect = { minX: -17, maxX: 17, minZ: -13.5, maxZ: 11.5 };
+export const BOUNDS: Rect = { minX: -26.6, maxX: 19.6, minZ: -13.5, maxZ: 11.5 };
+/** The original neighbourhood's edges (2026-11-28); the shop row was extended past them on 2026-12-02. */
+export const OLD_EDGE = { west: -17, east: 17 };
 
 // ---------------------------------------------------------------- streets
 export const STREET = { minZ: 6.2, maxZ: 9.0, z: 7.6 };
@@ -51,15 +53,58 @@ export const PLACES: Record<PlaceId, PlaceLayout> = {
   market: { at: { x: 6.6, z: 2.4 }, w: 5.0, d: 3.4, door: { x: 8.4, z: 5.0 } },
   school: { at: { x: 5.2, z: -10.6 }, w: 9.4, d: 3.2, door: { x: 5.2, z: -8.2 } },
   gym: { at: { x: 13.2, z: -10.3 }, w: 4.7, d: 4.1, door: { x: 13.2, z: -7.4 } },
-  zoo: { at: { x: -9, z: -9.2 }, w: 4.0, d: 0.8, door: { x: -9, z: -8.2 } }
+  zoo: { at: { x: -9, z: -9.2 }, w: 4.0, d: 0.8, door: { x: -9, z: -8.2 } },
+  /** The west end of the shop row, past the bakery and the house beside the store (2026-12-02). */
+  toys: { at: { x: -22.9, z: 2.6 }, w: 4.8, d: 3.4, door: { x: -21.9, z: 5.0 } },
+  /** The east end of the shop row, in place of the last house (2026-12-02). */
+  graphics: { at: { x: 16.0, z: 2.6 }, w: 4.4, d: 3.4, door: { x: 17.0, z: 5.0 } }
 };
+
+/** The graphics shop's own signboard (world metres): the child's sign is made at this aspect. */
+export const GRAPHICS_SIGN = { w: 3.4, h: 0.96 };
+export const GRAPHICS_SIGN_ASPECT = GRAPHICS_SIGN.w / GRAPHICS_SIGN.h;
+
+/**
+ * Where the shops' products and toys show in town (2026-12-02): the poster on the community
+ * noticeboard between the house and the supermarket, the banner on the gym's front wall left of
+ * its door, the balloon tied beside the graphics shop, the kite over the toy meadow.
+ */
+export const NOTICEBOARD = { x: 3.3, z: 4.05, w: 0.9 };
+export const GYM_BANNER = { x: 11.7, top: 1.98, scale: 0.75 };
+export const TOWN_BALLOON = { x: 18.55, z: 4.35 };
+
+/** The little bakery between the toy store and the house beside the stationery store (scenery). */
+export const BAKERY = { x: -18.6, z: 2.7, w: 2.8, d: 3.0 };
+
+/**
+ * The toy meadow behind the toy store: a fenced lawn for flying kites (the kite order's outdoor
+ * play, `game/toys/kite.ts`). Reached from the park path, through a gap in its east fence.
+ */
+export const TOY_MEADOW: Rect = { minX: -25.6, maxX: -17.6, minZ: -4.9, maxZ: 0.6 };
+export const MEADOW_GATE = { x: TOY_MEADOW.maxX, minZ: -2.9, maxZ: -1.5 };
+/** The park path continues west to the meadow gate. */
+export const MEADOW_PATH: Rect = { minX: TOY_MEADOW.maxX - 0.2, maxX: -15.4, minZ: -2.7, maxZ: -1.7 };
+/**
+ * The kite cutaway: player and customer stand in the meadow, the camera low behind them looking up
+ * at the sky over the zoo's trees. The kite flies in the vertical plane z = KITE.plane.z;
+ * x and y stay inside `KITE.plane` (world metres).
+ */
+export const KITE = {
+  player: { x: -21.4, z: -1.3 },
+  customer: { x: -22.6, z: -1.0 },
+  hand: { x: -21.25, y: 1.0, z: -1.45 },
+  plane: { z: -4.2, minX: -25.4, maxX: -17.4, minY: 1.4, maxY: 7.6 },
+  view: { pos: { x: -21.4, y: 1.35, z: 1.9 }, look: { x: -21.4, y: 4.3, z: -4.2 } }
+};
+/** After the order a finished kite flies over the meadow (town decoration). */
+export const MEADOW_KITE = { x: -21.0, y: 6.2, z: -3.2 };
 
 /** Neighbours' houses along the shop row (x, z, width, depth, wall, roof). */
 export const HOUSES: [number, number, number, number, string, string][] = [
   [-14.6, 2.7, 3.6, 3.0, "#f3ead8", "#5c6b8a"],
   [1.3, 2.7, 3.0, 2.8, "#fff1e0", "#b5654a"],
-  [11.6, 2.7, 3.2, 3.0, "#eef2e6", "#4f6d5e"],
-  [15.4, 2.8, 2.8, 2.8, "#f6e7e7", "#6d5a7d"]
+  [11.6, 2.7, 3.2, 3.0, "#eef2e6", "#4f6d5e"]
+  // The house at x 15.4 became the graphics shop (2026-12-02).
 ];
 /** Low houses beyond the far pavement: scenery outside the walkable area. */
 export const FAR_HOUSES: [number, number, number, number, string, string][] = [
@@ -67,7 +112,11 @@ export const FAR_HOUSES: [number, number, number, number, string, string][] = [
   [-8.8, 12.4, 3.6, 3.0, "#f7efe4", "#9a5c48"],
   [-2.6, 12.2, 3.4, 2.8, "#eaf0ea", "#4f6d5e"],
   [9.6, 12.3, 3.8, 3.0, "#f3eadf", "#5c6b8a"],
-  [15.0, 12.2, 3.4, 2.8, "#f6e9ef", "#7a5a6a"]
+  [15.0, 12.2, 3.4, 2.8, "#f6e9ef", "#7a5a6a"],
+  // Across from the western extension.
+  [-20.4, 12.3, 3.8, 3.0, "#f3eadf", "#7a5a6a"],
+  [-25.6, 12.2, 3.4, 2.8, "#eef2e6", "#5c6b8a"],
+  [20.6, 12.2, 3.6, 3.0, "#efe6d6", "#9a5c48"]
 ];
 /** Only this waiting pocket extends the walkable south pavement. */
 export const BUS_RECESS: Rect = { minX: 2, maxX: 6.4, minZ: 10, maxZ: 11.5 };
@@ -75,8 +124,8 @@ export const BUS_STOP: P2 = { x: 3.6, z: 10.95 };
 export const BUS_SIGN: P2 = { x: 5.9, z: 10.5 };
 export const BUS_SIGN_RADIUS = 0.12;
 /** Uninterrupted pedestrian strips; furniture stays outside these. */
-export const SOUTH_PAVEMENT_ROUTE: Rect = { minX: -17, maxX: 17, minZ: 9, maxZ: 10 };
-export const SHOP_PAVEMENT_ROUTE: Rect = { minX: -17, maxX: 17, minZ: 4.95, maxZ: 5.85 };
+export const SOUTH_PAVEMENT_ROUTE: Rect = { minX: BOUNDS.minX, maxX: BOUNDS.maxX, minZ: 9, maxZ: 10 };
+export const SHOP_PAVEMENT_ROUTE: Rect = { minX: BOUNDS.minX, maxX: BOUNDS.maxX, minZ: 4.95, maxZ: 5.85 };
 export const SHRINE: P2 = { x: LANE.x, z: -12.6 };
 export const TORII_POSTS: P2[] = [-0.75, 0.75].map((dx) => ({ x: SHRINE.x + dx, z: SHRINE.z + 0.6 }));
 export const TORII_APPROACH: Rect = { minX: LANE.x - 0.45, maxX: LANE.x + 0.45, minZ: -12.4, maxZ: -10.8 };
@@ -91,7 +140,7 @@ export const GIRAFFE_SIGHTLINE: Rect = { minX: -7.2, maxX: -5.0, minZ: -11.2, ma
 
 // ---------------------------------------------------------------- street things
 /** Utility poles along the shop-row pavement, each with a street lamp. */
-export const POLES: number[] = [-16.4, -13.4, -4.9, 3.5, 13.6];
+export const POLES: number[] = [-24.7, -19.9, -16.4, -13.4, -4.9, 3.5, 13.6, 18.9];
 export const POLE_Z = 6.0;
 export const VENDING: P2[] = [{ x: -6.3, z: 4.3 }, { x: -5.5, z: 4.3 }];
 export const BIKES: [number, number, number][] = [[-4.35, 4.65, Math.PI / 2], [2.5, 4.65, Math.PI / 2], [12.8, 4.65, Math.PI / 2]];
@@ -131,8 +180,11 @@ export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
 export const BACK_TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
   [-16, -11, 1.4, "round"], [-12.6, -12.4, 1.6, "round"], [-6.5, -15.2, 1.1, "round"], [-4.6, -14.8, 1.2, "pine"],
   [-14, -14.4, 1.3, "pine"], [-9.6, -13.8, 1.2, "round"], [2.2, -14.0, 1.2, "round"], [10.0, -14.8, 1.4, "round"],
-  [17.0, -12.4, 1.3, "pine"], [-19.2, -2.0, 1.3, "round"], [19.4, -4.0, 1.3, "round"], [19.0, 3.4, 1.1, "pine"],
-  [-19.4, 4.8, 1.1, "round"]
+  [17.0, -12.4, 1.3, "pine"], [19.4, -4.0, 1.3, "round"],
+  // West of the old edge (moved out of the extension on 2026-12-02: they stood at x -19.2/-19.4 and 19.0).
+  [-28.4, -2.0, 1.3, "round"], [-28.6, 4.8, 1.1, "round"], [21.8, 3.4, 1.1, "pine"],
+  // Behind the toy meadow, in front of the zoo fence.
+  [-24.8, -6.6, 1.2, "round"], [-21.6, -7.2, 1.3, "pine"], [-18.6, -6.4, 1.1, "round"], [-27.2, -8.4, 1.3, "round"]
 ];
 
 // ---------------------------------------------------------------- walking map
@@ -156,18 +208,28 @@ export function sceneryFootprints(): { name: string; rect: Rect }[] {
     { name: "slide", rect: rect(SLIDE.x, SLIDE.z, 0.7, 2.2) },
     { name: "bars", rect: rect(BARS.x, BARS.z, 1.8, 0.3) },
     { name: "goal", rect: { minX: GOAL.x - 0.1, maxX: GOAL.x + 0.65, minZ: GOAL.z - 1.1, maxZ: GOAL.z + 1.1 } },
-    { name: "bus stop", rect: rect(BUS_STOP.x, BUS_STOP.z, 1.6, 0.5) }
+    { name: "bus stop", rect: rect(BUS_STOP.x, BUS_STOP.z, 1.6, 0.5) },
+    { name: "noticeboard", rect: rect(NOTICEBOARD.x, NOTICEBOARD.z, NOTICEBOARD.w, 0.2) }
   ];
 }
 
 /** Obstacles: buildings, fences, hedges and furniture. Paths stay wide (≥ 2 m). */
 export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
   const rects: Rect[] = [];
-  for (const id of ["store", "market", "school", "gym"] as PlaceId[]) {
+  for (const id of ["store", "market", "school", "gym", "toys", "graphics"] as PlaceId[]) {
     const p = PLACES[id];
     rects.push(rect(p.at.x, p.at.z, p.w, p.d, 0.1));
   }
   for (const [x, z, w, d] of HOUSES) rects.push(rect(x, z, w, d, 0.1));
+  rects.push(rect(BAKERY.x, BAKERY.z, BAKERY.w, BAKERY.d, 0.1));
+  // The toy meadow's fence (west, north, and east either side of the gate), and the trees beyond it.
+  const m = TOY_MEADOW;
+  rects.push({ minX: BOUNDS.minX, maxX: m.minX, minZ: BOUNDS.minZ, maxZ: 0.6 });
+  rects.push({ minX: BOUNDS.minX, maxX: OLD_EDGE.west - 0.4, minZ: BOUNDS.minZ, maxZ: m.minZ });
+  rects.push({ minX: m.maxX - 0.1, maxX: m.maxX + 0.1, minZ: m.minZ, maxZ: MEADOW_GATE.minZ });
+  rects.push({ minX: m.maxX - 0.1, maxX: m.maxX + 0.1, minZ: MEADOW_GATE.maxZ, maxZ: 0.6 });
+  // East of the schoolyard's old edge: trees, not walkable.
+  rects.push({ minX: OLD_EDGE.east, maxX: BOUNDS.maxX, minZ: BOUNDS.minZ, maxZ: 1.2 });
   // The zoo behind its fence (the gate is the way in).
   rects.push({ minX: BOUNDS.minX, maxX: LANE.minX - 0.4, minZ: BOUNDS.minZ, maxZ: -9.0 });
   // Behind the school and the gym.
@@ -191,6 +253,7 @@ export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
   for (const sx of [-1, 1]) rects.push(rect(PLACES.zoo.at.x + sx * 1.6, PLACES.zoo.at.z, 0.7, 0.7));
   const ovals: Oval[] = [];
   ovals.push({ ...BUS_SIGN, rx: BUS_SIGN_RADIUS, rz: BUS_SIGN_RADIUS });
+  ovals.push({ ...TOWN_BALLOON, rx: 0.12, rz: 0.12 });
   for (const [x, z, s] of TREES) ovals.push({ x, z, rx: 0.25 * s, rz: 0.25 * s });
   for (const x of POLES) ovals.push({ x, z: POLE_Z, rx: 0.14, rz: 0.14 });
   for (const [a, b] of BUNTING) for (const e of [a, b]) ovals.push({ x: e.x, z: e.z, rx: 0.1, rz: 0.1 });
@@ -209,10 +272,10 @@ export const FOLLOW = {
   back: 13.6,
   lookUp: 0.8,
   lookAhead: 2.2,
-  look: { minX: -9.5, maxX: 9.5, minZ: -9.0, maxZ: 5.4 }
+  look: { minX: -18.2, maxX: 11.8, minZ: -9.0, maxZ: 5.4 }
 };
 /** The map: the whole town from high above (every place visible and clickable). */
-export const MAP_VIEW = { pos: { x: 0, y: 36, z: 16.5 }, look: { x: 0, y: 0, z: -3.6 } };
+export const MAP_VIEW = { pos: { x: -3.5, y: 44, z: 19.5 }, look: { x: -3.5, y: 0, z: -3.4 } };
 
 /** First arrival (and the title's backdrop): at the bottom of the lane, facing up it. */
 export const SPAWN = { x: -2.0, z: 5.4, heading: Math.PI };
@@ -224,12 +287,14 @@ export const OWNER_STATIONS: Record<PlaceId, P2> = {
   school: { x: 3.5, z: -7.5 },
   zoo: { x: -11, z: -7.4 },
   market: { x: 6.4, z: 5.35 },
-  gym: { x: 14.8, z: -6.8 }
+  gym: { x: 14.8, z: -6.8 },
+  toys: { x: -23.9, z: 5.35 },
+  graphics: { x: 14.9, z: 5.35 }
 };
 
 /** Where people stroll, by district. Each list is a loop of free spots. */
 export const STROLL: Record<"shops" | "campus" | "zoo" | "market" | "gym", P2[]> = {
-  shops: [{ x: -6.6, z: 5.5 }, { x: -12.6, z: 5.6 }, { x: -9.4, z: -2.2 }, { x: BUS_STOP.x - 1.6, z: 9.4 }, { x: 1.2, z: 5.4 }],
+  shops: [{ x: -6.6, z: 5.5 }, { x: -12.6, z: 5.6 }, { x: -9.4, z: -2.2 }, { x: BUS_STOP.x - 1.6, z: 9.4 }, { x: 1.2, z: 5.4 }, { x: -19.0, z: 5.6 }],
   campus: [{ x: 3.0, z: -3.0 }, { x: 7.4, z: -6.9 }, { x: 11.8, z: -4.4 }, { x: 14.0, z: -2.8 }, { x: 6.2, z: -2.0 }],
   zoo: [{ x: -11.8, z: -7.0 }, { x: -6.4, z: -6.8 }, { x: -9.0, z: -6.0 }],
   market: [{ x: 5.0, z: 5.4 }, { x: 10.4, z: 5.6 }, { x: 7.2, z: 5.5 }],
