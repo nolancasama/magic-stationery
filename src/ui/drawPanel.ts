@@ -95,6 +95,8 @@ export class DrawPanel {
   private actions: ("s" | "f")[] = [];
   private fillMode = false;
   private fillBtn!: HTMLButtonElement;
+  /** Hidden in free drawing: there is no target picture to hint at. */
+  private hintBtn!: HTMLButtonElement;
   private current: DrawnStroke | null = null;
   private color: Crayon = INK;
   private spec: DrawSpec | null = null;
@@ -142,7 +144,7 @@ export class DrawPanel {
       "div",
       { class: "draw-side" },
       h("div", { class: "tool-row" }, tool("↶", "Undo", "もどす", "draw-undo", () => this.undo()), tool("🗑️", "Clear", "けす", "draw-clear", () => this.clear())),
-      h("div", { class: "tool-row" }, tool("💡", "Hint", "ヒント", "draw-hint", () => this.hint()), (this.fillBtn = tool("🎨", "Fill", "ぬる", "draw-fill", () => this.setFillMode(!this.fillMode), "toggle"))),
+      h("div", { class: "tool-row" }, (this.hintBtn = tool("💡", "Hint", "ヒント", "draw-hint", () => this.hint())), (this.fillBtn = tool("🎨", "Fill", "ぬる", "draw-fill", () => this.setFillMode(!this.fillMode), "toggle"))),
       this.padBtn,
       this.example,
       this.finishBtn
@@ -264,6 +266,7 @@ export class DrawPanel {
     else if (wr) this.setBubble(spec.firstTime ? "Write it big, on the lines!" : wr.say, spec.firstTime ? "せんに あわせて おおきく かいてね。できたら ✨ をおしてね！" : "");
     else this.setBubble(spec.firstTime ? "Draw with your mouse or finger!" : `Draw ${spec.wordWithArticle}!`, spec.firstTime ? "マウスや ゆびで かいてね。できたら ✨ をおしてね！" : "");
     this.finishBtn.classList.toggle("ready", !!fr);
+    this.hintBtn.style.visibility = fr ? "hidden" : "";
     this.redraw();
     this.speakPrompt();
   }

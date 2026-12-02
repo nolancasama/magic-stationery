@@ -865,3 +865,25 @@ designs per kind (`Design {art, color, free?}`, max 4 per kind; the child choose
 when full), display choice, kendama challenge level, records, sign, the player's shirt. `store()`
 now reports a refused save so new artwork can tell the child. New Game resets both.
 *Rejected:* generating 3D toys from drawings; new NPC customers; a fixed shop-name list.
+
+### 2026-12-02 — Toy Store / Graphics Shop: implementation decisions (Codex slices, reviewed by Claude)
+- **Optional shops can be left between orders.** Unlike the core levels, 🏠 and the shop door work
+  while the child is choosing the next display in either shop; during an order they stay blocked.
+  An unfinished order saves nothing and simply starts again. *Rejected:* locking the child in until
+  all five orders are done (five or six long activities is more than one lesson).
+- **Kite:** the kite holds the next ring's altitude while the child corrects left/right (it never
+  drifts out of reach), and the cutaway widens the camera a little. The kite's instruction card sits
+  below the HUD's pen button.
+- **Kendama:** the ken turns so the cup in play opens upward (big cup and small cup held sideways,
+  spike upright); the first big-cup catch completes the order, the small cup and spike are optional
+  stars (`toys.kendama`).
+- **Free modes:** a free toy can be saved after trying its activity (records count on success); a
+  printed free design keeps the current display until the child chooses **Show**. Editing or
+  replacing a customer's original design asks for confirmation; full shelves always ask which to replace.
+- **Clothes:** the player's printed T-shirt and the shop apron share the body slot (one replaces the
+  other); hats and badges stay on.
+- **Shared phrases:** "What colour do you want?" (heard as "what" + a colour word) and "You're
+  welcome!" ("you" + "welcome", so "Welcome to the shop!" is not it) serve both shops.
+- **Glyphs:** every A–Z / a–z target has a path to acceptance (case variants with the same shape count
+  for each other; the help ladder ends in acceptance after assistance); this is letter-by-letter
+  checking only, never whole-word recognition.

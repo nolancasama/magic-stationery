@@ -15,6 +15,22 @@ Working clone: ~/Projects/magic-stationery.
 - Glyph model (`public/models/glyph-model.bin`, 0-9 / a-z / A-Z / scribble): top-1 80.9%, top-3 96.4% on
   unseen writers; Level 2 characters accepted first try 93-100%.
 
+## Toy Store and Graphics Shop (2026-12-02; branch `shops`, see DESIGN_DECISIONS 2026-12-02)
+- Two optional places on an extended shop row (west: toy store, bakery, toy meadow; east: graphics
+  shop in place of the last house). Foundation by Claude: `townLayout.ts` (BOUNDS -26.6..19.6, KITE,
+  TOY_MEADOW, NOTICEBOARD, GYM_BANNER, TOWN_BALLOON, GRAPHICS_SIGN), `town.ts` exteriors + `setGraphicsSign`
+  / `setShopDecor`, `areas/toyStore.ts`, `areas/graphics.ts`, `toys/toyArt.ts` (2D toys from the child's
+  art), `objects/products.ts` (printed T-shirt/poster/banner/balloon/tote), `graphics/signArt.ts`,
+  `Character.setShirt` (chest print) + toy crown / artist beret, `game/shopDecor.ts`
+  (`Game.syncShops`), `DrawPanel` free mode + `Game.drawFree`, save sections `toys` / `graphics`.
+- Levels by Codex (router), reviewed and merged by Claude: `levels/toyStore.ts` + `game/toys/*`
+  (kite cutaway, car, top, kendama, plush; `ui/playStage.ts`), `levels/graphics.ts` + `ui/signDesigner.ts`
+  + `graphics/designStudio.ts`/`designs.ts` (sign, five printed orders, Free Design, wardrobe T-shirts).
+- Owners Mr. Tomo / Ms. Iro use the standard owner rules; neither shop gates the festival.
+- Evidence scripts: `scripts/shops-shots.mjs`; e2e `toyStore.spec.ts`, `graphics.spec.ts` (MS_SHOTS dirs).
+- Worktrees `../ms-toys` (shops-toys) and `../ms-gfx` (shops-gfx) were used for the slices; their
+  `node_modules` are symlinks into this checkout's install.
+
 ## What Exists
 - `src/recognition/` — preprocessing, int8 CNN, `Recognizer`, `vocab.ts`, `shapeRules.ts` (long-thin: ruler,
   bamboo), `policy.ts`, `glyphs.ts`, `examples.ts` (+ `examples.json`).
