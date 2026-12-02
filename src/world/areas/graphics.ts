@@ -19,7 +19,7 @@ import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
 import { signTexture } from "../signs.ts";
 import { GRAPHICS_SIGN_ASPECT } from "./townLayout.ts";
-import { addIndoorDoorFrame, addIndoorDoorWall, type RoomArea, type View, type WriteSpot } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, type RoomArea, type Spot, type View, type WriteSpot } from "./room.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -90,11 +90,15 @@ export class GraphicsArea implements RoomArea {
   readonly nav: NavMap;
   readonly slots = {};
   readonly spots: Record<ProductKind, WriteSpot>;
+  readonly desk: Spot;
   readonly displays: Record<ProductKind, ProductDisplay>;
   readonly floor: THREE.Mesh;
   readonly solids: THREE.Object3D[] = [];
   private doorLeaf: THREE.Group;
   private shopSign: THREE.Mesh;
+  private blankSign: THREE.Texture;
+  private displayDesigns: Partial<Record<ProductKind, Design[]>> = {};
+  private justPrinted: { design: Design; product: Product } | null = null;
   private printerLight: THREE.MeshBasicMaterial;
   private printerRoll: THREE.Mesh;
   private highlight: THREE.Mesh;
@@ -111,7 +115,7 @@ export class GraphicsArea implements RoomArea {
     this.nav = new NavMap(ROOM, OBSTACLES, 0.28);
     this.floor = this.buildRoom();
     this.buildCounter();
-    this.buildDesk();
+    this.desk = { id: "designDesk", marker: DESK_TOP, stand: { x: -2.2, z: 1.5 }, view: VIEWS.desk, hotspot: this.buildDesk() };
     const printer = this.buildPrinter();
     this.printerLight = printer.light;
     this.printerRoll = printer.roll;
@@ -119,6 +123,7 @@ export class GraphicsArea implements RoomArea {
     this.doorLeaf = this.buildDoor();
     const decor = this.buildDecor();
     this.shopSign = decor.sign;
+    this.blankSign = (decor.sign.material as THREE.MeshBasicMaterial).map!;
     this.bunting = decor.bunting;
     this.displays = this.buildDisplays();
     this.spots = Object.fromEntries(Object.values(this.displays).map((d) => [d.kind, d.spot])) as Record<ProductKind, WriteSpot>;
@@ -178,7 +183,9 @@ export class GraphicsArea implements RoomArea {
     ["#00bcd4", "#ec407a", "#ffeb3b"].forEach((c, i) => p.box(0.14, 0.006, 0.1, c, { p: [cx - 0.3 + i * 0.05, 0.96 + i * 0.006, cz + 0.22], r: [0, 0.3 * i, 0] }));
     p.cyl(0.08, 0.1, 0.03, "#37474f", { p: [cx + 0.72, 0.97, cz - 0.24] }, 10).box(0.03, 0.5, 0.03, "#37474f", { p: [cx + 0.72, 1.22, cz - 0.24], r: [0, 0, 0.3] });
     p.cone(0.12, 0.14, "#ec407a", { p: [cx + 0.6, 1.46, cz - 0.24], r: [Math.PI + 0.5, 0, 0] }, 10);
-    this.solid(p.mesh(worldMat));
+    const mesh = p.mesh(worldMat);
+    this.solid(mesh);
+    return mesh;
   }
 
   /** The big printer against the back wall: a paper roll on top, a glowing panel, an output tray. */
@@ -320,21 +327,36 @@ export class GraphicsArea implements RoomArea {
    */
   setProducts(kind: ProductKind, designs: Design[]) {
     const d = this.displays[kind];
+    const previous = this.displayDesigns[kind] ?? [];
+    const old = new Map(previous.map((design, i) => [design, d.items[i]!]));
+    const printed = this.justPrinted;
+    this.displayDesigns[kind] = designs;
     d.ghost.visible = !designs.length;
-    d.items.forEach((item, i) => {
-      item?.dispose();
-      item?.root.removeFromParent();
-      d.items[i] = null;
+    d.places.forEach((place, i) => {
       const design = designs[i];
-      const place = d.places[i];
+      d.items[i] = null;
       if (!design) return;
-      const prod = buildProduct(kind, design);
+      let prod = old.get(design);
+      if (prod) old.delete(design);
+      else if (printed?.design === design && printed.product.kind === kind) {
+        prod = printed.product;
+        this.justPrinted = null;
+      } else prod = buildProduct(kind, design);
       prod.root.position.copy(place.p);
-      prod.root.rotation.y = place.ry;
-      prod.root.scale.multiplyScalar(place.s);
-      this.scene.add(prod.root);
+      prod.root.rotation.set(0, place.ry, 0);
+      prod.root.scale.setScalar(place.s);
+      if (prod.root.parent !== this.scene) this.scene.add(prod.root);
       d.items[i] = prod;
     });
+    for (const prod of old.values()) {
+      prod.root.removeFromParent();
+      prod.dispose();
+    }
+  }
+
+  /** The next display sync can keep the actual print from the animation. */
+  keepPrint(design: Design, product: Product) {
+    this.justPrinted = { design, product };
   }
 
   /** The product at a display place (for the printing sequence's camera and effects). */
@@ -345,7 +367,9 @@ export class GraphicsArea implements RoomArea {
   /** The child's sign, small, on the back wall (the same texture as outside; the caller owns it). */
   setShopSign(map: THREE.Texture | null) {
     const mat = this.shopSign.material as THREE.MeshBasicMaterial;
-    if (map) mat.map = map;
+    const next = map ?? this.blankSign;
+    if (mat.map === next) return;
+    mat.map = next;
     mat.needsUpdate = true;
   }
 
