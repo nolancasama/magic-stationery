@@ -7,6 +7,11 @@
  * "for you" heard as "foryou" still count.
  */
 
+/** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
+type ToyPhraseId = never;
+/** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
+type GraphicsPhraseId = never;
+
 export interface Phrase {
   id: PhraseId;
   en: string;
@@ -24,6 +29,8 @@ export interface Phrase {
 }
 
 export type PhraseId =
+  | ToyPhraseId
+  | GraphicsPhraseId
   | "doYouHavePen"
   | "doYouHavePencil"
   | "yesIDo"
@@ -187,5 +194,9 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   iLikeMath: { id: "iLikeMath", en: "I like math.", ja: "さんすうが すきです。", keys: [["math", "maths", "mathematics", "mass"]] },
   iLikePE: { id: "iLikePE", en: "I like P.E.", ja: "たいいくが すきです。", keys: [["pe", "p.e.", "p.e", "pee", "pea", "pei", "pie", "gym", "pe."]] },
   yesICan: { id: "yesICan", en: "Yes, I can.", ja: "はい、できます。", keys: [YES], forbid: ["can't", "cant", "cannot", "no"] },
-  noICant: { id: "noICant", en: "No, I can't.", ja: "いいえ、できません。", keys: [NO.concat(["can't", "cant", "cannot", "kent"])], forbid: ["yes", "yeah", "yep", "yup"] }
+  noICant: { id: "noICant", en: "No, I can't.", ja: "いいえ、できません。", keys: [NO.concat(["can't", "cant", "cannot", "kent"])], forbid: ["yes", "yeah", "yep", "yup"] },
+  // ---- Toy store (2026-12-02): add toy-store phrases below this line only.
+  // ---- end toy store
+  // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
+  // ---- end graphics shop
 };
