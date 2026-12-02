@@ -5,10 +5,11 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-11-28 testing workflow pilot). All five places built.
 
-**Live (`main` 3756b6b, deployed 2026-11-28):** https://nolancasama.github.io/magic-stationery/ — includes the
-fix pass and the zoo rebuilt as a 24 x 18 m park (DESIGN_DECISIONS 2026-11-28); live site checked in a browser
-(new zoo bounds, all anchors filled, follow camera, no page errors). Public repo, GitHub Pages via Actions.
-Working clone: ~/Projects/magic-stationery.
+**Live (`main` 4cdf87d, deployed 2026-12-02):** https://nolancasama.github.io/magic-stationery/ — includes the
+Toy Store and Graphics Shop (DESIGN_DECISIONS 2026-12-02); live site checked in a browser (all seven places in the
+town, toy store intro, no page errors). Pre-push: typecheck clean, 524/524 unit, Tier 1 e2e 31/31 (16.2 min, one
+worker, Apple A18 Pro ANGLE Metal) and fixes + graphics specs 18/18 after the last draw-panel tweak.
+Public repo, GitHub Pages via Actions. Working clone: ~/Projects/magic-stationery.
 
 **Models:**
 - Sketch model (`public/models/sketch-model.bin`, 138 Quick, Draw! classes): int8 top-1 79.9%, top-3 93.2%.
@@ -28,8 +29,8 @@ Working clone: ~/Projects/magic-stationery.
   + `graphics/designStudio.ts`/`designs.ts` (sign, five printed orders, Free Design, wardrobe T-shirts).
 - Owners Mr. Tomo / Ms. Iro use the standard owner rules; neither shop gates the festival.
 - Evidence scripts: `scripts/shops-shots.mjs`; e2e `toyStore.spec.ts`, `graphics.spec.ts` (MS_SHOTS dirs).
-- Worktrees `../ms-toys` (shops-toys) and `../ms-gfx` (shops-gfx) were used for the slices; their
-  `node_modules` are symlinks into this checkout's install.
+- Not verified: real Chromebook performance and touchpad play of the five toy activities; real microphone for
+  the plush commands (fake recogniser only); real handwriting of all 52 letters (unit-tested with examples only).
 
 ## What Exists
 - `src/recognition/` — preprocessing, int8 CNN, `Recognizer`, `vocab.ts`, `shapeRules.ts` (long-thin: ruler,
