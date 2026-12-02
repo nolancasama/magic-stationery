@@ -1,0 +1,68 @@
+.kite-flight-ui {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  touch-action: none;
+  outline: none;
+}
+
+.kite-flight-card {
+  position: absolute;
+  left: 16px;
+  top: 84px;
+  width: min(340px, 42vw);
+  padding: 9px 18px 12px;
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  text-align: center;
+  pointer-events: none;
+}
+
+.kite-flight-status {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.kite-progress { justify-self: start; }
+.kite-clock { grid-column: 3; justify-self: end; }
+.kite-flight-card strong { display: block; font-size: 24px; }
+.kite-flight-card .ja { display: block; font-size: 12px; }
+.kite-help { margin-top: 4px; color: var(--ink-soft); font-size: 13px; }
+.kite-wind { border-radius: 12px; padding: 3px 8px; background: #d6edff; }
+
+.kite-flight-steer {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  gap: 12px;
+}
+
+.kite-flight-actions {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  gap: 12px;
+}
+
+.kite-flight-ui .round-btn {
+  min-width: 90px;
+  min-height: 56px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.kite-flight-ui .round-btn .ja { display: block; font-size: 12px; }
+.kite-flight-steer .round-btn { font-size: 27px; }
+.kite-flight-steer .ja:empty { display: none; }
+.kite-flight-ui[data-phase="miss"] [data-test="toy-kite-retry"],
+.kite-flight-ui[data-phase="won"] [data-test="toy-kite-done"] { background: var(--gold); }
+.kite-flight-ui:not([data-phase="flying"]) .kite-flight-steer { visibility: hidden; }

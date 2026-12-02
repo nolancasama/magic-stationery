@@ -1,0 +1,39 @@
+.toy-menu {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 24px;
+  border: 3px solid #e7af67;
+  border-radius: 24px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.toy-menu::backdrop { background: rgba(44, 32, 42, .48); }
+.toy-menu h2 { margin: 0 0 18px; font-size: clamp(21px, 4vw, 30px); }
+.toy-menu .ja, .toy-free-button .ja { display: block; font-size: .75em; margin-top: 3px; }
+.toy-menu-options { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.toy-menu button, .toy-free-button {
+  min-width: 96px;
+  min-height: 50px;
+  padding: 9px 14px;
+  border: 2px solid #d4bd9e;
+  border-radius: 13px;
+  background: #fff;
+  font-size: 17px;
+  font-weight: 800;
+}
+.toy-menu button:hover { background: #fff3d6; border-color: #b7844e; }
+.toy-menu button:focus-visible, .toy-free-button:focus-visible { outline: 3px solid #3252ad; outline-offset: 2px; }
+.toy-menu button.current { background: #fff3d6; border-color: #b7844e; }
+.toy-menu button canvas { display: block; width: 116px; height: 103px; object-fit: contain; margin: 0 auto 7px; }
+.toy-menu .toy-menu-done { margin-top: 18px; background: #f2ede8; }
+.toy-menu-swatch { display: block; height: 28px; margin: 0 1px 4px; border: 1px solid #26233530; border-radius: 7px; }
+.toy-menu-feedback { margin-top: 12px; color: #7b401c; font-weight: 800; }
+.toy-free-button {
+  position: absolute;
+  top: 140px;
+  left: 16px;
+  background: #fff3d6;
+  box-shadow: var(--shadow);
+}

@@ -1,0 +1,123 @@
+.toy-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: grid;
+  place-items: center;
+  padding: max(12px, 2vh) max(12px, 2vw);
+  background: rgba(34, 25, 56, .65);
+}
+
+.toy-stage__panel {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 1000px);
+  max-height: 100%;
+  padding: 18px;
+  background: #fffbef;
+  border: 2px solid #fff;
+  border-radius: 24px;
+  box-shadow: 0 18px 56px rgba(22, 14, 43, .4);
+}
+
+.toy-stage__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.toy-stage__header h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.6vw, 34px);
+  line-height: 1.12;
+}
+
+.toy-stage__instruction {
+  margin: 0;
+  max-width: 62%;
+  font-size: clamp(14px, 1.4vw, 18px);
+  font-weight: 700;
+  text-align: right;
+}
+
+.toy-stage__ja {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--font-ja);
+  color: #565f81;
+  font-size: .72em;
+  font-weight: 600;
+}
+
+.toy-stage canvas {
+  display: block;
+  width: 100%;
+  max-height: min(58vh, 440px);
+  border-radius: 14px;
+  object-fit: fill;
+  touch-action: none;
+  cursor: pointer;
+  outline-offset: 3px;
+}
+
+.toy-stage canvas:focus {
+  outline: none;
+}
+
+.toy-stage canvas:focus-visible,
+.toy-stage button:focus-visible {
+  outline: 3px solid #5476e1;
+}
+
+.toy-stage__footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.toy-stage__status {
+  flex: 1;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.toy-stage__button {
+  min-height: 52px;
+  min-width: 108px;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: #edeefb;
+  box-shadow: 0 3px 0 #cdd0e7;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.toy-stage__button--done {
+  background: #ffe597;
+  box-shadow: 0 3px 0 #d9ab46;
+}
+
+.toy-stage__button:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #cdd0e7;
+}
+
+.toy-stage__button:disabled {
+  cursor: default;
+  opacity: .55;
+}
+
+.toy-stage--asking {
+  align-items: start;
+}
+
+.toy-stage--asking .toy-stage__panel {
+  width: min(100%, 780px);
+}
+
+.toy-stage--asking canvas {
+  max-height: 36vh;
+}

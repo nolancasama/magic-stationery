@@ -6,7 +6,7 @@
  */
 import type { Drawing } from "../draw/drawing.ts";
 import { INK } from "../draw/drawing.ts";
-import picked from "./examples.json";
+import picked from "./examples.json" with { type: "json" };
 import type { WordId } from "./vocab.ts";
 
 type Strokes = number[][][];

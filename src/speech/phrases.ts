@@ -8,7 +8,14 @@
  */
 
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
-type ToyPhraseId = never;
+type ToyPhraseId =
+  | "whatColourDoYouWant"
+  | "yesItCan"
+  | "youreWelcome"
+  | "jump"
+  | "walk"
+  | "turn"
+  | "stop";
 /** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
 type GraphicsPhraseId = never;
 
@@ -196,6 +203,24 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   yesICan: { id: "yesICan", en: "Yes, I can.", ja: "はい、できます。", keys: [YES], forbid: ["can't", "cant", "cannot", "no"] },
   noICant: { id: "noICant", en: "No, I can't.", ja: "いいえ、できません。", keys: [NO.concat(["can't", "cant", "cannot", "kent"])], forbid: ["yes", "yeah", "yep", "yup"] },
   // ---- Toy store (2026-12-02): add toy-store phrases below this line only.
+  whatColourDoYouWant: {
+    id: "whatColourDoYouWant", en: "What colour do you want?", ja: "なにいろが ほしいですか？",
+    keys: [["colour", "color", "colours", "colors", "collar", "kala", "karā"]],
+    distractors: ["whatDoYouWant", "howMany"]
+  },
+  yesItCan: {
+    id: "yesItCan", en: "Yes, it can!", ja: "うん、できるよ！",
+    keys: [YES], forbid: [...NO, "can't", "cant", "cannot"]
+  },
+  youreWelcome: {
+    id: "youreWelcome", en: "You're welcome!", ja: "どういたしまして！",
+    keys: [["welcome", "welcomed", "wellcome", "well come", "welcom", "welkum"]],
+    distractors: ["thankYou", "hello"]
+  },
+  jump: { id: "jump", en: "Jump!", ja: "ジャンプ！", keys: [["jump", "jumps", "jamp", "jomp"]], distractors: ["walk", "stop"] },
+  walk: { id: "walk", en: "Walk!", ja: "あるいて！", keys: [["walk", "walks", "wok", "work"]], distractors: ["jump", "turn"] },
+  turn: { id: "turn", en: "Turn!", ja: "まわって！", keys: [["turn", "turns", "tern"]], distractors: ["walk", "stop"] },
+  stop: { id: "stop", en: "Stop!", ja: "とまって！", keys: [["stop", "stops", "stap", "s top"]], distractors: ["jump", "turn"] },
   // ---- end toy store
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
   // ---- end graphics shop

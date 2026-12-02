@@ -362,7 +362,7 @@ export class Game {
   }
 
   persist() {
-    persist(this.storage, this.save);
+    return persist(this.storage, this.save);
   }
 
   /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save. */
@@ -451,9 +451,10 @@ export class Game {
     const ls = this.levelSave(this.placeOfStep(step));
     if (!ls.steps.includes(step)) ls.steps.push(step);
     ls.steps.sort((a, b) => ls.order.indexOf(a) - ls.order.indexOf(b));
-    this.persist();
+    const saved = this.persist();
     this.log("step:" + step);
     if (this.area === this.place) this.updateRoomHud();
+    return saved;
   }
 
   /** Saved displays of a room. */
