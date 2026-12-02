@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { GLYPH_TARGETS, glyphAccepts, glyphExample, judgeGlyph, splitGlyphs } from "./glyphs.ts";
+import { GLYPH_POLICY, GLYPH_TARGETS, glyphAccepts, glyphExample, judgeGlyph, splitGlyphs } from "./glyphs.ts";
 import { logits, parseModel } from "./model.ts";
 import { Recognizer } from "./recognizer.ts";
 import type { Stroke } from "./strokes.ts";
@@ -15,6 +15,7 @@ const file = path.resolve(__dirname, "../../public/models/glyph-model.bin");
 const parityFile = path.resolve(__dirname, "__fixtures__/glyph-parity.json");
 const fixturesFile = path.resolve(__dirname, "../../tests/fixtures/glyphs.json");
 const present = fs.existsSync(file) && fs.existsSync(parityFile) && fs.existsSync(fixturesFile);
+const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"];
 
 describe.skipIf(!present)("glyph model", () => {
   const buf = present ? fs.readFileSync(file) : Buffer.alloc(0);
@@ -24,7 +25,7 @@ describe.skipIf(!present)("glyph model", () => {
 
   it("has digits, both cases and a scribble class", () => {
     expect(model?.labels.length).toBe(63);
-    for (const l of ["0", "9", "a", "z", "A", "Z", "scribble"]) expect(model?.labels).toContain(l);
+    expect(model?.labels).toEqual([..."0123456789", ...letters.slice(26), ...letters.slice(0, 26), "scribble"]);
   });
 
   it("matches the PyTorch reference logits", () => {
@@ -56,6 +57,23 @@ describe.skipIf(!present)("glyph model", () => {
     }
   });
 
+  it.each(letters)("can write %s using its example and the help ladder", (target) => {
+    const example = glyphExample(target);
+    expect(example).not.toBeNull();
+    const result = (r as Recognizer).recognize(example!.strokes.map((s) => s.points));
+    for (let misses = 0; misses < GLYPH_POLICY.helpAfter; misses++) {
+      const verdict = judgeGlyph(result, target, misses);
+      if (verdict.kind === "accept") return;
+      expect(verdict.kind === "other" || verdict.countsAsMiss).toBe(true);
+    }
+    throw new Error(`The example for ${target} never reached acceptance`);
+  });
+
+  it("still asks for a bigger intentional mark after the trace stencil", () => {
+    const result = (r as Recognizer).recognize([[[100, 100], [103, 104]]]);
+    expect(judgeGlyph(result, "A", GLYPH_POLICY.helpAfter - 1)).toMatchObject({ kind: "unclear", reason: "tooLittle", countsAsMiss: false });
+  });
+
   it("names a different letter, and never accepts a scribble at first", () => {
     const wrong = judgeGlyph((r as Recognizer).recognize(fixtures.b), "d", 0);
     expect(wrong.kind).not.toBe("accept");
@@ -74,6 +92,11 @@ describe("glyph helpers", () => {
     expect(glyphAccepts("d").D).toBe(1);
     expect(glyphAccepts("1").l).toBe(1);
     expect(glyphAccepts("9").g).toBeGreaterThan(0.5);
+  });
+
+  it.each(letters)("accepts the model's other case for %s", (target) => {
+    const other = target === target.toLowerCase() ? target.toUpperCase() : target.toLowerCase();
+    expect(glyphAccepts(target)[other]).toBe(1);
   });
 
   it("splits two digits written side by side", () => {

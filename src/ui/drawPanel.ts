@@ -9,7 +9,7 @@
 import { audio } from "../audio/audio.ts";
 import { CRAYONS, DEFAULT_WIDTH, INK, PEN_WIDTHS, renderDrawing, type Crayon, type Drawing, type DrawnFill, type DrawnStroke, type PenWidth } from "../draw/drawing.ts";
 import { floodRegion, growIntoLines } from "../draw/fill.ts";
-import type { Point } from "../recognition/strokes.ts";
+import { bounds, type Point } from "../recognition/strokes.ts";
 import { tts } from "../speech/tts.ts";
 import { PEN_VOICE } from "../game/cast.ts";
 import { h } from "./dom.ts";
@@ -42,7 +42,15 @@ export interface DrawSpec {
    * never guesses, Finish is always ready. `base` is already on the paper and stays (Undo and Clear
    * leave it): a customer's recognised picture, with decorations added around it.
    */
-  free?: { title: string; ja: string; say: string; base?: Drawing };
+  free?: FreeDrawing;
+}
+
+export interface FreeDrawing {
+  title: string;
+  ja: string;
+  say: string;
+  base?: Drawing;
+  editableBase?: boolean;
 }
 
 export interface Guess {
@@ -111,7 +119,7 @@ export class DrawPanel {
     const close = h("button", { class: "round-btn close", "aria-label": "Close", "data-test": "draw-close" }, "✕");
     close.addEventListener("click", () => {
       audio.click();
-      this.emit({ kind: "cancel" });
+      this.cancel();
     });
     this.stencil = h("canvas", { class: "stencil" });
     this.ink = h("canvas", { class: "ink", "data-test": "draw-canvas" });
@@ -228,6 +236,25 @@ export class DrawPanel {
     this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : `「${spec.ja}」を かこう！`) : "";
     this.veil.classList.remove("hidden");
     this.fit();
+    const crop = fr?.editableBase && bounds(this.strokes.map((s) => s.points));
+    if (crop) {
+      const maxX = Math.max(1, crop.maxX);
+      const maxY = Math.max(1, crop.maxY);
+      const { width, height } = this.canvasRect;
+      const scale = Math.min(1, width * 0.76 / maxX, height * 0.76 / maxY);
+      const x0 = (width - maxX * scale) / 2;
+      const y0 = (height - maxY * scale) / 2;
+      for (const stroke of this.strokes) {
+        stroke.points = stroke.points.map(([x, y]) => [x0 + x * scale, y0 + y * scale]);
+        stroke.width = (stroke.width ?? LINE) * scale;
+      }
+      for (const fill of this.fills) {
+        fill.x = x0 + fill.x * scale;
+        fill.y = y0 + fill.y * scale;
+      }
+      this.locked = { strokes: 0, fills: 0 };
+      this.actions = [...this.strokes.map(() => "s" as const), ...this.fills.map(() => "f" as const)];
+    }
     this.pick(CRAYONS.find((c) => c.hex === spec.color) ?? this.color, false);
     this.palette.querySelectorAll(".crayon-btn").forEach((b) => b.classList.toggle("want", !!spec.starColor && (b as HTMLElement).dataset.color === CRAYONS.find((c) => c.hex === spec.starColor)?.id));
     this.help = 0;
@@ -258,6 +285,10 @@ export class DrawPanel {
     this.resolve = null;
     audio.scratchStop();
     r?.(e);
+  }
+
+  cancel() {
+    this.emit({ kind: "cancel" });
   }
 
   get canvasRect(): DOMRect {
@@ -631,9 +662,11 @@ export class DrawPanel {
 
   /** Test hook: replace the drawing with these strokes (canvas pixels). */
   inject(d: Drawing) {
-    this.strokes = d.strokes.map((s) => ({ color: s.color, points: s.points.slice(), width: s.width }));
-    this.fills = (d.fills ?? []).map((f) => ({ ...f }));
-    this.actions = [...this.strokes.map(() => "s" as const), ...this.fills.map(() => "f" as const)];
+    const strokes = d.strokes.map((s) => ({ color: s.color, points: s.points.slice(), width: s.width }));
+    const fills = (d.fills ?? []).map((f) => ({ ...f }));
+    this.strokes = [...this.strokes.slice(0, this.locked.strokes), ...strokes];
+    this.fills = [...this.fills.slice(0, this.locked.fills), ...fills];
+    this.actions = [...strokes.map(() => "s" as const), ...fills.map(() => "f" as const)];
     this.redraw();
     this.scheduleGuess(10, true);
   }

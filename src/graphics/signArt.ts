@@ -32,12 +32,15 @@ function shade(hex: string, k: number): string {
 
 /** Split into lines (one, or two at the space nearest the middle). */
 export function signLines(name: string, wrap: boolean): { text: string; start: number }[] {
-  if (!wrap) return [{ text: name, start: 0 }];
+  if (!wrap || name.length < 2) return [{ text: name, start: 0 }];
   const mid = name.length / 2;
   let cut = -1;
-  for (let i = 0; i < name.length; i++) if (name[i] === " " && (cut < 0 || Math.abs(i - mid) < Math.abs(cut - mid))) cut = i;
-  if (cut < 0) return [{ text: name, start: 0 }];
-  return [{ text: name.slice(0, cut), start: 0 }, { text: name.slice(cut + 1), start: cut + 1 }];
+  for (let i = 1; i < name.length - 1; i++) {
+    if (name[i] === " " && (cut < 0 || Math.abs(i - mid) < Math.abs(cut - mid))) cut = i;
+  }
+  if (cut < 0 || Math.max(cut, name.length - cut - 1) > 15) cut = Math.floor(mid);
+  const start = name[cut] === " " ? cut + 1 : cut;
+  return [{ text: name.slice(0, cut), start: 0 }, { text: name.slice(start), start }];
 }
 
 const widthOf = (text: string) => [...text].reduce((w, ch) => w + (ch === " " ? SPACE : CELL), 0);
@@ -50,7 +53,7 @@ export function letterCells(d: Pick<SignDesign, "name" | "layout">): { i: number
   const fit = (lines: { text: string }[]) => Math.min(0.8 / lines.length, (0.9 * A) / Math.max(...lines.map((l) => widthOf(l.text))));
   let lines = signLines(name, false);
   let line = fit(lines);
-  if (line < MIN_LINE && name.includes(" ")) {
+  if (line < MIN_LINE) {
     lines = signLines(name, true);
     line = fit(lines);
   }
@@ -91,16 +94,20 @@ export function renderSign(d: SignDesign, px = 1024, canvas = document.createEle
     const label = d.name.trim();
     if (d.free) drawArtInto(g, d.free, 0, 0, W, label ? H * 0.8 : H, { pad: 0.04, autoFill: false });
     if (label) {
-      g.font = `bold ${Math.round(H * 0.12)}px ${SIGN_FONT}`;
-      const tw = g.measureText(label).width + H * 0.12;
+      const scale = H * d.layout.s;
+      g.font = `bold ${Math.round(scale * 0.12)}px ${SIGN_FONT}`;
+      const tw = Math.min(W * 0.96, g.measureText(label).width + scale * 0.12);
+      const th = scale * 0.15;
+      const x = Math.max(tw / 2 + W * 0.02, Math.min(W - tw / 2 - W * 0.02, W * d.layout.x));
+      const y = Math.max(th / 2 + H * 0.02, Math.min(H - th / 2 - H * 0.02, H * d.layout.y));
       g.fillStyle = "rgba(255,255,255,0.85)";
       g.beginPath();
-      g.roundRect(W / 2 - tw / 2, H * 0.8, tw, H * 0.15, H * 0.07);
+      g.roundRect(x - tw / 2, y - th / 2, tw, th, scale * 0.07);
       g.fill();
       g.fillStyle = d.fg;
       g.textAlign = "center";
       g.textBaseline = "middle";
-      g.fillText(label, W / 2, H * 0.875);
+      g.fillText(label, x, y, tw - scale * 0.12);
     }
     return canvas;
   }

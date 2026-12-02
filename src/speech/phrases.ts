@@ -10,7 +10,7 @@
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
 type ToyPhraseId = never;
 /** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
-type GraphicsPhraseId = never;
+type GraphicsPhraseId = "whatColourDoYouWant" | "youreWelcome";
 
 export interface Phrase {
   id: PhraseId;
@@ -198,5 +198,19 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   // ---- Toy store (2026-12-02): add toy-store phrases below this line only.
   // ---- end toy store
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
+  whatColourDoYouWant: {
+    id: "whatColourDoYouWant",
+    en: "What colour do you want?",
+    ja: "なにいろが ほしいですか？",
+    keys: [WHAT, ["colour", "color", "colours", "colors", "caller", "collar"], WANT],
+    distractors: ["whatDoYouWant", "whatAnimal"]
+  },
+  youreWelcome: {
+    id: "youreWelcome",
+    en: "You're welcome!",
+    ja: "どういたしまして！",
+    keys: [[...YOU, "yourewelcome", "you'rewelcome"], ["welcome", "well come", "welcom", "yourewelcome", "you'rewelcome"]],
+    distractors: ["thankYou", "hereYouAre"]
+  },
   // ---- end graphics shop
 };

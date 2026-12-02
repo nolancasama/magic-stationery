@@ -25,9 +25,9 @@ import { tts } from "../speech/tts.ts";
 import { AskPrompt, type AskSpec } from "../ui/ask.ts";
 import { Dialogue, plain, type Speaker } from "../ui/dialogue.ts";
 import { h } from "../ui/dom.ts";
-import { DrawPanel } from "../ui/drawPanel.ts";
+import { DrawPanel, type FreeDrawing } from "../ui/drawPanel.ts";
 import { Hud } from "../ui/hud.ts";
-import { Wardrobe } from "../ui/wardrobe.ts";
+import { chooseShirt, normalizeBodyClothes, toggleWardrobeReward, Wardrobe } from "../ui/wardrobe.ts";
 import { placeLabel, settingsDialog } from "../ui/screens.ts";
 import { PENNY_SPOT, StoreArea } from "../world/areas/store.ts";
 import { createDoorHotspot, doorInsideX, positionDoorHotspot, type RoomArea, type Slot, type Spot, type View } from "../world/areas/room.ts";
@@ -79,7 +79,6 @@ import {
   placeProgress,
   schoolUnits,
   store as persist,
-  toggleReward,
   unlockReward,
   type GlyphKey,
   type SaveData,
@@ -284,11 +283,18 @@ export class Game {
     container.appendChild(this.ui);
     this.applySettings();
     this.hud = new Hud(this.ui, () => this.save.settings.japanese);
-    this.wardrobe = new Wardrobe(this.ui, (id) => {
-      toggleReward(this.save, id);
+    const changeClothes = () => {
       this.player.setAccessories(rewardExtras(this.save.rewards?.worn ?? []), SHOP_APRON_COLOR);
-      this.wardrobe.sync(this.save.rewards);
-      this.persist();
+      dressPlayer(this.save, this.player);
+      this.wardrobe.sync(this.save);
+      if (!this.persist()) this.hud.say("We couldn't save your outfit. You can still wear it now!", "きがえを ほぞん できなかったよ。いまは きられるよ！");
+    };
+    this.wardrobe = new Wardrobe(this.ui, (id) => {
+      toggleWardrobeReward(this.save, id);
+      changeClothes();
+    }, (index) => {
+      chooseShirt(this.save, index);
+      changeClothes();
     });
     this.hud.buttons.insertBefore(this.wardrobe.button, this.hud.soundBtn);
     this.dialogue = new Dialogue(this.ui);
@@ -304,8 +310,9 @@ export class Game {
     this.fade = h("div", { class: "passthrough", style: { position: "absolute", inset: "0", background: "#fff", opacity: "0", transition: "opacity .45s" } });
     this.ui.appendChild(this.fade);
     this.player = new Character(CAST.player.look);
+    normalizeBodyClothes(this.save);
     if (this.save.rewards?.worn.length) this.player.setAccessories(rewardExtras(this.save.rewards.worn), SHOP_APRON_COLOR);
-    this.wardrobe.sync(this.save.rewards);
+    this.wardrobe.sync(this.save);
     this.cast = {
       penny: new Character(CAST.penny.look),
       mori: new Character(CAST.mori.look),
@@ -362,7 +369,7 @@ export class Game {
   }
 
   persist() {
-    persist(this.storage, this.save);
+    return persist(this.storage, this.save);
   }
 
   /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save. */
@@ -451,9 +458,10 @@ export class Game {
     const ls = this.levelSave(this.placeOfStep(step));
     if (!ls.steps.includes(step)) ls.steps.push(step);
     ls.steps.sort((a, b) => ls.order.indexOf(a) - ls.order.indexOf(b));
-    this.persist();
+    const saved = this.persist();
     this.log("step:" + step);
     if (this.area === this.place) this.updateRoomHud();
+    return saved;
   }
 
   /** Saved displays of a room. */
@@ -1236,6 +1244,7 @@ export class Game {
     if (this.area === "town") syncTownDecor(this.town, this.save, this.cast.penny);
     dressCast(this.save, this.cast);
     dressPlayer(this.save, this.player);
+    this.wardrobe.sync(this.save);
   }
 
   /** Restoration units of a level room (HUD stars and town labels). */
@@ -1736,7 +1745,7 @@ export class Game {
    * ladder; every finished drawing is accepted. `base` (a recognised picture) stays on the paper.
    * Resolves null if the child closes the panel (the caller decides what that means).
    */
-  async drawFree(near: Spot, free: { title: string; ja: string; say: string; base?: Drawing }, opts: { color?: string } = {}): Promise<DrawOutcome | null> {
+  async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string } = {}): Promise<DrawOutcome | null> {
     this.drawingWord = null;
     this.focus(near.view);
     this.dialogue.hide();
@@ -1889,7 +1898,9 @@ export class Game {
    * Write a character (or two side by side, "12") at a spot: the same help
    * ladder as drawing (example, then a stencil to trace, then the pen helps).
    */
-  async writeGlyph(target: string, near: Spot, opts: { firstTime?: boolean } = {}): Promise<WriteOutcome> {
+  async writeGlyph(target: string, near: Spot, opts: { firstTime?: boolean; cancellable: true }): Promise<WriteOutcome | null>;
+  async writeGlyph(target: string, near: Spot, opts?: { firstTime?: boolean }): Promise<WriteOutcome>;
+  async writeGlyph(target: string, near: Spot, opts: { firstTime?: boolean; cancellable?: boolean } = {}): Promise<WriteOutcome | null> {
     const chars = [...target];
     let misses = 0;
     const startHelp = this.save.settings.help === "extra" ? 2 : 0;
@@ -1920,6 +1931,11 @@ export class Game {
       if (ev.kind === "cancel") {
         this.draw.hide();
         this.engine.renderEvery = 1;
+        if (opts.cancellable) {
+          this.writingTarget = null;
+          this.objective(null);
+          return null;
+        }
         this.objective(goal, goalJa, near.marker);
         await this.waitSlot([near.id]);
         this.setMarker(null);
@@ -2535,7 +2551,7 @@ export class Game {
         await this.say(id, "Great! Here's a **present**!", "すごい！ プレゼントだよ！", signal);
         if (signal.aborted) return;
         this.persist();
-        this.wardrobe.sync(this.save.rewards);
+        this.wardrobe.sync(this.save);
         talk.phase = "reward";
         this.effects.burst(this.player.position.clone().setY(1.2), 24, { life: 0.9, speed: 1.4 });
         audio.sparkle(6);

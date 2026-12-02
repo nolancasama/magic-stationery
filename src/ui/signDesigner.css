@@ -1,0 +1,189 @@
+.gfx-sign-veil[hidden] { display: none; }
+
+.gfx-sign-card {
+  width: min(920px, 94vw);
+  padding: 24px clamp(14px, 3vw, 36px);
+  background: #fff9ee;
+  border: 2px solid #ffedcb;
+}
+
+.gfx-sign-card h2 .ja {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.52em;
+}
+
+.gfx-sign-note { margin: 8px 0 14px; }
+.gfx-sign-note .ja { margin-left: 9px; font-size: 0.85em; }
+
+.gfx-sign-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: center;
+  margin-top: 20px;
+}
+
+.gfx-sign-button {
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 1px solid #ddd7ec;
+  border-radius: 14px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+}
+
+.gfx-sign-button .ja { display: block; color: var(--ink-soft); font-size: 0.72em; }
+.gfx-sign-button.primary { background: #e9defe; border-color: #c3adf0; color: #4f307e; }
+.gfx-sign-button:disabled { opacity: 0.5; cursor: default; }
+.gfx-sign-button:hover:not(:disabled) { border-color: #8b5cb7; }
+.gfx-sign-choices .gfx-sign-button { min-height: 68px; font-size: 19px; padding: 10px 18px; }
+.gfx-sign-examples .gfx-sign-button { min-height: 48px; min-width: 164px; font-size: 17px; }
+
+.gfx-sign-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.gfx-sign-actions .primary { min-width: 154px; }
+
+.gfx-sign-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 16px auto 12px;
+  max-width: 800px;
+  text-align: left;
+}
+
+.gfx-sign-field label { font-weight: 800; }
+.gfx-sign-field label .ja { display: block; font-size: 12px; }
+.gfx-sign-field input {
+  flex: 1;
+  min-width: min(190px, 66vw);
+  min-height: 44px;
+  padding: 3px 12px;
+  border: 2px solid #ddd7ec;
+  border-radius: 12px;
+  color: var(--ink);
+  background: white;
+  font: 800 22px var(--font-en);
+  user-select: text;
+}
+
+.gfx-sign-count { color: var(--ink-soft); font-size: 14px; font-variant-numeric: tabular-nums; }
+
+.gfx-sign-board { max-width: 800px; margin: 12px auto 0; }
+.gfx-sign-board canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: drop-shadow(0 5px 7px #3823512b);
+}
+
+.gfx-sign-board.drawing canvas { touch-action: none; cursor: crosshair; }
+
+.gfx-sign-letter-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 16px 0;
+}
+
+.gfx-sign-letter-box {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 64px;
+  border: 2px solid #eddccb;
+  border-radius: 11px;
+  background: #fff;
+  font-size: 30px;
+  font-weight: 900;
+}
+
+.gfx-sign-letter-box[data-state="pending"] { border-style: dashed; color: #675a8e; }
+.gfx-sign-letter-box[data-state="handwritten"] { background: #f1faf5; border-color: #a1dac2; }
+.gfx-sign-letter-box[aria-current] { border: 3px solid #8354b3; background: #f3e9ff; }
+.gfx-sign-letter-box:disabled { cursor: default; }
+.gfx-sign-letter-box canvas { max-width: 35px; max-height: 43px; object-fit: contain; }
+.gfx-sign-letter-space { width: 20px; }
+
+.gfx-sign-reuse {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding: 9px;
+  border-radius: 16px;
+  background: #fff1ce;
+}
+
+.gfx-sign-reuse p { margin: 0 10px; font-size: 18px; font-weight: 800; }
+.gfx-sign-reuse p .ja { display: block; font-size: 12px; }
+.gfx-sign-button.writing-magic { margin-left: auto; background: #e9defe; white-space: nowrap; }
+.gfx-sign-button.writing-magic + .close { margin-left: 0; }
+
+.gfx-sign-ink-tools, .gfx-sign-design-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  align-items: flex-end;
+  gap: 9px 17px;
+  margin: 12px auto 0;
+  max-width: 800px;
+  text-align: left;
+}
+
+.gfx-sign-ink-tools fieldset, .gfx-sign-design-controls fieldset { margin: 0; border: 0; padding: 0; }
+.gfx-sign-ink-tools legend, .gfx-sign-design-controls legend { margin-bottom: 3px; padding: 0; font-size: 13px; font-weight: 800; }
+.gfx-sign-ink-tools legend .ja, .gfx-sign-design-controls legend .ja { margin-left: 5px; font-size: 11px; }
+.gfx-sign-design-controls { padding-top: 11px; border-top: 1px solid #ecdfca; }
+
+.gfx-sign-swatches button, .gfx-sign-widths button, .gfx-sign-arrows button {
+  width: 31px;
+  height: 34px;
+  margin-right: 2px;
+  padding: 0;
+  border: 1px solid #e4d6c8;
+  border-radius: 9px;
+  background: white;
+  vertical-align: middle;
+}
+
+.gfx-sign-swatches button {
+  background: var(--swatch);
+  border: 2px solid #422c5532;
+  box-shadow: inset 0 0 0 1px #ffffff7f;
+}
+
+.gfx-sign-swatches button[aria-pressed="true"], .gfx-sign-widths button[aria-pressed="true"] {
+  outline: 2px solid #663995;
+  outline-offset: -1px;
+}
+
+.gfx-sign-widths i {
+  display: inline-block;
+  width: var(--pen-dot);
+  height: var(--pen-dot);
+  vertical-align: middle;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.gfx-sign-ink-actions { display: flex; gap: 7px; }
+.gfx-sign-ink-actions .gfx-sign-button { min-height: 37px; padding: 3px 9px; font-size: 13px; }
+.gfx-sign-layout { display: flex; align-items: center; gap: 7px; }
+.gfx-sign-layout label { font-size: 12px; font-weight: 800; }
+.gfx-sign-layout label .ja { display: block; font-size: 10px; }
+.gfx-sign-layout input { width: 84px; accent-color: #804cba; }
+.gfx-sign-arrows { display: flex; }
+.gfx-sign-arrows button { width: 27px; font-size: 17px; font-weight: 800; }
+
+@media (max-width: 760px) {
+  .gfx-sign-card { padding: 15px; }
+  .gfx-sign-letter-box { width: 42px; height: 51px; }
+  .gfx-sign-letter-box canvas { max-height: 34px; }
+}
