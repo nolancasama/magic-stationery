@@ -21,16 +21,19 @@ export function shopButton(test: string, [en, ja]: Line) {
   return h("button", { type: "button", "data-test": test }, en, translation(ja));
 }
 
+let nextMenuId = 0;
+
 export function shopMenu<T>(
   parent: HTMLElement,
   [en, ja]: Line,
   options: readonly ShopOption<T>[],
-  config: { cancel?: Line; wrong?: (value: T) => Line | null } = {}
+  config: { cancel?: Line | false; confirmCancel?: () => Promise<boolean>; wrong?: (value: T) => Line | null } = {}
 ): Promise<T | null> {
   const details = h("div", { class: "toy-menu-options" });
   const feedback = h("div", { class: "toy-menu-feedback", role: "status", hidden: true });
-  const dialog = h("dialog", { class: "toy-menu", "aria-labelledby": "toy-menu-title" },
-    h("h2", { id: "toy-menu-title" }, en, translation(ja)), details, feedback);
+  const titleId = `toy-menu-title-${++nextMenuId}`;
+  const dialog = h("dialog", { class: "toy-menu", "aria-labelledby": titleId },
+    h("h2", { id: titleId }, en, translation(ja)), details, feedback);
 
   return new Promise((resolve) => {
     function finish(value: T | null) {
@@ -53,16 +56,28 @@ export function shopMenu<T>(
       });
       details.append(button);
     }
-    const done = shopButton("toy-menu-done", config.cancel ?? ["Done", "おわり"]);
-    done.className = "toy-menu-done";
-    done.addEventListener("click", () => {
-      audio.click();
-      finish(null);
-    });
-    dialog.append(done);
+    let confirming = false;
+    async function cancel() {
+      if (confirming) return;
+      confirming = true;
+      try {
+        if (!config.confirmCancel || await config.confirmCancel()) finish(null);
+      } finally {
+        confirming = false;
+      }
+    }
+    if (config.cancel !== false) {
+      const done = shopButton("toy-menu-done", config.cancel ?? ["Done", "おわり"]);
+      done.className = "toy-menu-done";
+      done.addEventListener("click", () => {
+        audio.click();
+        void cancel();
+      });
+      dialog.append(done);
+    }
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
-      finish(null);
+      void cancel();
     });
     parent.append(dialog);
     dialog.showModal();

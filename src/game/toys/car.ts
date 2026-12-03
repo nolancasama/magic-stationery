@@ -139,12 +139,13 @@ function drawObstacle(g: CanvasRenderingContext2D, obstacle: Obstacle, x: number
   g.fill();
 }
 
-export function playCar(game: Game, design: Design) {
+export function playCar(game: Game, design: Design, confirmStop?: () => Promise<boolean>) {
   const player = carSprite(design);
   const rival = carSprite({ art: { w: 1, h: 1, lw: 1, strokes: [] }, color: "#667dcc" });
   let s = newRace();
   return playStage(game, {
     kind: "car",
+    confirmStop,
     title: { en: "Toy Car Race", ja: "おもちゃの くるまレース" },
     instruction: { en: "Hold Space or click and hold to go. ↑ ↓ or the upper / lower track to change lanes.",
       ja: "スペースキーか マウスを おしつづけて すすもう。↑ ↓ キーか コースの うえ・したを おして レーンを かえよう。" },

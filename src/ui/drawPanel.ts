@@ -67,6 +67,7 @@ export interface FreeDrawing {
   fitBase?: { x: number; y: number; w: number; h: number };
   /** Faint guide lines under the drawing (a toy's outline, where its wheels go); never part of it. */
   guide?: (g: CanvasRenderingContext2D, W: number, H: number) => void;
+  confirmCancel?: () => Promise<boolean>;
 }
 
 export interface Guess {
@@ -93,6 +94,7 @@ export class DrawPanel {
   private panel: HTMLDivElement;
   private title: HTMLDivElement;
   private titleJa: HTMLDivElement;
+  private closeBtn: HTMLButtonElement;
   private wrap: HTMLDivElement;
   private ink: HTMLCanvasElement;
   private stencil: HTMLCanvasElement;
@@ -119,6 +121,7 @@ export class DrawPanel {
   private spec: DrawSpec | null = null;
   private help = 0;
   private resolve: ((e: DrawEvent) => void) | null = null;
+  private confirmingCancel = false;
   private dpr = 1;
   private guessTimer = 0;
   private lastGuessText = "";
@@ -135,10 +138,26 @@ export class DrawPanel {
       audio.click();
       this.speakPrompt();
     });
-    const close = h("button", { class: "round-btn close", "aria-label": "Close", "data-test": "draw-close" }, "✕");
-    close.addEventListener("click", () => {
+    const close = this.closeBtn = h("button", { class: "round-btn close", "aria-label": "Close", "data-test": "draw-close" }, "✕");
+    close.addEventListener("click", async () => {
       audio.click();
-      this.cancel();
+      const confirm = this.spec?.free?.confirmCancel;
+      if (!confirm) {
+        this.cancel();
+        return;
+      }
+      const pending = this.resolve;
+      if (!pending || this.confirmingCancel) return;
+      this.confirmingCancel = true;
+      this.current = null;
+      this.penDown = false;
+      this.updatePadHint();
+      audio.scratchStop();
+      try {
+        if (await confirm() && pending === this.resolve) this.cancel();
+      } finally {
+        this.confirmingCancel = false;
+      }
     });
     this.stencil = h("canvas", { class: "stencil" });
     this.ink = h("canvas", { class: "ink", "data-test": "draw-canvas" });
@@ -248,6 +267,7 @@ export class DrawPanel {
     const wr = spec.writing;
     this.panel.classList.toggle("writing", !!wr);
     const fr = spec.free;
+    this.closeBtn.setAttribute("aria-label", fr?.confirmCancel ? "Cancel" : "Close");
     this.title.innerHTML = fr ? fr.title : wr
       ? wr.title.replace(spec.word, `<span class="word">${spec.word}</span>`)
       : cw
@@ -710,6 +730,7 @@ export class DrawPanel {
 
   hide() {
     this.veil.classList.add("hidden");
+    window.clearTimeout(this.guessTimer);
     this.resolve = null;
   }
 

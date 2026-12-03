@@ -58,6 +58,29 @@ describe("save", () => {
     expect(storeProgress(d)).toBe(0.25);
   });
 
+  const toyArt = { w: 40, h: 30, lw: 4, strokes: [{ c: "#2468ac", p: [5, 10, 25, 20] }] };
+  const handleArt = { w: 20, h: 40, lw: 5, strokes: [{ c: "#deac40", p: [5, 5, 10, 35] }] };
+
+  it("keeps legacy toys, including the kendama handle and the shop's progress", () => {
+    const kite = { art: toyArt, color: null };
+    const kendama = { art: toyArt, color: "#aa3377", body: handleArt };
+    const toys = {
+      ...defaults().toys,
+      steps: ["toyIntro", "kite", "kendama"],
+      designs: { kite: [kite, { ...kite, body: handleArt, free: true }], kendama: [kendama] },
+      shown: { kite: 1 }, kendama: 3, records: { kite: 22 }
+    };
+    expect(sanitize({ v: 1, toys }).toys).toEqual(toys);
+  });
+
+  it("keeps a creation-first toy without a picture and requires its drawn body", () => {
+    const toy = { creation: "body", art: toyArt, color: "#ffd500" };
+    const picture = { ...toy, decoration: handleArt, free: true };
+    const empty = { ...toy, art: { ...toyArt, strokes: [] } };
+    const toys = { designs: { top: [toy, picture, empty], kendama: [picture] } };
+    expect(sanitize({ v: 1, toys }).toys.designs).toEqual({ top: [toy, picture], kendama: [{ ...toy, free: true }] });
+  });
+
   it("merges rewards into a v1 save without changing its progress, drawing or settings", () => {
     const m = new Mem();
     const { rewards: _, ...legacy } = defaults();

@@ -1,9 +1,19 @@
 // Screenshot pass for the toy store and the graphics shop (2026-12-02): the extended street, both
 // exteriors (before / after), the meadow, products in town, the map, and both interiors empty and full.
 // Usage: node scripts/shops-shots.mjs <baseUrl> <outDir> [only...]
+// Toy creation and play shots come from the live flow in npm run e2e -- tests/e2e/toyStore.spec.ts.
 import { chromium } from "@playwright/test";
 import fs from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
+export async function captureToyShot(page, name) {
+  await page.screenshot({ path: join(process.env.MS_SHOTS ?? ".ai/s2-shots/toys", `${name}.png`) });
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await captureShopViews();
+
+async function captureShopViews() {
 const [base, out, ...only] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chromium", args: process.env.CB_SWIFTSHADER === "1"
@@ -123,3 +133,4 @@ for (const [room, shots] of Object.entries(CLOSE)) {
 }
 console.log(errors.length ? "page errors: " + errors.join(" | ") : "no page errors");
 await browser.close();
+}

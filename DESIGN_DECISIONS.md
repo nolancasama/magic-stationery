@@ -930,3 +930,10 @@ now reports a refused save so new artwork can tell the child. New Game resets bo
   the body's top face); printer tray 20 cm left, clear of the indicator panel (output point follows);
   noticeboard moved to the verge west of the bus-stop recess (screen-left of the bench), facing south towards the follow camera, so the child sees their poster.
   *Rejected:* facing the pavement (rendered check: only the blank back was ever visible).
+
+## 2026-12-03 — Toy Store creation-first
+
+- Every order opens with a general request and asks for the toy and its colour. The chosen colour is the paper and the toy's base colour. The child draws the body freehand with a faint guide and can finish once the drawing has ink. The rendered toy uses that drawing from creation through first play and replay. This gives the child control of the toy they came to make. *Rejected:* a recognised picture as the first step and a soccer-ball drawing required for the spinning top.
+- Kite, car and top can take an optional picture after the body. Customers suggest animals, fruit and sports respectively. The local recogniser can name a matching top guess in the customer's reaction, and any finished decoration is accepted. Free Toy-Making offers the same optional drawing without a customer suggestion. *Rejected:* requiring a category match to finish the order.
+- Kendama has one drawing for the whole coloured ball, with the hole visible and fixed wooden hardware. Big Cup completes the order, with Small Cup and Spike available for later mastery. Plush uses the whole drawing for every movement. Existing saves keep the render paths for picture-only toys, earlier shaped bodies and decorated handles. *Rejected:* a second drawing for the kendama handle and converting old designs to the new format.
+- Cancel and in-play Stop confirm before discarding work. Keep going resumes the current step. Stopping clears the activity and returns to the idle shop with the order still available. Saving follows a completed first activity. This gives children a safe way to leave and restart. *Rejected:* saving a partial toy when leaving an activity.

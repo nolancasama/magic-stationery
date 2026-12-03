@@ -20,10 +20,9 @@ describe("customer order conversations", () => {
     const asked = steps.map((s) => s.detail);
     expect(new Set(asked).size).toBe(asked.length);
     for (const d of talk.opens) expect(asked).not.toContain(d);
-    // Product, colour (when there is one) and picture are all known at the end.
     const known = new Set([...talk.opens, ...asked]);
     expect(nextDetail(talk, known)).toBeNull();
-    expect(known.has("picture")).toBe(true);
+    expect(known.has("picture")).toBe(!!talk.picture);
     expect(known.has("product")).toBe(true);
     if (talk.colour) expect(known.has("colour")).toBe(true);
   });
@@ -52,19 +51,18 @@ describe("customer order conversations", () => {
   });
 
   it("asks only the missing details, in a natural order", () => {
-    expect(exchanges(TOY_TALKS.car).map((e) => e.question)).toEqual(["whatDoYouWant", "whatColourDoYouWant", "whatPictureDoYouWant"]);
-    expect(exchanges(TOY_TALKS.kite).map((e) => e.question)).toEqual(["whatDoYouWant", "whatPictureDoYouWant"]);
-    // The customer named the product: no "What do you want?".
-    expect(exchanges(TOY_TALKS.kendama).map((e) => e.question)).toEqual(["whatColourDoYouWant", "whatPictureDoYouWant"]);
-    expect(exchanges(TOY_TALKS.plush).map((e) => e.question)).toEqual(["whatAnimalDoYouWant"]);
+    for (const talk of Object.values(TOY_TALKS)) {
+      expect(exchanges(talk).map((e) => e.question)).toEqual(["whatDoYouWant", "whatColourDoYouWant"]);
+    }
     expect(exchanges(GFX_TALKS.tshirt).map((e) => e.question)).toEqual(["whatColourDoYouWant", "whatPictureDoYouWant"]);
     expect(exchanges(GFX_TALKS.tote).map((e) => e.question)).toEqual(["whatPictureDoYouWant"]);
   });
 
-  it("the top is clearly a spinning top, with a soccer-ball picture", () => {
-    const [product, , picture] = exchanges(TOY_TALKS.top);
+  it("the spinning top order only asks for the toy and its colour", () => {
+    const [product, colour] = exchanges(TOY_TALKS.top);
     expect(product.answer[0].toLowerCase()).toContain("spinning top");
-    expect(picture.answer[0].toLowerCase()).toContain("soccer ball");
+    expect(colour.answer[0]).toBe("Yellow, please!");
+    expect(lines(TOY_TALKS.top).flat().join(" ")).not.toMatch(/soccer ball|サッカーボール/i);
   });
 
   it("plays the conversation through Game.say / Game.ask, mic-free answers included", async () => {
@@ -76,8 +74,8 @@ describe("customer order conversations", () => {
       ask: vi.fn(async (spec: { options: string[] }) => { asked.push(spec.options[0]); return spec.options[0]; })
     };
     await talkOrder(g as never, "ken", TOY_TALKS.car);
-    expect(asked).toEqual(["whatDoYouWant", "whatColourDoYouWant", "whatPictureDoYouWant"]);
-    expect(said).toEqual(["Hello!", "I want a toy!", "I want a car!", "Red, please!", "An apple, please!"]);
+    expect(asked).toEqual(["whatDoYouWant", "whatColourDoYouWant"]);
+    expect(said).toEqual(["Hello!", "I want a toy!", "I want a car!", "Red, please!"]);
     said.length = asked.length = 0;
     await talkOrder(g as never, "penny", GFX_TALKS.tote);
     expect(asked).toEqual(["yesIDo", "whatPictureDoYouWant"]);

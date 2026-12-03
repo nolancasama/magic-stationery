@@ -76,11 +76,12 @@ function drawTable(g: CanvasRenderingContext2D) {
   g.restore();
 }
 
-export function playTop(game: Game, design: Design) {
+export function playTop(game: Game, design: Design, confirmStop?: () => Promise<boolean>) {
   const sprite = topSprite(design);
   let s = newTop();
   return playStage(game, {
     kind: "top",
+    confirmStop,
     title: { en: "Spinning Top", ja: "こまを まわそう" },
     instruction: { en: "Press Space or click to spin. Press again when the ring turns green!",
       ja: "スペースキーか クリックで まわそう。わっかが みどりに なったら、もういちど おしてね！" },

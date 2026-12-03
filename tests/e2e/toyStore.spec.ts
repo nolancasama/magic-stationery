@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Mesh, MeshBasicMaterial, MeshLambertMaterial } from "three";
-import { artFromDrawing } from "../../src/draw/art.ts";
+import { artFromDrawing, type Art } from "../../src/draw/art.ts";
 import { CRAYONS, type Drawing } from "../../src/draw/drawing.ts";
 import type { Game } from "../../src/game/game.ts";
 import { MAX_DESIGNS, SLOT_KEYS, STORE_STEPS, TOY_KINDS, type ToyKind, type ToySave } from "../../src/game/save.ts";
@@ -8,7 +8,9 @@ import { exchanges } from "../../src/game/orderTalk.ts";
 import { TOY_TALKS } from "../../src/game/shopOrders.ts";
 import { exampleFor } from "../../src/recognition/examples.ts";
 import { PHRASES } from "../../src/speech/phrases.ts";
-import type { WordId } from "../../src/recognition/vocab.ts";
+import { doorInsideX } from "../../src/world/areas/room.ts";
+// @ts-expect-error The standalone screenshot script is JavaScript.
+import { captureToyShot } from "../../scripts/shops-shots.mjs";
 
 interface Stage {
   kind: ToyKind;
@@ -31,7 +33,6 @@ interface Harness {
     game: Game;
     say(text: string): boolean;
     clickSlot(id: string): boolean;
-    drawStrokes(drawing: Drawing): void;
   };
   __ms_toys: {
     state(): { phase: string; kind: ToyKind | null };
@@ -39,20 +40,48 @@ interface Harness {
     input(key: string, down?: boolean): void;
     advance(seconds: number): void;
   };
+  toyOrderObservations?: () => { drawingTitles: string[]; soccerBall: boolean };
 }
 
-const ORDERS: Record<ToyKind, { word: WordId; label: string; colour?: string }> = {
-  car: { word: "apple", label: "apple", colour: "red" },
-  kite: { word: "elephant", label: "elephant" },
-  plush: { word: "panda", label: "panda" },
-  kendama: { word: "penguin", label: "penguin", colour: "blue" },
-  top: { word: "soccerBall", label: "soccer ball", colour: "yellow" }
+const ORDERS: Record<ToyKind, { title: string; ja: string; colour: string }> = {
+  car: { title: "Design your car!", ja: "くるまを デザインしよう！", colour: "red" },
+  kite: { title: "Design your kite!", ja: "たこを デザインしよう！", colour: "blue" },
+  plush: { title: "Draw your stuffed animal!", ja: "ぬいぐるみを かこう！", colour: "pink" },
+  kendama: { title: "Design your kendama ball!", ja: "けんだまの たまを デザインしよう！", colour: "blue" },
+  top: { title: "Design your spinning top!", ja: "こまを デザインしよう！", colour: "yellow" }
 };
 
 const ART_COLOUR = "#dd167c";
-/** The child's own toy shape drawn round the picture (2026-12-02 overhaul). */
-const SHAPE_COLOUR = "#0b6fa4";
-const SHAPE: Drawing = { strokes: [{ color: SHAPE_COLOUR, points: [[128, 4], [250, 110], [128, 250], [6, 110], [128, 4]] }] };
+const DECORATION_COLOUR = "#4b242d";
+const circle = (x: number, y: number, r: number) => Array.from({ length: 33 }, (_, i): [number, number] =>
+  [x + Math.cos(i * Math.PI / 16) * r, y + Math.sin(i * Math.PI / 16) * r]);
+const BODIES: Record<ToyKind, Drawing> = {
+  kite: { strokes: [
+    { color: ART_COLOUR, points: [[128, 9], [222, 97], [128, 246], [33, 96], [128, 9]] },
+    { color: "#e7f8fe", points: [[61, 104], [92, 81], [128, 105], [166, 81], [195, 105]] },
+    { color: "#e7f8fe", points: [[99, 139], [128, 162], [156, 140]] }
+  ] },
+  car: { strokes: [
+    { color: ART_COLOUR, points: [[9, 141], [44, 127], [72, 88], [165, 86], [192, 122], [241, 132], [247, 157], [234, 175], [17, 175], [9, 141]] },
+    { color: "#48275a", points: [[71, 120], [83, 99], [148, 98], [169, 121], [71, 120]] }
+  ] },
+  top: { strokes: [
+    { color: ART_COLOUR, points: circle(128, 128, 111) },
+    { color: "#4f369a", points: circle(128, 128, 78) },
+    { color: "#27735b", points: [[76, 134], [102, 106], [127, 145], [150, 106], [178, 134]] }
+  ] },
+  kendama: { strokes: [
+    { color: ART_COLOUR, points: circle(128, 128, 106) },
+    { color: "#fff1a6", points: [[35, 97], [85, 83], [122, 113], [168, 83], [221, 96]] },
+    { color: "#48275a", points: [[35, 146], [85, 132], [122, 162], [168, 132], [221, 146]] }
+  ] },
+  plush: { strokes: [
+    { color: ART_COLOUR, points: [[77, 66], [39, 38], [26, 67], [49, 95], [43, 134], [65, 154], [53, 197], [68, 218], [123, 222], [180, 217], [194, 197], [181, 155], [205, 135], [203, 96], [229, 68], [213, 40], [175, 68], [127, 59], [77, 66]] },
+    { color: "#48275a", points: circle(88, 108, 9) },
+    { color: "#48275a", points: circle(160, 109, 9) },
+    { color: "#48275a", points: [[108, 127], [126, 138], [142, 126]] }
+  ] }
+};
 const FREE_COLOURS = ["#137b78", "#be4b17", "#534bbb", "#238e36"];
 const SAVE_KEY = "ms.save.v1";
 const SAVE = {
@@ -75,13 +104,37 @@ async function showButton(page: Page, name: string) {
   return el;
 }
 
+async function watchOrder(page: Page) {
+  await page.evaluate(() => {
+    const observations = { drawingTitles: [] as string[], soccerBall: false };
+    const draw = document.querySelector(".draw-veil")!;
+    const dialogue = document.querySelector(".dialogue")!;
+    const ask = document.querySelector(".ask")!;
+    let lastTitle: string | null = null;
+    const observer = new MutationObserver(() => {
+      const title = draw.classList.contains("hidden") ? null : draw.querySelector(".draw-head .title")?.textContent ?? null;
+      if (title && title !== lastTitle) observations.drawingTitles.push(title);
+      lastTitle = title;
+      if ([title, ...[dialogue, ask].filter((panel) => !panel.classList.contains("hidden")).map((panel) => panel.textContent)]
+        .some((text) => /soccer ball|サッカーボール/i.test(text ?? ""))) observations.soccerBall = true;
+    });
+    for (const panel of [draw, dialogue, ask]) observer.observe(panel, {
+      subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"]
+    });
+    (window as unknown as Harness).toyOrderObservations = () => {
+      observer.disconnect();
+      return observations;
+    };
+  });
+}
+
+const observedOrder = (page: Page) => page.evaluate(() => (window as unknown as Harness).toyOrderObservations!());
+
 async function clickButton(page: Page, name: string) {
   await (await showButton(page, name)).click();
 }
 
-async function screenshot(page: Page, name: string) {
-  await page.screenshot({ path: `${process.env.MS_SHOTS ?? ".tmp/shots-toys"}/${name}.png` });
-}
+const screenshot: (page: Page, name: string) => Promise<void> = captureToyShot;
 
 /** Only advance dialogue while waiting for the explicitly named game state. */
 async function throughDialogue(page: Page, ready: () => Promise<boolean>, label: string) {
@@ -158,40 +211,30 @@ async function pickDisplay(page: Page, kind: ToyKind, pointer = false) {
   await expect.poll(async () => (await shop(page)).kind, { message: precondition(`${kind} was selected`) }).toBe(kind);
 }
 
-async function injectDrawing(page: Page, drawing: Drawing, modelLabel?: string) {
-  const rect = await page.evaluate(({ drawing, modelLabel }) => {
-    const { __ms, __ms: { game } } = window as unknown as Harness;
-    if (modelLabel) {
-      // Keep the actual drawing pipeline and recognition policy. Only the ranked model output is fixed.
-      const recognizer = game.recognizer;
-      if (!recognizer) throw new Error("HARNESS_PRECONDITION_FAILED - recognizer was not loaded");
-      recognizer.recognize = (strokes) => {
-        const points = strokes.flat();
-        const xs = points.map(([x]) => x);
-        const ys = points.map(([, y]) => y);
-        const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 0);
-        const ink = strokes.reduce((sum, stroke) => sum + stroke.slice(1).reduce((length, [x, y], i) =>
-          length + Math.hypot(x - stroke[i][0], y - stroke[i][1]), 0), 0);
-        return { labels: [modelLabel], probs: new Float32Array([1]), ranked: [{ label: modelLabel, p: 1 }],
-          ink, size, features: { aspect: 2, major: size, minor: size / 2 }, simplified: [], ms: 0 };
-      };
-    }
-    const { width, height } = game.draw.canvasRect;
-    __ms.drawStrokes(drawing);
-    return { width, height };
-  }, { drawing, modelLabel });
-  const scale = (Math.min(rect.width, rect.height) * 0.7) / 255;
-  const xOffset = (rect.width - 255 * scale) / 2;
-  const yOffset = (rect.height - 255 * scale) / 2;
-  return artFromDrawing({ strokes: drawing.strokes.map((stroke) => ({
-    ...stroke, points: stroke.points.map(([x, y]) => [xOffset + x * scale, yOffset + y * scale])
-  })) });
+async function injectDrawing(page: Page, drawing: Drawing, size = 0.8, y = 0) {
+  await showButton(page, "draw-canvas");
+  const applied = await page.evaluate(({ drawing, size, y }) => {
+    const { draw } = (window as unknown as Harness).__ms.game;
+    const { width, height } = draw.canvasRect;
+    const scale = Math.min(width, height) * size / 255;
+    const ox = (width - 255 * scale) / 2, oy = (height - 255 * scale) / 2 + height * y;
+    const fit = (x: number, y: number): [number, number] => [ox + x * scale, oy + y * scale];
+    draw.inject({
+      strokes: drawing.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => fit(x, y)) })),
+      fills: drawing.fills?.map(({ x, y, color }) => {
+        const [fx, fy] = fit(x, y);
+        return { x: fx, y: fy, color };
+      })
+    });
+    return draw.drawing;
+  }, { drawing, size, y });
+  return artFromDrawing(applied);
 }
 
-async function startOrder(page: Page, kind: ToyKind) {
+async function openBody(page: Page, kind: ToyKind, capture = false) {
   const order = ORDERS[kind];
   await pickDisplay(page, kind, kind === "car");
-  if (kind === "car") {
+  if (kind === "car" && capture) {
     await expect.poll(() => page.evaluate(() => {
       const { __ms: { game } } = window as unknown as Harness;
       return game.entranceState?.id === "ken" && game.entranceState.phase === "follow" &&
@@ -203,35 +246,78 @@ async function startOrder(page: Page, kind: ToyKind) {
   const talk = TOY_TALKS[kind];
   await line(page, "Hello!");
   await line(page, talk.opening[0]);
-  for (const step of exchanges(talk)) {
+  const questions = exchanges(talk);
+  expect(questions.map(({ detail }) => detail)).toEqual(["product", "colour"]);
+  for (const step of questions) {
     await answer(page, PHRASES[step.question].en);
     await line(page, step.answer[0]);
   }
-  if (order.colour) {
-    const swatch = `toy-colour-${order.colour}`;
-    await throughDialogue(page, () => button(page, swatch).isVisible(), `${order.colour} swatch is offered`);
-    if (kind === "car") {
-      await clickButton(page, "toy-colour-blue");
-      await expect(page.locator(".toy-menu-feedback")).toContainText("Try red, please!");
-      await throughDialogue(page, () => button(page, swatch).isVisible(), "red is still offered after a wrong colour");
-      expect((await saved(page)).designs.car).toBeUndefined();
-    }
-    await clickButton(page, swatch);
+  const swatch = `toy-colour-${order.colour}`;
+  await throughDialogue(page, () => button(page, swatch).isVisible(), `${order.colour} swatch is offered`);
+  await expect.poll(() => shop(page), { message: precondition(`${kind} colour selection is active`) }).toEqual({ kind, phase: "colour" });
+  if (kind === "kite" && capture) await screenshot(page, "colour-selection");
+  if (kind === "car" && capture) {
+    await clickButton(page, "toy-colour-blue");
+    await expect(page.locator(".toy-menu-feedback")).toContainText("Try red, please!");
+    await expect(button(page, swatch)).toBeVisible();
+    expect((await saved(page)).designs.car).toBeUndefined();
   }
-  const word = page.locator(".draw-head .title .word");
-  await throughDialogue(page, () => word.isVisible(), `drawing panel for ${order.label}`);
-  await expect(word).toHaveText(order.label);
-  const drawing = exampleFor(order.word);
-  expect(drawing, precondition(`drawing fixture for ${order.word}`)).not.toBeNull();
-  drawing!.strokes[0].color = ART_COLOUR;
-  const art = await injectDrawing(page, drawing!, order.label);
-  if (kind !== "plush") {
-    // The "make your toy" step: a free drawing with a guide (and, except kendama, the picture locked on it).
-    const title = page.locator(".draw-head .title");
-    await throughDialogue(page, async () => (await title.textContent())?.startsWith("Now ") ?? false, `${kind} shape step`);
-    await expect(button(page, "paper-tag")).toBeVisible();
-    if (kind === "car") await screenshot(page, "02a-make-your-car");
-    await injectDrawing(page, SHAPE);
+  await clickButton(page, swatch);
+  await throughDialogue(page, () => button(page, "draw-canvas").isVisible(), `${kind} body canvas is open`);
+  await expect.poll(() => shop(page)).toEqual({ kind, phase: "drawing" });
+  await expect(page.locator(".draw-head .title")).toHaveText(order.title);
+  await expect(page.locator(".draw-head .ja")).toHaveText(order.ja);
+  await expect(button(page, "paper-tag")).toContainText("any pen colour");
+  await expect(page.locator(".paper-wrap")).toHaveCSS("background-color",
+    `rgb(${CRAYONS.find(({ id }) => id === order.colour)!.hex.slice(1).match(/../g)!.map((hex) => Number.parseInt(hex, 16)).join(", ")})`);
+}
+
+const SUGGESTIONS = {
+  kite: "An animal picture would be nice!",
+  car: "I like fruit!",
+  top: "Can you add something about sports?"
+} as const;
+
+async function pictureChoice(page: Page, kind: keyof typeof SUGGESTIONS, add: boolean) {
+  await line(page, SUGGESTIONS[kind]);
+  await showButton(page, "toy-add-picture");
+  await expect.poll(() => shop(page)).toEqual({ kind, phase: "picture-menu" });
+  await expect(button(page, "toy-add-picture")).toContainText("Add a Picture");
+  await expect(await showButton(page, "toy-no-picture")).toContainText("No Thanks");
+  await clickButton(page, add ? "toy-add-picture" : "toy-no-picture");
+}
+
+async function playOrder(page: Page, kind: ToyKind) {
+  await answer(page, kind === "kendama" ? "Yes, I can" : "Yes, it can", kind === "car");
+  await throughDialogue(page, async () => (await currentStage(page))?.kind === kind, `${kind} activity is open`);
+  expect((await saved(page)).designs[kind], "an order saves after playing and handing it over").toBeUndefined();
+}
+
+async function startOrder(page: Page, kind: ToyKind) {
+  await openBody(page, kind, true);
+  const art = await injectDrawing(page, BODIES[kind], kind === "car" ? 1.3 : 0.95, kind === "car" ? -0.06 : 0);
+  if (kind === "kite" || kind === "top" || kind === "kendama") await screenshot(page, `${kind}-design-canvas`);
+  await clickButton(page, "draw-finish");
+  let decoration: Art | undefined;
+  if (kind === "kite" || kind === "car" || kind === "top") {
+    const add = kind !== "kite";
+    await pictureChoice(page, kind, add);
+    if (add) {
+      await showButton(page, "draw-canvas");
+      await expect.poll(() => shop(page)).toEqual({ kind, phase: "picture-drawing" });
+      await expect(page.locator(".draw-head .title")).toHaveText("Add a picture!");
+      const drawing = exampleFor("apple");
+      expect(drawing, precondition("an apple example is available for the picture")).not.toBeNull();
+      drawing!.strokes[0].color = DECORATION_COLOUR;
+      decoration = await injectDrawing(page, drawing!);
+      const label = await page.evaluate(() => {
+        const { draw, recognizer } = (window as unknown as Harness).__ms.game;
+        return recognizer?.recognize(draw.drawing.strokes.map(({ points }) => points)).ranked[0]?.label;
+      });
+      expect(label, precondition("the local recognizer identifies the pictured apple")).toBe("apple");
+      await clickButton(page, "draw-finish");
+      await line(page, kind === "car" ? "An apple! I love it!" : "I love it!");
+    }
   }
   if (kind === "car") {
     await expect.poll(() => page.evaluate(() => {
@@ -241,13 +327,11 @@ async function startOrder(page: Page, kind: ToyKind) {
     }), { timeout: 8_000, intervals: [25, 50], message: precondition("the new car is on the workbench") }).toBe(true);
     await screenshot(page, "02-creation-animation");
   }
-  await answer(page, kind === "kendama" ? "Yes, I can" : "Yes, it can", kind === "car");
-  await throughDialogue(page, async () => (await currentStage(page))?.kind === kind, `${kind} activity is open`);
-  expect((await saved(page)).designs[kind], "an order is saved only after playing and handing it over").toBeUndefined();
-  return art;
+  await playOrder(page, kind);
+  return { art, decoration };
 }
 
-async function finishOrder(page: Page, kind: ToyKind, art: ReturnType<typeof artFromDrawing>, last = false) {
+async function finishOrder(page: Page, kind: ToyKind, { art, decoration }: { art: Art; decoration?: Art }, last = false) {
   await answer(page, "Here you are.");
   await answer(page, "You're welcome!");
   if (last) {
@@ -259,12 +343,9 @@ async function finishOrder(page: Page, kind: ToyKind, art: ReturnType<typeof art
   const colour = CRAYONS.find((c) => c.id === ORDERS[kind].colour)?.hex ?? null;
   expect(save.steps).toContain(kind);
   expect(save.designs[kind]).toHaveLength(1);
-  expect(save.designs[kind]![0]).toMatchObject({ art, color: colour });
-  // The child's toy shape is saved with it (none for the plush: the drawing is the animal).
-  if (kind === "plush") expect(save.designs[kind]![0].body).toBeUndefined();
-  else expect(save.designs[kind]![0].body?.strokes.some((s) => s.c === SHAPE_COLOUR)).toBe(true);
+  expect(save.designs[kind]![0]).toEqual({ creation: "body", art, color: colour, ...(decoration ? { decoration } : {}) });
   expect(await shelf(page, kind, ART_COLOUR)).toEqual({ mainVisible: true, visible: 1, painted: true, opacity: 1 });
-  if (kind !== "plush") expect((await shelf(page, kind, SHAPE_COLOUR)).painted, `${kind} shows the child's own shape`).toBe(true);
+  if (decoration) expect((await shelf(page, kind, DECORATION_COLOUR)).painted, `${kind} shows the optional picture`).toBe(true);
 }
 
 async function shelf(page: Page, kind: ToyKind, ink: string) {
@@ -302,7 +383,7 @@ async function race(page: Page, capture = false) {
       const midRace = await currentStage(page);
       expect(midRace, precondition("the car is moving down the track")).toMatchObject({ kind: "car", phase: "running" });
       expect(midRace!.distance).toBeGreaterThan(0);
-      await screenshot(page, "03-car-mid-race");
+      await screenshot(page, "car-racing");
     } finally {
       await page.keyboard.up("Space");
     }
@@ -320,12 +401,15 @@ async function race(page: Page, capture = false) {
   await clickButton(page, "toy-done");
 }
 
-async function fly(page: Page) {
+async function fly(page: Page, customer = true) {
   await stageIs(page, "kite", "flying");
   expect(await page.evaluate(() => {
     const { game } = (window as unknown as Harness).__ms;
-    return game.cutaway && game.engine.scene === game.town.scene && game.player.root.parent === game.town.scene &&
-      game.cast.taro.root.parent === game.town.scene;
+    return game.cutaway && game.engine.scene === game.town.scene && game.player.root.parent === game.town.scene;
+  })).toBe(true);
+  if (customer) expect(await page.evaluate(() => {
+    const { game } = (window as unknown as Harness).__ms;
+    return game.cast.taro.root.parent === game.town.scene;
   })).toBe(true);
   const steer = (rings: number) => page.evaluate((rings) => {
     const api = (window as unknown as Harness).__ms_toys;
@@ -348,7 +432,7 @@ async function fly(page: Page) {
     const kite = game.town.scene.getObjectByName("flying-kite") as Mesh | undefined;
     return !!kite?.visible && !!(kite.material as MeshBasicMaterial).map;
   })).toBe(true);
-  await screenshot(page, "04-kite-in-meadow");
+  if (customer) await screenshot(page, "kite-flying");
   expect(await steer(3)).toMatchObject({ phase: "won", target: 3 });
   await clickButton(page, "toy-kite-done");
   await line(page, "Wow! It can fly!");
@@ -358,12 +442,12 @@ async function fly(page: Page) {
   }), { message: precondition("the kite cutaway returned to the Toy Store") }).toBe(true);
 }
 
-async function spin(page: Page) {
+async function spin(page: Page, capture = true) {
   await stageIs(page, "top", "ready");
   await clickButton(page, "toy-canvas");
   await stageIs(page, "top", "spinning");
   await advance(page, 0.65);
-  await screenshot(page, "05-top-spinning");
+  if (capture) await screenshot(page, "top-spinning");
   const result = await page.evaluate(() => {
     const api = (window as unknown as Harness).__ms_toys;
     let inWindow = false;
@@ -405,7 +489,7 @@ async function catchKendama(page: Page, challenge: number) {
   });
   expect(catchWindow, precondition("the descending ball is in the catch window")).toMatchObject({ phase: "flying", timing: true });
   expect(caught).toMatchObject({ phase: "caught", challenge });
-  await screenshot(page, ["06-kendama-big-cup", "07-kendama-small-cup", "08-kendama-spike"][challenge - 1]);
+  await screenshot(page, ["kendama-big-cup", "kendama-small-cup", "kendama-spike"][challenge - 1]);
   await clickButton(page, "toy-done");
 }
 
@@ -415,12 +499,17 @@ async function commandPlush(page: Page) {
   const hop = await currentStage(page);
   expect(hop, precondition("the plush is airborne during its jump demo")).toMatchObject({ kind: "plush", phase: "demo", lift: expect.any(Number) });
   expect(hop!.lift, precondition("the plush is off the floor")).toBeGreaterThan(40);
-  await screenshot(page, "09-plush-jump");
   await advance(page, 2);
   // Any command works: the child chooses (Jump first here, which the old fixed order refused).
   for (const command of ["Jump!", "Turn!", "Walk!"]) {
     await answer(page, command, command === "Jump!");
     await stageIs(page, "plush", "animating");
+    if (command === "Walk!") {
+      await advance(page, 0.35);
+      await expect.poll(() => currentStage(page), { message: precondition("the plush is walking") })
+        .toMatchObject({ animation: "waddle" });
+      await screenshot(page, "plush-walking");
+    }
     await advance(page, 3);
   }
   await stageIs(page, "plush", "finished");
@@ -437,10 +526,63 @@ async function freeCar(page: Page, drawingIndex: number, viaShelf = false) {
   await expect(button(page, "draw-canvas"), precondition("free drawing panel is open")).toBeVisible();
   const ink = FREE_COLOURS[drawingIndex];
   const art = await injectDrawing(page, { strokes: [{ color: ink, points: [[25, 180], [100, 38], [230, 60 + drawingIndex * 20], [215, 215], [25, 180]] }] });
+  await clickButton(page, "draw-finish");
+  let decoration: Art | undefined;
+  if (viaShelf) {
+    await clickButton(page, "toy-add-picture");
+    decoration = await injectDrawing(page, { strokes: [{ color: DECORATION_COLOUR, points: circle(128, 128, 78) }] });
+    await clickButton(page, "draw-finish");
+  } else await clickButton(page, "toy-no-picture");
   await throughDialogue(page, async () => (await currentStage(page))?.kind === "car", "free car activity is open");
   expect(await page.evaluate(() => (window as unknown as Harness).__ms.game.entranceState)).toBeNull();
   await race(page);
-  return art;
+  return { art, ...(decoration ? { decoration } : {}) };
+}
+
+async function stopConfirm(page: Page, kind: ToyKind, keep: boolean) {
+  await showButton(page, "toy-stop");
+  await expect.poll(() => shop(page), { message: precondition("the stop confirmation is open") }).toEqual({ kind, phase: "stop-confirm" });
+  const heading = page.locator(".toy-menu h2");
+  await expect(heading).toContainText("Stop this order?");
+  await expect(heading.locator(".ja")).toHaveText("この ちゅうもんを やめる？");
+  await clickButton(page, keep ? "toy-keep-going" : "toy-stop");
+}
+
+async function stopCarOrder(page: Page) {
+  const before = await persisted(page);
+  await openBody(page, "car");
+  await clickButton(page, "draw-finish");
+  await expect(page.locator(".pen-bubble")).toContainText("Draw something first!");
+  const art = await injectDrawing(page, BODIES.car);
+  await clickButton(page, "draw-close");
+  await stopConfirm(page, "car", true);
+  await showButton(page, "draw-canvas");
+  const resumed = await page.evaluate(() => (window as unknown as Harness).__ms.game.draw.drawing);
+  expect(artFromDrawing(resumed)).toEqual(art);
+  await clickButton(page, "draw-finish");
+  await pictureChoice(page, "car", false);
+  await playOrder(page, "car");
+  await stageIs(page, "car", "ready");
+  await clickButton(page, "toy-done");
+  await stopConfirm(page, "car", false);
+  await chooser(page);
+  expect(await currentStage(page)).toBeNull();
+  expect(await saved(page)).toEqual(before);
+  expect(await persisted(page)).toEqual(before);
+  expect(await page.evaluate(() => {
+    const { game } = (window as unknown as Harness).__ms;
+    return game.cast.ken.root.parent === game.toys.scene || !!game.toys.scene.getObjectByName("toy-creation-car");
+  })).toBe(false);
+  const exitPoint = await page.evaluate(() => {
+    const { door } = (window as unknown as Harness).__ms.game.toys;
+    return { x: door.x, z: door.z, outsideX: door.outsideX };
+  });
+  const x = doorInsideX(exitPoint);
+  await page.evaluate(({ x, z }) => (window as unknown as Harness).__ms.game.player.place(x, z), { x, z: exitPoint.z });
+  const doorPrompt = page.locator("[data-test=door-exit]");
+  await expect(doorPrompt).toBeVisible();
+  await doorPrompt.getByRole("button", { name: /Yes/ }).click();
+  await enterToyStore(page, false);
 }
 
 test("Toy Store orders, cutaway, activities, shelf replay and free making survive a reload", async ({ page }) => {
@@ -460,24 +602,28 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await expect(button(page, "toy-free")).toBeHidden();
   expect((await saved(page)).steps).toEqual(["toyIntro"]);
 
-  // Car first, with real keyboard controls, then the outdoor order. Other orders use scripted inputs.
+  const kite = await startOrder(page, "kite");
+  await fly(page);
+  await finishOrder(page, "kite", kite);
+  await stopCarOrder(page);
   const car = await startOrder(page, "car");
   expect((await persisted(page)).designs.car).toBeUndefined();
   await race(page, true);
   await finishOrder(page, "car", car);
-  const kite = await startOrder(page, "kite");
-  await fly(page);
-  await finishOrder(page, "kite", kite);
+  await watchOrder(page);
   const kendama = await startOrder(page, "kendama");
   await catchKendama(page, 1);
   await finishOrder(page, "kendama", kendama);
+  expect((await observedOrder(page)).drawingTitles).toEqual([ORDERS.kendama.title]);
   expect((await saved(page)).kendama).toBe(1);
   const plush = await startOrder(page, "plush");
   await commandPlush(page);
   await finishOrder(page, "plush", plush);
+  await watchOrder(page);
   const top = await startOrder(page, "top");
   await spin(page);
   await finishOrder(page, "top", top, true);
+  expect(await observedOrder(page)).toEqual({ drawingTitles: [ORDERS.top.title, "Add a picture!"], soccerBall: false });
 
   expect((await saved(page)).steps).toEqual(["toyIntro", ...TOY_KINDS]);
   expect(await page.evaluate(() => {
@@ -493,16 +639,20 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   }), { message: precondition("shelf overview camera has settled") }).toBeLessThan(0.1);
   await screenshot(page, "10-full-shelves");
 
-  // 2026-12-02: the owner can be talked to in the completed shop while the displays wait for a click.
-  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.available), {
-    message: precondition("Mr. Tomo is talkable while the shelves wait")
-  }).toContain("tomo");
-  const tomo = await page.evaluate(() => {
+  const tomoTarget = () => page.evaluate(() => {
     const { game } = (window as unknown as Harness).__ms;
-    return game.engine.toScreen(game.cast.tomo.position.clone().setY(1.1));
+    const { cast: { tomo }, engine } = game;
+    for (const y of [1.1, 0.9, 1.3, 0.7]) {
+      const p = engine.toScreen(tomo.position.clone().setY(y));
+      if (p && document.elementFromPoint(p.x, p.y) === engine.canvas && engine.pick(p.x, p.y, [tomo.root])) return p;
+    }
+    return null;
   });
+  await expect.poll(tomoTarget, { message: precondition("Tomo is under the pointer while the shelves wait") }).not.toBeNull();
+  const tomo = await tomoTarget();
   await page.mouse.click(tomo!.x, tomo!.y);
-  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.npc)).toBe("tomo");
+  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.npc),
+    { message: "Clicking Tomo starts his conversation while the shelf picker waits" }).toBe("tomo");
   await answer(page, "Yes, I do.");
   await throughDialogue(page, () => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.earned.includes("toyCrown")),
     "the Toy Crown conversation finished");
@@ -529,6 +679,25 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
     await chooser(page);
     expect((await saved(page)).kendama).toBe(challenge);
   }
+  for (const kind of ["kite", "top", "plush"] as const) {
+    await pickDisplay(page, kind);
+    await clickButton(page, "toy-play");
+    await throughDialogue(page, async () => (await currentStage(page))?.kind === kind, `${kind} replay is open`);
+    if (kind === "kite") await fly(page, false);
+    else if (kind === "top") await spin(page, false);
+    else {
+      for (const command of ["walk", "turn", "stop"]) {
+        await stageIs(page, "plush", "awaiting");
+        await clickButton(page, `toy-action-${command}`);
+        await stageIs(page, "plush", "animating");
+        await advance(page, 2);
+      }
+      await stageIs(page, "plush", "finished");
+      await clickButton(page, "toy-done");
+    }
+    await chooser(page);
+    expect((await saved(page)).designs[kind]).toEqual(beforeReplay.designs[kind]);
+  }
 
   // Both entry points reach real free drawing, with no customer order or drawing recognition.
   await page.evaluate(() => {
@@ -539,7 +708,7 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   const firstFree = await freeCar(page, 0, true);
   await clickButton(page, "toy-show-yes");
   await chooser(page);
-  expect((await saved(page)).designs.car?.[1]).toMatchObject({ art: firstFree, free: true });
+  expect((await saved(page)).designs.car?.[1]).toMatchObject({ creation: "body", ...firstFree, free: true });
   expect((await saved(page)).shown.car).toBe(1);
   expect(await shelf(page, "car", FREE_COLOURS[0])).toMatchObject({ visible: 2, painted: true });
 
@@ -548,10 +717,10 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await expect(page.locator(".toy-menu .ja").first()).toContainText("じゆうに おもちゃを つくろう！");
   await screenshot(page, "11-free-toy-making");
   for (let i = 1; i < MAX_DESIGNS - 1; i++) {
-    const art = await freeCar(page, i);
+    const design = await freeCar(page, i);
     await clickButton(page, "toy-show-no");
     await showButton(page, "toy-make-car");
-    expect((await saved(page)).designs.car?.[i + 1]).toMatchObject({ art, free: true });
+    expect((await saved(page)).designs.car?.[i + 1]).toMatchObject({ creation: "body", ...design, free: true });
   }
   const full = (await saved(page)).designs.car!;
   expect(full).toHaveLength(MAX_DESIGNS);
@@ -565,12 +734,12 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await clickButton(page, "toy-replace-0");
   await showButton(page, "toy-confirm-replace");
   expect((await saved(page)).designs.car).toEqual(full);
-  await clickButton(page, "toy-menu-done");
+  await clickButton(page, "toy-keep-design");
   await clickButton(page, "toy-replace-2");
   await clickButton(page, "toy-show-yes");
   await showButton(page, "toy-make-car");
   const replaced = await saved(page);
-  expect(replaced.designs.car).toEqual([full[0], full[1], { ...full[2], art: replacement, body: replacement }, full[3]]);
+  expect(replaced.designs.car).toEqual([full[0], full[1], { ...full[2], ...replacement }, full[3]]);
   expect(replaced.shown.car).toBe(2);
   expect(await shelf(page, "car", FREE_COLOURS[3])).toMatchObject({ visible: MAX_DESIGNS, painted: true });
   await clickButton(page, "toy-menu-done");

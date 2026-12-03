@@ -23,7 +23,7 @@ export interface OrderTalk {
   reply?: { phrase: PhraseId; help: string };
   product: Line;
   colour?: Line;
-  picture: Line;
+  picture?: Line;
   /** The picture question, when "What picture…?" is not the natural one (a stuffed animal). */
   pictureQuestion?: PhraseId;
 }
@@ -49,8 +49,7 @@ const HELP: Partial<Record<PhraseId, string>> = {
 /** The next detail still unknown, or null when the order is complete. */
 export function nextDetail(talk: OrderTalk, known: ReadonlySet<Detail>): Detail | null {
   for (const detail of DETAIL_ORDER) {
-    if (detail === "colour" && !talk.colour) continue;
-    if (!known.has(detail)) return detail;
+    if (talk[detail] && !known.has(detail)) return detail;
   }
   return null;
 }
@@ -69,8 +68,7 @@ export function exchanges(talk: OrderTalk): Exchange[] {
 
 /**
  * Play the conversation: the customer's opening, then each question the child asks (speech, or
- * the tap cards when the mic is off) and the customer's answer. `onDetail` runs after an answer
- * (the toy store opens its colour chooser after "Red, please!").
+ * the tap cards when the mic is off) and the customer's answer.
  */
 export async function talkOrder(g: Game, who: NpcId, talk: OrderTalk) {
   await g.say(who, "Hello!", "こんにちは！");

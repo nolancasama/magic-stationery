@@ -127,7 +127,9 @@ function artBottom(sprite: HTMLCanvasElement) {
  * that one (2026-12-02 speech investigation: a fixed expected word, under "Say three commands", made
  * correct but different commands count as misses). Three commands finish the play.
  */
-export function playPlush(game: Game, design: Design, askCommand?: (signal: AbortSignal) => Promise<PlushCommand>) {
+export function playPlush(
+  game: Game, design: Design, askCommand?: (signal: AbortSignal) => Promise<PlushCommand>, confirmStop?: () => Promise<boolean>
+) {
   const sprite = plushSprite(design);
   const bottom = artBottom(sprite);
   const commands = Object.keys(COMMAND_LABELS) as PlushCommand[];
@@ -136,6 +138,7 @@ export function playPlush(game: Game, design: Design, askCommand?: (signal: Abor
   let heard: PlushCommand | undefined;
   const stage: ReturnType<typeof playStage> = playStage(game, {
     kind: "plush",
+    confirmStop,
     title: { en: "Stuffed Animal", ja: "ぬいぐるみ" },
     instruction: askCommand
       ? { en: "Say three commands. Watch your toy move!", ja: "３つの ことばを いって、ぬいぐるみを うごかそう！" }

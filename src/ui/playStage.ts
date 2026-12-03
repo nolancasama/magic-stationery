@@ -37,6 +37,7 @@ interface PlayStageOptions {
   state(): { phase: string; [key: string]: unknown };
   status(): PlayText;
   canRetry?: () => boolean;
+  confirmStop?: () => Promise<boolean>;
 }
 
 /**
@@ -57,7 +58,9 @@ export function playStage(game: Game, options: PlayStageOptions) {
     type: "button", class: `toy-stage__button ${extra}`, "data-test": test
   }, ...label(text));
   const retry = button({ en: "Retry", ja: "もういちど" }, "toy-retry");
-  const done = button({ en: "Done ✕", ja: "おわる" }, "toy-done", "toy-stage__button--done");
+  const doneText = { en: "Done ✕", ja: "おわる" };
+  const stopText = { en: "Stop", ja: "やめる" };
+  const done = button(options.confirmStop ? stopText : doneText, "toy-done", "toy-stage__button--done");
   const actionButtons = options.buttons?.map(({ key, text }) => {
     const action = button(text, `toy-action-${key}`);
     action.onclick = () => pressed.add(key);
@@ -90,6 +93,7 @@ export function playStage(game: Game, options: PlayStageOptions) {
   const { signal } = lifetime;
   let pointer: number | null = null;
   let prompting = false;
+  let confirming = false;
   let raf = 0;
   let previous = performance.now();
   let accumulated = 0;
@@ -109,6 +113,7 @@ export function playStage(game: Game, options: PlayStageOptions) {
   };
   const close = () => {
     if (signal.aborted) return;
+    clearInput();
     lifetime.abort();
     cancelAnimationFrame(raf);
     unregister();
@@ -119,6 +124,20 @@ export function playStage(game: Game, options: PlayStageOptions) {
     if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
     resolveResult(completed);
   };
+  const requestClose = async () => {
+    if (confirming || signal.aborted) return;
+    if (completed || !options.confirmStop) {
+      close();
+      return;
+    }
+    confirming = true;
+    clearInput();
+    try {
+      if (await options.confirmStop()) close();
+    } finally {
+      confirming = false;
+    }
+  };
   const setKey = (key: string, down: boolean) => {
     if (!down) held.delete(key);
     else if (!held.has(key)) {
@@ -127,9 +146,12 @@ export function playStage(game: Game, options: PlayStageOptions) {
     }
   };
   const onKeyDown = (e: KeyboardEvent) => {
+    if (confirming) return;
     if (e.code === "Escape") {
       e.preventDefault();
-      close();
+      e.stopImmediatePropagation();
+      void requestClose();
+      return;
     }
     if (prompting || !keys.has(e.code) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === "Space" && e.target instanceof HTMLButtonElement) return;
@@ -163,11 +185,14 @@ export function playStage(game: Game, options: PlayStageOptions) {
     render();
     canvas.focus();
   };
-  done.onclick = close;
+  done.onclick = () => { void requestClose(); };
 
   const step = () => {
     const next = options.update(PLAY_STEP, input);
-    if (next && (!completed || next.seconds < completed.seconds || (next.won && !completed.won))) completed = next;
+    if (next && (!completed || next.seconds < completed.seconds || (next.won && !completed.won))) {
+      if (!completed && options.confirmStop) done.replaceChildren(...label(doneText).filter((node) => node !== null));
+      completed = next;
+    }
     clearPulses();
   };
   function render() {
@@ -186,19 +211,19 @@ export function playStage(game: Game, options: PlayStageOptions) {
     input: setKey,
     advance: (seconds) => {
       const steps = Math.round(Math.min(120, Math.max(0, seconds)) / PLAY_STEP);
-      for (let i = 0; i < steps && !signal.aborted; i++) step();
+      for (let i = 0; i < steps && !signal.aborted && !confirming; i++) step();
       if (!signal.aborted) render();
     }
   });
   const frame = (now: number) => {
-    accumulated += Math.min(0.1, Math.max(0, (now - previous) / 1000));
+    if (!confirming) accumulated += Math.min(0.1, Math.max(0, (now - previous) / 1000));
     previous = now;
-    while (accumulated >= PLAY_STEP && !signal.aborted) {
+    while (accumulated >= PLAY_STEP && !signal.aborted && !confirming) {
       step();
       accumulated -= PLAY_STEP;
     }
     if (signal.aborted) return;
-    render();
+    if (!confirming) render();
     raf = requestAnimationFrame(frame);
   };
   render();

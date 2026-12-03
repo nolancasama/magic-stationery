@@ -61,8 +61,9 @@ export type Step = StoreStep | SchoolStep | ZooStep | MarketStep | GymStep | Toy
 /** Saved designs per toy / product kind (bounded: the child picks one to replace when full). */
 export const MAX_DESIGNS = 4;
 
-/** A toy or a printed product: the child's artwork and the colour they chose for the body. */
-export interface Design {
+/** A printed product or an earlier toy design. */
+interface LegacyDesign {
+  creation?: never;
   /** The whole artwork (for a commission: the requested picture and any decorations, one coordinate space). */
   art: Art;
   /** Body colour (#rrggbb) chosen by the child; null = the kind's natural colour. */
@@ -76,6 +77,18 @@ export interface Design {
    */
   body?: Art;
 }
+
+/** The child draws the toy itself. The picture, when present, goes on top of that drawing. */
+export interface CreatedToyDesign {
+  creation: "body";
+  art: Art;
+  color: string;
+  decoration?: Art;
+  free?: boolean;
+  body?: never;
+}
+
+export type Design = LegacyDesign | CreatedToyDesign;
 
 export interface ToySave {
   steps: ToyStep[];
@@ -284,7 +297,7 @@ export function sanitize(raw: unknown): SaveData {
   if (toys && typeof toys === "object") {
     const t = out.toys;
     if (Array.isArray(toys.steps)) t.steps = TOY_STEPS.filter((s) => (toys.steps as unknown[]).includes(s));
-    t.designs = sanitizeDesigns(toys.designs, TOY_KINDS);
+    t.designs = sanitizeDesigns(toys.designs, TOY_KINDS, sanitizeToyDesign);
     t.shown = sanitizeShown(toys.shown, TOY_KINDS, t.designs);
     if (typeof toys.kendama === "number" && Number.isInteger(toys.kendama)) t.kendama = Math.max(0, Math.min(3, toys.kendama));
     const rec = toys.records as Record<string, unknown> | undefined;
@@ -357,13 +370,30 @@ function sanitizeDesign(raw: unknown): Design | null {
   return out;
 }
 
-function sanitizeDesigns<K extends string>(raw: unknown, kinds: readonly K[]): Partial<Record<K, Design[]>> {
+function sanitizeToyDesign(raw: unknown, kind: ToyKind): Design | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = raw as Record<string, unknown>;
+  if (d.creation !== "body") return sanitizeDesign(d);
+  const art = sanitizeArt(d.art);
+  if (!art || !isHex(d.color)) return null;
+  const out: CreatedToyDesign = { creation: "body", art, color: d.color };
+  if (d.free === true) out.free = true;
+  if (kind !== "kendama" && kind !== "plush") {
+    const decoration = sanitizeArt(d.decoration);
+    if (decoration) out.decoration = decoration;
+  }
+  return out;
+}
+
+function sanitizeDesigns<K extends string>(
+  raw: unknown, kinds: readonly K[], sanitizeOne: (design: unknown, kind: K) => Design | null = sanitizeDesign
+): Partial<Record<K, Design[]>> {
   const out: Partial<Record<K, Design[]>> = {};
   const r = raw as Record<string, unknown> | undefined;
   if (!r || typeof r !== "object") return out;
   for (const k of kinds) {
     if (!Array.isArray(r[k])) continue;
-    const list = (r[k] as unknown[]).slice(0, MAX_DESIGNS).map(sanitizeDesign).filter((d): d is Design => d !== null);
+    const list = (r[k] as unknown[]).slice(0, MAX_DESIGNS).map((d) => sanitizeOne(d, k)).filter((d): d is Design => d !== null);
     if (list.length) out[k] = list;
   }
   return out;

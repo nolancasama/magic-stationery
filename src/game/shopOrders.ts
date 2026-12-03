@@ -9,31 +9,27 @@ export const TOY_TALKS: Record<ToyKind, OrderTalk> = {
   kite: {
     opening: ["I'm looking for a toy!", "おもちゃを さがしているんだ！"], opens: [],
     product: ["I want a kite!", "たこが ほしいな！"],
-    picture: ["An elephant, please!", "ぞうの えに してね！"]
+    colour: ["Blue, please!", "あおに してね！"]
   },
   car: {
     opening: ["I want a toy!", "おもちゃが ほしいな！"], opens: [],
     product: ["I want a car!", "くるまが ほしいな！"],
-    colour: ["Red, please!", "あかに してね！"],
-    picture: ["An apple, please!", "りんごの えに してね！"]
+    colour: ["Red, please!", "あかに してね！"]
   },
   top: {
     opening: ["Can you make a toy for me?", "わたしに おもちゃを つくって くれる？"], opens: [],
     product: ["A spinning top, please!", "こまを おねがい！"],
-    colour: ["Yellow, please!", "きいろに してね！"],
-    picture: ["A soccer ball, please!", "サッカーボールの えに してね！"]
+    colour: ["Yellow, please!", "きいろに してね！"]
   },
   kendama: {
-    opening: ["I want a kendama!", "けんだまが ほしいです！"], opens: ["product"],
+    opening: ["I'd like a toy!", "おもちゃが ほしいです！"], opens: [],
     product: ["A kendama, please!", "けんだまを ください！"],
-    colour: ["Blue, please!", "あおで おねがいします！"],
-    picture: ["A penguin, please!", "ペンギンの えで おねがいします！"]
+    colour: ["Blue, please!", "あおで おねがいします！"]
   },
   plush: {
-    opening: ["I want a stuffed animal!", "ぬいぐるみが ほしいな！"], opens: ["product"],
+    opening: ["Can you make me a toy?", "おもちゃを つくって くれる？"], opens: [],
     product: ["A stuffed animal, please!", "ぬいぐるみを ください！"],
-    picture: ["A panda, please!", "パンダに してね！"],
-    pictureQuestion: "whatAnimalDoYouWant"
+    colour: ["Pink, please!", "ピンクに してね！"]
   }
 };
 

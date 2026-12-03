@@ -200,7 +200,9 @@ function flightScene(design: Design) {
 
 interface KiteResult { seconds: number }
 
-function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: NpcId): Promise<KiteResult | null> {
+function runFlight(
+  g: Game, scene: ReturnType<typeof flightScene>, customer?: NpcId, confirmStop?: () => Promise<boolean>
+): Promise<KiteResult | null> {
   return new Promise((resolve) => {
     const controls = new AbortController();
     const signal = controls.signal;
@@ -218,7 +220,7 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
     const left = button("←", "", "toy-kite-left", "Go left");
     const right = button("→", "", "toy-kite-right", "Go right");
     const retry = button("Retry", "もういちど", "toy-kite-retry");
-    const done = button("Done ✕", "おわる", "toy-kite-done");
+    const done = button(confirmStop ? "Stop" : "Done ✕", confirmStop ? "やめる" : "おわる", "toy-kite-done");
     const overlay = h("section", { class: "kite-flight-ui", role: "dialog", "aria-modal": true, "aria-label": "Kite flying", tabindex: -1 },
       h("div", { class: "kite-flight-card" },
         h("div", { class: "kite-flight-status" }, progress, windLabel, clock),
@@ -236,8 +238,15 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
     let steeringButton = false;
     let touchDirection: Direction = 0;
     let tapUntil = 0;
+    let confirming = false;
     let announcedHint = "";
     const held = new Set<string>();
+
+    function labelDone() {
+      const stop = confirmStop && state.phase !== "won";
+      done.replaceChildren(stop ? "Stop" : "Done ✕");
+      if (japanese) done.append(h("span", { class: "ja" }, stop ? "やめる" : "おわる"));
+    }
 
     function input(key: string, down: boolean) {
       const normalized = key.toLowerCase();
@@ -277,6 +286,7 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
     }
 
     function advance(seconds: number) {
+      if (confirming) return;
       remainder += seconds;
       while (remainder >= STEP && state.phase === "flying") {
         remainder -= STEP;
@@ -291,6 +301,7 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
         if (kiteWind(next.elapsed)?.phase === "gust" && kiteWind(state.elapsed)?.phase !== "gust") audio.whoosh(0.55);
         state = next;
         if (state.phase === "won") {
+          labelDone();
           g.player.emote("cheer", 1.5);
           if (customer) g.cast[customer].emote("cheer", 1.5);
           done.focus({ preventScroll: true });
@@ -323,6 +334,25 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
       resolve(state.phase === "won" ? { seconds: Math.round(state.elapsed * 10) / 10 } : null);
     }
 
+    async function requestFinish() {
+      if (confirming || signal.aborted) return;
+      if (state.phase === "won" || !confirmStop) {
+        finish();
+        return;
+      }
+      confirming = true;
+      held.clear();
+      if (pointer !== null && overlay.hasPointerCapture(pointer)) overlay.releasePointerCapture(pointer);
+      pointer = null;
+      tapUntil = 0;
+      try {
+        if (await confirmStop()) finish();
+      } finally {
+        confirming = false;
+        previousTime = undefined;
+      }
+    }
+
     function reset() {
       audio.click();
       state = startKite();
@@ -331,13 +361,14 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
       tapUntil = 0;
       held.clear();
       pointer = null;
+      labelDone();
       overlay.focus({ preventScroll: true });
       draw();
     }
 
     window.addEventListener("keydown", (event) => {
-      if (event.ctrlKey || event.altKey || event.metaKey) return;
-      if (event.key === "Escape") finish();
+      if (confirming || event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === "Escape") void requestFinish();
       else if (directionOf(event.key)) input(event.key, true);
       else return;
       event.preventDefault();
@@ -384,13 +415,15 @@ function runFlight(g: Game, scene: ReturnType<typeof flightScene>, customer?: Np
       }, { signal });
     }
     retry.addEventListener("click", reset, { signal });
-    done.addEventListener("click", finish, { signal });
+    done.addEventListener("click", () => { void requestFinish(); }, { signal });
     draw();
     raf = requestAnimationFrame(tick);
   });
 }
 
-export async function playKite(g: Game, design: Design, customer?: NpcId): Promise<KiteResult | null> {
+export async function playKite(
+  g: Game, design: Design, customer?: NpcId, confirmStop?: () => Promise<boolean>
+): Promise<KiteResult | null> {
   const north = ({ x, z }: { x: number; z: number }) => ({ x, z: z - 1 });
   const actors: Actor[] = [{ c: g.player, at: KITE.player, face: north(KITE.player) }];
   if (customer) actors.push({ c: g.cast[customer], at: KITE.customer, face: north(KITE.customer) });
@@ -420,7 +453,7 @@ export async function playKite(g: Game, design: Design, customer?: NpcId): Promi
         await g.say(customer ?? "player", "Let's fly!", "たこを あげよう！");
         g.dialogue.hide();
         g.engine.setLensShift(0.18);
-        const result = await runFlight(g, scene, customer);
+        const result = await runFlight(g, scene, customer, confirmStop);
         if (result) await g.say(customer ?? "player", "Wow! It can fly!", "わあ！ とべるね！");
         return result;
       } finally {

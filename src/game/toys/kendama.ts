@@ -100,7 +100,7 @@ function background(g: CanvasRenderingContext2D) {
   g.fillRect(0, 419, STAGE_WIDTH, 21);
 }
 
-export function playKendama(game: Game, design: Design, challenge: KendamaChallenge = 1) {
+export function playKendama(game: Game, design: Design, challenge: KendamaChallenge = 1, confirmStop?: () => Promise<boolean>) {
   const sprite = kendamaSprite(design);
   const name = CHALLENGE_NAMES[challenge - 1];
   const target = { x: 480, y: 220 };
@@ -148,6 +148,7 @@ export function playKendama(game: Game, design: Design, challenge: KendamaChalle
 
   return playStage(game, {
     kind: "kendama",
+    confirmStop,
     title: { en: `Kendama · ${name.en}`, ja: `けんだま · ${name.ja}` },
     instruction: { en: "Press Space or click to swing. Press again when the ring turns green!",
       ja: "スペースキーか クリックで たまを あげよう。わっかが みどりに なったら、もういちど おしてね！" },

@@ -1,9 +1,9 @@
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
-import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
-import type { WordId } from "../../recognition/vocab.ts";
+import { CRAYONS, strokesOf, type Crayon } from "../../draw/drawing.ts";
+import { WORDS, wordWithArticle, type WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
-import { BASE_BOX, drawToyGuide, TOY_COLOURS, toyPicture } from "../../toys/toyArt.ts";
+import { drawToyGuide, toyPicture } from "../../toys/toyArt.ts";
 import type { PaperSpec } from "../../ui/drawPanel.ts";
 import { talkOrder, type OrderTalk } from "../orderTalk.ts";
 import { TOY_TALKS } from "../shopOrders.ts";
@@ -11,7 +11,7 @@ import type { PlayResult } from "../../ui/playStage.ts";
 import { CUSTOMER_SPOT, ORDER_SPOT, TOMO_SPOT, VIEWS } from "../../world/areas/toyStore.ts";
 import { animate, wait } from "../../world/tween.ts";
 import type { DrawOutcome, Game, NpcId } from "../game.ts";
-import { MAX_DESIGNS, TOY_KINDS, toyUnits, type Design, type ToyKind } from "../save.ts";
+import { MAX_DESIGNS, TOY_KINDS, toyUnits, type CreatedToyDesign, type Design, type ToyKind } from "../save.ts";
 import { playCar } from "../toys/car.ts";
 import { createToy } from "../toys/creation.ts";
 import { withFreeDesign } from "../toys/designs.ts";
@@ -24,8 +24,7 @@ import { playTop } from "../toys/top.ts";
 
 interface Order {
   who: NpcId;
-  word: WordId;
-  colour?: string;
+  colour: Crayon["id"];
   /** The conversation: a general request first, then only questions about what is missing. */
   talk: OrderTalk;
   can: Line;
@@ -34,38 +33,51 @@ interface Order {
 }
 
 const ORDERS: Record<ToyKind, Order> = {
-  kite: { who: "taro", word: "elephant", talk: TOY_TALKS.kite, can: ["Can it fly?", "とべるかな？"] },
+  kite: { who: "taro", colour: "blue", talk: TOY_TALKS.kite, can: ["Can it fly?", "とべるかな？"] },
   car: {
-    who: "ken", word: "apple", colour: "red", talk: TOY_TALKS.car,
+    who: "ken", colour: "red", talk: TOY_TALKS.car,
     can: ["Can it go fast?", "はやく はしれるかな？"],
     start: ["Let's race!", "レースを しよう！"]
   },
   top: {
-    who: "yui", word: "soccerBall", colour: "yellow", talk: TOY_TALKS.top,
+    who: "yui", colour: "yellow", talk: TOY_TALKS.top,
     can: ["Can it spin?", "まわせるかな？"],
     start: ["Let's try!", "やってみよう！"],
     success: ["It's spinning!", "まわってる！"]
   },
   kendama: {
-    who: "green", word: "penguin", colour: "blue", talk: TOY_TALKS.kendama,
+    who: "green", colour: "blue", talk: TOY_TALKS.kendama,
     can: ["Can you catch it?", "たまを キャッチ できるかな？"],
     start: ["Let's try!", "やってみよう！"]
   },
   plush: {
-    who: "oka", word: "panda", talk: TOY_TALKS.plush,
+    who: "oka", colour: "pink", talk: TOY_TALKS.plush,
     can: ["Can it move?", "うごけるかな？"],
     success: ["Great! It listened to you!", "すごい！ いうことを きいてくれたね！"]
   }
 };
 
-/** The "make your toy" step after the customer's picture (kendama: the handle; plush: none). */
-const SHAPE: Record<Exclude<ToyKind, "plush">, { title: Line; say: string }> = {
-  kite: { title: ["Now draw your kite round the picture!", "たこの かたちを かこう！ えの まわりに かいてね。"], say: "Draw your kite!" },
-  car: { title: ["Now draw your car round the picture!", "くるまの からだを かこう！ タイヤは つくよ。"], say: "Draw your car!" },
-  top: { title: ["Now decorate your spinning top!", "こまを かざろう！ まるの なかに かいてね。"], say: "Decorate your top!" },
-  kendama: { title: ["Now decorate the kendama handle!", "けんだまの もつところを かざろう！"], say: "Decorate the handle!" }
+const BODY_TITLES: Record<ToyKind, Line> = {
+  kite: ["Design your kite!", "たこを デザインしよう！"],
+  car: ["Design your car!", "くるまを デザインしよう！"],
+  top: ["Design your spinning top!", "こまを デザインしよう！"],
+  kendama: ["Design your kendama ball!", "けんだまの たまを デザインしよう！"],
+  plush: ["Draw your stuffed animal!", "ぬいぐるみを かこう！"]
 };
-const KENDAMA_WOOD = "#e8c493";
+const PICTURES: Partial<Record<ToyKind, { suggestion: Line; words: readonly WordId[] }>> = {
+  kite: {
+    suggestion: ["An animal picture would be nice!", "どうぶつの えが あると いいな！"],
+    words: ["elephant", "monkey", "panda", "penguin"]
+  },
+  car: {
+    suggestion: ["I like fruit!", "くだものが すきだよ！"],
+    words: ["apple", "banana", "orange"]
+  },
+  top: {
+    suggestion: ["Can you add something about sports?", "スポーツの えを たして くれる？"],
+    words: ["soccerBall", "basketball", "hoop", "racket", "bat"]
+  }
+};
 const PLUSH_COMMANDS = ["jump", "walk", "turn", "stop"] as const;
 
 const NAMES: Record<ToyKind, Line> = {
@@ -165,7 +177,7 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
   let elapsed = 0;
   const cycle = animate(Infinity, (_progress, dt) => {
     elapsed += dt;
-    if (elapsed < 1.3 || !g.waitingFor.startsWith("slot:")) return;
+    if (elapsed < 1.3 || g.scripting || !g.waitingFor.startsWith("slot:")) return;
     elapsed = 0;
     index = (index + 1) % markers.length;
     g.setMarker(markers[index]);
@@ -175,6 +187,7 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
   if (launch) {
     launch.className = "toy-free-button";
     launch.addEventListener("click", () => {
+      if (g.scripting) return;
       audio.click();
       making = true;
       g.cancelPick();
@@ -193,31 +206,70 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
   }
 }
 
-/** The toy's colour under the pen (product colour, never the ink): "Red car". */
-function paperFor(kind: ToyKind, colour: Crayon | null): PaperSpec | undefined {
-  if (kind === "plush") return undefined;
-  const [name, ja] = NAMES[kind];
-  if (kind === "kendama") return { color: KENDAMA_WOOD, en: "Kendama handle — any pen colour!", ja: "けんだまの もつところ・ペンは どの いろでも いいよ" };
-  const hex = colour?.hex ?? TOY_COLOURS[kind];
-  const en = colour ? `${colour.en[0].toUpperCase()}${colour.en.slice(1)} ${name.toLowerCase()}` : `Your ${name.toLowerCase()}`;
-  return { color: hex, en: `${en} — any pen colour!`, ja: `${colour ? colour.ja + "の " : ""}${ja}・ペンは どの いろでも いいよ` };
+function paperFor(kind: ToyKind, colour: Crayon): PaperSpec {
+  const [name, ja] = kind === "kendama" ? ["Kendama ball", "けんだまの たま"] : NAMES[kind];
+  const en = `${colour.en[0].toUpperCase()}${colour.en.slice(1)} ${name.toLowerCase()}`;
+  return { color: colour.hex, en: `${en} — any pen colour!`, ja: `${colour.ja}の ${ja}・ペンは どの いろでも いいよ` };
 }
 
-/**
- * The child makes the toy itself (2026-12-02 overhaul): after the customer's picture, a free drawing
- * with a faint guide. Kite / car / top: the picture is on the paper (locked, scaled into place) and
- * the child draws the toy round it; the drawn shape becomes the toy. Kendama: the handle's design.
- * Null when the child closes the panel (the picture alone then makes the toy).
- */
-async function shapeToy(g: Game, kind: ToyKind, colour: Crayon | null, picture: DrawOutcome | null): Promise<DrawOutcome | null> {
-  if (kind === "plush") return null;
-  const { title, say } = SHAPE[kind];
-  return g.drawFree({ ...g.toys.spots[kind], view: VIEWS.workbench }, {
-    title: title[0], ja: title[1], say,
-    base: kind === "kendama" || !picture ? undefined : picture.drawing,
-    fitBase: kind === "kendama" ? undefined : BASE_BOX[kind],
-    guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H)
-  }, { paper: paperFor(kind, colour) });
+function stopControl(g: Game, kind: ToyKind, phase: string, customer?: NpcId) {
+  return async () => {
+    shopState("stop-confirm", kind);
+    const stop = await shopMenu(g.ui, customer
+      ? ["Stop this order?", "この ちゅうもんを やめる？"]
+      : ["Stop making this toy?", "この おもちゃを つくるのを やめる？"], [
+      { value: false, test: "toy-keep-going", label: ["Keep going", "つづける"] },
+      { value: true, test: "toy-stop", label: ["Stop", "やめる"] }
+    ], { cancel: false });
+    if (!stop) shopState(phase, kind);
+    return stop === true;
+  };
+}
+
+async function makeDesign(g: Game, kind: ToyKind, order?: Order): Promise<{ drawing: DrawOutcome; design: CreatedToyDesign } | null> {
+  const wanted = order ? CRAYONS.find((crayon) => crayon.id === order.colour)! : undefined;
+  const colour = await colourChoice(g, kind, wanted, order?.who);
+  if (!colour) return null;
+  const spot = { ...g.toys.spots[kind], view: VIEWS.workbench };
+  const paper = paperFor(kind, colour);
+  const [title, ja] = BODY_TITLES[kind];
+  shopState("drawing", kind);
+  const drawing = await g.drawFree(spot, {
+    title, ja, say: title,
+    guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H),
+    confirmCancel: stopControl(g, kind, "drawing", order?.who)
+  }, { paper });
+  if (!drawing) return null;
+  const design: CreatedToyDesign = { creation: "body", art: artFromDrawing(drawing.drawing), color: colour.hex };
+  const picture = PICTURES[kind];
+  if (picture) {
+    const suggestion: Line = order ? picture.suggestion : ["Add a picture?", "えを たす？"];
+    if (order) await speak(g, order.who, suggestion);
+    g.dialogue.hide();
+    shopState("picture-menu", kind);
+    const add = await shopMenu(g.ui, suggestion, [
+      { value: true, test: "toy-add-picture", label: ["Add a Picture", "えを たす"] },
+      { value: false, test: "toy-no-picture", label: ["No Thanks", "いいえ、けっこうです"] }
+    ], { cancel: CANCEL, confirmCancel: stopControl(g, kind, "picture-menu", order?.who) });
+    if (add === null) return null;
+    if (add) {
+      shopState("picture-drawing", kind);
+      const decoration = await g.drawFree(spot, {
+        title: "Add a picture!", ja: "えを たそう！", say: "Add a picture!",
+        confirmCancel: stopControl(g, kind, "picture-drawing", order?.who)
+      }, { paper });
+      if (!decoration) return null;
+      design.decoration = artFromDrawing(decoration.drawing);
+      if (order) {
+        const guess = g.recognizer?.recognize(strokesOf(decoration.drawing)).ranked[0]?.label;
+        const word = guess && picture.words.find((id) => WORDS[id].en === guess || WORDS[id].accepts[guess] === 1);
+        const name = word ? wordWithArticle(word) : "";
+        await g.say(order.who, name ? `${name[0].toUpperCase()}${name.slice(1)}! I love it!` : "I love it!",
+          word ? `${WORDS[word].ja}だ！ すてきだね！` : "すてきだね！");
+      }
+    }
+  }
+  return { drawing, design };
 }
 
 async function speak(g: Game, who: NpcId | "player", line: Line) {
@@ -228,7 +280,7 @@ async function sayAnswer(g: Game, who: NpcId, id: PhraseId, question: Line, help
   await g.ask({ kind: "command", options: [id], question: { who, en: question[0], ja: question[1] }, help });
 }
 
-async function colourChoice(g: Game, kind: ToyKind, wanted?: Crayon) {
+async function colourChoice(g: Game, kind: ToyKind, wanted?: Crayon, customer?: NpcId) {
   shopState("colour", kind);
   g.dialogue.hide();
   const options: ShopOption<Crayon>[] = CRAYONS.slice(1).map((crayon) => ({
@@ -236,6 +288,7 @@ async function colourChoice(g: Game, kind: ToyKind, wanted?: Crayon) {
   }));
   return shopMenu(g.ui, ["Choose a colour!", "いろを えらんでね！"], options, {
     cancel: CANCEL,
+    confirmCancel: stopControl(g, kind, "colour", customer),
     wrong: (chosen) => wanted && chosen !== wanted
       ? [`Try ${wanted.en}, please!`, `${wanted.ja}を えらんでね！`]
       : null
@@ -261,24 +314,16 @@ async function serve(g: Game, kind: ToyKind) {
     g.focus(g.talkView(g.player, customer));
     shopState("talk", kind);
     await talkOrder(g, who, order.talk);
-    const wanted = CRAYONS.find((crayon) => crayon.id === order.colour);
-    const colour = wanted ? await colourChoice(g, kind, wanted) : null;
-    if (wanted && !colour) return;
-    shopState("drawing", kind);
-    const paper = paperFor(kind, colour);
-    const drawn = await g.drawFor(order.word, { ...g.toys.spots[kind], view: VIEWS.workbench }, { paper });
-    shopState("shaping", kind);
-    const shaped = await shapeToy(g, kind, colour, drawn);
-    const design: Design = { art: artFromDrawing(drawn.drawing), color: colour?.hex ?? null };
-    if (shaped) design.body = artFromDrawing(shaped.drawing);
-    else if (kind !== "plush" && kind !== "kendama") design.body = design.art;
-    await createToy(g, kind, shaped ?? drawn, design, who);
+    const made = await makeDesign(g, kind, order);
+    if (!made) return;
+    const { drawing, design } = made;
+    await createToy(g, kind, drawing, design, who);
     g.focus(g.talkView(g.player, customer));
     await speak(g, who, order.can);
     await sayAnswer(g, who, kind === "kendama" ? "yesICan" : "yesItCan", order.can,
       kind === "kendama" ? "「Yes, I can.」と こたえよう" : "「Yes, it can!」と こたえよう");
     if (order.start) await speak(g, who, order.start);
-    const result = await tryToy(g, kind, design, 1, who);
+    const result = await tryToy(g, kind, design, 1, { customer: who });
     if (!result) return;
     shopState("handoff", kind);
     g.focus(g.talkView(g.player, customer));
@@ -310,14 +355,18 @@ async function serve(g: Game, kind: ToyKind) {
   }
 }
 
-async function tryToy(g: Game, kind: ToyKind, design: Design, challenge: Challenge, who?: NpcId): Promise<PlayResult | null> {
+async function tryToy(
+  g: Game, kind: ToyKind, design: Design, challenge: Challenge, making?: { customer?: NpcId }
+): Promise<PlayResult | null> {
   shopState("play", kind);
   g.dialogue.hide();
   g.engine.setLensShift(0);
-  if (kind === "kite") return playKite(g, design, who);
-  if (kind === "car") return playCar(g, design);
-  if (kind === "top") return playTop(g, design);
-  if (kind === "kendama") return playKendama(g, design, challenge);
+  const who = making?.customer;
+  const confirm = making && stopControl(g, kind, "play", who);
+  if (kind === "kite") return playKite(g, design, who, confirm);
+  if (kind === "car") return playCar(g, design, confirm);
+  if (kind === "top") return playTop(g, design, confirm);
+  if (kind === "kendama") return playKendama(g, design, challenge, confirm);
   return playPlush(g, design, who ? async (signal) => {
     const said = await g.ask({
       kind: "choice", options: [...PLUSH_COMMANDS], signal,
@@ -325,7 +374,7 @@ async function tryToy(g: Game, kind: ToyKind, design: Design, challenge: Challen
       help: "「Jump!」「Walk!」「Turn!」「Stop!」の どれかを いおう"
     });
     return said as PlushCommand;
-  } : undefined);
+  } : undefined, confirm);
 }
 
 function saveRecord(g: Game, kind: ToyKind, result: PlayResult, challenge: Challenge) {
@@ -411,49 +460,18 @@ async function freeMenu(g: Game) {
       value, test: `toy-make-${value}`, label: NAMES[value]
     })));
     if (!kind) return;
-    await makeFree(g, kind);
+    if (!await makeFree(g, kind)) return;
   }
 }
 
 async function makeFree(g: Game, kind: ToyKind) {
   g.toys.setHighlight(kind);
-  const colour = kind === "plush" ? null : await colourChoice(g, kind);
-  if (kind !== "plush" && !colour) return;
-  shopState("drawing", kind);
-  const [name, ja] = NAMES[kind];
-  const spot = { ...g.toys.spots[kind], view: VIEWS.workbench };
-  let drawn: DrawOutcome | null;
-  let design: Design;
-  if (kind === "kendama" || kind === "plush") {
-    // Kendama: the ball's picture first, then the handle. Plush: the animal itself.
-    drawn = await g.drawFree(spot, {
-      title: kind === "plush" ? "Draw your stuffed animal!" : "Draw a picture for the kendama ball!",
-      ja: kind === "plush" ? "ぬいぐるみを かこう！" : "けんだまの たまの えを かこう！",
-      say: "Draw anything you like!"
-    }, kind === "kendama"
-      ? { paper: { color: colour?.hex ?? TOY_COLOURS.kendama, en: "Kendama ball — any pen colour!", ja: "けんだまの たま・ペンは どの いろでも いいよ" } }
-      : {});
-    if (!drawn) return;
-    design = { art: artFromDrawing(drawn.drawing), color: colour?.hex ?? null };
-    if (kind === "kendama") {
-      shopState("shaping", kind);
-      const handle = await shapeToy(g, kind, colour, null);
-      if (handle) design.body = artFromDrawing(handle.drawing);
-    }
-  } else {
-    // Kite / car / top: one drawing is the whole toy (its shape and everything on it).
-    drawn = await g.drawFree(spot, {
-      title: `Make your ${name.toLowerCase()}! Draw it and decorate it.`,
-      ja: `${ja}を つくろう！ かたちも もようも かいてね。`,
-      say: `Draw your ${name.toLowerCase()}!`,
-      guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H)
-    }, { paper: paperFor(kind, colour) });
-    if (!drawn) return;
-    const art = artFromDrawing(drawn.drawing);
-    design = { art, color: colour?.hex ?? null, body: art };
-  }
-  await createToy(g, kind, drawn, design);
-  const result = await tryToy(g, kind, design, 1);
+  const made = await makeDesign(g, kind);
+  if (!made) return false;
+  const { drawing, design } = made;
+  await createToy(g, kind, drawing, design);
+  const result = await tryToy(g, kind, design, 1, {});
+  if (!result) return false;
 
   const toys = g.save.toys;
   const designs = toys.designs[kind] ?? [];
@@ -463,33 +481,36 @@ async function makeFree(g: Game, kind: ToyKind) {
     for (;;) {
       shopState("replace", kind);
       replace = await shopMenu(g.ui, ["Your shelf is full. Choose a toy to replace.", "たなが いっぱい！ いれかえる おもちゃを えらんでね。"],
-        designOptions(kind, designs, "replace"), { cancel: CANCEL });
-      if (replace === null) return;
+        designOptions(kind, designs, "replace"), { cancel: CANCEL, confirmCancel: stopControl(g, kind, "replace") });
+      if (replace === null) return false;
       if (replace !== 0 || designs[0].free) break;
       shopState("confirm-replace", kind);
-      confirmedOrder = !!await shopMenu(g.ui, ["Replace the customer's toy?", "おきゃくさんの おもちゃを いれかえる？"], [
-        { value: true, test: "toy-confirm-replace", label: ["Replace it", "いれかえる"] }
-      ], { cancel: ["Keep it", "そのまま"] });
+      const confirm = await shopMenu(g.ui, ["Replace the customer's toy?", "おきゃくさんの おもちゃを いれかえる？"], [
+        { value: true, test: "toy-confirm-replace", label: ["Replace it", "いれかえる"] },
+        { value: false, test: "toy-keep-design", label: ["Keep it", "そのまま"] }
+      ], { cancel: CANCEL, confirmCancel: stopControl(g, kind, "confirm-replace") });
+      if (confirm === null) return false;
+      confirmedOrder = confirm;
       if (confirmedOrder) break;
     }
   }
   const updated = withFreeDesign(designs, design, replace, confirmedOrder);
-  if (!updated) return;
+  if (!updated) return true;
   shopState("free-show", kind);
   const show = await shopMenu(g.ui, ["Show your new toy in front?", "あたらしい おもちゃを まえに かざる？"], [
     { value: true, test: "toy-show-yes", label: ["Show it", "かざる"] },
     { value: false, test: "toy-show-no", label: ["Keep the current choice", "そのまま"] }
-  ]);
+  ], { cancel: CANCEL, confirmCancel: stopControl(g, kind, "free-show") });
+  if (show === null) return false;
   const previous = { ...toys };
   toys.designs = { ...toys.designs, [kind]: updated.designs };
   if (show) toys.shown = { ...toys.shown, [kind]: updated.index };
-  if (result) {
-    toys.records = { ...toys.records };
-    saveRecord(g, kind, result, 1);
-  }
+  toys.records = { ...toys.records };
+  saveRecord(g, kind, result, 1);
   if (g.persist()) g.syncShops();
   else {
     Object.assign(toys, previous);
     await saveRefused(g, kind);
   }
+  return true;
 }
