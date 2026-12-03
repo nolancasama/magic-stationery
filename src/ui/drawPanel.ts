@@ -81,6 +81,8 @@ export interface DrawDeps {
   guess(d: Drawing): Guess | null;
   japanese(): boolean;
   onTouchpadToggle(on: boolean): void;
+  /** Closing the panel would throw away what the child has drawn: ask. */
+  confirmDiscard(): Promise<boolean>;
 }
 
 const LINE = DEFAULT_WIDTH;
@@ -141,7 +143,7 @@ export class DrawPanel {
     const close = this.closeBtn = h("button", { class: "round-btn close", "aria-label": "Close", "data-test": "draw-close" }, "✕");
     close.addEventListener("click", async () => {
       audio.click();
-      const confirm = this.spec?.free?.confirmCancel;
+      const confirm = this.spec?.free?.confirmCancel ?? (this.actions.length ? this.deps.confirmDiscard : undefined);
       if (!confirm) {
         this.cancel();
         return;

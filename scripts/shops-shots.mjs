@@ -56,10 +56,11 @@ const pcol = { tshirt: "#1e88e5", poster: null, banner: "#fff59d", balloon: "#ff
 const sign = { name: "MAGIC PRINTS", method: "typed", letters: [], free: null, deco: panda, decoAt: { x: 0.02, y: 0.08, w: 0.16, h: 0.84 }, bg: "#fff59d", fg: "#e91e63", layout: { x: 0.56, y: 0.5, s: 1 } };
 const graphics = (n) => ({ steps: ["gfxIntro", "sign", ...products], sign, designs: Object.fromEntries(products.map((k, i) => [k, Array.from({ length: n }, (_, j) => ({ art: art(i + j + 1), color: j ? "#ffffff" : pcol[k] }))])), shown: {}, shirt: 0 });
 
+const gym = { steps: ["festival"], slots: {} }; // The two shops open after the sports festival.
 const SAVES = {
   start: { v: 1, started: true, store },
-  full: { v: 1, started: true, store, toys: toys(4), graphics: graphics(4) },
-  one: { v: 1, started: true, store, toys: toys(1), graphics: graphics(1) }
+  full: { v: 1, started: true, store, gym, toys: toys(4), graphics: graphics(4) },
+  one: { v: 1, started: true, store, gym, toys: toys(1), graphics: graphics(1) }
 };
 
 async function load(save, query = "") {

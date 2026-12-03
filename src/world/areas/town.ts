@@ -153,18 +153,30 @@ function buildToyStore(p: Parts): Facade {
   p.cyl(0.66, 0.66, 0.16, "#e8453c", { p: [-1.1, roof + 0.62, 0.1] }, 18).cyl(0.5, 0.52, 0.03, "#ffffff", { p: [-1.1, roof + 0.71, 0.1] }, 18);
   p.cyl(0.07, 0.08, 0.36, "#a0643c", { p: [-1.1, roof + 0.88, 0.1] }, 8);
   p.cyl(0.035, 0.035, 1.2, "#a0643c", { p: [1.4, roof + 0.6, 0.6] }, 6);
-  // Four wedge sails, each inside its own quarter turn (no shared area, so nothing is coplanar), in
-  // front of the pole, with a hub in front of them (2026-12-03: the old crossing boxes flickered).
+  return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: facade.frontZ };
+}
+
+/** The roof pinwheel's axle, from the toy store's own origin: above its pole, in front of it. */
+const PINWHEEL_AT = { x: 1.4, y: 4.65, z: 0.68 };
+/** One turn in about 3.5 seconds, reached over the first few seconds. */
+const PINWHEEL_SPEED = 1.8;
+const PINWHEEL_RAMP = 3;
+
+/**
+ * The pinwheel's sails and hub, built round their axle so they can turn (the pole is part of the house).
+ * Four wedge sails, each inside its own quarter turn (no shared area, so nothing is coplanar), in
+ * front of the pole, with a hub in front of them (2026-12-03: the old crossing boxes flickered).
+ */
+function buildPinwheel(p: Parts) {
   const sail = new THREE.Shape();
   sail.moveTo(0.04, 0.012);
   sail.lineTo(0.48, 0.04);
   sail.quadraticCurveTo(0.42, 0.3, 0.24, 0.4);
   sail.closePath();
   for (let i = 0; i < 4; i++) {
-    p.extrude(sail, 0.02, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [1.4, roof + 1.2, 0.68], r: [0, 0, (i * Math.PI) / 2 + 0.4] });
+    p.extrude(sail, 0.02, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { r: [0, 0, (i * Math.PI) / 2 + 0.4] });
   }
-  p.cyl(0.05, 0.05, 0.05, "#fafafa", { p: [1.4, roof + 1.2, 0.71], r: [Math.PI / 2, 0, 0] }, 12);
-  return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: facade.frontZ };
+  p.cyl(0.05, 0.05, 0.05, "#fafafa", { p: [0, 0, 0.03], r: [Math.PI / 2, 0, 0] }, 12);
 }
 
 /** The graphics shop (2026-12-02): white walls, CMYK stripes, a paint splash, and a big empty signboard. */
@@ -448,6 +460,10 @@ export class TownArea {
   private windowCracked!: THREE.Mesh;
   private onlooker: Character | null = null;
   private lastUpdate = 0;
+  /** The toy store's roof pinwheel: turns once the store is restored. */
+  private readonly pinwheel = new THREE.Group();
+  private pinwheelOn = false;
+  private pinwheelSpeed = 0;
   private decor!: { kite: THREE.Group; kiteFace: THREE.Mesh; poster: THREE.Group; banner: THREE.Group; balloon: THREE.Group; products: Partial<Record<ProductKind, Product>> };
   private graphicsSign: THREE.Texture | null = null;
 
@@ -513,6 +529,13 @@ export class TownArea {
       const facade = s.build(p);
       group.add(p.mesh(worldMaterial({}, uniforms)));
       if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
+      if (s.id === "toys") {
+        const wheel = new Parts();
+        buildPinwheel(wheel);
+        this.pinwheel.add(wheel.mesh(worldMaterial({}, uniforms)));
+        this.pinwheel.position.set(PINWHEEL_AT.x, PINWHEEL_AT.y, PINWHEEL_AT.z);
+        group.add(this.pinwheel);
+      }
       const custom = s.id === "graphics";
       const width = custom ? L.GRAPHICS_SIGN.w : Math.min(facade.width * 0.82, s.signMax);
       const height = custom ? L.GRAPHICS_SIGN.h : Math.min(0.55, facade.top - facade.bottom - 0.06);
@@ -937,6 +960,13 @@ export class TownArea {
     this.lamps.visible = true;
     this.festival.visible = life.festivalOpen || life.festivalDone;
     this.balloons.visible = p.zoo >= 1;
+    this.pinwheelOn = p.toys >= 1;
+    if (!this.pinwheelOn) this.pinwheelSpeed = 0;
+  }
+
+  /** Semantic state for browser checks. */
+  get pinwheelState() {
+    return { on: this.pinwheelOn, speed: this.pinwheelSpeed, angle: this.pinwheel.rotation.z };
   }
 
   /** The map view sees the whole town: push the fog back. */
@@ -947,8 +977,13 @@ export class TownArea {
   }
 
   update(t: number) {
-    if (this.onlooker?.root.visible) this.onlooker.update(Math.min(t - this.lastUpdate, 0.05));
+    const dt = Math.min(t - this.lastUpdate, 0.05);
+    if (this.onlooker?.root.visible) this.onlooker.update(dt);
     this.lastUpdate = t;
+    if (this.pinwheelOn) {
+      this.pinwheelSpeed = Math.min(PINWHEEL_SPEED, this.pinwheelSpeed + (PINWHEEL_SPEED / PINWHEEL_RAMP) * dt);
+      this.pinwheel.rotation.z -= this.pinwheelSpeed * dt;
+    }
     for (const prod of Object.values(this.decor.products)) prod?.update(t);
     if (this.decor.kite.visible) {
       const k = L.MEADOW_KITE;

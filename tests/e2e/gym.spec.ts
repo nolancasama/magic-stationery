@@ -83,6 +83,9 @@ async function townReady(page: Page) {
   await expect.poll(async () => {
     const more = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
     if (await more.isVisible()) await more.click();
+    // After the festival a card announces the two new shops.
+    const shops = page.locator("[data-test=unlock-next]");
+    if (await shops.isVisible()) await shops.click();
     return (await state(page)).waiting;
   }, { timeout: 30_000, message: "HARNESS_PRECONDITION_FAILED - town must be ready for travel" }).toBe("place");
 }

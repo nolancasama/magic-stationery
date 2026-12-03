@@ -122,6 +122,26 @@ export function completionCard(parent: HTMLElement, title: string, ja: string, i
   });
 }
 
+/** The clear notice after the sports festival: which shops have just opened. */
+export function unlockCard(parent: HTMLElement, shops: readonly { en: string; ja: string }[]): Promise<void> {
+  return new Promise((resolve) => {
+    const btn = h("button", { class: "big-btn", "data-test": "unlock-next" }, "OK!", h("span", { class: "ja" }, "わかった！"));
+    const veil = h("div", { class: "modal-veil unlock-veil", "data-test": "unlock-card", role: "dialog", "aria-modal": "true", "aria-label": "New shops are open" },
+      h("div", { class: "card" }, h("h1", {}, shops.length === 1 ? "A new shop is open!" : "New shops are open!"),
+        h("div", { class: "ja" }, "あたらしい おみせが ひらいたよ！"),
+        h("div", { class: "unlock-shops" }, ...shops.map((s) => h("div", { class: "unlock-shop" }, `🔓 ${s.en}`, h("span", { class: "ja" }, s.ja)))),
+        h("div", { class: "row" }, btn)));
+    btn.addEventListener("click", () => {
+      audio.click();
+      veil.remove();
+      resolve();
+    });
+    audio.fanfare();
+    parent.appendChild(veil);
+    btn.focus();
+  });
+}
+
 export function placeLabel(parent: HTMLElement): HTMLDivElement {
   const el = h("div", { class: "place-label" });
   parent.appendChild(el);

@@ -46,7 +46,7 @@ export const GFX_TALKS: Record<ProductKind, OrderTalk> = {
     picture: ["An **apple**, please!", "りんごの えで おねがいします！"]
   },
   banner: {
-    opening: ["I want a **banner** for the sports festival!", "うんどうかいの バナーが ほしい！"], opens: ["product"],
+    opening: ["I want a **banner** for my gym!", "たいいくかんに かざる バナーが ほしい！"], opens: ["product"],
     product: ["A banner, please!", "バナーを たのむ！"],
     picture: ["A **soccer ball**, please!", "サッカーボールの えで たのむ！"]
   },

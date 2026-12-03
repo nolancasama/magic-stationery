@@ -52,9 +52,13 @@ import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_AP
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
+import { followSignals, Visit } from "./visit.ts";
+import { shopMenu } from "./toys/shopMenu.ts";
 import { clearTownCarry, dressCast, dressPlayer, syncClassroomDecor, syncGraphicsDisplays, syncToyDisplays, syncTownDecor } from "./shopDecor.ts";
 import {
   festivalOpen,
+  mainStoryDone,
+  newShops,
   middleOpen,
   GLYPH_CHARS,
   GYM_SLOT_KEYS,
@@ -268,6 +272,15 @@ export class Game {
   private readonly doorHotspot = createDoorHotspot();
   private doorAnchor: THREE.Vector3 | null = null;
   private doorExit: DoorExitState = "ready";
+  /** Where a scene left the player standing: the exit bubble waits until they have moved from there. */
+  private readonly doorRest = new THREE.Vector3(NaN, 0, NaN);
+  /** The current stay in a level room (null in town): every shared wait below ends when it does. */
+  private visit: Visit | null = null;
+  private askingToLeave = false;
+  /** What leaving now would lose: a visitor being helped, or a finished drawing not kept yet. */
+  private readonly unsaved = new Set<"visitor" | "drawing">();
+  /** Things taken off displays or made for a scene: gone when the player leaves the room. */
+  private readonly props = new Set<THREE.Object3D>();
   private doorWalk: Promise<boolean> | null = null;
   private townDoor: PlaceId | null = null;
   private readonly townDoorAnchor = new THREE.Vector3();
@@ -314,7 +327,11 @@ export class Game {
       onTouchpadToggle: (on) => {
         this.save.settings.touchpadPen = on;
         this.persist();
-      }
+      },
+      confirmDiscard: async () => await shopMenu(this.ui, ["Stop drawing?", "おえかきを やめる？"], [
+        { value: false, test: "draw-keep", label: ["Keep drawing", "つづける"] },
+        { value: true, test: "draw-stop", label: ["Stop", "やめる"] }
+      ], { cancel: false }) === true
     });
     this.fade = h("div", { class: "passthrough", style: { position: "absolute", inset: "0", background: "#fff", opacity: "0", transition: "opacity .45s" } });
     this.ui.appendChild(this.fade);
@@ -468,6 +485,7 @@ export class Game {
     if (!ls.steps.includes(step)) ls.steps.push(step);
     ls.steps.sort((a, b) => ls.order.indexOf(a) - ls.order.indexOf(b));
     const saved = this.persist();
+    this.unsaved.clear();
     this.log("step:" + step);
     if (this.area === this.place) this.updateRoomHud();
     return saved;
@@ -570,8 +588,13 @@ export class Game {
     return !this.scripting || !!this.slotWait;
   }
 
+  /** A level script is waiting for a click on a display: the child can walk about, and leave. */
+  private get atChoice(): boolean {
+    return !!this.slotWait && !this.slotWait.pick;
+  }
+
   private get canUseDoor(): boolean {
-    return this.townLoopStarted && this.inLevelRoom && !this.scripting &&
+    return this.townLoopStarted && this.inLevelRoom && (!this.scripting || this.atChoice) && !this.visit?.leaving &&
       !this.draw.isOpen && !this.asker.open && this.fade.style.opacity === "0";
   }
 
@@ -589,7 +612,7 @@ export class Game {
       modal: !!this.ui.querySelector("dialog[open], [aria-modal=true]:not([hidden]), .modal-veil:not([hidden])"),
       wardrobe: this.wardrobe.button.getAttribute("aria-expanded") === "true",
       map: this.townMap,
-      scripting: this.scripting,
+      scripting: this.scripting && !this.atChoice,
       afterTalk: !!this.afterTalk,
       taroTalk: !!this.taroTalk,
       transition: this.cutaway || this.fade.style.opacity !== "0",
@@ -647,7 +670,12 @@ export class Game {
   private updateDoorBubble() {
     const enabled = this.canUseDoor;
     if (!enabled) this.doorWalk = null;
-    if (!this.doorWalk) this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), enabled);
+    const { position } = this.player;
+    if (!enabled) this.doorRest.copy(position);
+    // A scene may end beside the door; asking "Do you want to leave?" then would be nobody's idea.
+    else if (position.distanceTo(this.doorRest) > 0.15) this.doorRest.set(NaN, 0, NaN);
+    const rested = enabled && !Number.isNaN(this.doorRest.x) && this.doorExit === "ready";
+    if (!this.doorWalk && !rested) this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), enabled);
     const anchor = this.doorExit === "open" ? this.doorAnchor : null;
     this.hud.setDoorBubble(anchor ? this.engine.toScreen(anchor) : null, !!anchor && this.doorShortcutAllowed());
   }
@@ -1179,6 +1207,111 @@ export class Game {
     this.strollers.clear();
   }
 
+  // ------------------------------------------------------------ leaving a place (visit.ts)
+  /**
+   * Play a level script until the child leaves, finished or not. The script is over when this resolves:
+   * its waits throw `LeftRoom` once the child has left. Then `endVisit` tidies the room.
+   */
+  async runVisit(script: () => Promise<void>) {
+    const visit = this.visit = new Visit();
+    this.unsaved.clear();
+    visit.signal.addEventListener("abort", () => {
+      this.finishAfterTalk();
+      this.scripting = true;
+      this.dialogue.hide();
+      tts.cancel();
+      this.draw.cancel();
+      // Walks end here, so the script reaches its next wait at once instead of after the walk.
+      for (const c of this.characters) c.stop();
+      this.log("leave:" + this.place);
+    }, { once: true });
+    try {
+      await script();
+      this.scripting = false;
+    } catch (error) {
+      if (!visit.leaving || error !== visit.signal.reason) throw error;
+    }
+    await visit.left;
+  }
+
+  /** 🏠, the door or Space: go back to town, at any time. Asks first only if something would be lost. */
+  async requestLeave() {
+    const visit = this.visit;
+    if (!visit || visit.leaving || this.askingToLeave) return;
+    if (this.unsaved.size) {
+      this.askingToLeave = true;
+      const leave = await shopMenu(this.ui, ["Leave now? You can do this part again later!", "いま でる？ ここは あとで もういちど できるよ！"], [
+        { value: false, test: "leave-stay", label: ["Stay", "まだ いる"] },
+        { value: true, test: "leave-go", label: ["Leave", "でる"] }
+      ], { cancel: false });
+      this.askingToLeave = false;
+      if (!leave) return;
+    }
+    if (!visit.leave()) this.hud.say("Just a moment!", "ちょっと まってね！");
+  }
+
+  /** A short scene that is not cut in half: a wish to leave waits for its end. */
+  hold<T>(scene: () => Promise<T>): Promise<T> {
+    return this.visit ? this.visit.hold(scene) : scene();
+  }
+
+  /** Throws `LeftRoom` once the child has left (a no-op in town). */
+  checkVisit() {
+    this.visit?.check();
+  }
+
+  get leavingRoom(): boolean {
+    return !!this.visit?.leaving;
+  }
+
+  /** Someone is being helped: leaving before the next saved step asks first. */
+  markUnsaved() {
+    this.unsaved.add("visitor");
+  }
+
+  /** A scene's own object (a ball, a thing taken off a display): removed if the child leaves mid-scene. */
+  prop<T extends THREE.Object3D>(object: T): T {
+    this.props.add(object);
+    return object;
+  }
+
+  /** The room as the next visit should find it: no half-played scene, open door or thing in a hand. */
+  endVisit() {
+    if (!this.visit) return;
+    this.visit = null;
+    this.unsaved.clear();
+    this.arrivals.clear();
+    this.slotWait = null;
+    this.pickFlight = null;
+    this.entrance = null;
+    this.stage = null;
+    this.lastSpeaker = null;
+    this.ambientBusy.clear();
+    for (const object of this.props) object.removeFromParent();
+    this.props.clear();
+    for (const c of this.characters) {
+      c.stop();
+      c.tuckArms = false;
+      c.holdPosition = false;
+      c.lookTarget = null;
+      c.setPitch(null);
+      c.setRegisterPress(null);
+      c.setBase("idle");
+      this.dropFromHand(c);
+    }
+    this.doorClose++;
+    this.doorSwing++;
+    this.doorOpen.set(this.room, 0);
+    this.room.setDoor(0);
+    this.draw.hide();
+    this.drawingWord = null;
+    this.writingTarget = null;
+    this.engine.renderEvery = 1;
+    this.dialogue.hide();
+    this.objective(null);
+    this.scripting = false;
+  }
+
   // ------------------------------------------------------------ places
   async fadeTo(fn: () => void | Promise<void>) {
     this.fade.style.opacity = "1";
@@ -1354,11 +1487,16 @@ export class Game {
 
   /**
    * The town's objective. The shop first (mandatory), then any place in any
-   * order (no single target), then the sports festival at the gym (the ending).
+   * order (no single target), then the sports festival at the gym (the ending), then the two
+   * optional shops it opens.
    */
   nextPlace(): { place: RoomPlace | null; en: string; ja: string } | null {
     if (!middleOpen(this.save)) return { place: "store", en: "Go to the Stationery Store!", ja: "ぶんぼうぐやに いこう！" };
-    if (this.save.gym.steps.includes("festival")) return null;
+    if (mainStoryDone(this.save)) {
+      const shops = newShops(this.save);
+      if (!shops.length) return null;
+      return { place: shops.length === 1 ? shops[0].id : null, en: `Visit the ${shops.map((s) => s.en).join(" and the ")}!`, ja: `${shops.map((s) => s.ja).join("と ")}に いってみよう！` };
+    }
     if (festivalOpen(this.save)) return { place: "gym", en: "Go to the Gym for the sports festival!", ja: "たいいくかんで うんどうかい！" };
     return { place: null, en: "Choose a place to help!", ja: "どこを たすける？ えらぼう！" };
   }
@@ -1424,7 +1562,11 @@ export class Game {
       slot.items = [];
       slot.ghosts.forEach((g) => (g.visible = true));
       const entry = saves[id];
-      if (!entry) continue;
+      if (!entry) {
+        // Drawings of an activity the child left unfinished are not part of the next try.
+        delete this.slotArt[id];
+        continue;
+      }
       const saved = this.place === "zoo" ? expandSlotSave(entry, slot.anchors.length, COPY_TINTS[slot.word]) : entry;
       const arts = saved.arts?.length ? saved.arts : [this.legacyArt(slot.word, saved.drawing)];
       const src = saved.src ?? saved.tints.map(() => 0);
@@ -1490,6 +1632,7 @@ export class Game {
     src.root.updateMatrixWorld();
     src.root.matrixWorld.decompose(item.root.position, item.root.quaternion, item.root.scale);
     this.room.scene.add(item.root);
+    this.prop(item.root);
     src.root.visible = false;
     this.log(`took:${slot.id}:${index}`);
     return { index, item };
@@ -1614,8 +1757,17 @@ export class Game {
       this.lastSpeaker = c;
       this.lastSpeakerAt = performance.now();
     }
+    this.checkVisit();
     this.engine.setLensShift(0.11);
-    await this.dialogue.say(who, en, this.save.settings.japanese ? ja : undefined, signal);
+    const link = this.visitSignal(signal);
+    await this.dialogue.say(who, en, this.save.settings.japanese ? ja : undefined, link.signal).finally(link.release);
+    this.checkVisit();
+  }
+
+  /** The caller's own signal (if any) together with the visit's. */
+  private visitSignal(signal?: AbortSignal): { signal?: AbortSignal; release(): void } {
+    if (signal && this.visit) return followSignals(signal, this.visit.signal);
+    return { signal: signal ?? this.visit?.signal, release: () => {} };
   }
 
   async ask(spec: AskSpec): Promise<PhraseId> {
@@ -1627,7 +1779,8 @@ export class Game {
     this.dialogue.hide();
     this.engine.setLensShift(0.12);
     // Options are never read aloud on their own: each card has a 🔊 button for that (2026-11-29).
-    const id = await this.asker.ask({ ...spec, model: spec.model ?? false });
+    const link = this.visitSignal(spec.signal);
+    const id = await this.asker.ask({ ...spec, signal: link.signal, model: spec.model ?? false }).finally(link.release);
     this.log("said:" + id);
     return id;
   }
@@ -1674,7 +1827,7 @@ export class Game {
     this.dialogue.hide();
     this.engine.setLensShift(0);
     this.focus(view);
-    const id = (await new Promise<string>((resolve) => (this.slotWait = { ids, resolve }))) as T;
+    const id = (await this.waitClick({ ids })) as T;
     this.setMarker(null);
     const slot = this.room.slots[id];
     const spot = this.spotOf(id);
@@ -1682,6 +1835,22 @@ export class Game {
     const walk = this.walkThen(this.player, spot.stand.x, spot.stand.z, face);
     if (opts.walk === "wait") await walk;
     return id;
+  }
+
+  private waitClick(wait: { ids: string[]; pick?: boolean; idle?: boolean }): Promise<string> {
+    const visit = this.visit;
+    return new Promise((resolve, reject) => {
+      if (visit?.leaving) return reject(visit.signal.reason);
+      const leave = () => {
+        if (this.slotWait === mine) this.slotWait = null;
+        reject(visit!.signal.reason);
+      };
+      const mine = this.slotWait = { ...wait, resolve: (id: string) => {
+        visit?.signal.removeEventListener("abort", leave);
+        resolve(id);
+      } };
+      visit?.signal.addEventListener("abort", leave, { once: true });
+    });
   }
 
   /** Where people are walking to while a panel is open: placed there when it closes. */
@@ -1721,7 +1890,9 @@ export class Game {
    */
   pickSlot(ids: string[], opts: { idle?: boolean } = {}): Promise<string> {
     this.pickedIndex = undefined;
-    return new Promise((resolve) => (this.slotWait = { ids, resolve, pick: true, idle: opts.idle }));
+    // A shop waiting for the next order in free roam: nothing is half done.
+    if (!this.scripting) this.unsaved.clear();
+    return this.waitClick({ ids, pick: true, idle: opts.idle });
   }
 
   get lastPickIndex(): number | undefined { return this.pickedIndex; }
@@ -1835,6 +2006,7 @@ export class Game {
    * Resolves null if the child closes the panel (the caller decides what that means).
    */
   async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string; paper?: PaperSpec } = {}): Promise<DrawOutcome | null> {
+    this.checkVisit();
     this.drawingWord = null;
     this.focus(near.view);
     this.dialogue.hide();
@@ -1847,6 +2019,7 @@ export class Game {
       this.draw.hide();
       return null;
     }
+    this.unsaved.add("drawing");
     this.log("verdict:free:accept");
     await this.draw.celebrate("Great");
     this.settleArrivals();
@@ -1862,6 +2035,7 @@ export class Game {
     this.drawingWord = word;
     this.focus(near.view);
     const openPanel = () => {
+      this.checkVisit();
       this.dialogue.hide();
       this.engine.setLensShift(0);
       this.draw.open({
@@ -1899,6 +2073,7 @@ export class Game {
         : { kind: "accept", how: "help", score: 0 };
       this.log(`verdict:${word}:${verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
+        this.unsaved.add("drawing");
         await this.draw.celebrate(w.en);
         this.settleArrivals();
         await this.draw.leave();
@@ -2000,6 +2175,7 @@ export class Game {
     this.writingTarget = target;
     this.focus(near.view);
     const openPanel = () => {
+      this.checkVisit();
       this.dialogue.hide();
       this.engine.setLensShift(0);
       this.draw.open({
@@ -2045,6 +2221,7 @@ export class Game {
       }
       this.log(`write:${target}:${verdict.kind}${verdict.kind === "other" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
+        this.unsaved.add("drawing");
         await this.draw.celebrate(target);
         this.settleArrivals();
         await this.draw.leave();
@@ -2144,6 +2321,7 @@ export class Game {
     const before = placeProgress(this.save, this.place);
     (this.slotSaves() as Record<string, SlotSave>)[id] = { tints, drawing: simplified, arts: rec?.arts.slice(), src: rec ? slot.items.map((_, i) => rec.src[i] ?? 0) : undefined };
     this.persist();
+    this.unsaved.delete("drawing");
     this.progressed(slot.anchors[0].p, before);
   }
 
@@ -2152,6 +2330,7 @@ export class Game {
     const before = placeProgress(this.save, "school");
     this.save.school.glyphs[key] = art;
     this.persist();
+    this.unsaved.delete("drawing");
     if (placeProgress(this.save, "school") > before) this.progressed(from, before);
     else this.updateRoomHud();
   }
@@ -2236,6 +2415,8 @@ export class Game {
   }
 
   async npcEnter(id: NpcId, x: number, z: number, opts: { keepDoor?: boolean; frame?: boolean; walkView?: View; clearStage?: false } = {}) {
+    this.checkVisit();
+    this.markUnsaved();
     const c = this.cast[id];
     const room = this.room;
     const door = room.door;
@@ -2268,10 +2449,12 @@ export class Game {
       this.engine.focus(followView.pos, followView.look);
     };
     try {
+      this.checkVisit();
       const crossed = await this.entranceWalk(c, inside, door.z, c.walkTo(inside, door.z), (elapsed) => {
         if (follows && elapsed >= 0.35 && this.entrance) this.entrance.phase = "follow";
         track();
       });
+      this.checkVisit();
       this.inRoom(c);
       c.tuckArms = false;
       if (!opts.keepDoor) this.closeDoorSoon(room);
@@ -2284,7 +2467,9 @@ export class Game {
         return;
       }
       const [tx, tz] = room.nav.nearestFree(x, z);
-      if (!crossed || !await this.entranceWalk(c, tx, tz, c.go(tx, tz), track, 0.65)) {
+      const arrived = crossed && await this.entranceWalk(c, tx, tz, c.go(tx, tz), track, 0.65);
+      this.checkVisit();
+      if (!arrived) {
         this.log(`enter:fallback:${id}`);
         const free = this.entranceLanding(room, c, x, z);
         if (free && !await this.entranceWalk(c, free.x, free.z, c.go(free.x, free.z), track)) {
@@ -2378,7 +2563,12 @@ export class Game {
     const room = this.room;
     this.ambient.delete(id);
     c.stop();
-    await c.go(doorInsideX(room.door), room.door.z);
+    if (!this.leavingRoom) await c.go(doorInsideX(room.door), room.door.z);
+    // The child is leaving too (this also runs in a level script's clean-up): no walk to wait for.
+    if (this.leavingRoom) {
+      c.root.removeFromParent();
+      return;
+    }
     await this.openDoor(room);
     c.collide = null;
     c.router = null;
@@ -2845,9 +3035,9 @@ export function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Why a built place is still closed (only the shop comes first; then every place is open). */
+/** Why a built place is still closed: the shop comes first; the two new shops open after the festival. */
 export function lockedWhy(id: PlaceId): { en: string; ja: string } {
-  // (Every place but the store opens with the store's tutorial, the new shops included.)
+  if (id === "toys" || id === "graphics") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }
 

@@ -3,11 +3,25 @@
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
-§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-03 store refinement). All five places built.
+§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-04 post-game shops and early exits). All five places built.
 
-**Live (`main`, store-refinement pass pushed 2026-12-03):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, post-game pass pushed 2026-12-04):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Post-game shops and early exits (2026-12-04; DESIGN_DECISIONS "Plan review: Post-Game Shops…")
+Exit mechanism, unlocks, poles and pinwheel by Claude; the Toy Store picture removal by Codex via the router.
+- Order of the game: store -> classroom / zoo / supermarket / gym in any order -> festival (ending) -> Toy Store and
+  Graphics Shop (optional). `save.ts` `mainStoryDone`, `postGameOpen`, `newShops`; `main.ts` announcement; `screens.ts` `unlockCard`.
+- Leaving: `visit.ts` + `Game.runVisit / requestLeave / hold / endVisit / markUnsaved / prop`. Writing level code: wait
+  with the `Game` helpers (they throw `LeftRoom` after the child leaves), never swallow that error, put tidy-up in
+  `finally`, wrap scenes that must finish in `g.hold`, and register loose objects with `g.prop`.
+- Limits: a broken-off conversation or match starts again on return (its saved drawing is kept). The shops' sign
+  editor, menus and minigames cover the Home button and have their own Stop / Cancel.
+- Tests: `tests/e2e/leaving.spec.ts` plus unit tests (`visit`, `progression`, `townGuide`, `townLayout`).
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11): typecheck, build, 618 unit tests; Tier 1 with 2 workers 39/40, the one
+  failure was gym.spec not pressing the new unlock card; after that test fix gym.spec passed alone (the full tier was
+  not repeated). Rendered views looked at: `.ai/pg-shots/`, `.ai/pg-tier1/` (local only).
 
 ## Store refinement pass (2026-12-03; DESIGN_DECISIONS "Plan review: Toy Store, Graphics Shop and Store Interaction Refinement")
 Three Codex slices via the router in worktrees (`shops2-toys`, `shops2-gfx`, `shops2-nav`), reviewed, test-fixed
@@ -16,8 +30,7 @@ and merged by Claude; pinwheel + Tomo/Iro town lines by Claude directly.
   (nearest open door within 1.2 m, kept to 1.6 m; stationary or moving within 60° of the door; no key repeat);
   HUD `setTownDoorPrompt` ("Space — Enter") and "Space — Leave" inside the door bubble.
 - Toy Store: orders ask product then colour (all five kinds); mandatory body drawing per kind ("Design your
-  kite / car / spinning top / kendama ball!", "Draw your stuffed animal!"); optional picture for kite / car / top
-  after a category suggestion (animal / fruit / sports) with Add a Picture / No Thanks; `CreatedToyDesign`
+  kite / car / spinning top / kendama ball!", "Draw your stuffed animal!"); (the optional picture was removed on 2026-12-04); `CreatedToyDesign`
   (`creation: "body"`, `art`, `color`, `decoration?`) in `save.ts` — older designs keep their render paths;
   Stop/Cancel with "Stop this order?" at every step; kendama handle is fixed wood.
 - Graphics: one-screen sign editor (`ui/signDesigner.ts`): canvas first, example chips, typed text layer with
@@ -356,7 +369,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
-- (2026-12-03) On a real Chromebook with a microphone: make one toy of each kind with and without a picture,
+- (2026-12-04) On a real Chromebook with a microphone: leave a level during a spoken question and come back.
+- (2026-12-03) On a real Chromebook with a microphone: make one toy of each kind,
   stop an order midway, enter and leave shops with Space, make a sign with Fill Sign; read the speech summary
   in `?debug=1`. Watch whether Space feels reliable when the child walks up to a door and stops.
 - (2026-11-30) Corrective pass committed and pushed to main (Pages deploy via Actions): speech one-press startup + in-memory

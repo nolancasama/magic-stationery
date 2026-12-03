@@ -111,7 +111,7 @@ export async function runMarket(g: Game) {
   }
   if (!g.stepDone("shopping")) {
     await stepShopping(g);
-    await finale(g);
+    await g.hold(() => finale(g));
   }
   g.scripting = false;
   g.focus(VIEWS.overview);
@@ -255,6 +255,7 @@ async function countInto(g: Game, c: Character, who: NpcId, id: MarketSlotId, wa
     const taken = picked ? g.takeFromSlot(slot, index) : undefined;
     if (taken) taken.item.root.visible = false;
     hops = hops.then(async () => {
+      if (g.leavingRoom) return;
       await hop(g, slot, basket, n, who, taken, picked);
       showCount(n);
       if (n === want) await wait(0.25);
@@ -432,6 +433,7 @@ const NUMBER_OPTIONS: PhraseId[] = ["onePlease", "twoPlease", "threePlease", "fo
 const COUNT_OF: Partial<Record<PhraseId, number>> = { onePlease: 1, twoPlease: 2, threePlease: 3, fourPlease: 4, fivePlease: 5 };
 
 async function stepShopping(g: Game) {
+  g.markUnsaved();
   const green = g.cast.green;
   await g.player.go(-2.5, 0.6);
   g.player.faceTo(green.position.x, green.position.z);

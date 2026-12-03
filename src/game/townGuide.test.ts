@@ -3,6 +3,7 @@ import {
   CLOCK_KEYS, debugUnlock, defaults, GYM_SLOT_KEYS, LETTER_KEYS,
   MARKET_SLOT_KEYS, SLOT_KEYS, ZOO_SLOT_KEYS, type SaveData
 } from "./save.ts";
+import { completePlace } from "./debug.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 
 function middleSave(): SaveData {
@@ -82,7 +83,15 @@ describe("town guide", () => {
   it("recognizes the saved festival ending before suggesting another place", () => {
     const save = middleSave();
     save.gym.steps.push("festival");
-    expect(townGuide(save)).toEqual({ stage: "DONE", lines: [{ en: "We did it! The town is back!", ja: "やったね！ まちが もどったよ！" }], places: [] });
+    const back = { en: "We did it! The town is back!", ja: "やったね！ まちが もどったよ！" };
+    expect(townGuide(save)).toEqual({ stage: "DONE", places: [], lines: [
+      back, { en: "Let's visit the **toy store** and the **graphics shop**!", ja: "おもちゃやと グラフィックショップに いってみよう！" }
+    ] });
+    // Only the shop that still needs help is named, and neither once both are restored.
+    completePlace(save, "toys");
+    expect(townGuide(save).lines[1].en).toBe("Let's visit the **graphics shop**!");
+    completePlace(save, "graphics");
+    expect(townGuide(save).lines).toEqual([back]);
   });
 
   it("respects the existing debug unlock progression functions", () => {

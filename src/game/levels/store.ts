@@ -38,7 +38,7 @@ export async function runStore(g: Game) {
   if (!g.stepDone("books")) await stepBooks(g);
   if (!g.stepDone("taro")) {
     await stepTaro(g);
-    await finale(g);
+    await g.hold(() => finale(g));
   }
   g.scripting = false;
   g.focus(VIEWS.overview);
@@ -74,14 +74,15 @@ async function stepPen(g: Game) {
   penny.emote("nod", 1);
   await g.say("penny", "**Yes, I do!**", "ええ、もっているわ！");
   await g.givePen();
+  g.completeStep("pen");
   await g.say("penny", "This is a **magic pen**!", "これは まほうのペン！");
   await g.say("penny", "Draw something, and it **comes to life**!", "かいた ものが ほんものに なるのよ！");
-  g.completeStep("pen");
 }
 
 // ---------------------------------------------------------------- 2. pencils
 async function stepPencils(g: Game) {
   const slot = g.store.slots.pencilCup;
+  if (g.slotDone("pencilCup")) return void g.completeStep("pencils");
   g.focus(slot.view);
   await g.say("penny", "Look! My **pencil** cup is empty.", "えんぴつたてが からっぽ！");
   await g.say("penny", "Please draw a **pencil**!", "えんぴつを かいてね！");
@@ -97,9 +98,12 @@ async function stepPencils(g: Game) {
 // ---------------------------------------------------------------- 3. erasers and scissors
 async function stepShelf(g: Game) {
   const left: SlotId[] = (["erasers", "scissors"] as SlotId[]).filter((id) => !g.slotDone(id));
+  if (!left.length) return void g.completeStep("shelf");
   g.focus(g.store.slots.erasers.view);
-  await g.say("penny", "My **erasers** and **scissors** are gone, too.", "けしゴムと はさみも なくなったの。");
-  await g.say("penny", "Can you draw them?", "かいてくれる？");
+  if (left.length === 2) {
+    await g.say("penny", "My **erasers** and **scissors** are gone, too.", "けしゴムと はさみも なくなったの。");
+    await g.say("penny", "Can you draw them?", "かいてくれる？");
+  } else await g.say("penny", left[0] === "scissors" ? "Now the **scissors**!" : "Now an **eraser**!", left[0] === "scissors" ? "つぎは はさみ！" : "つぎは けしゴム！");
   while (left.length) {
     const first = g.store.slots[left[0]];
     g.objective(left.length === 2 ? "Draw an eraser and scissors!" : `Draw ${left[0] === "erasers" ? "an eraser" : "scissors"}!`, "けしゴムと はさみを かこう！", first.marker);
@@ -118,7 +122,6 @@ async function stepShelf(g: Game) {
 // ---------------------------------------------------------------- 4. Ken: truthful yes/no, the ruler
 async function stepKen(g: Game) {
   const ken = g.cast.ken;
-  const penny = g.cast.penny;
   await g.npcEnter("ken", -1.7, 0.75);
   await g.player.go(COUNTER_FRONT.x, COUNTER_FRONT.z);
   ken.faceTo(g.player.position.x, g.player.position.z);
@@ -126,6 +129,26 @@ async function stepKen(g: Game) {
   g.focus(g.talkView(g.player, ken));
   ken.emote("wave", 1.2);
   await g.say("ken", "Hello!", "こんにちは！");
+  if (g.slotDone("rulers")) {
+    await g.yesNo("ken", "Do you have a **ruler**?", true, { en: "Really? I can see **rulers** there!", ja: "ほんとう？ あそこに じょうぎが あるよ！" }, "じょうぎ、ある？");
+  } else await kenNeedsRuler(g);
+  g.focus(g.talkView(g.player, ken));
+  g.player.faceTo(ken.position.x, ken.position.z);
+  await g.say("ken", "Wow! A **ruler**!", "わあ、じょうぎだ！");
+  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "ken", en: "Wow! A ruler!" }, help: "わたすときは「Here you are.」（はい、どうぞ）" });
+  g.player.emote("give", 1);
+  const tint = g.store.slots.rulers.items[0]?.tint;
+  await g.giveTo(ken, "ruler", g.store.slots.rulers.anchors[1].p.clone().add(new THREE.Vector3(0, 0.4, 0)), tint ? "#" + tint.getHexString() : null);
+  ken.emote("jump", 1.4);
+  await g.say("ken", "Thank you!", "ありがとう！");
+  g.completeStep("ken");
+  g.dropFromHand(ken);
+  g.startAmbient("ken");
+}
+
+async function kenNeedsRuler(g: Game) {
+  const ken = g.cast.ken;
+  const penny = g.cast.penny;
   await g.yesNo("ken", "Do you have a **pencil**?", true, { en: "Really? I can see **pencils** there!", ja: "ほんとう？ あそこに えんぴつが あるよ！" }, "えんぴつ、ある？");
   ken.emote("cheer", 1);
   await g.say("ken", "Great! One **pencil**, please.", "やった！ えんぴつを ひとつ ください。");
@@ -146,26 +169,12 @@ async function stepKen(g: Game) {
   const out = await g.drawFor("ruler", slot);
   await g.restore("rulers", out);
   g.dropFromHand(ken);
-  g.focus(g.talkView(g.player, ken));
-  g.player.faceTo(ken.position.x, ken.position.z);
-  await g.say("ken", "Wow! A **ruler**!", "わあ、じょうぎだ！");
-  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "ken", en: "Wow! A ruler!" }, help: "わたすときは「Here you are.」（はい、どうぞ）" });
-  g.player.emote("give", 1);
-  await g.giveTo(ken, "ruler", g.store.slots.rulers.anchors[1].p.clone().add(new THREE.Vector3(0, 0.4, 0)), out.crayon?.hex ?? null);
-  ken.emote("jump", 1.4);
-  await g.say("ken", "Thank you!", "ありがとう！");
-  g.completeStep("ken");
-  g.dropFromHand(ken);
-  g.startAmbient("ken");
 }
 
 // ---------------------------------------------------------------- 5. Yui: crayons in colours
 async function stepCrayons(g: Game) {
   const yui = g.cast.yui;
   const slot = g.store.slots.crayons;
-  for (const m of slot.items) if (m) g.store.scene.remove(m.root);
-  slot.items = [];
-  slot.ghosts.forEach((gh) => (gh.visible = true));
   await g.npcEnter("yui", 0.05, 1.75);
   await g.player.go(slot.stand.x, slot.stand.z);
   yui.faceTo(g.player.position.x, g.player.position.z);
@@ -173,6 +182,23 @@ async function stepCrayons(g: Game) {
   g.focus(g.talkView(g.player, yui));
   yui.emote("wave", 1.2);
   await g.say("yui", "Hi!", "やっほー！");
+  // The box may already be full (the child left before giving Yui hers).
+  if (g.slotDone("crayons")) await g.say("yui", "Wow! **Red** and **blue** crayons!", "わあ！ あかと あおの クレヨンだ！");
+  else await yuiNeedsCrayons(g);
+  g.focus(g.talkView(g.player, yui));
+  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "yui", en: "Red and blue!" }, help: "わたすときは「Here you are.」" });
+  g.player.emote("give", 1);
+  await g.giveTo(yui, "crayon", slot.anchors[0].p.clone().add(new THREE.Vector3(0, 0.35, 0)), RED.hex);
+  yui.emote("jump", 1.4);
+  await g.say("yui", "Thank you! I like this shop!", "ありがとう！ このおみせ だいすき！");
+  g.dropFromHand(yui);
+  g.completeStep("crayons");
+  g.startAmbient("yui");
+}
+
+async function yuiNeedsCrayons(g: Game) {
+  const yui = g.cast.yui;
+  const slot = g.store.slots.crayons;
   await g.yesNo("yui", "Do you have **crayons**?", false, { en: "Hmm… the crayon box is empty.", ja: "うーん、クレヨンの はこは からっぽだよ。" }, "クレヨン、ある？");
   yui.emote("sad", 1.5);
   await g.say("yui", "Oh… I like **red** and **blue**.", "あかと あおが すきなのに…");
@@ -212,15 +238,6 @@ async function stepCrayons(g: Game) {
   await g.say("penny", "Now the magic fills the box!", "まほうで はこを いっぱいに！");
   await g.fillSlot("crayons", 0, [null, null, "#fdd835", "#43a047", "#fb8c00", "#8e24aa"]);
   g.saveSlot("crayons", firstDrawing);
-  g.focus(g.talkView(g.player, yui));
-  await g.ask({ kind: "command", options: ["hereYouAre"], question: { who: "yui", en: "Red and blue!" }, help: "わたすときは「Here you are.」" });
-  g.player.emote("give", 1);
-  await g.giveTo(yui, "crayon", slot.anchors[0].p.clone().add(new THREE.Vector3(0, 0.35, 0)), RED.hex);
-  yui.emote("jump", 1.4);
-  await g.say("yui", "Thank you! I like this shop!", "ありがとう！ このおみせ だいすき！");
-  g.dropFromHand(yui);
-  g.completeStep("crayons");
-  g.startAmbient("yui");
 }
 
 // ---------------------------------------------------------------- 6. books and notebooks
@@ -308,7 +325,7 @@ async function stepTaro(g: Game) {
     const item = taken?.item ?? g.makeItem(word, 2, g.artFor(word), null);
     if (!taken) {
       item.root.position.copy(g.store.slots[from].anchors[1].p).add(new THREE.Vector3(0, 0.3, 0));
-      g.store.scene.add(item.root);
+      g.store.scene.add(g.prop(item.root));
     }
     item.root.name = `packing-${word}`;
     packing.item = word;
@@ -358,8 +375,6 @@ async function stepTaro(g: Game) {
   audio.sparkle(6);
   taro.setBase("idle");
   taro.emote("jump", 2);
-  await g.restockSlot(slot);
-  await g.say("taro", "Thank you! Now I can go to school!", "ありがとう！ これで がっこうに いける！");
 }
 
 type PackWord = "pencil" | "eraser" | "notebook";
@@ -420,6 +435,8 @@ async function dropIntoBag(bag: Schoolbag, item: THREE.Object3D, entering: (prog
 
 // ---------------------------------------------------------------- the shop is back
 async function finale(g: Game) {
+  await g.restockSlot(g.store.slots.schoolbags);
+  await g.say("taro", "Thank you! Now I can go to school!", "ありがとう！ これで がっこうに いける！");
   g.focus(VIEWS.overview);
   g.engine.setLensShift(0.1);
   await wait(1.9);

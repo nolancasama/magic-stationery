@@ -264,6 +264,7 @@ async function setUpToyVisit(page: Page) {
   save.started = true;
   save.settings.mic = false;
   completePlace(save, "store");
+  save.gym.steps = ["festival"]; // The toy store opens after the sports festival.
   // One finished toy: the stuffed animal the child drew (the new creation-first design format).
   save.toys.steps = ["toyIntro", "plush"];
   save.toys.designs = { plush: [{ creation: "body", color: "#f06292", art: { w: 256, h: 256, lw: 6, strokes: [

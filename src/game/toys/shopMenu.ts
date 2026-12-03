@@ -75,6 +75,8 @@ export function shopMenu<T>(
       });
       dialog.append(done);
     }
+    // Dialogue's Next listens on the window: a key pressed here is not for the line beneath.
+    dialog.addEventListener("keydown", (event) => event.stopPropagation());
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       void cancel();

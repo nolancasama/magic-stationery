@@ -89,7 +89,7 @@ export async function runGym(g: Game) {
   if (waiting) await festivalLater(g);
   else if (!g.stepDone("festival")) {
     await stepFestival(g);
-    await finale(g);
+    await g.hold(() => finale(g));
   }
   g.scripting = false;
   g.focus(VIEWS.overview);
@@ -145,6 +145,7 @@ async function visit(g: Game, id: NpcId, x: number, z: number) {
 }
 
 async function walkIn(g: Game, id: NpcId, x: number, z: number) {
+  g.markUnsaved();
   const c = g.cast[id];
   if (c.root.parent === g.gym.scene) {
     // Ken may already be here from the other outdoor sport.
@@ -233,7 +234,7 @@ function takeBall(g: Game, id: GymSlotId, scale = 1): { obj: THREE.Group; rad: n
   m.root.position.set(0, -h / 2, 0);
   holder.add(m.root);
   holder.scale.setScalar(scale);
-  g.room.scene.add(holder);
+  g.room.scene.add(g.prop(holder));
   return {
     obj: holder,
     rad: (h / 2) * scale,
@@ -433,7 +434,7 @@ async function stepBadminton(g: Game, clicked: boolean) {
   await visit(g, "taro", -1.6, 0.4);
   await g.say("taro", "Hello! I want to play **badminton**!", "こんにちは！ バドミントンが したい！");
   await letsPlay(g, "taro", "badminton", "バドミントン");
-  await rally(g, g.cast.taro);
+  await g.hold(() => rally(g, g.cast.taro));
   g.startAmbient("taro");
   g.completeStep("tennis");
 }
@@ -628,6 +629,7 @@ async function homeRun(g: Game, pitcher: Character) {
 
 // ---------------------------------------------------------------- 6. the sports festival
 async function stepFestival(g: Game) {
+  g.markUnsaved();
   const kato = g.cast.kato;
   g.log("stage:assemble:gym");
   g.focus(VIEWS.overview);

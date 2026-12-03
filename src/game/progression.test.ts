@@ -1,7 +1,8 @@
 /** Mandatory start (the shop), free middle (any order), mandatory ending (the festival at the gym). */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { completePlace } from "./debug.ts";
 import { isOpen } from "./levels/index.ts";
-import { defaults, festivalOpen, middleOpen, placeProgress, type SaveData } from "./save.ts";
+import { debugUnlock, defaults, festivalOpen, middleOpen, newShops, placeProgress, postGameOpen, type SaveData } from "./save.ts";
 
 const art = { w: 1, h: 1, lw: 9, strokes: [{ c: "#000000", p: [0, 0, 1, 1] }] };
 const slot = { tints: [null] };
@@ -23,6 +24,8 @@ function finishMarket(s: SaveData) {
   for (const k of ["apples", "oranges", "tomatoes", "carrots", "eggs", "milk"]) (s.market.slots as Record<string, typeof slot>)[k] = slot;
   s.market.steps.push("shopping");
 }
+
+afterEach(() => { debugUnlock.all = false; });
 
 describe("progression", () => {
   it("only the shop is open on a new game", () => {
@@ -55,5 +58,40 @@ describe("progression", () => {
     finishStore(s);
     finishSchool(s);
     for (const id of ["store", "school", "zoo"] as const) expect(isOpen(id, s), id).toBe(true);
+  });
+
+  it("the toy store and graphics shop open only when the festival is saved", () => {
+    const s = defaults();
+    finishStore(s);
+    finishSchool(s);
+    finishZoo(s);
+    finishMarket(s);
+    // The festival is ready, but has not happened yet.
+    s.gym.steps.push("coach", "soccer", "basketball", "tennis", "baseball");
+    expect(festivalOpen(s)).toBe(true);
+    for (const id of ["toys", "graphics"] as const) expect(isOpen(id, s), id).toBe(false);
+    s.gym.steps.push("festival");
+    for (const id of ["toys", "graphics"] as const) expect(isOpen(id, s), id).toBe(true);
+    expect(newShops(s).map((shop) => shop.id)).toEqual(["toys", "graphics"]);
+    completePlace(s, "toys");
+    expect(newShops(s).map((shop) => shop.id)).toEqual(["graphics"]);
+  });
+
+  it("an old save keeps its shop work while the shops wait for the festival", () => {
+    const s = defaults();
+    finishStore(s);
+    completePlace(s, "toys");
+    const before = JSON.stringify(s.toys);
+    expect(postGameOpen(s)).toBe(false);
+    expect(placeProgress(s, "toys")).toBe(1);
+    s.gym.steps.push("festival");
+    expect(postGameOpen(s)).toBe(true);
+    expect(JSON.stringify(s.toys)).toBe(before);
+  });
+
+  it("the debug unlock opens the shops without the festival", () => {
+    expect(postGameOpen(defaults())).toBe(false);
+    debugUnlock.all = true;
+    for (const id of ["toys", "graphics"] as const) expect(isOpen(id, defaults()), id).toBe(true);
   });
 });

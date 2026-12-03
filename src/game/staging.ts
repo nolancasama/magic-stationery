@@ -94,10 +94,12 @@ function walkRoute(c: Character, nav: NavMap, target: P, track?: (elapsed: numbe
 export async function stageWalk(
   g: Game, c: Character, target: P, approaches: readonly P[] = [], track?: (elapsed: number) => void
 ) {
+  g.checkVisit();
   if (distance(c.position, target) <= ARRIVAL_DISTANCE) return;
   const room = g.room;
   const nav = room.nav;
   if (await walkRoute(c, nav, target, track)) return;
+  g.checkVisit();
 
   const blockers: Oval[] = [g.player, ...Object.values(g.cast)]
     .filter((other) => other !== c && other.root.parent === room.scene)
@@ -107,6 +109,7 @@ export async function stageWalk(
     });
   const replan = new NavMap(nav.bounds, nav.obstacles, Math.max(c.radius, nav.agentRadius), [...nav.ovals, ...blockers]);
   if (await walkRoute(c, replan, target, track)) return;
+  g.checkVisit();
 
   const candidates = [...approaches];
   const { minX, maxX, minZ, maxZ } = nav.bounds;

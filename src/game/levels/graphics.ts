@@ -90,8 +90,7 @@ export async function runGraphics(g: Game) {
     await g.say("iro", "What is your shop's name?", "おみせの なまえは なにに する？");
     g.completeStep("gfxIntro");
   }
-  // Let the town loop register its leave handler even if the sign is still unfinished.
-  void runShop(g, track, completing);
+  await runShop(g, track, completing);
 }
 
 async function runShop(g: Game, track: Track, completing: boolean) {
@@ -105,7 +104,7 @@ async function runShop(g: Game, track: Track, completing: boolean) {
     const sign = await designSign(g, desk);
     if (!sign) {
       track("sign-idle");
-      if (!await retrySign(g)) return;
+      await retrySign(g);
       continue;
     }
     g.save.graphics.sign = sign;
@@ -118,17 +117,13 @@ async function runShop(g: Game, track: Track, completing: boolean) {
   await orders(g, track, completing);
 }
 
-/** Give the child a way back to the sign while the door and Town button both work. */
+/** The child closed the sign editor: walk about (or leave) until they open it again. */
 async function retrySign(g: Game) {
-  let retry = false;
-  const leave = () => g.cancelPick();
   const button = h("button", { type: "button", class: "gfx-open-studio", "data-test": "gfx-sign-reopen", onclick: () => {
     audio.click();
-    retry = true;
     g.cancelPick();
   } }, "Make Shop Sign", h("span", { class: "ja" }, "かんばんを つくる"));
   g.hud.buttons.prepend(button);
-  g.hud.townBtn.addEventListener("click", leave, true);
   try {
     g.scripting = false;
     g.dialogue.hide();
@@ -136,23 +131,14 @@ async function retrySign(g: Game) {
     g.focus(VIEWS.overview);
     g.objective(null);
     await g.pickSlot([], { idle: true });
-    g.scripting = retry;
-    return retry;
+    g.scripting = true;
   } finally {
-    g.hud.townBtn.removeEventListener("click", leave, true);
     button.remove();
   }
 }
 
-/** Like choosePlace, but resolves null when the child goes home (🏠 or the door) instead of choosing. */
-async function chooseOrder(g: Game, pending: ProductKind[]): Promise<ProductKind | null> {
-  let leaving = false;
-  const leave = () => {
-    if (g.scripting) return;
-    leaving = true;
-    g.cancelPick();
-  };
-  g.hud.townBtn.addEventListener("click", leave, true);
+/** Like choosePlace, in free roam. */
+async function chooseOrder(g: Game, pending: ProductKind[]): Promise<ProductKind> {
   g.dialogue.hide();
   g.engine.setLensShift(0);
   g.focus(VIEWS.overview);
@@ -172,14 +158,12 @@ async function chooseOrder(g: Game, pending: ProductKind[]): Promise<ProductKind
   });
   g.scripting = false;
   try {
-    const id = (await g.pickSlot(pending)) as ProductKind | "";
-    if (leaving || !id) return null;
+    const id = (await g.pickSlot(pending)) as ProductKind;
     g.scripting = true;
     const spot = g.graphics.spots[id];
     void g.walkThen(g.player, spot.stand.x, spot.stand.z, spot.face);
     return id;
   } finally {
-    g.hud.townBtn.removeEventListener("click", leave, true);
     cycle.cancel();
     g.setMarker(null);
     g.objective(null);
@@ -191,10 +175,6 @@ async function orders(g: Game, track: Track, completing: boolean) {
   while (pending.length) {
     track("orders");
     const kind = await chooseOrder(g, pending);
-    if (!kind) {
-      g.scripting = false;
-      return;
-    }
     if (await serveOrder(g, kind, track)) pending.splice(pending.indexOf(kind), 1);
   }
   if (completing) {
@@ -219,13 +199,7 @@ async function orders(g: Game, track: Track, completing: boolean) {
  * child leaves (🏠 or the door).
  */
 async function shopFloor(g: Game, track: Track) {
-  let leaving = false;
   let studio = false;
-  const leave = () => {
-    if (g.scripting) return;
-    leaving = true;
-    g.cancelPick();
-  };
   const button = h("button", { type: "button", class: "gfx-open-studio", "aria-label": "Free Design" }, "Free Design");
   button.onclick = () => {
     if (g.area !== "graphics" || g.scripting) return;
@@ -233,15 +207,13 @@ async function shopFloor(g: Game, track: Track) {
     studio = true;
     g.cancelPick();
   };
-  g.hud.townBtn.addEventListener("click", leave, true);
   g.hud.buttons.prepend(button);
   try {
-    while (!leaving && g.area === "graphics") {
+    for (;;) {
       g.scripting = false;
       studio = false;
       track("ready");
       const id = (await g.pickSlot(PRODUCT_KINDS, { idle: true })) as ProductKind | "";
-      if (leaving || g.area !== "graphics" || (!id && !studio)) break;
       g.scripting = true;
       button.disabled = true;
       const stop = activityStop(g);
@@ -265,9 +237,7 @@ async function shopFloor(g: Game, track: Track) {
       }
     }
   } finally {
-    g.hud.townBtn.removeEventListener("click", leave, true);
     button.remove();
-    g.scripting = false;
   }
 }
 

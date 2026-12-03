@@ -217,6 +217,16 @@ describe("town layout", () => {
     expectRouteClear(L.SHOP_PAVEMENT_ROUTE, "shop pavement");
   });
 
+  it("keeps the pavement in front of the bakery clear of utility poles", () => {
+    const west = L.BAKERY.x - L.BAKERY.w / 2 - 1;
+    const east = L.BAKERY.x + L.BAKERY.w / 2 + 1;
+    expect(L.POLES.filter((x) => x > west && x < east)).toEqual([]);
+    // Their collision went with them: the whole frontage is walkable along the pole line.
+    for (let x = west; x <= east; x += 0.1) expect(nav.collides(x, L.POLE_Z, nav.agentRadius * 0.9), x.toFixed(1)).toBe(false);
+    // The poles that stay are still solid.
+    for (const x of L.POLES) expect(nav.collides(x, L.POLE_Z, nav.agentRadius), `pole ${x}`).toBe(true);
+  });
+
   it("benches face their target paths and leave an approachable spot in front", () => {
     expect(L.BENCH_TARGETS).toHaveLength(L.BENCHES.length);
     for (const [i, [x, z, r]] of L.BENCHES.entries()) {

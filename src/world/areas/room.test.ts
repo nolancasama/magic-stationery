@@ -113,7 +113,7 @@ describe("room entrances", () => {
     const taro = new Character(CAST.taro.look);
     const game = Object.assign(Object.create(Game.prototype), {
       room: market, cast: { taro }, ambient: new Set(["taro"]),
-      doorOpen: new WeakMap(), doorSwing: 0, doorClose: 0
+      doorOpen: new WeakMap(), doorSwing: 0, doorClose: 0, unsaved: new Set()
     }) as Game;
     game.inRoom(taro);
     taro.place(2.1, 1.45);

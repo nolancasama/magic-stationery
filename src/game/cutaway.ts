@@ -3,7 +3,8 @@
  * (the gym's soccer and baseball are played outside in front of the school), then cuts back
  * with everyone where they were. The level stays the current area throughout: no
  * town strollers are active while the player is in a room. The camera is fixed, and the
- * broken school window stays visible after the baseball cutaway.
+ * broken school window stays visible after the baseball cutaway. A cutaway is never cut in
+ * half: a wish to leave the room waits until everyone is back (`Game.hold`).
  */
 import type { View } from "../world/areas/room.ts";
 import type { Character } from "../world/characters.ts";
@@ -21,7 +22,11 @@ export interface Actor {
   face: P2;
 }
 
-export async function cutaway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>): Promise<T> {
+export function cutaway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>): Promise<T> {
+  return g.hold(() => cutAway(g, actors, view, play));
+}
+
+async function cutAway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>): Promise<T> {
   const saved = actors.map(({ c }) => ({
     c, parent: c.root.parent, x: c.position.x, z: c.position.z, heading: c.heading, collide: c.collide, router: c.router
   }));

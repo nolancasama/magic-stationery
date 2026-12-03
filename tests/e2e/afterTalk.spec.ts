@@ -371,6 +371,7 @@ test("restored Toy Store and Graphics Shop owners talk and give their reward onc
   save.started = true;
   save.settings.mic = false;
   for (const place of ["store", "toys", "graphics"] as const) completePlace(save, place);
+  save.gym.steps = ["festival"]; // Both shops open after the sports festival.
   await page.addInitScript((save) => localStorage.setItem("ms.save.v1", JSON.stringify(save)), save);
   await page.goto("/?e2e=1&debug=1&go=1&speed=3");
   await expect.poll(() => api(page), { message: "HARNESS_PRECONDITION_FAILED - saved game started" }).toMatchObject({

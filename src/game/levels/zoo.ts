@@ -54,7 +54,7 @@ export async function runZoo(g: Game) {
   }
   if (!g.stepDone("favorite")) {
     await stepFavorite(g);
-    await finale(g);
+    await g.hold(() => finale(g));
   }
   g.startAmbient("oka");
   g.scripting = false;
@@ -138,6 +138,7 @@ async function doYouLike(g: Game, who: NpcId, animal: string, ja: string) {
 }
 
 async function npcVisit(g: Game, id: NpcId, spot: P2, player: P2, arrive?: P2) {
+  g.markUnsaved();
   const c = g.cast[id];
   const enter = async () => {
     if (!arrive) return g.npcEnter(id, spot.x, spot.z);

@@ -292,6 +292,13 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   padding: 26px 30px; text-align: center;
 }
 .card h1 { margin: 0; font-size: 40px; }
+/* The two shops the festival opens: low on the screen, so the map behind shows where they are. */
+.unlock-veil { place-items: end center; padding-bottom: 24px; background: linear-gradient(transparent 35%, rgba(28, 20, 52, 0.45)); }
+.unlock-veil .card { width: min(640px, 92vw); padding: 18px 26px; }
+.unlock-veil .card h1 { font-size: 32px; }
+.unlock-shops { display: flex; justify-content: center; gap: 14px; margin-top: 12px; }
+.unlock-shop { padding: 10px 18px; border-radius: 18px; background: #fff3c4; font-size: 22px; font-weight: 800; }
+.unlock-shop .ja { display: block; font-size: 15px; font-weight: 600; }
 .card h2 { margin: 0 0 6px; font-size: 30px; }
 .card .ja { color: var(--ink-soft); }
 .card .row { display: flex; gap: 12px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }

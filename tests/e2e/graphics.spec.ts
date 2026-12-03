@@ -102,6 +102,7 @@ async function boot(page: Page) {
   save.started = true;
   save.store.steps = STORE_STEPS.slice();
   save.school.steps = SCHOOL_STEPS.slice();
+  save.gym.steps = ["festival"]; // The shop opens after the sports festival.
   for (const key of SLOT_KEYS) save.store.slots[key] = { tints: [null] };
   save.settings = { ...save.settings, mic: false, music: false, sfx: false };
   save.rewards = { earned: ["pencilHat", "shopApron"], worn: ["pencilHat", "shopApron"] };

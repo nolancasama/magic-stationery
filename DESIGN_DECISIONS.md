@@ -16,6 +16,35 @@ Git is the source of truth for detailed code-change history.
 
 > If a future developer or AI could reasonably ask, "Why is it designed this way?", record the answer here.
 
+## 2026-12-04 — Plan review: "Post-Game Shops, Flexible Exits and Toy Store Improvements" (Claude as product lead)
+
+Accepted: the whole direction. What was decided, changed or added:
+
+- **The sports festival is the ending; the Toy Store and the Graphics Shop open after it** (`save.ts`
+  `mainStoryDone` / `postGameOpen`, the latter also true with the debug unlock). Both are optional. Work an older
+  save already has in them is kept and is there when they open. *Rejected:* keeping a shop open early for old saves
+  that had started it (two rules for one door). Coach Kato's banner is now "for my gym", since his festival is over.
+- **The announcement** ("Wonderful! You saved Magic Town!" / "But wait! Two more shops need your help!" / "… are now
+  open!"), the card, Taro's line and the objective name only the shops that still need help. The card lies over the
+  town map, so the child sees where the two shops are; nobody is taken there. A place is announced only by the visit
+  that restored it.
+- **Every place can be left at any time** with Home or with Space at the door, through one mechanism for all seven
+  (`visit.ts`: `Game.runVisit` runs the level; after leaving, every shared wait throws `LeftRoom`, so the script
+  unwinds and cannot go on behind the town; `Game.endVisit` clears the room inside the fade). *Rejected:* clearing
+  `scripting` and walking out (the old script stays alive); a cancel system per level.
+- **Short scenes are not cut in half**: the outdoor games, the badminton rally and the finales run in `Game.hold`;
+  a wish to leave then shows "Just a moment!" and is carried out when the scene ends.
+- **Ask only when something would be lost**: while a visitor is being helped, or a finished drawing is not placed
+  yet. Closing the drawing page asks only when there is ink on it.
+- **Coming back** goes on from the last saved step. Where a drawing was already saved, the step resumes at the
+  hand-over and nothing is drawn twice. A conversation or a game that was broken off starts again from its beginning.
+- **No leave question straight after a scene**: an entry walk ends near the door, and with exits open during levels
+  the bubble appeared at once. It now waits until the child has moved.
+- **The extra picture is gone from the Toy Store** for all kinds: ask, colour, draw the toy, play. Saved toys with a
+  `decoration` still show it. *Supersedes* the optional picture of 2026-12-03 below.
+- **Two utility poles removed** at the bakery (x -19.9 and -16.4) with lamps, arms and collision; the wires span the gap.
+- **The roof pinwheel turns once the Toy Store is fully restored** (about 1.8 rad/s after a 3 s run-up); the pole stays still.
+
 ## 2026-12-03 — Plan review: "Toy Store, Graphics Shop and Store Interaction Refinement" (Claude as product lead)
 
 The user asked Claude to accept, reject, modify or add to their 22-part plan. It replaces parts of the 2026-12-02

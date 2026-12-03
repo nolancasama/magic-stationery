@@ -145,8 +145,11 @@ export const ZOO_GREENERY: [number, number, number][] = [
 export const GIRAFFE_SIGHTLINE: Rect = { minX: -7.2, maxX: -5.0, minZ: -11.2, maxZ: -5.4 };
 
 // ---------------------------------------------------------------- street things
-/** Utility poles along the shop-row pavement, each with a street lamp. */
-export const POLES: number[] = [-24.7, -19.9, -16.4, -13.4, -4.9, 3.5, 13.6, 18.9];
+/**
+ * Utility poles along the shop-row pavement, each with a street lamp. None in front of the bakery
+ * (2026-12-04: the poles at -19.9 and -16.4 hid its front and the toy store's).
+ */
+export const POLES: number[] = [-24.7, -13.4, -4.9, 3.5, 13.6, 18.9];
 export const POLE_Z = 6.0;
 export const VENDING: P2[] = [{ x: -6.3, z: 4.3 }, { x: -5.5, z: 4.3 }];
 export const BIKES: [number, number, number][] = [[-4.35, 4.65, Math.PI / 2], [2.5, 4.65, Math.PI / 2], [12.8, 4.65, Math.PI / 2]];

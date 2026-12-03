@@ -98,7 +98,7 @@ export async function runSchool(g: Game) {
   }
   if (!g.stepDone("bell")) {
     await stepBell(g);
-    await finale(g);
+    await g.hold(() => finale(g));
   }
   g.scripting = false;
   g.focus(VIEWS.overview);
@@ -304,6 +304,7 @@ async function stepLetters(g: Game, clicked?: SchoolChoice) {
 async function stepBell(g: Game) {
   const room = g.school;
   const mori = g.cast.mori;
+  room.setTime(8, 0);
   await g.say("mori", "The classroom is ready. Here come the children!", "きょうしつの じゅんびが できた。みんなが くるよ！");
   await stageWalk(g, g.player, CLASS_PLAYER);
   for (let i = 0; i < STUDENTS.length; i++) {

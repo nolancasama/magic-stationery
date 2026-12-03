@@ -534,6 +534,26 @@ export function festivalOpen(data: SaveData): boolean {
   return debugUnlock.all || (["store", "school", "zoo", "market"] as const).every((p) => placeProgress(data, p) >= 1);
 }
 
+/** The sports festival has been held and saved: the main story is over. */
+export function mainStoryDone(data: SaveData): boolean {
+  return data.gym.steps.includes("festival");
+}
+
+/** The toy store and the graphics shop open after the main story (2026-12-04). They stay optional. */
+export function postGameOpen(data: SaveData): boolean {
+  return debugUnlock.all || mainStoryDone(data);
+}
+
+const NEW_SHOPS = [
+  { id: "toys", en: "Toy Store", ja: "おもちゃや" },
+  { id: "graphics", en: "Graphics Shop", ja: "グラフィックショップ" }
+] as const;
+
+/** The optional shops that still need help (an older save may have finished one before they moved here). */
+export function newShops(data: SaveData) {
+  return NEW_SHOPS.filter(({ id }) => placeProgress(data, id) < 1);
+}
+
 /** Toy Store restoration units: one per toy order (the first successful play completes it). */
 export function toyUnits(data: SaveData): { done: number; total: number } {
   return { done: TOY_KINDS.filter((k) => data.toys.steps.includes(k)).length, total: TOY_KINDS.length };

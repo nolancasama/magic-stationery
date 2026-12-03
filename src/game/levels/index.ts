@@ -3,11 +3,11 @@
  * (world/areas/*) + a script built from the shared Game helpers. Places without
  * a script are shown in the town as "Coming soon" (SPEC.md §5 has their design).
  * Order: the shop (mandatory start) → the classroom, zoo, supermarket and gym in
- * any order → the sports festival at the gym (mandatory ending).
+ * any order → the sports festival at the gym (mandatory ending) → the toy store and graphics shop (optional).
  */
 import type { PlaceId } from "../../world/areas/town.ts";
 import type { Game } from "../game.ts";
-import { middleOpen, type SaveData } from "../save.ts";
+import { middleOpen, postGameOpen, type SaveData } from "../save.ts";
 import { runGym } from "./gym.ts";
 import { runMarket } from "./market.ts";
 import { runSchool } from "./school.ts";
@@ -21,8 +21,9 @@ export interface LevelDef {
   /** MEXT Let's Try! 2 focus. */
   focus: string;
   run?: (g: Game) => Promise<void>;
-  /** Open once this is true. Level 1 comes first (the magic pen); then every place is open, in any order.
-   *  The gym's last step, the sports festival, waits for the whole town (`festivalOpen`). */
+  /** Open once this is true. Level 1 comes first (the magic pen); then the four main places are
+   *  open, in any order. The gym's last step, the sports festival, waits for them (`festivalOpen`); it opens the two
+   *  optional shops (`postGameOpen`). */
   open?: (s: SaveData) => boolean;
 }
 
@@ -56,13 +57,13 @@ export const LEVELS: Record<PlaceId, LevelDef> = {
     place: "toys",
     focus: "I want a ... with a ... What colour do you want? Can it fly? Yes, it can. Let's play! Here you are.",
     run: runToyStore,
-    open: middleOpen
+    open: postGameOpen
   },
   graphics: {
     place: "graphics",
     focus: "What is your shop's name? I want a ... with a ... Do you have a ...? What colour? Letters A-Z. Here you are.",
     run: runGraphics,
-    open: middleOpen
+    open: postGameOpen
   }
 };
 

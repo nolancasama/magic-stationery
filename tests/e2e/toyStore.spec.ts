@@ -6,7 +6,6 @@ import type { Game } from "../../src/game/game.ts";
 import { MAX_DESIGNS, SLOT_KEYS, STORE_STEPS, TOY_KINDS, type ToyKind, type ToySave } from "../../src/game/save.ts";
 import { exchanges } from "../../src/game/orderTalk.ts";
 import { TOY_TALKS } from "../../src/game/shopOrders.ts";
-import { exampleFor } from "../../src/recognition/examples.ts";
 import { PHRASES } from "../../src/speech/phrases.ts";
 import { doorInsideX } from "../../src/world/areas/room.ts";
 // @ts-expect-error The standalone screenshot script is JavaScript.
@@ -40,7 +39,7 @@ interface Harness {
     input(key: string, down?: boolean): void;
     advance(seconds: number): void;
   };
-  toyOrderObservations?: () => { drawingTitles: string[]; soccerBall: boolean };
+  toyOrderObservations?: () => { drawingTitles: string[]; soccerBall: boolean; pictureMenu: boolean };
 }
 
 const ORDERS: Record<ToyKind, { title: string; ja: string; colour: string }> = {
@@ -52,7 +51,6 @@ const ORDERS: Record<ToyKind, { title: string; ja: string; colour: string }> = {
 };
 
 const ART_COLOUR = "#dd167c";
-const DECORATION_COLOUR = "#4b242d";
 const circle = (x: number, y: number, r: number) => Array.from({ length: 33 }, (_, i): [number, number] =>
   [x + Math.cos(i * Math.PI / 16) * r, y + Math.sin(i * Math.PI / 16) * r]);
 const BODIES: Record<ToyKind, Drawing> = {
@@ -88,6 +86,8 @@ const SAVE = {
   v: 1,
   started: true,
   store: { steps: STORE_STEPS, slots: Object.fromEntries(SLOT_KEYS.map((key) => [key, { tints: [null] }])) },
+  // The shop opens after the sports festival.
+  gym: { steps: ["festival"], slots: {} },
   settings: { mic: false, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false }
 };
 
@@ -106,22 +106,38 @@ async function showButton(page: Page, name: string) {
 
 async function watchOrder(page: Page) {
   await page.evaluate(() => {
-    const observations = { drawingTitles: [] as string[], soccerBall: false };
+    const observations = { drawingTitles: [] as string[], soccerBall: false, pictureMenu: false };
+    const checkPictureMenu = () => {
+      const phase = (window as unknown as Harness).__ms_toys.state().phase;
+      if (phase === "picture-menu" || phase === "picture-drawing" || document.querySelector('[data-test="toy-add-picture"]')) {
+        observations.pictureMenu = true;
+      }
+    };
+    let frame: number;
+    const watchPhase = () => {
+      checkPictureMenu();
+      frame = requestAnimationFrame(watchPhase);
+    };
+    watchPhase();
     const draw = document.querySelector(".draw-veil")!;
     const dialogue = document.querySelector(".dialogue")!;
     const ask = document.querySelector(".ask")!;
     let lastTitle: string | null = null;
     const observer = new MutationObserver(() => {
+      checkPictureMenu();
       const title = draw.classList.contains("hidden") ? null : draw.querySelector(".draw-head .title")?.textContent ?? null;
       if (title && title !== lastTitle) observations.drawingTitles.push(title);
       lastTitle = title;
       if ([title, ...[dialogue, ask].filter((panel) => !panel.classList.contains("hidden")).map((panel) => panel.textContent)]
         .some((text) => /soccer ball|サッカーボール/i.test(text ?? ""))) observations.soccerBall = true;
     });
+    observer.observe(document.body, { childList: true, subtree: true });
     for (const panel of [draw, dialogue, ask]) observer.observe(panel, {
       subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"]
     });
     (window as unknown as Harness).toyOrderObservations = () => {
+      checkPictureMenu();
+      cancelAnimationFrame(frame);
       observer.disconnect();
       return observations;
     };
@@ -272,21 +288,6 @@ async function openBody(page: Page, kind: ToyKind, capture = false) {
     `rgb(${CRAYONS.find(({ id }) => id === order.colour)!.hex.slice(1).match(/../g)!.map((hex) => Number.parseInt(hex, 16)).join(", ")})`);
 }
 
-const SUGGESTIONS = {
-  kite: "An animal picture would be nice!",
-  car: "I like fruit!",
-  top: "Can you add something about sports?"
-} as const;
-
-async function pictureChoice(page: Page, kind: keyof typeof SUGGESTIONS, add: boolean) {
-  await line(page, SUGGESTIONS[kind]);
-  await showButton(page, "toy-add-picture");
-  await expect.poll(() => shop(page)).toEqual({ kind, phase: "picture-menu" });
-  await expect(button(page, "toy-add-picture")).toContainText("Add a Picture");
-  await expect(await showButton(page, "toy-no-picture")).toContainText("No Thanks");
-  await clickButton(page, add ? "toy-add-picture" : "toy-no-picture");
-}
-
 async function playOrder(page: Page, kind: ToyKind) {
   await answer(page, kind === "kendama" ? "Yes, I can" : "Yes, it can", kind === "car");
   await throughDialogue(page, async () => (await currentStage(page))?.kind === kind, `${kind} activity is open`);
@@ -294,31 +295,14 @@ async function playOrder(page: Page, kind: ToyKind) {
 }
 
 async function startOrder(page: Page, kind: ToyKind) {
+  await watchOrder(page);
   await openBody(page, kind, true);
   const art = await injectDrawing(page, BODIES[kind], kind === "car" ? 1.3 : 0.95, kind === "car" ? -0.06 : 0);
   if (kind === "kite" || kind === "top" || kind === "kendama") await screenshot(page, `${kind}-design-canvas`);
   await clickButton(page, "draw-finish");
-  let decoration: Art | undefined;
-  if (kind === "kite" || kind === "car" || kind === "top") {
-    const add = kind !== "kite";
-    await pictureChoice(page, kind, add);
-    if (add) {
-      await showButton(page, "draw-canvas");
-      await expect.poll(() => shop(page)).toEqual({ kind, phase: "picture-drawing" });
-      await expect(page.locator(".draw-head .title")).toHaveText("Add a picture!");
-      const drawing = exampleFor("apple");
-      expect(drawing, precondition("an apple example is available for the picture")).not.toBeNull();
-      drawing!.strokes[0].color = DECORATION_COLOUR;
-      decoration = await injectDrawing(page, drawing!);
-      const label = await page.evaluate(() => {
-        const { draw, recognizer } = (window as unknown as Harness).__ms.game;
-        return recognizer?.recognize(draw.drawing.strokes.map(({ points }) => points)).ranked[0]?.label;
-      });
-      expect(label, precondition("the local recognizer identifies the pictured apple")).toBe("apple");
-      await clickButton(page, "draw-finish");
-      await line(page, kind === "car" ? "An apple! I love it!" : "I love it!");
-    }
-  }
+  await expect.poll(() => shop(page), { message: "Body drawing goes straight to creation" })
+    .toEqual({ kind, phase: expect.stringMatching(/^creation-(flight|demo)$/) });
+  await expect(button(page, "toy-add-picture")).toHaveCount(0);
   if (kind === "car") {
     await expect.poll(() => page.evaluate(() => {
       const { __ms: { game }, __ms_toys: toys } = window as unknown as Harness;
@@ -328,10 +312,10 @@ async function startOrder(page: Page, kind: ToyKind) {
     await screenshot(page, "02-creation-animation");
   }
   await playOrder(page, kind);
-  return { art, decoration };
+  return { art };
 }
 
-async function finishOrder(page: Page, kind: ToyKind, { art, decoration }: { art: Art; decoration?: Art }, last = false) {
+async function finishOrder(page: Page, kind: ToyKind, { art }: { art: Art }, last = false) {
   await answer(page, "Here you are.");
   await answer(page, "You're welcome!");
   if (last) {
@@ -343,9 +327,11 @@ async function finishOrder(page: Page, kind: ToyKind, { art, decoration }: { art
   const colour = CRAYONS.find((c) => c.id === ORDERS[kind].colour)?.hex ?? null;
   expect(save.steps).toContain(kind);
   expect(save.designs[kind]).toHaveLength(1);
-  expect(save.designs[kind]![0]).toEqual({ creation: "body", art, color: colour, ...(decoration ? { decoration } : {}) });
+  expect(save.designs[kind]![0]).toEqual({ creation: "body", art, color: colour });
   expect(await shelf(page, kind, ART_COLOUR)).toEqual({ mainVisible: true, visible: 1, painted: true, opacity: 1 });
-  if (decoration) expect((await shelf(page, kind, DECORATION_COLOUR)).painted, `${kind} shows the optional picture`).toBe(true);
+  const observations = await observedOrder(page);
+  expect(observations.pictureMenu, "No extra-picture menu or drawing phase appeared during the order").toBe(false);
+  expect(observations.drawingTitles).toEqual([ORDERS[kind].title]);
 }
 
 async function shelf(page: Page, kind: ToyKind, ink: string) {
@@ -527,16 +513,10 @@ async function freeCar(page: Page, drawingIndex: number, viaShelf = false) {
   const ink = FREE_COLOURS[drawingIndex];
   const art = await injectDrawing(page, { strokes: [{ color: ink, points: [[25, 180], [100, 38], [230, 60 + drawingIndex * 20], [215, 215], [25, 180]] }] });
   await clickButton(page, "draw-finish");
-  let decoration: Art | undefined;
-  if (viaShelf) {
-    await clickButton(page, "toy-add-picture");
-    decoration = await injectDrawing(page, { strokes: [{ color: DECORATION_COLOUR, points: circle(128, 128, 78) }] });
-    await clickButton(page, "draw-finish");
-  } else await clickButton(page, "toy-no-picture");
   await throughDialogue(page, async () => (await currentStage(page))?.kind === "car", "free car activity is open");
   expect(await page.evaluate(() => (window as unknown as Harness).__ms.game.entranceState)).toBeNull();
   await race(page);
-  return { art, ...(decoration ? { decoration } : {}) };
+  return { art };
 }
 
 async function stopConfirm(page: Page, kind: ToyKind, keep: boolean) {
@@ -560,7 +540,6 @@ async function stopCarOrder(page: Page) {
   const resumed = await page.evaluate(() => (window as unknown as Harness).__ms.game.draw.drawing);
   expect(artFromDrawing(resumed)).toEqual(art);
   await clickButton(page, "draw-finish");
-  await pictureChoice(page, "car", false);
   await playOrder(page, "car");
   await stageIs(page, "car", "ready");
   await clickButton(page, "toy-done");
@@ -610,7 +589,6 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   expect((await persisted(page)).designs.car).toBeUndefined();
   await race(page, true);
   await finishOrder(page, "car", car);
-  await watchOrder(page);
   const kendama = await startOrder(page, "kendama");
   await catchKendama(page, 1);
   await finishOrder(page, "kendama", kendama);
@@ -619,11 +597,10 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   const plush = await startOrder(page, "plush");
   await commandPlush(page);
   await finishOrder(page, "plush", plush);
-  await watchOrder(page);
   const top = await startOrder(page, "top");
   await spin(page);
   await finishOrder(page, "top", top, true);
-  expect(await observedOrder(page)).toEqual({ drawingTitles: [ORDERS.top.title, "Add a picture!"], soccerBall: false });
+  expect(await observedOrder(page)).toEqual({ drawingTitles: [ORDERS.top.title], soccerBall: false, pictureMenu: false });
 
   expect((await saved(page)).steps).toEqual(["toyIntro", ...TOY_KINDS]);
   expect(await page.evaluate(() => {
@@ -709,6 +686,7 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await clickButton(page, "toy-show-yes");
   await chooser(page);
   expect((await saved(page)).designs.car?.[1]).toMatchObject({ creation: "body", ...firstFree, free: true });
+  expect((await saved(page)).designs.car?.[1]).not.toHaveProperty("decoration");
   expect((await saved(page)).shown.car).toBe(1);
   expect(await shelf(page, "car", FREE_COLOURS[0])).toMatchObject({ visible: 2, painted: true });
 

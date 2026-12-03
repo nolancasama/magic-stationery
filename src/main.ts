@@ -8,7 +8,7 @@ import { music } from "./audio/music.ts";
 import { Game, ROOM_PLACES } from "./game/game.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
-import { defaults, festivalOpen, placeProgress } from "./game/save.ts";
+import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress } from "./game/save.ts";
 import { exampleFor } from "./recognition/examples.ts";
 import { glyphExample } from "./recognition/glyphs.ts";
 import { Recognizer } from "./recognition/recognizer.ts";
@@ -16,7 +16,7 @@ import type { WordId } from "./recognition/vocab.ts";
 import { tts } from "./speech/tts.ts";
 import { summarizeSpeechAttempts } from "./ui/ask.ts";
 import { installDebugPanel, loadDebugUnlock } from "./ui/debugPanel.ts";
-import { titleScreen } from "./ui/screens.ts";
+import { titleScreen, unlockCard } from "./ui/screens.ts";
 import type { PlaceId } from "./world/areas/town.ts";
 import { setAnimSpeed, wait } from "./world/tween.ts";
 import type { Drawing } from "./draw/drawing.ts";
@@ -102,22 +102,7 @@ async function boot() {
     game.scripting = false;
   }
 
-  let leaving: (() => void) | null = null;
-  const announced = new Set<string>();
-  game.hud.townBtn.addEventListener("click", () => {
-    if (game.area === null || game.area === "town") return;
-    if (game.scripting) {
-      if (game.hostAway) {
-        game.hud.say("Just a moment!", "ちょっと まってね！");
-        return;
-      }
-      const who: Record<string, [string, string]> = { store: ["Ms. Penny", "ペニーさん"], school: ["Ms. Mori", "もり先生"], zoo: ["Mr. Oka", "おかさん"], market: ["Mr. Green", "グリーンさん"], gym: ["Coach Kato", "かとう コーチ"], toys: ["Mr. Tomo", "トモさん"], graphics: ["Ms. Iro", "イロさん"] };
-      const [en, ja] = who[game.area];
-      game.hud.say(`Let's help ${en} first!`, `まず ${ja}を たすけよう！`);
-      return;
-    }
-    leaving?.();
-  });
+  game.hud.townBtn.addEventListener("click", () => void game.requestLeave());
 
   game.hud.mapBtn.addEventListener("click", () => {
     if (game.area === "town" && !game.scripting) game.setTownMap(!game.townMap);
@@ -132,28 +117,43 @@ async function boot() {
     game.setMarker(null);
     const door = game.town.places[picked].door;
     if (!game.takeQuickTravel()) await game.player.go(door.x, door.z);
+    const before = placeProgress(game.save, picked);
     await game.fadeTo(() => game.enterRoom(picked));
     game.objective(null);
-    await LEVELS[picked].run?.(game);
-    await new Promise<void>((resolve) => (leaving = resolve));
-    leaving = null;
-    await game.fadeTo(() => game.enterTown(picked));
-    if (placeProgress(game.save, picked) >= 1 && !announced.has(picked)) {
-      announced.add(picked);
+    await game.runVisit(async () => LEVELS[picked].run?.(game));
+    await game.fadeTo(() => {
+      game.endVisit();
+      game.enterTown(picked);
+    });
+    // Only the visit that restored a place is announced, never a later one.
+    if (before < 1 && placeProgress(game.save, picked) >= 1) {
       game.scripting = true;
       const name: Record<string, [string, string]> = { school: ["School", "がっこう"], zoo: ["Zoo", "どうぶつえん"], market: ["Supermarket", "スーパー"], toys: ["Toy Store", "おもちゃや"], graphics: ["Graphics Shop", "グラフィックショップ"] };
       if (picked === "store") {
         await game.say("narrator", "Look! The **Stationery Store** is back in colour!", "みて！ ぶんぼうぐやに いろが もどった！");
-        await game.say("narrator", "Now you can go **anywhere** in town! Where do you want to go?", "まちの どこにでも いけるよ！ どこに いく？");
+        await game.say("narrator", "Now you can help **more places**! Where do you want to go?", "ほかの ばしょも たすけられるよ！ どこに いく？");
         await game.say("narrator", "Tip: click the 🗺️ to see the **map**.", "🗺️ で まちの ちずが みられるよ。");
       } else if (picked !== "gym") {
         const [en, ja] = name[picked];
         await game.say("narrator", `Look! The **${en}** is back in colour!`, `みて！ ${ja}に いろが もどった！`);
-        if (festivalOpen(game.save)) await game.say("narrator", "Everyone is ready! Let's go to the **Gym** for the **sports festival**!", "みんな じゅんび できた！ たいいくかんで うんどうかいだ！");
+        if (mainStoryDone(game.save)) await game.say("narrator", "Thank you! You can visit every place again.", "ありがとう！ どこでも また あそびに いけるよ。");
+        else if (festivalOpen(game.save)) await game.say("narrator", "Everyone is ready! Let's go to the **Gym** for the **sports festival**!", "みんな じゅんび できた！ たいいくかんで うんどうかいだ！");
         else await game.say("narrator", "Where next? **Choose** a place!", "つぎは どこ？ えらぼう！");
       } else {
-        await game.say("narrator", "Look! The **whole town** is back in colour!", "みて！ まちじゅうに いろが もどった！");
-        await game.say("narrator", "Thank you for using the **magic pen**! You can visit every place again.", "まほうの ペンを つかってくれて ありがとう！ どこでも また あそびに いけるよ。");
+        await game.say("narrator", "Wonderful! You saved **Magic Town**!", "すばらしい！ まほうの まちを すくったね！");
+        const shops = newShops(game.save);
+        if (shops.length) {
+          const names = shops.map((s) => `**${s.en}**`).join(" and ");
+          const namesJa = shops.map((s) => s.ja).join("と ");
+          const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"] : ["Two more shops need", "あと ふたつの おみせ"];
+          await game.say("narrator", `But wait! ${two} your help!`, `でも まって！ ${twoJa}が たすけを まっているよ！`);
+          await game.say("narrator", `The ${names} ${shops.length === 1 ? "is" : "are"} now **open**!`, `${namesJa}が ひらいたよ！`);
+          game.dialogue.hide();
+          game.setTownMap(true);
+          await unlockCard(game.ui, shops);
+        } else {
+          await game.say("narrator", "Thank you for using the **magic pen**! You can visit every place again.", "まほうの ペンを つかってくれて ありがとう！ どこでも また あそびに いけるよ。");
+        }
       }
       game.dialogue.hide();
       game.engine.setLensShift(0);

@@ -1,7 +1,6 @@
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
-import { CRAYONS, strokesOf, type Crayon } from "../../draw/drawing.ts";
-import { WORDS, wordWithArticle, type WordId } from "../../recognition/vocab.ts";
+import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { drawToyGuide, toyPicture } from "../../toys/toyArt.ts";
 import type { PaperSpec } from "../../ui/drawPanel.ts";
@@ -64,20 +63,6 @@ const BODY_TITLES: Record<ToyKind, Line> = {
   kendama: ["Design your kendama ball!", "けんだまの たまを デザインしよう！"],
   plush: ["Draw your stuffed animal!", "ぬいぐるみを かこう！"]
 };
-const PICTURES: Partial<Record<ToyKind, { suggestion: Line; words: readonly WordId[] }>> = {
-  kite: {
-    suggestion: ["An animal picture would be nice!", "どうぶつの えが あると いいな！"],
-    words: ["elephant", "monkey", "panda", "penguin"]
-  },
-  car: {
-    suggestion: ["I like fruit!", "くだものが すきだよ！"],
-    words: ["apple", "banana", "orange"]
-  },
-  top: {
-    suggestion: ["Can you add something about sports?", "スポーツの えを たして くれる？"],
-    words: ["soccerBall", "basketball", "hoop", "racket", "bat"]
-  }
-};
 const PLUSH_COMMANDS = ["jump", "walk", "turn", "stop"] as const;
 
 const NAMES: Record<ToyKind, Line> = {
@@ -100,10 +85,7 @@ type Challenge = (typeof CHALLENGES)[number]["level"];
 export async function runToyStore(g: Game) {
   g.scripting = true;
   if (!g.stepDone("toyIntro")) await intro(g);
-  // Return control to the town loop at once: while the child chooses a display, 🏠 and the shop
-  // door work (the toy store is optional and its orders can wait for another day, 2026-12-02);
-  // during an order they stay blocked as in every level.
-  void shop(g);
+  await shop(g);
 }
 
 async function intro(g: Game) {
@@ -123,19 +105,12 @@ async function intro(g: Game) {
 const complete = (g: Game) => TOY_KINDS.every((kind) => g.stepDone(kind));
 
 async function shop(g: Game) {
-  let leaving = false;
-  const leave = () => {
-    if (g.scripting) return;
-    leaving = true;
-    g.cancelPick();
-  };
-  g.hud.townBtn.addEventListener("click", leave, true);
   try {
-    while (!leaving) {
+    // Until the child leaves (chooseToy's wait then ends the script).
+    for (;;) {
       g.scripting = false;
       const done = complete(g);
       const selected = await chooseToy(g, done);
-      if (!selected || leaving) break;
       g.scripting = true;
       g.player.stop();
       if (selected === "free") await freeMenu(g);
@@ -146,8 +121,6 @@ async function shop(g: Game) {
       }
     }
   } finally {
-    g.hud.townBtn.removeEventListener("click", leave, true);
-    g.scripting = false;
     shopState("idle");
   }
 }
@@ -162,7 +135,7 @@ async function celebrate(g: Game) {
 }
 
 /** The same cycling marker as choosePlace, with a no-walk pick so the order starts at the counter. */
-async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | null> {
+async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free"> {
   shopState("choose");
   g.toys.setHighlight(null);
   g.engine.setLensShift(0);
@@ -198,7 +171,7 @@ async function chooseToy(g: Game, free: boolean): Promise<ToyKind | "free" | nul
     // Idle: in the restored shop the owner and visitors stay talkable while this waits (the general
     // talk rules still require every order done, so nothing changes before that).
     const picked = await g.pickSlot(TOY_KINDS, { idle: true });
-    return making ? "free" : (picked as ToyKind | "") || null;
+    return making ? "free" : picked as ToyKind;
   } finally {
     cycle.cancel();
     launch?.remove();
@@ -241,34 +214,6 @@ async function makeDesign(g: Game, kind: ToyKind, order?: Order): Promise<{ draw
   }, { paper });
   if (!drawing) return null;
   const design: CreatedToyDesign = { creation: "body", art: artFromDrawing(drawing.drawing), color: colour.hex };
-  const picture = PICTURES[kind];
-  if (picture) {
-    const suggestion: Line = order ? picture.suggestion : ["Add a picture?", "えを たす？"];
-    if (order) await speak(g, order.who, suggestion);
-    g.dialogue.hide();
-    shopState("picture-menu", kind);
-    const add = await shopMenu(g.ui, suggestion, [
-      { value: true, test: "toy-add-picture", label: ["Add a Picture", "えを たす"] },
-      { value: false, test: "toy-no-picture", label: ["No Thanks", "いいえ、けっこうです"] }
-    ], { cancel: CANCEL, confirmCancel: stopControl(g, kind, "picture-menu", order?.who) });
-    if (add === null) return null;
-    if (add) {
-      shopState("picture-drawing", kind);
-      const decoration = await g.drawFree(spot, {
-        title: "Add a picture!", ja: "えを たそう！", say: "Add a picture!",
-        confirmCancel: stopControl(g, kind, "picture-drawing", order?.who)
-      }, { paper });
-      if (!decoration) return null;
-      design.decoration = artFromDrawing(decoration.drawing);
-      if (order) {
-        const guess = g.recognizer?.recognize(strokesOf(decoration.drawing)).ranked[0]?.label;
-        const word = guess && picture.words.find((id) => WORDS[id].en === guess || WORDS[id].accepts[guess] === 1);
-        const name = word ? wordWithArticle(word) : "";
-        await g.say(order.who, name ? `${name[0].toUpperCase()}${name.slice(1)}! I love it!` : "I love it!",
-          word ? `${WORDS[word].ja}だ！ すてきだね！` : "すてきだね！");
-      }
-    }
-  }
   return { drawing, design };
 }
 
