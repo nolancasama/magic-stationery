@@ -17,7 +17,10 @@ export class Hud {
   readonly settingsBtn: HTMLButtonElement;
   readonly soundBtn: HTMLButtonElement;
   readonly toast: HTMLDivElement;
-  private readonly doorBubble: HTMLDivElement;
+  readonly doorBubble: HTMLDivElement;
+  private readonly leaveShortcut: HTMLDivElement;
+  private readonly townDoorPrompt: HTMLDivElement;
+  private readonly townDoorName: HTMLDivElement;
   private readonly talkBubble: HTMLDivElement;
   private readonly talkButton: HTMLButtonElement;
   private toastTimer = 0;
@@ -37,14 +40,20 @@ export class Hud {
     this.settingsBtn = h("button", { class: "icon-btn", title: "Teacher settings", "aria-label": "Settings", "data-test": "settings" }, "⚙️");
     this.buttons = h("div", { class: "hud-buttons" }, this.mapBtn, this.townBtn, this.soundBtn, this.settingsBtn);
     this.toast = h("div", { class: "toast hidden" });
+    this.leaveShortcut = h("div", { class: "door-shortcut", "data-test": "door-leave-shortcut", hidden: true },
+      "Space — Leave", h("div", { class: "ja" }, "スペースキーで でる"));
     this.doorBubble = h("div", { class: "door-bubble", "data-test": "door-exit", hidden: true, role: "group", "aria-labelledby": "door-exit-question" },
       h("div", { id: "door-exit-question", "aria-live": "polite" }, "Do you want to leave?"),
       h("div", { class: "ja" }, "そとに でますか？"),
       h("div", { class: "door-bubble-buttons" },
         h("button", { type: "button", "data-test": "door-exit-yes", onclick: () => this.onDoorExit?.(true) }, "Yes"),
         h("button", { type: "button", "data-test": "door-exit-no", onclick: () => this.onDoorExit?.(false) }, "No")
-      )
+      ),
+      this.leaveShortcut
     );
+    this.townDoorName = h("div", { class: "town-door-name" });
+    this.townDoorPrompt = h("div", { class: "door-bubble town-door-prompt passthrough", "data-test": "door-enter", hidden: true },
+      this.townDoorName, h("div", {}, "Space — Enter"), h("div", { class: "ja" }, "スペースキーで はいる"));
     this.talkButton = h("button", { type: "button", onclick: () => {
       if (this.talkBubble.dataset.test === "talk-taro") this.onTalkTaro?.();
       else this.onTalkAmbient?.();
@@ -52,7 +61,7 @@ export class Hud {
     this.talkBubble = h("div", { class: "door-bubble talk-bubble", hidden: true }, this.talkButton);
     this.approachBubble = h("div", { class: "approach-bubble", "data-test": "approach-bubble", hidden: true, "aria-hidden": "true" },
       h("span"), h("span"), h("span"));
-    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble, this.approachBubble);
+    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble, this.approachBubble, this.townDoorPrompt);
   }
 
   private readonly approachBubble: HTMLDivElement;
@@ -91,11 +100,20 @@ export class Hud {
     this.mapBtn.classList.toggle("on", on);
   }
 
-  setDoorBubble(p: { x: number; y: number } | null) {
+  setDoorBubble(p: { x: number; y: number } | null, shortcut = false) {
     this.doorBubble.hidden = !p;
+    this.leaveShortcut.hidden = !shortcut;
     if (!p) return;
     this.doorBubble.style.setProperty("--door-x", p.x + "px");
     this.doorBubble.style.top = p.y + "px";
+  }
+
+  setTownDoorPrompt(p: { x: number; y: number } | null, name = "") {
+    this.townDoorPrompt.hidden = !p;
+    if (!p) return;
+    if (this.townDoorName.textContent !== name) this.townDoorName.textContent = name;
+    this.townDoorPrompt.style.setProperty("--door-x", p.x + "px");
+    this.townDoorPrompt.style.top = p.y + "px";
   }
 
   setPlace(en: string, ja: string, done: number, total: number) {

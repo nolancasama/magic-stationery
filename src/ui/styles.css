@@ -84,6 +84,12 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   pointer-events: none;
 }
 .door-bubble .ja { margin-top: 3px; font-size: 12px; color: var(--ink-soft); }
+.town-door-prompt {
+  --panel: #fff6d5;
+  border: 2px solid #c78220;
+}
+.town-door-name { color: #714610; margin-bottom: 4px; }
+.door-shortcut { margin-top: 8px; font-size: 13px; color: var(--ink-soft); }
 .door-bubble-buttons { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
 .door-bubble button {
   min-width: 58px; min-height: 34px; border: 0; border-radius: 18px;

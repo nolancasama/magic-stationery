@@ -48,7 +48,7 @@ import { animate, arc, ease, wait } from "../world/tween.ts";
 import { STAGE_MS, STAGE_R, inStage, pickAside, stageWalk, type P as StagePoint } from "./staging.ts";
 import { ObstructionFade } from "./obstruction.ts";
 import { CAST, syncTaroBag, type CastId } from "./cast.ts";
-import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorExit.ts";
+import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_APPROACH, TOWN_DOOR_RESET, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
@@ -269,6 +269,9 @@ export class Game {
   private doorAnchor: THREE.Vector3 | null = null;
   private doorExit: DoorExitState = "ready";
   private doorWalk: Promise<boolean> | null = null;
+  private townDoor: PlaceId | null = null;
+  private readonly townDoorAnchor = new THREE.Vector3();
+  private readonly townMovement = new THREE.Vector2();
   scripting = false;
   readonly events: string[] = [];
   /** The child's artwork per display: arts, and which art each place shows. */
@@ -511,8 +514,11 @@ export class Game {
       this.updateAmbientTalkBubble();
     } else if (this.area === "town") {
       this.town.update(t);
+      const { x, z } = this.player.position;
       for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
+      this.townMovement.set(this.player.position.x - x, this.player.position.z - z);
       if (!this.townMap) this.updateTownFollow(false);
+      this.updateTownDoorPrompt();
       this.updateTaroBubble();
       if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
       this.placeLabels();
@@ -575,12 +581,75 @@ export class Game {
     return Math.hypot(x - doorInsideX(door), z - door.z);
   }
 
+  private doorShortcutAllowed(focus: EventTarget | null = null): boolean {
+    return canUseDoorShortcut({
+      dialogue: !this.dialogue.el.classList.contains("hidden"),
+      speech: this.asker.open,
+      drawing: this.draw.isOpen,
+      modal: !!this.ui.querySelector("dialog[open], [aria-modal=true]:not([hidden]), .modal-veil:not([hidden])"),
+      wardrobe: this.wardrobe.button.getAttribute("aria-expanded") === "true",
+      map: this.townMap,
+      scripting: this.scripting,
+      afterTalk: !!this.afterTalk,
+      taroTalk: !!this.taroTalk,
+      transition: this.cutaway || this.fade.style.opacity !== "0",
+      focus: focus instanceof HTMLElement &&
+        (focus.isContentEditable || !!focus.closest("input, textarea, select, button"))
+    });
+  }
+
+  private nearestTownDoor(): PlaceId | null {
+    const player = this.player.position;
+    let nearest: PlaceId | null = null;
+    let best = Infinity;
+    for (const id of ROOM_PLACES) {
+      if (!isBuilt(id) || !isOpen(id, this.save)) continue;
+      const { door } = this.town.places[id];
+      const distance = Math.hypot(door.x - player.x, door.z - player.z);
+      const limit = id === this.townDoor ? TOWN_DOOR_RESET : TOWN_DOOR_APPROACH;
+      if (distance > limit || distance > best || (distance === best && id !== this.townDoor)) continue;
+      nearest = id;
+      best = distance;
+    }
+    return nearest;
+  }
+
+  private updateTownDoorPrompt() {
+    this.townDoor = this.placeWait && this.doorShortcutAllowed() ? this.nearestTownDoor() : null;
+    if (this.townDoor) {
+      const { door, name } = this.town.places[this.townDoor];
+      const anchor = this.engine.toScreen(this.townDoorAnchor.set(door.x, 1.85, door.z));
+      this.hud.setTownDoorPrompt(anchor, name);
+    } else this.hud.setTownDoorPrompt(null);
+  }
+
+  /** Read-only door interaction state for browser coverage via __ms.game. */
+  get doorShortcutState() {
+    return { entrance: this.townDoor, exit: this.inLevelRoom && !this.hud.doorBubble.hidden };
+  }
+
+  private useDoorShortcut(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !this.doorShortcutAllowed(e.target)) return;
+    if (this.area === "town" && this.placeWait) {
+      const id = this.nearestTownDoor();
+      if (!id) return;
+      e.preventDefault();
+      const { x, z } = this.player.position;
+      const { door } = this.town.places[id];
+      const movement = this.keys.size && this.player.drive.lengthSq() ? this.player.drive : this.townMovement;
+      if (!e.repeat && movingTowardDoor(movement.x, movement.y, door.x - x, door.z - z)) this.enterTownBuilding(id);
+    } else if (this.canUseDoor && this.doorShortcutState.exit) {
+      e.preventDefault();
+      if (!e.repeat) this.hud.onDoorExit?.(true);
+    }
+  }
+
   private updateDoorBubble() {
     const enabled = this.canUseDoor;
     if (!enabled) this.doorWalk = null;
     if (!this.doorWalk) this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), enabled);
     const anchor = this.doorExit === "open" ? this.doorAnchor : null;
-    this.hud.setDoorBubble(anchor ? this.engine.toScreen(anchor) : null);
+    this.hud.setDoorBubble(anchor ? this.engine.toScreen(anchor) : null, !!anchor && this.doorShortcutAllowed());
   }
 
   private async clickDoor() {
@@ -632,6 +701,10 @@ export class Game {
     const map: Record<string, "f" | "b" | "l" | "r"> = { KeyW: "f", ArrowUp: "f", KeyS: "b", ArrowDown: "b", KeyA: "l", ArrowLeft: "l", KeyD: "r", ArrowRight: "r" };
     const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
     window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        this.useDoorShortcut(e);
+        return;
+      }
       const k = map[e.code];
       if (!k || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (!this.canWalk) return;
@@ -815,21 +888,19 @@ export class Game {
     }
     const id = hit?.object.userData.place as PlaceId | undefined;
     if (id && this.placeWait) {
-      audio.click();
       if (!isBuilt(id)) {
+        audio.click();
         const p = this.town.places[id];
         this.hud.say(`${p.name}: coming soon!`, `${p.ja}は もうすぐ オープン！`, 2200);
         return;
       }
       if (!isOpen(id, this.save)) {
+        audio.click();
         const why = lockedWhy(id);
         this.hud.say(why.en + "!", why.ja, 2200);
         return;
       }
-      this.player.stop();
-      this.player.drive.set(0, 0);
-      this.setTownMap(false);
-      this.travelTo(id);
+      this.enterTownBuilding(id);
       return;
     }
     if (this.townMap) {
@@ -838,6 +909,15 @@ export class Game {
     }
     const floor = this.engine.pick(x, y, [this.town.ground]);
     if (floor && this.placeWait) void this.player.go(floor.point.x, floor.point.z);
+  }
+
+  private enterTownBuilding(id: PlaceId) {
+    audio.unlock();
+    audio.click();
+    this.player.stop();
+    this.player.drive.set(0, 0);
+    this.setTownMap(false);
+    this.travelTo(id);
   }
 
   // ------------------------------------------------------------ town camera and map
@@ -1105,6 +1185,8 @@ export class Game {
     if (this.doorWalk) this.player.stop();
     this.doorWalk = null;
     this.hud.setDoorBubble(null);
+    this.townDoor = null;
+    this.hud.setTownDoorPrompt(null);
     await new Promise((r) => window.setTimeout(r, 470));
     await fn();
     this.fade.style.opacity = "0";

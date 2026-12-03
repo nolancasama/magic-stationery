@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
+import { completePlace } from "../../src/game/debug.ts";
+import { defaults } from "../../src/game/save.ts";
+import { OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
 
 interface Api {
   game: Game;
@@ -130,15 +133,13 @@ async function standNear(page: Page, who: Who) {
 async function finish(page: Page, answer?: string) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
   const card = answer ? page.locator(".ask .say-card.tappable").filter({ hasText: new RegExp(`^${answer.replace(/[.?]/g, "\\$&")}`) }).first() : null;
-  for (let i = 0; i < 60; i++) {
+  await expect.poll(async () => {
     const s: Talk = await talkState(page);
-    if (s.phase === "idle") return;
-    if (card && await card.isVisible().catch(() => false)) await card.click().catch(() => {});
-    else if (await next.isVisible().catch(() => false)) await next.click().catch(() => {});
-    // timed-mechanic: lines type out and the reward card holds ~2 s.
-    await page.waitForTimeout(350);
-  }
-  throw new Error("conversation did not end");
+    if (s.phase === "idle") return true;
+    if (card && await card.isVisible()) await card.click({ timeout: 800 }).catch(() => {});
+    else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    return false;
+  }, { timeout: 25_000 }).toBe(true);
 }
 
 const bubbleShown = (page: Page) => page.locator("[data-test=approach-bubble]").isVisible();
@@ -362,4 +363,49 @@ test("a completed preset puts all five owners in town and omits each host on roo
     }, who)).toBe(true);
   }
   expect(errors).toEqual([]);
+});
+
+test("restored Toy Store and Graphics Shop owners talk and give their reward once in town", async ({ page }) => {
+  test.setTimeout(90_000);
+  const save = defaults();
+  save.started = true;
+  save.settings.mic = false;
+  for (const place of ["store", "toys", "graphics"] as const) completePlace(save, place);
+  await page.addInitScript((save) => localStorage.setItem("ms.save.v1", JSON.stringify(save)), save);
+  await page.goto("/?e2e=1&debug=1&go=1&speed=3");
+  await expect.poll(() => api(page), { message: "HARNESS_PRECONDITION_FAILED - saved game started" }).toMatchObject({
+    area: "town", waiting: "place"
+  });
+
+  for (const { place, who, reward, first, later } of [
+    { place: "toys", who: "tomo", reward: "toyCrown", first: "My shop is full of toys again!", later: "My toy store is full again!" },
+    { place: "graphics", who: "iro", reward: "artistBeret", first: "Everyone loves your designs!", later: "Look at my sign! Thank you!" }
+  ] as const) {
+    const station = () => page.evaluate((id) => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      const c = g.cast[id];
+      return { x: c.position.x, z: c.position.z, outside: c.root.parent === g.town.scene };
+    }, who);
+    expect(await station()).toEqual({ ...OWNER_STATIONS[place], outside: true });
+    expect((await talkState(page)).available).toContain(who);
+    expect((await talkState(page)).earned).not.toContain(reward);
+    await standNear(page, who);
+    await clickPerson(page, who);
+    const line = page.locator(".dialogue:not(.hidden) .en");
+    await expect(line).toHaveText(first);
+    await page.screenshot({ path: `.ai/s2-shots/nav/${who}-talking.png` });
+    await finish(page, "Yes, I do.");
+    expect((await talkState(page)).earned.filter((id) => id === reward)).toEqual([reward]);
+    expect((await rewardEvents(page)).filter((event) => event === `reward:${reward}`)).toHaveLength(1);
+
+    await expect.poll(async () => (await talkState(page)).available, {
+      message: `HARNESS_PRECONDITION_FAILED - ${who} is ready for a second click`
+    }).toContain(who);
+    await clickPerson(page, who);
+    await expect(line).toHaveText(later);
+    await finish(page);
+    expect((await talkState(page)).earned.filter((id) => id === reward)).toEqual([reward]);
+    expect((await rewardEvents(page)).filter((event) => event === `reward:${reward}`)).toHaveLength(1);
+    expect(await station()).toEqual({ ...OWNER_STATIONS[place], outside: true });
+  }
 });
