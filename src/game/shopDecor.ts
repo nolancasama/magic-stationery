@@ -9,6 +9,7 @@ import { canvasTexture } from "../draw/artTexture.ts";
 import { renderSign } from "../graphics/signArt.ts";
 import { buildProduct, printCanvas, type Product } from "../objects/products.ts";
 import { toyPicture } from "../toys/toyArt.ts";
+import type { ClassroomArea } from "../world/areas/classroom.ts";
 import type { GraphicsArea } from "../world/areas/graphics.ts";
 import type { TownArea } from "../world/areas/town.ts";
 import type { ToyStoreArea } from "../world/areas/toyStore.ts";
@@ -54,6 +55,12 @@ export function syncToyDisplays(area: ToyStoreArea, save: SaveData) {
 export function syncGraphicsDisplays(area: GraphicsArea, save: SaveData) {
   for (const kind of PRODUCT_KINDS) area.setProducts(kind, displayOrder(save.graphics.designs[kind], save.graphics.shown[kind]));
   area.setShopSign(signTextureOf(save));
+}
+
+/** Ms. Mori's commission goes in her classroom regardless of the shop's display choice. */
+export function syncClassroomDecor(area: ClassroomArea, save: SaveData) {
+  const poster = save.graphics.steps.includes("poster") ? save.graphics.designs.poster?.[0] : undefined;
+  area.setPoster(poster ? cached("poster:" + JSON.stringify(poster), () => printCanvas("poster", poster)) : null);
 }
 
 const mainDesign = (save: SaveData, kind: (typeof PRODUCT_KINDS)[number]): Design | null =>

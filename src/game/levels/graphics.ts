@@ -2,17 +2,20 @@
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing, artToDrawing } from "../../draw/art.ts";
-import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
-import { chooseColour, chooseProduct, confirmTarget, graphicChoice, pickReplacement, productMenu } from "../../graphics/designStudio.ts";
+import { CRAYONS, dominantCrayon, strokesOf, type Crayon } from "../../draw/drawing.ts";
+import { activityStop, chooseColour, chooseProduct, confirmTarget, graphicChoice, pickReplacement, productMenu } from "../../graphics/designStudio.ts";
 import { PRODUCT_NAMES, putFreeDesign } from "../../graphics/designs.ts";
 import { buildProduct, PRODUCT_COLOURS, type Product } from "../../objects/products.ts";
-import type { PaperSpec } from "../../ui/drawPanel.ts";
+import type { FreeDrawing, PaperSpec } from "../../ui/drawPanel.ts";
 import { chooseShirt } from "../../ui/wardrobe.ts";
-import { talkOrder, type OrderTalk } from "../orderTalk.ts";
+import { exchanges, type Line, type OrderTalk } from "../orderTalk.ts";
 import { GFX_TALKS } from "../shopOrders.ts";
 import { flySketch } from "../../objects/transform.ts";
-import type { WordId } from "../../recognition/vocab.ts";
+import { exampleFor } from "../../recognition/examples.ts";
+import { judge } from "../../recognition/policy.ts";
+import { withArticle, WORDS, wordWithArticle, type WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
+import { tts } from "../../speech/tts.ts";
 import { h } from "../../ui/dom.ts";
 import { designSign } from "../../ui/signDesigner.ts";
 import { CUSTOMER_SPOT, IRO_SPOT, ORDER_SPOT, PRINTER_IN, PRINTER_OUT, VIEWS } from "../../world/areas/graphics.ts";
@@ -51,9 +54,9 @@ function productPaper(kind: ProductKind, color: string | null): PaperSpec {
 }
 
 type Phase =
-  | "intro" | "sign" | "sign-reveal" | "orders" | "entering" | "asking" | "colour"
+  | "intro" | "sign" | "sign-idle" | "sign-reveal" | "orders" | "entering" | "asking" | "colour"
   | "required" | "add-more" | "decoration" | "printing" | "printed" | "displayed"
-  | "hand-off" | "leaving" | "ready" | "studio" | "studio-draw" | "studio-preview"
+  | "hand-off" | "receiving" | "stopping" | "leaving" | "ready" | "studio" | "studio-draw" | "studio-preview"
   | "replace" | "studio-printing" | "studio-printed" | "studio-displayed";
 type Track = (phase: Phase, kind?: ProductKind) => void;
 
@@ -87,23 +90,58 @@ export async function runGraphics(g: Game) {
     await g.say("iro", "What is your shop's name?", "おみせの なまえは なにに する？");
     g.completeStep("gfxIntro");
   }
-  if (!g.stepDone("sign") || !g.save.graphics.sign) {
+  // Let the town loop register its leave handler even if the sign is still unfinished.
+  void runShop(g, track, completing);
+}
+
+async function runShop(g: Game, track: Track, completing: boolean) {
+  while (!g.stepDone("sign") || !g.save.graphics.sign) {
     track("sign");
     const desk = g.graphics.desk;
     g.dialogue.hide();
     g.engine.setLensShift(0);
     g.focus(desk.view);
     void g.walkThen(g.player, desk.stand.x, desk.stand.z, desk.marker);
-    g.save.graphics.sign = await designSign(g, desk);
+    const sign = await designSign(g, desk);
+    if (!sign) {
+      track("sign-idle");
+      if (!await retrySign(g)) return;
+      continue;
+    }
+    g.save.graphics.sign = sign;
     const before = graphicsUnits(g.save);
     if (!g.completeStep("sign")) saveRefused(g);
     g.syncShops();
     await revealSign(g, track);
     g.progressed(desk.marker, before.done / before.total);
   }
-  // Return control to the town loop: while the child chooses the next order, 🏠 and the shop door
-  // work (the graphics shop is optional; orders can wait for another day, 2026-12-02).
-  void orders(g, track, completing);
+  await orders(g, track, completing);
+}
+
+/** Give the child a way back to the sign while the door and Town button both work. */
+async function retrySign(g: Game) {
+  let retry = false;
+  const leave = () => g.cancelPick();
+  const button = h("button", { type: "button", class: "gfx-open-studio", "data-test": "gfx-sign-reopen", onclick: () => {
+    audio.click();
+    retry = true;
+    g.cancelPick();
+  } }, "Make Shop Sign", h("span", { class: "ja" }, "かんばんを つくる"));
+  g.hud.buttons.prepend(button);
+  g.hud.townBtn.addEventListener("click", leave, true);
+  try {
+    g.scripting = false;
+    g.dialogue.hide();
+    g.engine.setLensShift(0);
+    g.focus(VIEWS.overview);
+    g.objective(null);
+    await g.pickSlot([], { idle: true });
+    g.scripting = retry;
+    return retry;
+  } finally {
+    g.hud.townBtn.removeEventListener("click", leave, true);
+    button.remove();
+  }
 }
 
 /** Like choosePlace, but resolves null when the child goes home (🏠 or the door) instead of choosing. */
@@ -157,8 +195,7 @@ async function orders(g: Game, track: Track, completing: boolean) {
       g.scripting = false;
       return;
     }
-    await serveOrder(g, kind, track);
-    pending.splice(pending.indexOf(kind), 1);
+    if (await serveOrder(g, kind, track)) pending.splice(pending.indexOf(kind), 1);
   }
   if (completing) {
     g.focus(VIEWS.counter);
@@ -207,15 +244,20 @@ async function shopFloor(g: Game, track: Track) {
       if (leaving || g.area !== "graphics" || (!id && !studio)) break;
       g.scripting = true;
       button.disabled = true;
+      const stop = activityStop(g);
       try {
-        if (studio) await freeDesign(g, track);
+        if (studio) await freeDesign(g, track, stop.signal);
         else {
           const spot = g.graphics.spots[id as ProductKind];
           void g.walkThen(g.player, spot.stand.x, spot.stand.z, spot.face);
           g.focus(VIEWS[id as ProductKind]);
-          await productLoop(g, id as ProductKind, track);
+          await productLoop(g, id as ProductKind, track, stop.signal);
         }
+      } catch (error) {
+        if (error !== stop.signal.reason || !stop.signal.aborted) throw error;
+        tts.cancel();
       } finally {
+        stop.remove();
         button.disabled = false;
         g.dialogue.hide();
         g.engine.setLensShift(0);
@@ -250,66 +292,160 @@ async function revealSign(g: Game, track: Track) {
   await g.say("iro", "Now everyone can find my shop!", "これで みんなが おみせを みつけられるね！");
 }
 
-function ask(g: Game, who: NpcId, options: PhraseId[], en: string, help: string) {
-  return g.ask({ kind: "command", options, question: { who, en }, help });
+function ask(g: Game, who: NpcId, phrase: PhraseId, [en, ja]: Line, help: string, signal: AbortSignal) {
+  return g.ask({ kind: "command", options: [phrase], question: { who, en, ja }, help, signal });
+}
+
+async function speak(g: Game, who: NpcId, [en, ja]: Line, signal: AbortSignal) {
+  signal.throwIfAborted();
+  await g.say(who, en, ja, signal);
+  signal.throwIfAborted();
+}
+
+async function talkCommission(g: Game, who: NpcId, talk: OrderTalk, signal: AbortSignal) {
+  await speak(g, who, ["Hello!", "こんにちは！"], signal);
+  await speak(g, who, talk.opening, signal);
+  let last = talk.opening;
+  if (talk.reply) await ask(g, who, talk.reply.phrase, last, talk.reply.help, signal);
+  for (const step of exchanges(talk)) {
+    await ask(g, who, step.question, last, step.help, signal);
+    await speak(g, who, step.answer, signal);
+    last = step.answer;
+  }
+}
+
+async function withDrawingStop<T>(g: Game, signal: AbortSignal, draw: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const cancel = () => g.draw.cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const outcome = await draw();
+    signal.throwIfAborted();
+    return outcome;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+function drawFree(g: Game, free: FreeDrawing, paper: PaperSpec, signal: AbortSignal) {
+  return withDrawingStop(g, signal, () => g.drawFree(g.graphics.desk, free, { paper }));
+}
+
+/** The order owns this panel from opening to dismissal, including on a stop. */
+function drawOrderPicture(g: Game, kind: ProductKind, word: WordId, paper: PaperSpec, signal: AbortSignal) {
+  return withDrawingStop(g, signal, async (): Promise<DrawOutcome> => {
+    const { en, ja } = WORDS[word];
+    const article = wordWithArticle(word);
+    let misses = 0;
+    g.focus(g.graphics.spots[kind].view);
+    g.dialogue.hide();
+    g.engine.setLensShift(0);
+    g.draw.open({ word: en, wordWithArticle: article, ja, paper, example: exampleFor(word),
+      help: g.save.settings.help === "extra" ? 2 : 0, touchpadPen: g.save.settings.touchpadPen });
+    g.engine.renderEvery = 2;
+    g.objective(`Draw ${article}!`, `${ja}を かこう！`);
+    try {
+      for (;;) {
+        const event = await g.draw.next();
+        signal.throwIfAborted();
+        if (event.kind === "cancel") continue;
+        const { drawing, rect } = event;
+        const verdict = g.recognizer ? judge(g.recognizer.recognize(strokesOf(drawing)), word, { misses }) : null;
+        g.log(`verdict:${word}:${verdict?.kind ?? "accept"}${verdict?.kind === "surprise" ? `:${verdict.label}` : ""}`);
+        if (!verdict || verdict.kind === "accept") {
+          await g.draw.celebrate(en);
+          g.settleArrivals();
+          await g.draw.leave();
+          if (!signal.aborted && verdict?.how === "help") g.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
+          return { drawing, rect, crayon: dominantCrayon(drawing), how: verdict?.how ?? "nomodel" };
+        }
+        if (verdict.kind === "surprise" || verdict.countsAsMiss) misses++;
+        g.draw.setHelp(Math.min(2, Math.max(g.save.settings.help === "extra" ? 2 : 0, misses)));
+        if (verdict.kind === "unclear" && verdict.reason === "tooLittle") {
+          g.draw.feedback("Draw it bigger!", "もっと おおきく かいてね！");
+        } else {
+          const guess = verdict.kind === "surprise" ? verdict.label : verdict.best;
+          g.draw.feedback(guess ? `Hmm… ${withArticle(guess)}? Look at the hint!` : "Hmm… I can't tell. Look at the hint!",
+            "ヒントを みてね！");
+        }
+      }
+    } finally {
+      if (signal.aborted) g.draw.hide();
+      g.engine.renderEvery = 1;
+      g.objective(null);
+    }
+  });
 }
 
 async function serveOrder(g: Game, kind: ProductKind, track: Track) {
   const { who, word, talk, colour } = ORDERS[kind];
   const customer = g.cast[who];
+  const stop = activityStop(g, true);
+  const { signal } = stop;
   let sample: Product | undefined;
   let copy: THREE.Object3D | undefined;
+  const clearCopy = () => {
+    if (!copy) return;
+    customer.carry(null);
+    copy.removeFromParent();
+    copy = undefined;
+  };
   g.graphics.setHighlight(kind);
   audio.bell();
   try {
     await wait(0.4);
     await g.walkThen(g.player, ORDER_SPOT.x, ORDER_SPOT.z, CUSTOMER_SPOT);
+    signal.throwIfAborted();
     track("entering", kind);
     await g.npcEnter(who, CUSTOMER_SPOT.x, CUSTOMER_SPOT.z);
+    signal.throwIfAborted();
     customer.faceTo(g.player.position.x, g.player.position.z);
     g.player.faceTo(customer.position.x, customer.position.z);
     const talkView = g.talkView(g.player, customer);
     g.focus(talkView);
     customer.emote("wave", 1.2);
     track("asking", kind);
-    await talkOrder(g, who, talk);
+    await talkCommission(g, who, talk, signal);
 
     let color: string | null = null;
     if (colour) {
       g.dialogue.hide();
       track("colour", kind);
-      color = await chooseColour(g, kind, colour);
+      color = await chooseColour(g, kind, signal, colour);
     }
 
     track("required", kind);
     // The product's colour is the paper; the picture's pens are the child's choice.
     const paper = productPaper(kind, color);
-    const required = await g.drawFor(word, g.graphics.spots[kind], { paper });
+    const required = await drawOrderPicture(g, kind, word, paper, signal);
     track("add-more", kind);
     const add = await graphicChoice(g, ["Add more? Draw anything you like!", "もっと かく？ すきなものを かいてね！"], [
       { value: true, label: ["Add more", "もっと かく"], primary: true },
       { value: false, label: ["No thanks", "このまま"] }
-    ]);
+    ], signal);
     if (add) track("decoration", kind);
-    const drawing = (add ? await g.drawFree(g.graphics.desk, {
+    const drawing = (add ? await drawFree(g, {
       title: "Draw anything you like!", ja: "すきなものを かいてね！", say: "Let's add more!", base: required.drawing
-    }, { paper }) : null) ?? required;
+    }, paper, signal) : null) ?? required;
     const design = { art: artFromDrawing(drawing.drawing), color };
     sample = buildProduct(kind, design);
-    await printProduct(g, sample, drawing, 0, track);
+    await printProduct(g, sample, drawing, 0, track, signal);
     customer.emote("surprised", 1.4);
     await wait(0.45);
     track("hand-off", kind);
     g.focus(talkView);
-    await ask(g, who, ["hereYouAre"], "Is it ready?", "「Here you are.」と いって わたそう。");
+    await ask(g, who, "hereYouAre", ["Is it ready?", "できたかな？"], "「Here you are.」と いって わたそう。", signal);
     g.player.emote("give", 0.8);
     if (kind !== "tshirt") {
       copy = sample.root.clone();
       giveCopy(g, who, kind, copy);
     }
+    track("receiving", kind);
     customer.emote("cheer", 1.4);
-    await g.say(who, "Thank you!", "ありがとう！");
-    await ask(g, who, ["youreWelcome"], "Thank you!", "「You're welcome!」と いってみよう。");
+    await speak(g, who, ["Thank you!", "ありがとう！"], signal);
+    await ask(g, who, "youreWelcome", ["Thank you!", "ありがとう！"], "「You're welcome!」と いってみよう。", signal);
+    await stop.ready();
+    stop.remove();
     (g.save.graphics.designs[kind] ??= [])[0] = design;
     g.graphics.keepPrint(design, sample);
     sample = undefined;
@@ -321,14 +457,33 @@ async function serveOrder(g: Game, kind: ProductKind, track: Track) {
     g.progressed(g.graphics.spots[kind].marker, before.done / before.total);
     track("leaving", kind);
     g.engine.setLensShift(0);
-    g.focus(g.room.views.door);
+    g.focus(kind === "poster" ? {
+      pos: new THREE.Vector3(4.25, 2.6, 4.8), look: new THREE.Vector3(0.9, 0.9, 0.9)
+    } : g.room.views.door);
     await g.npcLeave(who);
-  } finally {
-    g.graphics.setHighlight(null);
-    if (copy) {
-      customer.carry(null);
-      copy.removeFromParent();
+    return true;
+  } catch (error) {
+    if (error !== signal.reason || !signal.aborted) throw error;
+    stop.remove();
+    track("stopping", kind);
+    tts.cancel();
+    g.dialogue.hide();
+    g.objective(null);
+    clearCopy();
+    if (sample) {
+      disposeProduct(sample);
+      sample = undefined;
     }
+    if (customer.root.parent === g.graphics.scene) {
+      g.engine.setLensShift(0);
+      g.focus(g.room.views.door);
+      await g.npcLeave(who);
+    }
+    return false;
+  } finally {
+    stop.remove();
+    g.graphics.setHighlight(null);
+    clearCopy();
     if (sample) disposeProduct(sample);
   }
 }
@@ -338,6 +493,10 @@ function giveCopy(g: Game, who: NpcId, kind: ProductKind, copy: THREE.Object3D) 
   copy.name = kind;
   copy.position.set(0, 0, 0);
   copy.rotation.set(0, 0, 0);
+  if (kind === "poster") {
+    g.cast[who].carryPoster(copy);
+    return;
+  }
   if (kind === "tote") {
     g.cast[who].carry(copy, 0.02);
     return;
@@ -346,7 +505,6 @@ function giveCopy(g: Game, who: NpcId, kind: ProductKind, copy: THREE.Object3D) 
   grip.name = kind;
   grip.add(copy);
   copy.scale.setScalar(kind === "balloon" ? 0.65 : 0.45);
-  if (kind === "poster") copy.position.y = -0.19;
   g.cast[who].carry(grip, 0.02);
 }
 
@@ -365,7 +523,7 @@ function placeAtPrinter(product: Product) {
 }
 
 /** Fly the finished artwork to the printer, then take the printed sample to its display. */
-async function printProduct(g: Game, product: Product, out: DrawOutcome, index: number, track: Track, free = false) {
+async function printProduct(g: Game, product: Product, out: DrawOutcome, index: number, track: Track, signal: AbortSignal, free = false) {
   const kind = product.kind;
   const area = g.graphics;
   g.dialogue.hide();
@@ -375,15 +533,18 @@ async function printProduct(g: Game, product: Product, out: DrawOutcome, index: 
   track(free ? "studio-printing" : "printing", kind);
   const { left, top, width, height } = out.rect;
   await flySketch(g.engine, area.scene, g.effects, out.drawing, { x: left + width / 2, y: top + height / 2, size: height * 0.8 }, PRINTER_IN, 0.32);
+  signal.throwIfAborted();
   area.print(1.9);
   audio.pop(0.8);
   await wait(0.5);
+  signal.throwIfAborted();
   placeAtPrinter(product);
   area.scene.add(product.root);
   audio.magic();
   g.effects.burst(PRINTER_OUT, 26, { speed: 1.35, size: 0.11 });
   track(free ? "studio-printed" : "printed", kind);
   await wait(1.45);
+  signal.throwIfAborted();
   const start = product.root.position.clone();
   const scale = product.root.scale.x;
   const place = area.displays[kind].places[index];
@@ -401,6 +562,7 @@ async function printProduct(g: Game, product: Product, out: DrawOutcome, index: 
     product.root.rotation.y = place.ry * t;
     product.root.scale.setScalar(THREE.MathUtils.lerp(scale, place.s, t));
   });
+  signal.throwIfAborted();
   track(free ? "studio-displayed" : "displayed", kind);
 }
 
@@ -408,24 +570,24 @@ function saveRefused(g: Game) {
   g.hud.say("We couldn't save this. You can still keep playing!", "ほぞん できなかったけど、まだ あそべるよ！");
 }
 
-async function freeDesign(g: Game, track: Track) {
+async function freeDesign(g: Game, track: Track, signal: AbortSignal) {
   for (;;) {
     track("studio");
-    const kind = await chooseProduct(g);
+    const kind = await chooseProduct(g, signal);
     if (!kind) return;
-    await productLoop(g, kind, track);
+    await productLoop(g, kind, track, signal);
   }
 }
 
 /** One product's menu, until Back: new designs, edits, which one is shown, which shirt to wear. */
-async function productLoop(g: Game, kind: ProductKind, track: Track) {
+async function productLoop(g: Game, kind: ProductKind, track: Track, signal: AbortSignal) {
   const gfx = g.save.graphics;
   for (;;) {
       track("studio", kind);
       const previous = gfx.designs[kind];
       const designs = previous ?? [];
       const shown = gfx.shown[kind] ?? 0;
-      const action = await productMenu(g, kind, designs, shown, kind === "tshirt" ? gfx.shirt : null);
+      const action = await productMenu(g, kind, designs, shown, kind === "tshirt" ? gfx.shirt : null, signal);
       if (action.action === "back") break;
       if (action.action === "wear") {
         const before = gfx.shirt;
@@ -453,19 +615,19 @@ async function productLoop(g: Game, kind: ProductKind, track: Track) {
         continue;
       }
       const editing = action.action === "edit" ? action.index : null;
-      await makeFreeDesign(g, kind, designs, editing, shown, track);
+      await makeFreeDesign(g, kind, designs, editing, shown, track, signal);
   }
 }
 
-async function makeFreeDesign(g: Game, kind: ProductKind, designs: Design[], editing: number | null, shown: number, track: Track) {
+async function makeFreeDesign(g: Game, kind: ProductKind, designs: Design[], editing: number | null, shown: number, track: Track, signal: AbortSignal) {
   track("colour", kind);
-  const color = await chooseColour(g, kind);
+  const color = await chooseColour(g, kind, signal);
   if (!color) return;
   const base = editing === null ? undefined : artToDrawing(designs[editing].art);
   track("studio-draw", kind);
-  const out = await g.drawFree(g.graphics.desk, {
+  const out = await drawFree(g, {
     title: "Free Design", ja: "じゆうに デザイン", say: "Draw anything you like!", base, editableBase: true
-  }, { paper: productPaper(kind, color) });
+  }, productPaper(kind, color), signal);
   if (!out) return;
   const design = { art: artFromDrawing(out.drawing), color, free: true };
   const product = buildProduct(kind, design);
@@ -479,15 +641,15 @@ async function makeFreeDesign(g: Game, kind: ProductKind, designs: Design[], edi
     const confirmed = await graphicChoice(g, ["Ready to print?", "プリントする？"], [
       { value: true, label: ["Print", "プリント"], primary: true },
       { value: false, label: ["Cancel", "やめる"] }
-    ]);
+    ], signal);
     if (!confirmed) return;
     let index = editing;
     if (index === null && designs.length >= MAX_DESIGNS) {
       track("replace", kind);
-      index = await pickReplacement(g, kind, designs);
+      index = await pickReplacement(g, kind, designs, signal);
       if (index === null) return;
     }
-    const target = index === null ? undefined : await confirmTarget(g, designs, index);
+    const target = index === null ? undefined : await confirmTarget(g, designs, index, signal);
     if (target === null) return;
     const updated = putFreeDesign(designs, design, target);
     if (!updated) return;
@@ -497,8 +659,9 @@ async function makeFreeDesign(g: Game, kind: ProductKind, designs: Design[], edi
     const oldProduct = g.graphics.productAt(kind, displayIndex);
     if (oldProduct) oldProduct.root.visible = false;
     try {
-      await printProduct(g, product, out, displayIndex, track, true);
+      await printProduct(g, product, out, displayIndex, track, signal, true);
       await wait(0.25);
+      signal.throwIfAborted();
     } finally {
       if (oldProduct) oldProduct.root.visible = true;
     }

@@ -2,11 +2,11 @@ import { audio } from "../audio/audio.ts";
 import { artFromDrawing, renderArt } from "../draw/art.ts";
 import { CRAYONS, DEFAULT_WIDTH, INK, PEN_WIDTHS, type Drawing, type DrawnStroke } from "../draw/drawing.ts";
 import type { Game } from "../game/game.ts";
-import { SIGN_NAME_MAX, type SignDesign, type SignMethod } from "../game/save.ts";
-import { renderSign } from "../graphics/signArt.ts";
+import { SIGN_NAME_MAX, SIGN_TEXT_DEFAULT, SIGN_TEXT_MIN, type SignDesign } from "../game/save.ts";
+import { composedSignLayout, renderSign } from "../graphics/signArt.ts";
 import {
-  SIGN_EXAMPLES, canWriteSignLetter, clampSignLayout, cleanSignName, cropSignInk, finishSignLetters,
-  freeSignArt, reusableLetter, reuseSignLetter, signLetterBoxes, signScaleRange, type SignLetter
+  SIGN_EXAMPLES, canWriteSignLetter, cleanSignName, cropSignInk, finishSignLetters,
+  freeSignArt, reusableLetter, reuseSignLetter, signLetterBoxes, strokeNear, type SignLetter
 } from "../graphics/signDesigner.ts";
 import { bounds, type Point } from "../recognition/strokes.ts";
 import type { Spot } from "../world/areas/room.ts";
@@ -14,9 +14,8 @@ import { GRAPHICS_SIGN_ASPECT } from "../world/areas/townLayout.ts";
 import { h } from "./dom.ts";
 import "./signDesigner.css";
 
-type Stage = "choose" | "examples" | "name" | "method" | "letters" | "free" | "design";
-type InkLayer = "free" | "decoration";
-type ResolveSign = (design: SignDesign) => void;
+type Stage = "letters" | "design";
+type ResolveSign = (design: SignDesign | null) => void;
 const BOARD_WIDTH = 800;
 const BOARD_HEIGHT = Math.round(BOARD_WIDTH / GRAPHICS_SIGN_ASPECT);
 const WHITE = { en: "white", ja: "しろ", hex: "#ffffff" };
@@ -36,24 +35,23 @@ const japanese = (label: string) => h("span", { class: "ja" }, label);
 
 /** One sign workbench for the name, its letters, and the finishing touches. */
 class SignDesigner {
-  private stage: Stage = "choose";
+  private stage: Stage = "design";
   private readonly panel = h("section", { class: "card gfx-sign-card", role: "dialog", "aria-modal": "true", "aria-labelledby": "gfx-sign-title" });
   private readonly veil = h("div", { class: "modal-veil gfx-sign-veil", "data-test": "gfx-sign" }, this.panel);
   private preview: HTMLCanvasElement | null = null;
-  private input: HTMLInputElement | null = null;
-  private size: HTMLInputElement | null = null;
   private previewFrame = 0;
   private letterBoxes: SignLetter[] = [];
   private writing: number | null = null;
   private reuse: { from: number; to: number } | null = null;
-  private finishAfterWriting = false;
-  private closed = false;
-  private readonly drawLayers: Record<InkLayer, DrawnStroke[]> = { free: [], decoration: [] };
+  private writingExit: "magic" | "cancel" | null = null;
+  private strokes: DrawnStroke[] = [];
+  private readonly undoStack: DrawnStroke[][] = [];
+  private tool: "pen" | "eraser" = "pen";
   private crayon = INK.hex;
   private penWidth: number = DEFAULT_WIDTH;
-  private readonly draft: SignDesign = {
+  private readonly draft: SignDesign & { textSize: NonNullable<SignDesign["textSize"]> } = {
     method: "typed", name: "", letters: [], free: null, deco: null, decoAt: null,
-    bg: BACKGROUNDS[0].hex, fg: INK.hex, layout: { x: 0.5, y: 0.5, s: 1 }
+    bg: BACKGROUNDS[0].hex, fg: INK.hex, layout: { x: 0.5, y: 0.5, s: 1 }, textSize: SIGN_TEXT_DEFAULT
   };
 
   constructor(private readonly game: Game, private readonly near: Spot, private readonly resolve: ResolveSign) {
@@ -62,7 +60,7 @@ class SignDesigner {
     this.game.dialogue.hide();
     this.game.engine.setLensShift(0);
     this.game.engine.renderEvery = 2;
-    this.show("choose");
+    this.show("design");
     if (new URLSearchParams(window.location.search).get("e2e") === "1") {
       (window as SignTestWindow).__ms_gfxSign = this.hooks();
     }
@@ -83,114 +81,22 @@ class SignDesigner {
     this.stage = stage;
     this.panel.dataset.stage = stage;
     this.preview = null;
-    this.input = null;
-    this.size = null;
     window.cancelAnimationFrame(this.previewFrame);
     this.previewFrame = 0;
-    const content = {
-      choose: () => this.chooseName(), examples: () => this.chooseExample(), name: () => this.nameStep(),
-      method: () => this.methodStep(), letters: () => this.lettersStep(), free: () => this.freeStep(),
-      design: () => this.designStep()
-    }[stage]();
+    const content = stage === "letters" ? this.lettersStep() : this.designStep();
     this.panel.replaceChildren(...content);
     this.paintPreview();
     const focus = focusTest ? this.panel.querySelector<HTMLElement>(`[data-test="${focusTest}"]`) : null;
-    (focus ?? this.input ?? this.panel.querySelector<HTMLElement>(".gfx-sign-choices button, .gfx-sign-actions button:not(:disabled)"))?.focus();
+    focus?.focus({ preventScroll: true });
   }
 
-  private chooseName() {
-    return [this.title("What is your shop's name?", "おみせの なまえは？"),
-      h("div", { class: "gfx-sign-choices" },
-        this.button("Make My Own Name", "じぶんで なまえを つくる", "choose-own", () => this.openName(), "primary"),
-        this.button("Choose an Example", "れいから えらぶ", "choose-examples", () => this.show("examples")),
-        this.button("Draw My Sign Freely", "じゆうに かく", "choose-free", () => this.chooseMethod("free"))
-      )];
-  }
-
-  private chooseExample() {
+  private examples(setName: (name: string) => void) {
     const choices = SIGN_EXAMPLES.map((name) => {
-      const b = this.button(name, "", "example", () => { this.setName(name); this.openName(); });
+      const b = this.button(name, "", "example", () => setName(name));
       b.dataset.name = name;
       return b;
     });
-    return [this.title("Choose an Example", "れいから えらぶ"),
-      h("p", { class: "gfx-sign-note" }, "You can change the name!", japanese("えらんだ あとで なまえを かえられるよ！")),
-      h("div", { class: "gfx-sign-choices gfx-sign-examples" }, ...choices),
-      this.actions(this.back(() => this.show("choose")))];
-  }
-
-  private nameInput(label: string, ja: string, onChange: () => void, onEnter?: () => void) {
-    const field = h("input", {
-      type: "text", "data-test": "gfx-sign-name", id: "gfx-sign-name", value: this.draft.name,
-      autocomplete: "off", autocapitalize: "off", spellcheck: "false", inputmode: "text"
-    });
-    this.input = field;
-    const count = h("output", { for: field.id, class: "gfx-sign-count" });
-    const updateCount = () => { count.value = `${this.draft.name.length} / ${SIGN_NAME_MAX}`; };
-    updateCount();
-    field.addEventListener("input", () => {
-      const caret = field.selectionStart ?? field.value.length;
-      const left = cleanSignName(field.value.slice(0, caret)).length;
-      this.setName(field.value);
-      if (field.value !== this.draft.name) {
-        field.value = this.draft.name;
-        field.setSelectionRange(left, left);
-      }
-      updateCount();
-      onChange();
-      this.refreshPreview();
-    });
-    if (onEnter) field.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") onEnter();
-    });
-    return h("div", { class: "gfx-sign-field" }, h("label", { for: field.id }, label, japanese(ja)), field, count);
-  }
-
-  private setName(name: string) {
-    const clean = cleanSignName(name);
-    this.letterBoxes = signLetterBoxes(clean, this.draft.name, this.letterBoxes);
-    this.draft.name = clean;
-    this.draft.layout = clampSignLayout(clean, this.draft.method, this.draft.layout);
-  }
-
-  private openName() {
-    if (this.draft.method === "free") {
-      this.draft.method = "typed";
-      this.draft.layout = { x: 0.5, y: 0.5, s: 1 };
-    }
-    this.show("name");
-  }
-
-  private nameStep() {
-    const next = () => { if (this.draft.name.trim()) this.show("method"); };
-    const button = this.button("Next", "つぎへ", "next", next, "primary");
-    const sync = () => { button.disabled = !this.draft.name.trim(); };
-    sync();
-    return [this.title("Make My Own Name", "じぶんで なまえを つくる"),
-      this.nameInput("Shop name", "おみせの なまえ", sync, next),
-      this.board(),
-      this.actions(this.back(() => this.show("choose")), button)];
-  }
-
-  private methodStep() {
-    return [this.title("How do you want the letters?", "どんな もじに する？"),
-      this.board(),
-      h("div", { class: "gfx-sign-choices" },
-        this.button("Write them myself", "じぶんで かく", "letters", () => this.chooseMethod("letters"), "primary"),
-        this.button("Magic letters", "まほうの もじ", "typed", () => this.chooseMethod("typed"))
-      ), this.actions(this.back(() => this.show("name")))];
-  }
-
-  private chooseMethod(method: SignMethod) {
-    if (this.closed || this.writing !== null || (method !== "free" && !this.draft.name.trim())) return;
-    if (this.draft.method !== method) {
-      this.draft.layout = { x: 0.5, y: method === "free" ? 0.875 : 0.5, s: 1 };
-    }
-    this.draft.method = method;
-    if (method === "letters") {
-      this.show("letters");
-      this.nextLetter();
-    } else this.show(method === "free" ? "free" : "design");
+    return h("div", { class: "gfx-sign-examples", "aria-label": "Example shop names", "data-test": "gfx-sign-examples" }, ...choices);
   }
 
   private lettersStep() {
@@ -215,7 +121,7 @@ class SignDesigner {
       h("p", { class: "gfx-sign-note" }, "Choose a box to write it again.", japanese("はこを えらぶと かきなおせるよ。")),
       h("div", { class: "gfx-sign-letter-boxes" }, ...boxes),
       prompt,
-      this.actions(this.back(() => { this.reuse = null; this.show("method"); }),
+      this.actions(this.back(() => { this.reuse = null; this.show("design", "gfx-sign-letters"); }), this.cancelButton(),
         this.button("Finish with Magic", "まほうで かんせい", "magic", () => this.finishWithMagic(), "primary"))
     ].filter((el) => el !== null);
   }
@@ -240,24 +146,32 @@ class SignDesigner {
     this.writing = i;
     this.veil.hidden = true;
     const magic = this.button("Finish with Magic", "まほうで かんせい", "magic-writing", () => this.finishWithMagic(), "writing-magic");
+    const cancel = this.cancelButton("cancel-writing");
     const writingHeader = this.game.draw.veil.querySelector(".draw-head");
-    writingHeader?.insertBefore(magic, writingHeader.querySelector("[data-test=draw-close]"));
+    const drawClose = writingHeader?.querySelector("[data-test=draw-close]") ?? null;
+    writingHeader?.insertBefore(magic, drawClose);
+    writingHeader?.insertBefore(cancel, drawClose);
     try {
       const result = await this.game.writeGlyph(this.draft.name[i], this.near, { cancellable: true });
       const drawing = result?.drawings[0];
       if (drawing?.strokes.length) this.letterBoxes[i] = { kind: "handwritten", art: artFromDrawing(drawing) };
       this.writing = null;
+      const exit = this.writingExit;
+      this.writingExit = null;
+      if (exit === "cancel") {
+        this.close(null);
+        return;
+      }
       this.veil.hidden = false;
       this.game.engine.renderEvery = 2;
-      if (this.finishAfterWriting) {
-        this.finishAfterWriting = false;
-        this.finishWithMagic();
-      } else {
+      if (exit === "magic") this.finishWithMagic();
+      else {
         this.show("letters");
         if (result) this.nextLetter();
       }
     } finally {
       magic.remove();
+      cancel.remove();
     }
   }
 
@@ -272,7 +186,7 @@ class SignDesigner {
   private finishWithMagic() {
     if (this.stage !== "letters") return;
     if (this.writing !== null) {
-      this.finishAfterWriting = true;
+      this.writingExit ??= "magic";
       this.game.draw.cancel();
       return;
     }
@@ -281,42 +195,54 @@ class SignDesigner {
     this.show("design");
   }
 
-  private freeStep() {
-    const next = this.button("Next", "つぎへ", "next", () => { if (this.drawLayers.free.length) this.show("design"); }, "primary");
-    const sync = () => { next.disabled = this.drawLayers.free.length === 0; };
-    sync();
-    const { board, tools } = this.inkTools("free", sync);
-    return [this.title("Draw your sign!", "かんばんを じゆうに かこう"),
-      board, tools,
-      this.nameInput("Optional label", "なまえを つけても いいよ", () => {}),
-      this.actions(this.back(() => this.show("choose")), next)];
-  }
-
   private designStep() {
-    const { board, tools } = this.inkTools("decoration");
-    const hasText = !!this.draft.name.trim();
-    return [this.title("Decorate your sign", "かんばんを かざろう"),
-      h("p", { class: "gfx-sign-note" }, "Draw decorations right on the sign.", japanese("かんばんに すきな かざりを かこう。")),
-      board, tools,
+    const name = h("input", {
+      type: "text", "data-test": "gfx-sign-name", id: "gfx-sign-name", value: this.draft.name,
+      autocomplete: "off", autocapitalize: "off", spellcheck: "false"
+    });
+    const count = h("output", { for: name.id, class: "gfx-sign-count" });
+    const textColour = this.swatches("Text colour", "もじの いろ", "fg", [WHITE, ...CRAYONS]);
+    const layout = this.layoutControls();
+    const confirm = this.button("Confirm", "これで けってい", "confirm", () => this.confirm(), "primary");
+    const write = this.button("Write Letters", "もじを かく", "letters", () => {
+      this.draft.method = "letters";
+      this.moveName(0, 0);
+      this.show("letters");
+      this.nextLetter();
+    });
+    const remove = this.button("Remove text", "もじを けす", "remove-text", () => setName(""));
+    const sync = () => {
+      const hasText = !!this.draft.name.trim();
+      confirm.disabled = !hasText && !this.strokes.length;
+      remove.disabled = !this.draft.name;
+      write.disabled = !/[A-Za-z0-9]/.test(this.draft.name);
+      textColour.disabled = layout.disabled = !hasText;
+      count.value = `${this.draft.name.length} / ${SIGN_NAME_MAX}`;
+    };
+    const setName = (value: string) => {
+      const clean = cleanSignName(value);
+      this.letterBoxes = signLetterBoxes(clean, this.draft.name, this.letterBoxes);
+      this.draft.name = name.value = clean;
+      this.draft.method = "typed";
+      this.moveName(0, 0);
+      sync();
+    };
+    name.addEventListener("input", () => {
+      const caret = cleanSignName(name.value.slice(0, name.selectionStart ?? name.value.length)).length;
+      setName(name.value);
+      name.setSelectionRange(caret, caret);
+    });
+    const { board, tools } = this.inkTools(sync);
+    sync();
+    return [this.title("Make Your Shop Sign!", "おみせの かんばんを つくろう！"), board, tools,
+      this.examples(setName),
+      h("div", { class: "gfx-sign-field" },
+        h("label", { for: name.id }, "Shop name (optional)", japanese("おみせの なまえ（なくても いいよ）")),
+        name, count, write, remove),
       h("div", { class: "gfx-sign-design-controls" },
         this.swatches("Background", "はいけい", "bg", BACKGROUNDS),
-        hasText ? this.swatches("Text colour", "もじの いろ", "fg", [WHITE, ...CRAYONS]) : null,
-        hasText ? this.layoutControls() : null
-      ),
-      this.actions(
-        this.back(() => this.show(this.draft.method === "free" ? "free" : this.draft.method === "letters" ? "letters" : "method")),
-        this.button("Confirm", "これで けってい", "confirm", () => this.confirm(), "primary")
-      )];
-  }
-
-  private board(layer?: InkLayer) {
-    const canvasTest = layer === "free" ? "gfx-sign-free-paper" : layer === "decoration" ? "gfx-sign-deco-paper" : null;
-    const canvas = h("canvas", {
-      width: BOARD_WIDTH, height: BOARD_HEIGHT, "data-test": canvasTest,
-      "aria-label": layer === "free" ? "Draw your sign" : layer === "decoration" ? "Draw decorations" : "Sign preview"
-    });
-    this.preview = canvas;
-    return h("div", { class: `gfx-sign-board${layer ? " drawing" : ""}`, "data-test": "gfx-sign-preview" }, canvas);
+        textColour, layout),
+      this.actions(this.cancelButton(), confirm)];
   }
 
   private actions(...buttons: HTMLButtonElement[]) {
@@ -325,6 +251,16 @@ class SignDesigner {
 
   private back(action: () => void) {
     return this.button("Back", "もどる", "back", action);
+  }
+
+  private cancelButton(id = "cancel") {
+    return this.button("Cancel", "やめる", id, () => {
+      if (this.writing === null) this.close(null);
+      else {
+        this.writingExit = "cancel";
+        this.game.draw.cancel();
+      }
+    });
   }
 
   private swatches(en: string, ja: string, group: "bg" | "fg" | "ink", colours: readonly { hex: string; en: string; ja: string }[]) {
@@ -336,9 +272,11 @@ class SignDesigner {
         "aria-pressed": String((group === "ink" ? this.crayon : this.draft[group]) === colour.hex),
         onclick: () => {
           audio.click();
-          if (group === "ink") this.crayon = colour.hex;
-          else this.setColours(group === "bg" ? colour.hex : this.draft.bg, group === "fg" ? colour.hex : this.draft.fg);
-          this.syncSwatches();
+          if (group === "ink") {
+            this.crayon = colour.hex;
+            this.selectTool("pen");
+            this.syncSwatches();
+          } else this.setColours(group === "bg" ? colour.hex : this.draft.bg, group === "fg" ? colour.hex : this.draft.fg);
         }
       }))
     );
@@ -360,48 +298,85 @@ class SignDesigner {
   }
 
   private layoutControls() {
-    const range = signScaleRange(this.draft.name, this.draft.method);
+    const fraction = () => this.draft.textSize === "fill" ? 1 : this.draft.textSize;
     const size = h("input", {
-      id: "gfx-sign-size", type: "range", min: range.min, max: range.max, step: "any", value: this.draft.layout.s,
-      oninput: (event: Event) => this.setLayout({ ...this.draft.layout, s: Number((event.target as HTMLInputElement).value) })
+      id: "gfx-sign-size", "data-test": "gfx-sign-size", type: "range", min: SIGN_TEXT_MIN, max: 1, step: 0.01, value: fraction()
     });
-    this.size = size;
+    const presets = [
+      ["Small", "ちいさい", "small", 0.34], ["Medium", "ふつう", "medium", SIGN_TEXT_DEFAULT],
+      ["Large", "おおきい", "large", 0.8], ["Fill Sign", "かんばん いっぱい", "fill", "fill"]
+    ] as const;
+    const setSize = (value: typeof this.draft.textSize) => {
+      this.draft.textSize = value;
+      size.value = String(fraction());
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(presets[i][3] === value)));
+      this.moveName(0, 0);
+    };
+    const buttons = presets.map(([en, ja, id, value]) => {
+      const button = this.button(en, ja, id, () => setSize(value));
+      button.setAttribute("aria-pressed", String(this.draft.textSize === value));
+      return button;
+    });
+    size.addEventListener("input", () => setSize(size.valueAsNumber));
     const moves: [string, string, number, number][] = [
       ["←", "Left", -0.035, 0], ["↑", "Up", 0, -0.08], ["↓", "Down", 0, 0.08], ["→", "Right", 0.035, 0]
     ];
     return h("fieldset", { class: "gfx-sign-layout" }, h("legend", {}, "Move and resize", japanese("いち・おおきさ")),
       h("div", { class: "gfx-sign-arrows" }, ...moves.map(([arrow, name, dx, dy]) => h("button", {
         type: "button", "aria-label": `Move name ${name.toLowerCase()}`,
-        onclick: () => {
-          audio.click();
-          const { x, y, s } = this.draft.layout;
-          this.setLayout({ x: x + dx, y: y + dy, s });
-        }
+        onclick: () => { audio.click(); this.moveName(dx, dy); }
       }, arrow))),
-      h("label", { for: size.id }, "Size", japanese("おおきさ")), size
+      h("label", { for: size.id }, "Size", japanese("おおきさ")), size,
+      h("div", { class: "gfx-sign-presets" }, ...buttons)
     );
   }
 
-  private setLayout(layout: SignDesign["layout"]) {
-    this.draft.layout = clampSignLayout(this.draft.name, this.draft.method, layout);
-    if (this.size) this.size.value = String(this.draft.layout.s);
+  private moveName(dx: number, dy: number) {
+    const g = this.preview?.getContext("2d");
+    if (!g) return;
+    const { x, y, s } = this.draft.layout;
+    const next = { ...this.draft, layout: { x: x + dx, y: y + dy, s } };
+    const { layout } = composedSignLayout(g, next, BOARD_WIDTH, BOARD_HEIGHT);
+    this.draft.layout = { x: layout.x, y: layout.y, s };
     this.refreshPreview();
   }
 
-  private inkTools(layer: InkLayer, onChange?: () => void) {
-    const board = this.board(layer);
-    const canvas = this.preview!;
-    const strokes = this.drawLayers[layer];
+  private selectTool(tool: typeof this.tool) {
+    this.tool = tool;
+    this.panel.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+    });
+    this.preview?.classList.toggle("eraser", tool === "eraser");
+  }
+
+  private inkTools(onChange: () => void) {
+    const canvas = h("canvas", {
+      width: BOARD_WIDTH, height: BOARD_HEIGHT, "data-test": "gfx-sign-paper", "aria-label": "Draw your sign",
+      class: this.tool === "eraser" ? "eraser" : ""
+    });
+    this.preview = canvas;
+    const board = h("div", { class: "gfx-sign-board drawing", "data-test": "gfx-sign-preview" }, canvas);
     let current: DrawnStroke | undefined;
     let pointer: number | undefined;
+    let before: DrawnStroke[] | undefined;
+    let previous: Point | undefined;
     const update = () => {
-      undo.disabled = clear.disabled = strokes.length === 0;
-      onChange?.();
+      undo.disabled = !this.undoStack.length;
+      onChange();
       this.refreshPreview();
     };
-    const undo = this.button("Undo", "もどす", `${layer}-undo`, () => { strokes.pop(); current = undefined; update(); });
-    const clear = this.button("Clear", "けす", `${layer}-clear`, () => { strokes.length = 0; current = undefined; update(); });
-    undo.disabled = clear.disabled = strokes.length === 0;
+    const undo = this.button("Undo", "もどす", "undo", () => {
+      const snapshot = this.undoStack.pop();
+      if (snapshot) this.strokes = snapshot;
+      update();
+    });
+    undo.disabled = !this.undoStack.length;
+    const pen = this.button("Pen", "ペン", "pen", () => this.selectTool("pen"));
+    const eraser = this.button("Eraser", "けしゴム", "eraser", () => this.selectTool("eraser"));
+    for (const [b, tool] of [[pen, "pen"], [eraser, "eraser"]] as const) {
+      b.dataset.tool = tool;
+      b.setAttribute("aria-pressed", String(tool === this.tool));
+    }
     const widths: [string, string, number][] = [
       ["Thin", "ほそい", PEN_WIDTHS.thin], ["Medium", "ふつう", PEN_WIDTHS.medium],
       ["Thick", "ふとい", PEN_WIDTHS.thick], ["Extra thick", "とても ふとい", PEN_WIDTHS.extra]
@@ -414,6 +389,7 @@ class SignDesigner {
         onclick: () => {
           audio.click();
           this.penWidth = width;
+          this.selectTool("pen");
           picker.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.width) === width)));
         }
       }, h("i", { style: `--pen-dot:${width}px` })));
@@ -425,27 +401,58 @@ class SignDesigner {
         Math.max(0, Math.min(BOARD_HEIGHT, (event.clientY - rect.top) * BOARD_HEIGHT / rect.height))
       ];
     };
+    const changeStrokes = (strokes: DrawnStroke[]) => {
+      if (before) this.undoStack.push(before);
+      before = undefined;
+      this.strokes = strokes;
+      update();
+    };
+    const erase = (a: Point, b: Point) => {
+      const deltaX = b[0] - a[0], deltaY = b[1] - a[1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(deltaX, deltaY) / 12));
+      const points = Array.from({ length: steps }, (_, i): Point => [
+        a[0] + deltaX * (i + 1) / steps, a[1] + deltaY * (i + 1) / steps
+      ]);
+      const remaining = this.strokes.filter((s) => !points.some((p) => strokeNear(s, p, 14)));
+      if (remaining.length !== this.strokes.length) changeStrokes(remaining);
+    };
     canvas.addEventListener("pointerdown", (event) => {
       if (pointer !== undefined || event.button !== 0) return;
       event.preventDefault();
       pointer = event.pointerId;
       canvas.setPointerCapture(pointer);
-      current = { color: this.crayon, points: [point(event)], width: this.penWidth };
-      strokes.push(current);
-      update();
+      before = this.strokes;
+      const p = point(event);
+      if (this.tool === "eraser") {
+        previous = p;
+        erase(p, p);
+      } else {
+        current = { color: this.crayon, points: [p], width: this.penWidth };
+        changeStrokes([...this.strokes, current]);
+      }
     });
     canvas.addEventListener("pointermove", (event) => {
-      if (!current || event.pointerId !== pointer) return;
+      if (event.pointerId !== pointer) return;
       const p = point(event);
+      if (previous) {
+        erase(previous, p);
+        previous = p;
+      }
+      if (!current) return;
       const last = current.points[current.points.length - 1];
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.5) return;
       current.points.push(p);
       this.refreshPreview();
     });
-    canvas.addEventListener("lostpointercapture", () => { current = undefined; pointer = undefined; });
+    canvas.addEventListener("lostpointercapture", () => {
+      current = undefined;
+      pointer = undefined;
+      before = undefined;
+      previous = undefined;
+    });
     const tools = h("div", { class: "gfx-sign-ink-tools" },
       this.swatches("Crayons", "クレヨン", "ink", CRAYONS), picker,
-      h("div", { class: "gfx-sign-ink-actions" }, undo, clear)
+      h("div", { class: "gfx-sign-ink-actions" }, pen, eraser, undo)
     );
     return { board, tools };
   }
@@ -460,34 +467,25 @@ class SignDesigner {
 
   private currentDesign(): SignDesign {
     const { draft } = this;
-    const free = draft.method === "free" ? cropSignInk({ strokes: this.drawLayers.free }, BOARD_WIDTH, BOARD_HEIGHT) : null;
-    const deco = cropSignInk({ strokes: this.drawLayers.decoration }, BOARD_WIDTH, BOARD_HEIGHT);
+    const ink = cropSignInk({ strokes: this.strokes }, BOARD_WIDTH, BOARD_HEIGHT);
     return {
       ...draft, layout: { ...draft.layout },
       letters: this.letterBoxes.map((box) => draft.method === "letters" && box.kind === "handwritten" ? box.art : null),
-      free: freeSignArt(free, BOARD_WIDTH, BOARD_HEIGHT), deco: deco?.art ?? null, decoAt: deco?.at ?? null
+      free: freeSignArt(ink, BOARD_WIDTH, BOARD_HEIGHT)
     };
   }
 
   private paintPreview() {
-    if (!this.preview) return;
-    const design = this.currentDesign();
-    if (this.stage === "name" || this.stage === "method") design.method = "typed";
-    if (this.stage === "free") {
-      // Keep the drawing under the pointer while editing the full-width paper.
-      const ink = cropSignInk({ strokes: this.drawLayers.free }, BOARD_WIDTH, BOARD_HEIGHT);
-      design.free = null;
-      design.deco = ink?.art ?? null;
-      design.decoAt = ink?.at ?? null;
-    }
-    renderSign(design, BOARD_WIDTH, this.preview);
+    if (this.preview) renderSign(this.currentDesign(), BOARD_WIDTH, this.preview);
   }
 
   private confirm() {
-    if (this.stage !== "design" || this.closed) return;
+    if (this.stage !== "design") return;
     const design = this.currentDesign();
-    if (design.method === "free" ? !design.free : !design.name.trim()) return;
-    this.closed = true;
+    if (design.free || design.name.trim()) this.close(design);
+  }
+
+  private close(design: SignDesign | null) {
     window.cancelAnimationFrame(this.previewFrame);
     this.veil.remove();
     this.game.engine.renderEvery = 1;
@@ -513,30 +511,24 @@ class SignDesigner {
 
   private hooks() {
     return {
-      state: () => ({
-        stage: this.stage, name: this.draft.name, method: this.draft.method, letters: this.letterBoxes.map((box) => box.kind),
-        writing: this.writing, reuse: this.reuse?.to ?? null, freeStrokes: this.drawLayers.free.length,
-        decorationStrokes: this.drawLayers.decoration.length, bg: this.draft.bg, fg: this.draft.fg, layout: { ...this.draft.layout }
-      }),
-      setName: (name: string) => {
-        if (this.stage === "choose") this.openName();
-        if (!this.input) return;
-        this.input.value = name;
-        this.input.dispatchEvent(new Event("input"));
+      state: () => {
+        const g = this.preview?.getContext("2d");
+        const fit = g && composedSignLayout(g, this.draft, BOARD_WIDTH, BOARD_HEIGHT).fit;
+        return {
+          stage: this.stage, name: this.draft.name, method: this.draft.method, letters: this.letterBoxes.map((box) => box.kind),
+          writing: this.writing, reuse: this.reuse?.to ?? null, freeStrokes: this.strokes.length,
+          bg: this.draft.bg, fg: this.draft.fg, layout: { ...this.draft.layout }, textSize: this.draft.textSize,
+          fontSize: fit?.fontSize ?? 0
+        };
       },
-      chooseMethod: (method: SignMethod) => this.chooseMethod(method),
-      selectLetter: (i: number) => this.selectLetter(i),
       injectLetter: (drawing: Drawing) => this.injectLetter(drawing),
-      useAgain: () => this.useAgain(),
-      finishWithMagic: () => this.finishWithMagic(),
-      setColours: (bg: string, fg: string) => this.setColours(bg, fg),
-      confirm: () => this.confirm()
+      setColours: (bg: string, fg: string) => this.setColours(bg, fg)
     };
   }
 }
 
 type SignTestWindow = Window & { __ms_gfxSign?: ReturnType<SignDesigner["hooks"]> };
 
-export function designSign(game: Game, near: Spot): Promise<SignDesign> {
+export function designSign(game: Game, near: Spot): Promise<SignDesign | null> {
   return new Promise((resolve) => { new SignDesigner(game, near, resolve); });
 }

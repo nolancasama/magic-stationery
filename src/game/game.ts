@@ -52,7 +52,7 @@ import { DOOR_CLICK_DISTANCE, updateDoorExit, type DoorExitState } from "./doorE
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
-import { clearTownCarry, dressCast, dressPlayer, syncGraphicsDisplays, syncToyDisplays, syncTownDecor } from "./shopDecor.ts";
+import { clearTownCarry, dressCast, dressPlayer, syncClassroomDecor, syncGraphicsDisplays, syncToyDisplays, syncTownDecor } from "./shopDecor.ts";
 import {
   festivalOpen,
   middleOpen,
@@ -1247,6 +1247,7 @@ export class Game {
   syncShops() {
     if (this.area === "toys") syncToyDisplays(this.toys, this.save);
     if (this.area === "graphics") syncGraphicsDisplays(this.graphics, this.save);
+    if (this.area === "school") syncClassroomDecor(this.school, this.save);
     if (this.area === "town") syncTownDecor(this.town, this.save, this.cast.penny);
     dressCast(this.save, this.cast);
     dressPlayer(this.save, this.player);

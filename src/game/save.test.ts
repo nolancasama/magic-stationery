@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaults, KEY, load, sanitize, store, storeProgress, toggleReward, unlockReward } from "./save.ts";
+import { defaults, KEY, load, sanitize, sanitizeSign, store, storeProgress, toggleReward, unlockReward, type SignDesign } from "./save.ts";
 import { NavMap } from "../world/nav.ts";
 
 class Mem {
@@ -96,6 +96,42 @@ describe("save", () => {
   it("maps reward ids saved by the first version to today's rewards", () => {
     const save = sanitize({ v: 1, rewards: { earned: ["pencilBadge", "yellowHat", "pandaEars", "apron"], worn: ["pandaEars", "apron"] } });
     expect(save.rewards).toEqual({ earned: ["pencilHat", "starBadge", "animalEars", "shopApron"], worn: ["animalEars", "shopApron"] });
+  });
+});
+
+describe("graphics shop sign saves", () => {
+  const ink = { w: 800, h: 226, lw: 9, strokes: [{ c: "#43a047", p: [10, 20, 90, 50], w: 5 }] };
+  const legacy: SignDesign = {
+    name: "A!", method: "typed", letters: [null, null], free: null, deco: ink,
+    decoAt: { x: 0.2, y: 0.3, w: 0.41, h: 0.5 }, bg: "#fff3d6", fg: "#2f3a75", layout: { x: 0.42, y: 0.65, s: 1.1 }
+  };
+
+  it.each(["typed", "letters", "free"] as const)("preserves a legacy %s sign without a composition marker", (method) => {
+    const sign: SignDesign = {
+      ...legacy, method,
+      letters: method === "letters" ? [ink, null] : legacy.letters,
+      free: method === "free" ? ink : null
+    };
+    expect(sanitizeSign(sign)).toEqual(sign);
+  });
+
+  it.each([0.8, "fill"] as const)("round-trips layers, handwriting and size %s in a composed sign", (textSize) => {
+    const m = new Mem();
+    const save = defaults();
+    const sign: SignDesign = {
+      ...legacy, method: "letters", free: ink, letters: [ink, null], textSize,
+      deco: null, decoAt: null, bg: "#ffd9e7", fg: "#43a047", layout: { x: 0.46, y: 0.36, s: 1 }
+    };
+    save.graphics.sign = sign;
+    store(m, save);
+    expect(load(m).graphics.sign).toEqual(sign);
+  });
+
+  it("accepts a composed sign with either ink or a name and drops an empty sign", () => {
+    const sign = { ...legacy, deco: null, decoAt: null, textSize: 0.6 };
+    expect(sanitizeSign(sign)?.name).toBe("A!");
+    expect(sanitizeSign({ ...sign, name: "", letters: [], free: ink })?.free).toEqual(ink);
+    expect(sanitizeSign({ ...sign, name: "" })).toBeNull();
   });
 });
 

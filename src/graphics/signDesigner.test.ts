@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { artFromDrawing } from "../draw/art.ts";
 import { SIGN_NAME_MAX } from "../game/save.ts";
-import { letterCells, signLines } from "./signArt.ts";
+import { fitSignText, letterCells, signLines } from "./signArt.ts";
 import {
-  clampSignLayout, cleanSignName, cropSignInk, finishSignLetters, freeSignArt, reusableLetter, reuseSignLetter, signLetterBoxes
+  cleanSignName, cropSignInk, finishSignLetters, freeSignArt, reusableLetter, reuseSignLetter, signLetterBoxes, strokeNear
 } from "./signDesigner.ts";
 
 const sketch = { strokes: [{ color: "#2f3a75", points: [[30, 40], [70, 80]] as [number, number][] }] };
@@ -60,13 +60,11 @@ describe("sign ink and layout", () => {
     expect(cropSignInk({ strokes: [] }, 200, 100)).toBeNull();
   });
 
-  it("wraps a long name and keeps moved, enlarged lettering on the board", () => {
+  it("keeps the legacy layout for a long name on two lines", () => {
     const name = "ABCDEFGHIJKLMNOPQRST";
     expect(signLines(name, true)).toEqual([{ start: 0, text: "ABCDEFGHIJ" }, { start: 10, text: "KLMNOPQRST" }]);
     expect(signLines("ART SHOP", true)).toEqual([{ start: 0, text: "ART" }, { start: 4, text: "SHOP" }]);
-    const layout = clampSignLayout(name, "letters", { x: -4, y: 10, s: 10 });
-    const cells = letterCells({ name, layout });
-    expect(layout.s).toBeGreaterThan(1);
+    const cells = letterCells({ name, layout: { x: 0.5, y: 0.5, s: 1 } });
     expect(new Set(cells.map((cell) => cell.y)).size).toBe(2);
     for (const { x, y, w, h } of cells) {
       expect(x).toBeGreaterThanOrEqual(0);
@@ -74,7 +72,47 @@ describe("sign ink and layout", () => {
       expect(x + w).toBeLessThanOrEqual(1);
       expect(y + h).toBeLessThanOrEqual(1);
     }
-    const shrunk = clampSignLayout(name, "typed", { x: 0.5, y: 0.5, s: 0.01 });
-    expect(letterCells({ name, layout: shrunk })[0].h).toBeCloseTo(0.3);
+  });
+
+  it("detects an eraser touching the middle of a drawn segment", () => {
+    expect(strokeNear(sketch.strokes[0], [50, 60], 2)).toBe(true);
+    expect(strokeNear(sketch.strokes[0], [50, 85], 2)).toBe(false);
+  });
+});
+
+describe("Fill Sign", () => {
+  const measure = (text: string) => ({
+    left: 0.02,
+    right: [...text].reduce((width, char) => width + (char === " " ? 0.28 : 0.7), 0) - 0.02,
+    ascent: 0.68,
+    descent: 0.04
+  });
+  const fit = (name: string) => fitSignText(name, 800, 226, measure)!;
+
+  it("fills the width with a short one-line name", () => {
+    const short = fit("ART SHOP");
+    expect(short.lines.map((l) => l.text)).toEqual(["ART SHOP"]);
+    expect(short.width).toBeGreaterThan(720);
+    expect(short.fontSize).toBeGreaterThan(125);
+  });
+
+  it("chooses a two-line word break when it gives a long name larger type", () => {
+    const long = fit("MATSUBARA SHOP");
+    expect(long.lines.map((l) => l.text)).toEqual(["MATSUBARA", "SHOP"]);
+    expect(long.fontSize).toBeGreaterThan(800 * 0.91 / 9.38);
+    expect(long.fontSize).toBeLessThan(fit("ART SHOP").fontSize);
+  });
+
+  it.each(["A", "MATSUBARA SHOP", "AB C DEFGHIJKLMN", "ABCDEFGHIJKLMNOPQRST"])("keeps %s inside the canvas", (name) => {
+    const fitted = fit(name);
+    expect(fitted.width).toBeLessThanOrEqual(800 * 0.91 + 1e-8);
+    expect(fitted.height).toBeLessThanOrEqual(226 * 0.8 + 1e-8);
+    for (const line of fitted.lines) {
+      const ink = measure(line.text);
+      expect(line.x - ink.left).toBeGreaterThanOrEqual(0);
+      expect(line.y - ink.ascent).toBeGreaterThanOrEqual(0);
+      expect((line.x + ink.right) * fitted.fontSize).toBeLessThanOrEqual(fitted.width + 1e-8);
+      expect((line.y + ink.descent) * fitted.fontSize).toBeLessThanOrEqual(fitted.height + 1e-8);
+    }
   });
 });

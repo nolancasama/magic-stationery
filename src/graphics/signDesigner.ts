@@ -1,9 +1,7 @@
 import { artFromDrawing, type Art } from "../draw/art.ts";
-import { DEFAULT_WIDTH, type Drawing } from "../draw/drawing.ts";
+import { DEFAULT_WIDTH, type Drawing, type DrawnStroke } from "../draw/drawing.ts";
 import { SIGN_NAME_MAX, type SignDesign } from "../game/save.ts";
-import { bounds } from "../recognition/strokes.ts";
-import { GRAPHICS_SIGN_ASPECT } from "../world/areas/townLayout.ts";
-import { letterCells } from "./signArt.ts";
+import { bounds, type Point } from "../recognition/strokes.ts";
 
 export const SIGN_EXAMPLES = [
   "ART SHOP", "COLOR SHOP", "STAR PRINTS", "HAPPY PRINTS", "MAGIC PRINTS", "RAINBOW SHOP", "MATSUBARA SHOP"
@@ -44,6 +42,17 @@ export function finishSignLetters(letters: readonly SignLetter[]): SignLetter[] 
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
+/** The sign's eraser removes a whole stroke when it touches the ink. */
+export function strokeNear(stroke: DrawnStroke, [x, y]: Point, radius: number): boolean {
+  const reach = radius + (stroke.width ?? DEFAULT_WIDTH) / 2;
+  return stroke.points.some(([ax, ay], i) => {
+    const [bx, by] = stroke.points[i + 1] ?? stroke.points[i];
+    const dx = bx - ax, dy = by - ay;
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    return Math.hypot(x - ax - dx * t, y - ay - dy * t) <= reach;
+  });
+}
+
 /** Keep the strokes and their crop in the sign's coordinate system. */
 export function cropSignInk(drawing: Drawing, width: number, height: number): {
   art: Art;
@@ -80,29 +89,4 @@ function positionInk(art: Art, w: number, h: number, dx: number, dy: number): Ar
 /** A freehand composition keeps the spaces the child left on their drawing board. */
 export function freeSignArt(ink: ReturnType<typeof cropSignInk>, width: number, height: number): Art | null {
   return ink && positionInk(ink.art, width, height, ink.at.x * width, ink.at.y * height);
-}
-
-export function signScaleRange(name: string, method: SignDesign["method"]): { min: number; max: number } {
-  const cells = method === "free" ? [] : letterCells({ name, layout: { x: 0.5, y: 0.5, s: 1 } });
-  if (!cells.length) return { min: 0.4, max: 1.6 };
-  const dx = Math.max(...cells.map((c) => Math.max(0.5 - c.x, c.x + c.w - 0.5)));
-  const dy = Math.max(...cells.map((c) => Math.max(0.5 - c.y, c.y + c.h - 0.5)));
-  return { min: Math.max(0.4, 0.3 / cells[0].h), max: Math.min(1.6, 0.48 / dx, 0.48 / dy) };
-}
-
-export function clampSignLayout(name: string, method: SignDesign["method"], layout: SignDesign["layout"]): SignDesign["layout"] {
-  const { min, max } = signScaleRange(name, method);
-  const s = clamp(layout.s, min, max);
-  let dx = 0;
-  let dy = 0;
-  if (method === "free") {
-    dx = Math.min(0.46, (name.length * 0.12 + 0.12) * s / (2 * GRAPHICS_SIGN_ASPECT));
-    dy = 0.075 * s;
-  } else {
-    for (const cell of letterCells({ name, layout: { x: 0.5, y: 0.5, s } })) {
-      dx = Math.max(dx, 0.5 - cell.x, cell.x + cell.w - 0.5);
-      dy = Math.max(dy, 0.5 - cell.y, cell.y + cell.h - 0.5);
-    }
-  }
-  return { x: clamp(layout.x, 0.02 + dx, 0.98 - dx), y: clamp(layout.y, 0.02 + dy, 0.98 - dy), s };
 }

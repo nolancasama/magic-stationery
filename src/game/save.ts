@@ -91,6 +91,8 @@ export interface ToySave {
 }
 
 export const SIGN_NAME_MAX = 20;
+export const SIGN_TEXT_MIN = 0.2;
+export const SIGN_TEXT_DEFAULT = 0.58;
 export type SignMethod = "typed" | "letters" | "free";
 
 /** The graphics shop's sign, rebuilt into a texture on load (never saved as an image). */
@@ -100,7 +102,7 @@ export interface SignDesign {
   method: SignMethod;
   /** Letters mode: one entry per character of `name`; handwritten art, or null for a magic (font) letter / space. */
   letters: (Art | null)[];
-  /** Freehand mode: the whole drawn sign. */
+  /** The whole drawing in board coordinates for a composed sign, or the legacy freehand picture. */
   free: Art | null;
   /** Decorations drawn on the sign (any picture; never recognised). */
   deco: Art | null;
@@ -108,8 +110,10 @@ export interface SignDesign {
   decoAt: { x: number; y: number; w: number; h: number } | null;
   bg: string;
   fg: string;
-  /** Name block centre (0..1 of the sign) and scale (1 = fit). */
+  /** Name block centre (0..1 of the sign) and legacy size scale. */
   layout: { x: number; y: number; s: number };
+  /** Composed signs size the lettering as a fraction of the largest fit, or Fill Sign. */
+  textSize?: number | "fill";
 }
 
 export interface GraphicsSave {
@@ -396,9 +400,16 @@ export function sanitizeSign(raw: unknown): SignDesign | null {
   const letters = Array.isArray(r.letters) ? (r.letters as unknown[]).slice(0, SIGN_NAME_MAX).map(sanitizeArt) : [];
   while (letters.length < name.length) letters.push(null);
   const free = sanitizeArt(r.free);
-  if (r.method === "free" ? !free : !name.trim()) return null;
   const l = r.layout as Record<string, unknown> | undefined;
   const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  let textSize: SignDesign["textSize"];
+  if (r.method !== "free") {
+    if (r.textSize === "fill") textSize = r.textSize;
+    else if (typeof r.textSize === "number") textSize = clamp(r.textSize, SIGN_TEXT_MIN, 1, SIGN_TEXT_DEFAULT);
+  }
+  const hasDrawing = free && (r.method === "free" || textSize !== undefined);
+  const hasName = r.method !== "free" && name.trim();
+  if (!hasDrawing && !hasName) return null;
   return {
     name,
     method: r.method,
@@ -408,7 +419,8 @@ export function sanitizeSign(raw: unknown): SignDesign | null {
     decoAt: sanitizeBox(r.decoAt),
     bg: isHex(r.bg) ? r.bg : "#ffffff",
     fg: isHex(r.fg) ? r.fg : "#2f3a75",
-    layout: { x: clamp(l?.x, 0, 1, 0.5), y: clamp(l?.y, 0, 1, 0.5), s: clamp(l?.s, 0.4, 1.6, 1) }
+    layout: { x: clamp(l?.x, 0, 1, 0.5), y: clamp(l?.y, 0, 1, 0.5), s: clamp(l?.s, 0.4, 1.6, 1) },
+    ...(textSize === undefined ? {} : { textSize })
   };
 }
 

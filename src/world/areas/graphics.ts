@@ -257,6 +257,7 @@ export class GraphicsArea implements RoomArea {
       new THREE.PlaneGeometry(1.9, 1.9 / GRAPHICS_SIGN_ASPECT),
       worldBasicMaterial({ map: signTexture("GRAPHICS", { bg: "#eceff1", fg: "#90a4ae", w: 512, h: Math.round(512 / GRAPHICS_SIGN_ASPECT) }), transparent: true })
     );
+    sign.name = "graphics-shop-sign";
     sign.position.set(-3.35, 2.55, -2.98);
     this.scene.add(sign);
     const labels: [ProductKind, number, number, number, number][] = [

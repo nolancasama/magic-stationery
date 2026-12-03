@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Drawing } from "../../src/draw/drawing.ts";
 import type { Game } from "../../src/game/game.ts";
-import { defaults, MAX_DESIGNS, PRODUCT_KINDS, SLOT_KEYS, STORE_STEPS, type ProductKind, type SignMethod } from "../../src/game/save.ts";
+import { defaults, MAX_DESIGNS, PRODUCT_KINDS, SCHOOL_STEPS, SLOT_KEYS, STORE_STEPS, type ProductKind, type SignMethod } from "../../src/game/save.ts";
 import type { WordId } from "../../src/recognition/vocab.ts";
 import { exchanges } from "../../src/game/orderTalk.ts";
 import { GFX_TALKS } from "../../src/game/shopOrders.ts";
@@ -10,14 +10,16 @@ import { PHRASES } from "../../src/speech/phrases.ts";
 import { GYM_BANNER, NOTICEBOARD, PLACES, TOWN_BALLOON } from "../../src/world/areas/townLayout.ts";
 
 interface SignState {
-  stage: "choose" | "examples" | "name" | "method" | "letters" | "free" | "design";
+  stage: "letters" | "design";
   name: string;
   method: SignMethod;
   letters: ("space" | "magic" | "pending" | "handwritten")[];
   writing: number | null;
   reuse: number | null;
-  decorationStrokes: number;
   freeStrokes: number;
+  textSize: number | "fill";
+  fontSize: number;
+  layout: { x: number; y: number };
 }
 
 interface TestWindow {
@@ -57,7 +59,7 @@ const graphics = (page: Page) => page.evaluate(() => (window as unknown as TestW
 const waiting = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state().waiting);
 
 async function shot(page: Page, name: string) {
-  await page.screenshot({ path: `.tmp/shots-gfx/${name}.png` });
+  await page.screenshot({ path: `.ai/s2-shots/gfx/${name}.png` });
 }
 
 async function reached<T>(read: () => Promise<T>, condition: (value: T) => boolean, description: string, timeout = 25_000) {
@@ -99,6 +101,7 @@ async function boot(page: Page) {
   const save = defaults();
   save.started = true;
   save.store.steps = STORE_STEPS.slice();
+  save.school.steps = SCHOOL_STEPS.slice();
   for (const key of SLOT_KEYS) save.store.slots[key] = { tints: [null] };
   save.settings = { ...save.settings, mic: false, music: false, sfx: false };
   save.rewards = { earned: ["pencilHat", "shopApron"], worn: ["pencilHat", "shopApron"] };
@@ -111,16 +114,20 @@ async function boot(page: Page) {
   await reached(() => waiting(page), (s) => s === "place", "town travel is available");
 }
 
+async function travel(page: Page, area: "graphics" | "school") {
+  await reached(() => waiting(page), (s) => s === "place", `the town is ready for ${area}`);
+  expect(await page.evaluate((id) => (window as unknown as TestWindow).__ms.game.travelTo(id), area),
+    `HARNESS_PRECONDITION_FAILED - ${area} is open on the town map`).toBe(true);
+}
+
 async function enter(page: Page, evidence = false) {
-  await boot(page);
   if (evidence) {
     await expect.poll(() => graphics(page)).toMatchObject({ sign: null, steps: [], designs: {} });
     await poseTown(page, PLACES.graphics.at.x, 2.15, 4.35, 6.0);
     await shot(page, "01-blank-sign");
     await page.evaluate(() => (window as unknown as TestWindow).__ms.game.setTownMap(false));
   }
-  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.travelTo("graphics")),
-    "HARNESS_PRECONDITION_FAILED - the Graphics Shop is open on the town map").toBe(true);
+  await travel(page, "graphics");
   if (evidence) {
     for (const line of ["Hello! Welcome to my new shop!", "Oh no! My shop doesn't have a sign!", "Can you make one?", "What is your shop's name?"]) {
       const text = page.locator(".dialogue:not(.hidden) .en");
@@ -129,7 +136,8 @@ async function enter(page: Page, evidence = false) {
       await next(page).click();
     }
   }
-  await until(page, async () => (await signState(page))?.stage === "choose", "the sign name chooser is open");
+  await until(page, async () => (await signState(page))?.stage === "design" && await ui(page, "gfx-sign-paper").isVisible(),
+    "the sign drawing surface opens directly");
 }
 
 async function ink(page: Page, paper: Locator, points: [number, number][]) {
@@ -144,10 +152,7 @@ async function ink(page: Page, paper: Locator, points: [number, number][]) {
 }
 
 async function withLetters(page: Page) {
-  await shot(page, "02-name-chooser");
-  await ui(page, "gfx-sign-choose-own").click();
   await ui(page, "gfx-sign-name").fill("POP ART");
-  await ui(page, "gfx-sign-next").click();
   await reached(() => page.evaluate(() => (window as unknown as TestWindow).__ms.state().glyphModel), (count) => count > 0, "the real glyph model is available");
   await ui(page, "gfx-sign-letters").click();
   for (const [index, letter] of ["P", "O"].entries()) {
@@ -167,8 +172,8 @@ async function withLetters(page: Page) {
   await page.evaluate(() => (window as unknown as TestWindow).__ms_gfxSign!.setColours("#fff09f", "#2f3a75"));
   await page.getByRole("button", { name: "Crayons: pink" }).click();
   await page.getByRole("button", { name: "Move name left" }).click();
-  await ink(page, ui(page, "gfx-sign-deco-paper"), [[0.73, 0.17], [0.90, 0.25], [0.77, 0.35], [0.73, 0.17]]);
-  await reached(() => signState(page), (s) => !!s?.decorationStrokes, "the sign has an original decoration stroke");
+  await ink(page, ui(page, "gfx-sign-paper"), [[0.73, 0.17], [0.90, 0.25], [0.77, 0.35], [0.73, 0.17]]);
+  await reached(() => signState(page), (s) => !!s?.freeStrokes, "the sign has an original decoration stroke");
   await shot(page, "06-sign-decorations");
   await ui(page, "gfx-sign-confirm").click();
   await until(page, async () => page.evaluate(() => {
@@ -177,7 +182,7 @@ async function withLetters(page: Page) {
   }), "the sign reveal cuts to the town storefront");
   await until(page, async () => (await phase(page))?.phase === "orders", "the sign reveal finishes and orders open");
   const sign = (await graphics(page)).sign;
-  expect(sign).toMatchObject({ name: "POP ART", method: "letters", deco: { strokes: [expect.objectContaining({ c: DECORATION })] }, decoAt: expect.any(Object) });
+  expect(sign).toMatchObject({ name: "POP ART", method: "letters", free: { strokes: [expect.objectContaining({ c: DECORATION })] } });
   expect(sign!.layout.x).toBeLessThan(0.5);
   expect(sign?.letters.slice(0, 3)).toEqual([expect.any(Object), expect.any(Object), sign?.letters[0]]);
   expect(sign?.letters.slice(3)).toEqual([null, null, null, null]);
@@ -215,7 +220,7 @@ async function submitRequired(page: Page, word: WordId) {
   }
 }
 
-async function customerShot(page: Page, npc: "ken" | "penny", name: string) {
+async function customerShot(page: Page, npc: "ken" | "penny" | "mori", name: string) {
   await page.evaluate((id) => {
     const g = (window as unknown as TestWindow).__ms.game;
     const customer = g.cast[id];
@@ -225,6 +230,87 @@ async function customerShot(page: Page, npc: "ken" | "penny", name: string) {
   }, npc);
   await shot(page, name);
 }
+
+async function posterWalkShots(page: Page, receiveHeading: number) {
+  // Observe the actual departure. Use an animation-frame predicate for the brief turn.
+  await page.waitForFunction((original) => {
+    const w = window as unknown as TestWindow;
+    const mori = w.__ms.game.cast.mori;
+    const turn = mori.heading - original;
+    return w.__ms_gfx?.state().phase === "leaving" && mori.carried?.name === "poster" && mori.moving &&
+      Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) > 0.19;
+  }, receiveHeading, { timeout: 8_000 }).catch(() => {
+    throw new Error("HARNESS_PRECONDITION_FAILED - Mori turns while departing with the poster");
+  });
+  await customerShot(page, "mori", "mori-poster-turn");
+  await reached(() => page.evaluate(() => {
+    const mori = (window as unknown as TestWindow).__ms.game.cast.mori;
+    return mori.carried?.name === "poster" && mori.moving && mori.position.x > -0.35;
+  }), Boolean, "Mori is walking through the shop with the poster");
+  await customerShot(page, "mori", "mori-poster-walk");
+}
+
+async function classroomPoster(page: Page, expected: boolean, evidence = false) {
+  await travel(page, "school");
+  await reached(() => page.evaluate(() => {
+    const g = (window as unknown as TestWindow).__ms.game;
+    return g.area === "school" && !g.scripting && g.engine.camPos.distanceTo(g.school.views.overview.pos) < 0.06;
+  }), Boolean, "the classroom is open at its overview camera");
+  const poster = await page.evaluate(() => {
+    const g = (window as unknown as TestWindow).__ms.game;
+    const group = g.school.scene.getObjectByName("classroom-poster");
+    const art = group?.getObjectByName("classroom-poster-art") as { material?: { map?: { image: HTMLCanvasElement } } } | undefined;
+    return { visible: group?.visible, print: art?.material?.map?.image.toDataURL() ?? null };
+  });
+  expect(poster.visible).toBe(expected);
+  expect(!!poster.print).toBe(expected);
+  if (evidence) await shot(page, "classroom-poster");
+  await ui(page, "town").click();
+  await until(page, async () => (await waiting(page)) === "place", "the classroom exit returns to town");
+  return poster.print;
+}
+
+const townPoster = (page: Page) => page.evaluate(() => {
+  const g = (window as unknown as TestWindow).__ms.game;
+  const town = g.town as unknown as { decor: { poster: { visible: boolean; children: import("three").Object3D[] } } };
+  const holder = town.decor.poster;
+  if (!holder.visible) return null;
+  const sheet = holder.children[0]?.children[1] as { material?: { map?: { image: HTMLCanvasElement } } } | undefined;
+  return sheet?.material?.map?.image.toDataURL() ?? null;
+});
+
+const signImage = (page: Page, indoor = false) => page.evaluate((inside) => {
+  const g = (window as unknown as TestWindow).__ms.game;
+  const sign = inside ? g.graphics.scene.getObjectByName("graphics-shop-sign") : g.town.places.graphics.sign;
+  const mesh = sign as { material?: { map?: { image: HTMLCanvasElement } } } | undefined;
+  return mesh?.material?.map?.image.toDataURL() ?? null;
+}, indoor);
+
+/** Share of pixels whose colour differs noticeably between two same-size images (1 when either is missing). */
+const pixelDifference = (page: Page, a: string | null, b: string | null) => page.evaluate(async ([a, b]) => {
+  if (!a || !b) return 1;
+  const load = (src: string) => new Promise<HTMLImageElement>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.src = src;
+  });
+  const [x, y] = await Promise.all([load(a), load(b)]);
+  if (x.width !== y.width || x.height !== y.height) return 1;
+  const read = (img: HTMLImageElement) => {
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height).data;
+  };
+  const p = read(x), q = read(y);
+  let differ = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    if (Math.abs(p[i] - q[i]) + Math.abs(p[i + 1] - q[i + 1]) + Math.abs(p[i + 2] - q[i + 2]) > 24) differ++;
+  }
+  return differ / (p.length / 4);
+}, [a, b] as const);
 
 /** Every sentence the child said during the current order, in order. */
 const asked: string[] = [];
@@ -252,12 +338,47 @@ async function talkUntil(page: Page, check: () => Promise<boolean>, description:
   }, Boolean, description, 40_000);
 }
 
-async function playOrder(page: Page, order: typeof ORDERS[number]) {
-  const { kind, word, npc } = order;
-  asked.length = 0;
+async function chooseOrder(page: Page, kind: ProductKind) {
   await until(page, async () => (await waiting(page)).replace(/^slot:/, "").split(",").includes(kind), `${kind} is available in the order chooser`);
   expect(await page.evaluate((id) => (window as unknown as TestWindow).__ms.clickSlot(id), kind),
     `HARNESS_PRECONDITION_FAILED - ${kind} can be selected`).toBe(true);
+}
+
+async function stopAnOrder(page: Page) {
+  await chooseOrder(page, "tshirt");
+  const blue = page.getByRole("button", { name: /^blue$/i });
+  await talkUntil(page, async () => (await phase(page))?.phase === "colour" && await blue.isVisible(), "the T-shirt colour menu is active");
+  await visible(ui(page, "gfx-stop"), "the order menu has a Stop control");
+  await ui(page, "gfx-stop").click();
+  const confirmation = page.getByRole("dialog", { name: "Stop this order?" });
+  await visible(confirmation, "the menu opens the stop confirmation");
+  await confirmation.getByRole("button", { name: "Keep going" }).click();
+  await visible(blue, "Keep going resumes the same product colour menu");
+  await blue.click();
+  await reached(() => waiting(page), (s) => s === "draw", "the required drawing is active");
+  await visible(ui(page, "draw-close"), "the commission drawing can be closed");
+  await ui(page, "draw-close").click();
+  await visible(confirmation, "closing the drawing asks before stopping the order");
+  await confirmation.getByRole("button", { name: "Stop", exact: true }).click();
+  await reached(() => phase(page), (s) => s?.phase === "orders", "the stopped order returns to idle shop");
+  expect(await graphics(page)).toMatchObject({ steps: ["gfxIntro", "sign"], designs: {} });
+  expect(await page.evaluate(() => {
+    const g = (window as unknown as TestWindow).__ms.game;
+    return g.cast.ken.root.parent === g.graphics.scene || g.draw.isOpen || g.asker.open || !!g.graphics.productAt("tshirt");
+  })).toBe(false);
+  await page.evaluate(() => {
+    const g = (window as unknown as TestWindow).__ms.game;
+    g.player.place(g.room.door.x - 0.7, g.room.door.z);
+  });
+  await visible(ui(page, "door-exit-yes"), "the shop door works after the stopped order");
+  await ui(page, "door-exit-yes").click();
+  await travel(page, "graphics");
+}
+
+async function playOrder(page: Page, order: typeof ORDERS[number]) {
+  const { kind, word, npc } = order;
+  asked.length = 0;
+  await chooseOrder(page, kind);
   if (kind === "tshirt") {
     await reached(async () => page.evaluate(() => {
       const g = (window as unknown as TestWindow).__ms.game;
@@ -294,7 +415,20 @@ async function playOrder(page: Page, order: typeof ORDERS[number]) {
     await reached(() => phase(page), (s) => s?.phase === "printed", "the T-shirt emerges on the output tray");
     await shot(page, "09-printing");
   } else await skip.click();
+  let receiveHeading: number | undefined;
+  if (kind === "poster") {
+    await talkUntil(page, async () => (await phase(page))?.phase === "receiving" && await waiting(page) === "ask",
+      "Mori is holding the poster and waiting for the child to answer her thanks");
+    const received = await page.evaluate(() => {
+      const mori = (window as unknown as TestWindow).__ms.game.cast.mori;
+      return { name: mori.carried?.name, heading: mori.heading, moving: mori.moving };
+    });
+    expect(received).toMatchObject({ name: "poster", moving: false });
+    receiveHeading = received.heading;
+    await customerShot(page, "mori", "mori-poster-receive");
+  }
   await talkUntil(page, async () => (await graphics(page)).steps.includes(kind), `the ${kind} handoff completes`);
+  if (receiveHeading !== undefined) await posterWalkShots(page, receiveHeading);
   await talkUntil(page, async () => asked.length >= expectedQuestions(kind).length, `the ${kind} thanks are answered`);
   expect(asked, `${kind}: questions only about missing details`).toEqual(expectedQuestions(kind));
   // Colour comes back during this visit (no leaving and re-entering).
@@ -366,8 +500,11 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
   test.setTimeout(420_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await boot(page);
+  await classroomPoster(page, false);
   await enter(page, true);
   await withLetters(page);
+  await stopAnOrder(page);
   for (const order of ORDERS) await playOrder(page, order);
   const freeDesign = page.getByRole("button", { name: /^Free Design(?:$|\s)/i }).first();
   await until(page, () => freeDesign.isVisible(), "Free Design unlocks after the sign and all five orders");
@@ -384,6 +521,15 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
   await shot(page, "21a-poster-display-menu");
   await (await studioControl(page, "Back")).click();
   await until(page, async () => (await waiting(page)) === `slot:${PRODUCT_KINDS.join(",")}`, "back to the shop floor after the display menu");
+  await freeDesign.click();
+  await (await studioControl(page, "Poster")).click();
+  await (await studioControl(page, "New Design")).click();
+  await (await studioControl(page, "purple")).click();
+  await visible(ui(page, "draw-finish"), "the studio has an active drawing to cancel");
+  await visible(ui(page, "gfx-stop"), "the studio drawing has a Stop control");
+  await ui(page, "gfx-stop").click();
+  await reached(() => phase(page), (s) => s?.phase === "ready", "stopping a studio drawing returns to the idle shop");
+  expect((await graphics(page)).designs.poster).toHaveLength(1);
   await freeDesign.click();
   await (await studioControl(page, "T-shirt")).click();
   const order = (await graphics(page)).designs.tshirt?.[0];
@@ -458,6 +604,8 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
       name: g.town.places.graphics.name, ken: g.cast.ken.shirtPrinted, penny: g.cast.penny.carried?.name };
   });
   expect(decor).toEqual({ poster: true, banner: true, balloon: true, name: "Graphics Shop", ken: true, penny: "tote" });
+  const commissionedTownPrint = await townPoster(page);
+  expect(commissionedTownPrint).toBeTruthy();
   await poseTown(page, PLACES.graphics.at.x, 2.15, 4.35, 6.0);
   await shot(page, "07-finished-sign");
   await poseTown(page, NOTICEBOARD.x, 1.05, NOTICEBOARD.z, 2.7);
@@ -481,10 +629,30 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
   await visible(ui(page, "continue"), "Continue is available after reload");
   await ui(page, "continue").click();
   await reached(() => waiting(page), (s) => s === "place", "the town is ready after reload");
+  expect(await townPoster(page)).toBe(commissionedTownPrint);
+  expect(await classroomPoster(page, true, true)).toBe(commissionedTownPrint);
   expect(await page.evaluate(() => {
     const g = (window as unknown as TestWindow).__ms.game;
     return { index: g.save.graphics.shirt, print: g.player.shirtPrinted, worn: g.save.rewards?.worn };
   })).toEqual({ index: 3, print: true, worn: ["pencilHat"] });
+  await travel(page, "graphics");
+  await until(page, () => freeDesign.isVisible(), "the restored shop opens after reload");
+  await freeDesign.click();
+  await (await studioControl(page, "Poster")).click();
+  await studioControl(page, "Show Design 1");
+  await expect(page.getByRole("button", { name: "Edit Design 1", exact: true })).toHaveCount(0);
+  await studioPrint(page, "yellow");
+  await reached(() => graphics(page), (s) => s.designs.poster?.length === 2, "a Free Design poster is saved next to the commission");
+  await (await studioControl(page, "Show Design 2")).click();
+  await reached(() => graphics(page), (s) => s.shown.poster === 1, "the Free Design poster is chosen for the shop display");
+  await (await studioControl(page, "Back")).click();
+  await (await studioControl(page, "Cancel")).click();
+  await ui(page, "town").click();
+  await until(page, async () => (await waiting(page)) === "place", "the changed display has synced to town");
+  const shownTownPrint = await townPoster(page);
+  expect(shownTownPrint).toBeTruthy();
+  expect(shownTownPrint).not.toBe(commissionedTownPrint);
+  expect(await classroomPoster(page, true)).toBe(commissionedTownPrint);
   await page.goto("/?e2e=1&speed=4");
   await visible(ui(page, "start"), "New Game can reset the existing save");
   await Promise.all([page.waitForEvent("domcontentloaded"), ui(page, "start").click()]);
@@ -494,30 +662,83 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
   expect(errors).toEqual([]);
 });
 
-test("Graphics Shop accepts an edited example as a typed name and an unrestricted freehand sign", async ({ page }) => {
+test("The sign opens on a drawing canvas and saves layers, Fill Sign and text position", async ({ page }) => {
   test.setTimeout(135_000);
+  await boot(page);
   await enter(page);
-  await ui(page, "gfx-sign-choose-examples").click();
-  await page.locator('[data-test="gfx-sign-example"][data-name="ART SHOP"]').click();
-  await reached(() => signState(page), (s) => s?.stage === "name" && s.name === "ART SHOP", "the example fills an editable name");
-  await ui(page, "gfx-sign-name").fill("Sun & Moon 2!");
-  await ui(page, "gfx-sign-next").click();
-  await ui(page, "gfx-sign-typed").click();
-  await visible(ui(page, "gfx-sign-preview"), "the edited name has a rendered preview");
-  await shot(page, "03-typed-preview");
+  await expect(page.getByRole("heading", { name: /Make Your Shop Sign!/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Make My Own Name|Choose an Example|Draw My Sign Freely/ })).toHaveCount(0);
+  const paper = ui(page, "gfx-sign-paper");
+  const examples = ui(page, "gfx-sign-examples");
+  await visible(examples, "the optional example chips are shown on the canvas screen");
+  const bounds = await paper.boundingBox();
+  const examplesBounds = await examples.boundingBox();
+  if (!bounds || !examplesBounds) throw new Error("HARNESS_PRECONDITION_FAILED - canvas and example chip bounds are available");
+  expect(examplesBounds.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+  await expect(ui(page, "gfx-sign-example")).toHaveCount(7);
+  await expect(ui(page, "gfx-sign-confirm")).toBeDisabled();
+  await shot(page, "sign-editor-open");
+  await ink(page, paper, [[0.1, 0.22], [0.3, 0.16], [0.42, 0.25], [0.55, 0.15]]);
+  await reached(() => signState(page), (s) => s?.freeStrokes === 1, "the first drawing stroke is on the board");
+  const artShop = page.locator('[data-test="gfx-sign-example"][data-name="ART SHOP"]');
+  await artShop.click();
+  await expect(ui(page, "gfx-sign-name")).toHaveValue("ART SHOP");
+  expect((await signState(page))?.freeStrokes).toBe(1);
+  await shot(page, "sign-examples-below-canvas");
+  await ui(page, "gfx-sign-remove-text").click();
+  await expect(ui(page, "gfx-sign-name")).toHaveValue("");
+  expect((await signState(page))?.freeStrokes).toBe(1);
+  await artShop.click();
+  const before = await signState(page);
+  if (!before?.fontSize) throw new Error("HARNESS_PRECONDITION_FAILED - the typed text is sized before Fill Sign");
+  await ui(page, "gfx-sign-fill").click();
+  await reached(() => signState(page), (s) => s?.textSize === "fill", "Fill Sign is selected");
+  const filled = (await signState(page))!;
+  expect(filled.fontSize).toBeGreaterThan(before.fontSize);
+  await shot(page, "sign-fill");
+  await page.getByRole("button", { name: "Move name up" }).click();
+  expect((await signState(page))!.layout.y).toBeLessThan(filled.layout.y);
   await ui(page, "gfx-sign-confirm").click();
-  await until(page, async () => (await phase(page))?.phase === "orders", "the typed sign is confirmed");
-  expect((await graphics(page)).sign).toMatchObject({ name: "Sun & Moon 2!", method: "typed", free: null });
+  await until(page, async () => (await phase(page))?.phase === "orders", "the composed sign is confirmed");
+  const saved = (await graphics(page)).sign;
+  expect(saved).toMatchObject({ name: "ART SHOP", method: "typed", textSize: "fill", free: { strokes: [expect.any(Object)] } });
+  expect(saved!.layout.y).toBeLessThan(filled.layout.y);
+  const print = await signImage(page, true);
+  expect(print).toBeTruthy();
+  // The town board is synced on town entry; it is compared after the reload below.
+  await page.reload();
+  await visible(ui(page, "continue"), "Continue is available for the composed sign save");
+  await ui(page, "continue").click();
+  await reached(() => waiting(page), (s) => s === "place", "the town is loaded after the sign save");
+  expect((await graphics(page)).sign).toEqual(saved);
+  // A re-rendered canvas can differ by a few anti-aliased bytes, so compare pixels with a tolerance.
+  expect(await pixelDifference(page, await signImage(page), print)).toBeLessThan(0.002);
+  await poseTown(page, PLACES.graphics.at.x, 2.15, 4.35, 6.0);
+  await shot(page, "finished-sign-outside");
+  await travel(page, "graphics");
+  await reached(() => phase(page), (s) => s?.phase === "orders", "the signed shop opens at the order floor after reload");
+  expect(await pixelDifference(page, await signImage(page, true), print)).toBeLessThan(0.002);
+});
 
+test("An unsaved sign can be cancelled and restarted, and a drawing-only sign can be confirmed", async ({ page }) => {
+  await boot(page);
   await enter(page);
-  await ui(page, "gfx-sign-choose-free").click();
-  const paper = ui(page, "gfx-sign-free-paper");
+  await ui(page, "gfx-sign-cancel").click();
+  await reached(() => phase(page), (s) => s?.phase === "sign-idle", "cancelling a sign keeps the shop open");
+  expect((await graphics(page)).sign).toBeNull();
+  expect((await graphics(page)).steps).not.toContain("sign");
+  await ui(page, "town").click();
+  await enter(page);
+  await ui(page, "gfx-sign-cancel").click();
+  const reopen = ui(page, "gfx-sign-reopen");
+  await visible(reopen, "the idle shop offers the sign again");
+  await reopen.click();
+  const paper = ui(page, "gfx-sign-paper");
   await ink(page, paper, [[0.15, 0.30], [0.31, 0.78], [0.55, 0.17], [0.71, 0.78], [0.84, 0.35]]);
   await reached(() => signState(page), (s) => !!s?.freeStrokes, "the freehand sign records the drawn line");
   await shot(page, "05-freehand-sign");
-  await ui(page, "gfx-sign-next").click();
   await visible(ui(page, "gfx-sign-confirm"), "the freely drawn sign can be confirmed");
   await ui(page, "gfx-sign-confirm").click();
   await until(page, async () => (await phase(page))?.phase === "orders", "the freehand sign is confirmed");
-  expect((await graphics(page)).sign).toMatchObject({ method: "free", free: { strokes: [expect.any(Object)] } });
+  expect((await graphics(page)).sign).toMatchObject({ name: "", free: { strokes: [expect.any(Object)] } });
 });
