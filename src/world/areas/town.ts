@@ -153,10 +153,17 @@ function buildToyStore(p: Parts): Facade {
   p.cyl(0.66, 0.66, 0.16, "#e8453c", { p: [-1.1, roof + 0.62, 0.1] }, 18).cyl(0.5, 0.52, 0.03, "#ffffff", { p: [-1.1, roof + 0.71, 0.1] }, 18);
   p.cyl(0.07, 0.08, 0.36, "#a0643c", { p: [-1.1, roof + 0.88, 0.1] }, 8);
   p.cyl(0.035, 0.035, 1.2, "#a0643c", { p: [1.4, roof + 0.6, 0.6] }, 6);
+  // Four wedge sails, each inside its own quarter turn (no shared area, so nothing is coplanar), in
+  // front of the pole, with a hub in front of them (2026-12-03: the old crossing boxes flickered).
+  const sail = new THREE.Shape();
+  sail.moveTo(0.04, 0.012);
+  sail.lineTo(0.48, 0.04);
+  sail.quadraticCurveTo(0.42, 0.3, 0.24, 0.4);
+  sail.closePath();
   for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2 + 0.4;
-    p.box(0.42, 0.22, 0.02, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [1.4 + Math.cos(a) * 0.2, roof + 1.2 + Math.sin(a) * 0.2, 0.64], r: [0, 0, a + 0.5] });
+    p.extrude(sail, 0.02, ["#e53935", "#1e88e5", "#fdd835", "#43a047"][i], { p: [1.4, roof + 1.2, 0.68], r: [0, 0, (i * Math.PI) / 2 + 0.4] });
   }
+  p.cyl(0.05, 0.05, 0.05, "#fafafa", { p: [1.4, roof + 1.2, 0.71], r: [Math.PI / 2, 0, 0] }, 12);
   return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: facade.frontZ };
 }
 

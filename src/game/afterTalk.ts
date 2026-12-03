@@ -204,6 +204,15 @@ export const TOWN_TALK: Partial<Record<NpcId, Talk[]>> = {
   oka: [
     ask({ en: "What **animal** do you like?", ja: "どんな どうぶつが すきですか？" }, ["iLikePandas", "iLikeElephants", "iLikeMonkeys", "iLikePenguins"], "「I like ___.」"),
     thanks("Visit the **zoo** again!", "また どうぶつえんに きてね！")
+  ],
+  tomo: [
+    ask({ en: "Do you like **kites**?", ja: "たこは すきですか？" }, ["likeYes", "likeNo"], "「Yes, I do.」／「No, I don't.」",
+      { reply: { likeYes: { en: "Me too! Look at the **kite**!", ja: "わたしも！ たこを みて！" } } }),
+    thanks("My toy store is **full** again!", "おもちゃやが また いっぱいに なったよ！")
+  ],
+  iro: [
+    ask({ en: "Do you like **colours**?", ja: "いろは すきですか？" }, ["likeYes", "likeNo"], "「Yes, I do.」／「No, I don't.」"),
+    thanks("Look at my **sign**! Thank you!", "かんばんを みて！ ありがとう！")
   ]
 };
 
