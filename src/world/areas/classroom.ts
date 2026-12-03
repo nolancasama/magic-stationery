@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { artToDrawing, type Art } from "../../draw/art.ts";
 import { renderDrawing } from "../../draw/drawing.ts";
 import { WORD_KINDS } from "../../objects/registry.ts";
+import { PRINT_ASPECTS } from "../../objects/products.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import { GLYPH_CHARS, type GlyphKey } from "../../game/save.ts";
 import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materials.ts";
@@ -110,6 +111,8 @@ export class ClassroomArea implements RoomArea {
   private clockFull = false;
   private bellRing = 0;
   private bell: THREE.Object3D;
+  private readonly poster = new THREE.Group();
+  private readonly posterPrint = new THREE.MeshBasicMaterial();
 
   constructor() {
     this.scene.background = new THREE.Color("#263a4a");
@@ -127,6 +130,7 @@ export class ClassroomArea implements RoomArea {
     this.sign = sign;
     this.windowMat = glassMat;
     this.bell = bell;
+    this.buildPoster();
     this.clockTex = this.buildClock();
     const hands = this.buildHands();
     this.hands = hands.group;
@@ -143,6 +147,28 @@ export class ClassroomArea implements RoomArea {
   private solid(m: THREE.Object3D) {
     this.scene.add(m);
     this.solids.push(m);
+  }
+
+  private buildPoster() {
+    const w = 0.60, h = w / PRINT_ASPECTS.poster;
+    const frame = new Parts();
+    frame.box(w + 0.06, h + 0.06, 0.035, "#8b6440");
+    const print = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.posterPrint);
+    print.name = "classroom-poster-art";
+    print.position.z = 0.02;
+    this.poster.name = "classroom-poster";
+    // Back wall to the right of the clock, below the alphabet strip.
+    this.poster.position.set(4.15, 2.25, -2.9825);
+    this.poster.visible = false;
+    this.poster.add(frame.mesh(worldMat), print);
+    this.scene.add(this.poster);
+  }
+
+  setPoster(texture: THREE.Texture | null) {
+    this.poster.visible = texture !== null;
+    if (this.posterPrint.map === texture) return;
+    this.posterPrint.map = texture;
+    this.posterPrint.needsUpdate = true;
   }
 
   // ------------------------------------------------------------------ room

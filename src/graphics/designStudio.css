@@ -10,6 +10,16 @@
   box-shadow: 0 3px 0 #493881;
 }
 
+.gfx-stop {
+  position: absolute;
+  top: 76px;
+  right: 14px;
+  z-index: 9;
+}
+.gfx-stop .ja, .gfx-stop-dialog .ja { display: block; font-size: .7em; }
+.gfx-picker-card.gfx-stop-dialog { width: min(390px, 90vw); text-align: center; }
+.gfx-stop-dialog::backdrop { background: #20183380; }
+
 .gfx-picker {
   position: absolute;
   inset: 0;

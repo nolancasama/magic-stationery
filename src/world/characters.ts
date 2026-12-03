@@ -1034,8 +1034,11 @@ export class Character {
     this.head.rotation.z = lerp(this.head.rotation.z, hz, k);
     this.body.scale.y = 1 + breathe;
     if (!this.carriedBounds.isEmpty() || !this.heldBounds.isEmpty()) this.updateLegBounds();
-    this.applyArmPose(this.armL, -1, lerp(this.armL.rotation.x, aLx, k), lerp(this.armL.rotation.z, -aLz, k), this.carriedBounds);
-    this.applyArmPose(this.armR, 1, lerp(this.armR.rotation.x, aRx, k), lerp(this.armR.rotation.z, aRz, k), this.heldBounds);
+    if (this.posterCarry) this.posePosterArms();
+    else {
+      this.applyArmPose(this.armL, -1, lerp(this.armL.rotation.x, aLx, k), lerp(this.armL.rotation.z, -aLz, k), this.carriedBounds);
+      this.applyArmPose(this.armR, 1, lerp(this.armR.rotation.x, aRx, k), lerp(this.armR.rotation.z, aRz, k), this.heldBounds);
+    }
     if (this.pitchProgress !== null) {
       const p = THREE.MathUtils.clamp(this.pitchProgress, 0, 1);
       this.applyArmPose(this.armR, 1, lerp(-0.65, -1.45, p), lerp(1, 0.5, p), this.heldBounds);
@@ -1053,7 +1056,7 @@ export class Character {
     const groundY = pose === "sit" ? 0 : -Math.min(shoeBottom(this.legL), shoeBottom(this.legR)) * this.model.scale.y;
     this.model.position.y = groundY + bodyY + this.hop;
     // A carried basket hangs upright from the hand whatever the arm does (exact inverse of the arm's XYZ turn).
-    if (this.carrier) this.carrier.rotation.set(-this.armL.rotation.x, -this.armL.rotation.y, -this.armL.rotation.z, "ZYX");
+    if (this.carrier && !this.posterCarry) this.carrier.rotation.set(-this.armL.rotation.x, -this.armL.rotation.y, -this.armL.rotation.z, "ZYX");
   }
 
   private updateLegBounds() {
@@ -1131,6 +1134,38 @@ export class Character {
   }
 
   private carrier: THREE.Group | null = null;
+  private posterCarry = false;
+
+  private posePosterArms() {
+    // Both palms support the back edge of the frame, even through gestures and walking.
+    this.applyArmPose(this.armL, -1, -1.45, -0.31, this.carriedBounds);
+    this.applyArmPose(this.armR, 1, -1.45, 0.31, this.heldBounds);
+  }
+
+  /** Hold a poster upright at its original size with the print facing out. */
+  carryPoster(obj: THREE.Object3D | null) {
+    this.carry(null);
+    if (!obj) return;
+    this.posterCarry = true;
+    this.posePosterArms();
+    obj.removeFromParent();
+    obj.position.set(0, 0, 0);
+    obj.rotation.set(0, 0, 0);
+    obj.scale.setScalar(1 / this.model.scale.x);
+    const bounds = new THREE.Box3().setFromObject(obj, true);
+    const palm = new THREE.Vector3(0, -HAND_CENTER, 0).applyEuler(this.armL.rotation).add(this.armL.position);
+    const sideGap = Math.max(0, bounds.min.x - palm.x);
+    const palmDepthAtEdge = Math.sqrt(Math.max(0, HAND_RADIUS ** 2 - sideGap ** 2));
+    obj.position.set(
+      0,
+      palm.y - THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, 0.8),
+      // 1 cm more so the head's talking nod never reaches the frame.
+      palm.z + palmDepthAtEdge + ARM_GAP + 0.01 - bounds.min.z
+    );
+    this.carrier = new THREE.Group();
+    this.carrier.add(obj);
+    this.model.add(this.carrier);
+  }
 
   /**
    * Carry something in the left hand by its handle (a shopping basket, origin at its bottom,
@@ -1139,6 +1174,7 @@ export class Character {
   carry(obj: THREE.Object3D | null, handle = 0.33) {
     this.carrier?.removeFromParent();
     this.carrier = null;
+    this.posterCarry = false;
     this.carriedBounds.makeEmpty();
     if (!obj) return;
     const s = this.look.scale ?? 1;
@@ -1156,7 +1192,7 @@ export class Character {
     holder.rotation.set(-this.armL.rotation.x, 0, -this.armL.rotation.z, "ZYX");
   }
 
-  /** What the left hand carries, if anything. */
+  /** What the character carries, if anything. */
   get carried(): THREE.Object3D | null {
     return this.carrier?.children[0] ?? null;
   }

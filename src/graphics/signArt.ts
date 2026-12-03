@@ -2,12 +2,8 @@
  * How the graphics shop's sign looks (2026-12-02): one renderer for the designer's live preview, the
  * board outside and the small copy inside, built from the saved SignDesign (never saved as an image).
  *
- * - typed:   the name in a big rounded font.
- * - letters: each handwritten letter is the child's own strokes, fitted into its letter cell; letters
- *            finished "with magic" (null) use the font. Strokes take the text colour; shapes never change.
- * - free:    the whole drawn sign, fitted to the board; an optional typed label goes in a small pill.
- * Decorations (any picture) sit where they were drawn (`decoAt`), behind the name.
- * Long names wrap onto two lines at a space before they would shrink below a readable size.
+ * Composed signs keep the name over full-board ink. Older signs keep their saved letter cells,
+ * decorations and freehand label placement.
  */
 import type { Art } from "../draw/art.ts";
 import { drawArtInto } from "../draw/artTexture.ts";
@@ -20,6 +16,54 @@ const CELL = 0.66;
 const SPACE = 0.38;
 /** Below this line height (share of the board's height) a long name wraps instead. */
 const MIN_LINE = 0.34;
+const MARGIN_X = 0.045;
+const MARGIN_Y = 0.1;
+const METRIC_SIZE = 1000;
+
+interface TextInk {
+  left: number;
+  right: number;
+  ascent: number;
+  descent: number;
+}
+
+interface FittedText {
+  fontSize: number;
+  width: number;
+  height: number;
+  /** Baseline positions relative to the top left of the fitted block, in ems. */
+  lines: { text: string; x: number; y: number }[];
+}
+
+/** Find the largest unclipped type size, comparing one line with every two-line word break. */
+export function fitSignText(
+  name: string, width: number, height: number, measure: (text: string) => TextInk, fraction = 1
+): FittedText | null {
+  const text = name.trim();
+  if (!text) return null;
+  const candidates = [[text]];
+  for (const space of text.matchAll(/ +/g)) {
+    const index = space.index ?? 0;
+    candidates.push([text.slice(0, index), text.slice(index + space[0].length)]);
+  }
+
+  let best: FittedText | null = null;
+  for (const candidate of candidates) {
+    const ink = candidate.map(measure);
+    const w = Math.max(...ink.map((m) => m.left + m.right));
+    let h = 0;
+    const positions = ink.map((m, i) => {
+      if (i) h += 0.14;
+      const lineWidth = m.left + m.right;
+      const line = { text: candidate[i], x: (w - lineWidth) / 2 + m.left, y: h + m.ascent };
+      h += m.ascent + m.descent;
+      return line;
+    });
+    const fontSize = Math.min(width * (1 - 2 * MARGIN_X) / w, height * (1 - 2 * MARGIN_Y) / h) * fraction;
+    if (!best || fontSize > best.fontSize) best = { fontSize, width: w * fontSize, height: h * fontSize, lines: positions };
+  }
+  return best;
+}
 
 function recolour(a: Art, c: string): Art {
   return { ...a, strokes: a.strokes.map((s) => ({ ...s, c })), fills: a.fills?.map((f) => ({ ...f, c })) };
@@ -71,6 +115,46 @@ export function letterCells(d: Pick<SignDesign, "name" | "layout">): { i: number
   return cells;
 }
 
+function measureSignType(g: CanvasRenderingContext2D, text: string): TextInk {
+  const m = g.measureText(text);
+  return {
+    left: m.actualBoundingBoxLeft / METRIC_SIZE,
+    right: m.actualBoundingBoxRight / METRIC_SIZE,
+    ascent: m.actualBoundingBoxAscent / METRIC_SIZE,
+    descent: m.actualBoundingBoxDescent / METRIC_SIZE
+  };
+}
+
+/** Shared by the editor's move controls and each rendered copy of the sign. */
+export function composedSignLayout(g: CanvasRenderingContext2D, d: SignDesign, width: number, height: number) {
+  const fraction = d.textSize === "fill" ? 1 : d.textSize ?? 1;
+  let dx = 0, dy = 0, s = d.layout.s;
+  let fit: FittedText | null = null;
+  if (d.method === "letters") {
+    const cells = letterCells({ name: d.name, layout: { x: 0.5, y: 0.5, s: 1 } });
+    for (const c of cells) {
+      dx = Math.max(dx, 0.5 - c.x, c.x + c.w - 0.5);
+      dy = Math.max(dy, 0.5 - c.y, c.y + c.h - 0.5);
+    }
+    if (dx && dy) s = Math.min((0.5 - MARGIN_X) / dx, (0.5 - MARGIN_Y) / dy) * fraction;
+    dx *= s;
+    dy *= s;
+  } else {
+    g.save();
+    g.font = `bold ${METRIC_SIZE}px ${SIGN_FONT}`;
+    g.textAlign = "left";
+    g.textBaseline = "alphabetic";
+    fit = fitSignText(d.name, width, height, (text) => measureSignType(g, text), fraction);
+    g.restore();
+    if (fit) {
+      dx = fit.width / (2 * width);
+      dy = fit.height / (2 * height);
+    }
+  }
+  const clamp = (v: number, radius: number) => Math.max(radius, Math.min(1 - radius, v));
+  return { fit, layout: { x: clamp(d.layout.x, dx + MARGIN_X), y: clamp(d.layout.y, dy + MARGIN_Y), s } };
+}
+
 /** Render a sign onto a canvas of width `px` (height from the board's aspect). */
 export function renderSign(d: SignDesign, px = 1024, canvas = document.createElement("canvas")): HTMLCanvasElement {
   const W = (canvas.width = px);
@@ -86,6 +170,24 @@ export function renderSign(d: SignDesign, px = 1024, canvas = document.createEle
   g.lineWidth = H * 0.035;
   g.strokeStyle = shade(d.bg, 0.78);
   g.stroke();
+  if (d.textSize !== undefined) {
+    g.save();
+    g.clip();
+    if (d.free) drawArtInto(g, d.free, 0, 0, W, H, { pad: 0, autoFill: false });
+    const { fit, layout } = composedSignLayout(g, d, W, H);
+    if (fit) {
+      const zoom = fit.fontSize / METRIC_SIZE;
+      g.translate(layout.x * W - fit.width / 2, layout.y * H - fit.height / 2);
+      g.scale(zoom, zoom);
+      g.font = `bold ${METRIC_SIZE}px ${SIGN_FONT}`;
+      g.textAlign = "left";
+      g.textBaseline = "alphabetic";
+      g.fillStyle = d.fg;
+      for (const line of fit.lines) g.fillText(line.text, line.x * METRIC_SIZE, line.y * METRIC_SIZE);
+    } else if (d.method === "letters") drawLetters(g, { ...d, layout }, W, H);
+    g.restore();
+    return canvas;
+  }
   if (d.deco && d.decoAt) {
     const b = d.decoAt;
     drawArtInto(g, d.deco, b.x * W, b.y * H, b.w * W, b.h * H, { pad: 0, autoFill: false });
@@ -111,6 +213,11 @@ export function renderSign(d: SignDesign, px = 1024, canvas = document.createEle
     }
     return canvas;
   }
+  drawLetters(g, d, W, H);
+  return canvas;
+}
+
+function drawLetters(g: CanvasRenderingContext2D, d: SignDesign, W: number, H: number) {
   for (const c of letterCells(d)) {
     const ch = d.name[c.i];
     const art = d.method === "letters" ? d.letters[c.i] : null;
@@ -125,5 +232,4 @@ export function renderSign(d: SignDesign, px = 1024, canvas = document.createEle
       g.fillText(ch, x + w / 2, y + h * 0.55, w * 1.05);
     }
   }
-  return canvas;
 }

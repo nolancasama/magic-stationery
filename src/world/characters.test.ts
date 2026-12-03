@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CAST } from "../game/cast.ts";
 import { buildBat, buildPlayBall, buildRacket } from "../objects/gym.ts";
 import { buildBasket } from "../objects/market.ts";
+import { buildProduct } from "../objects/products.ts";
 import { Character, type Pose } from "./characters.ts";
 
 vi.mock("./materials.ts", async (importOriginal) => ({
@@ -142,6 +143,58 @@ function propClearance(c: Character, obj: THREE.Object3D): number {
 }
 
 describe("character arm poses", () => {
+  it("holds Ms. Mori's poster upright and clear while receiving, talking, walking and turning", () => {
+    const c = new Character(CAST.mori.look);
+    const poster = buildProduct("poster", null).root;
+    c.place(3, -2, 0.73);
+    c.emote("give", 0.8);
+    c.update(1 / 30);
+    c.carryPoster(poster);
+
+    const check = (pose: string) => {
+      c.root.updateMatrixWorld(true);
+      const box = modelBounds(c, poster);
+      expect(propClearance(c, poster), pose).toBeGreaterThan(0.001);
+      expect(box.min.z - modelBounds(c, c.head).max.z, pose).toBeGreaterThan(0.001);
+      for (const arm of [c.armL, c.armR]) {
+        const inModel = (distance: number) => c.model.worldToLocal(arm.localToWorld(new THREE.Vector3(0, -distance, 0)));
+        // The sleeve's nearest end and the hand are separate rounded shapes.
+        expect(box.distanceToPoint(inModel(0.215)) - 0.055, pose).toBeGreaterThan(0.001);
+        expect(box.distanceToPoint(inModel(0.29)) - 0.062, pose).toBeGreaterThan(0.001);
+        expect(box.distanceToPoint(inModel(0.29)) - 0.062, pose).toBeLessThan(0.01);
+        expect(armClearance(c, arm), pose).toBeGreaterThan(0.002);
+      }
+      const rotation = poster.getWorldQuaternion(new THREE.Quaternion());
+      expect(new THREE.Vector3(0, 1, 0).applyQuaternion(rotation).y, pose).toBeCloseTo(1);
+      const front = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation);
+      expect(front.dot(new THREE.Vector3(Math.sin(c.heading), 0, Math.cos(c.heading))), pose).toBeCloseTo(1);
+    };
+    check("receive");
+    for (const pose of ["cheer", "talk", "idle"] as const) {
+      c.emote(pose, 1.5);
+      for (let frame = 0; frame < 30; frame++) {
+        c.update(1 / 30);
+        check(pose);
+      }
+    }
+    void c.walkTo(6, -2);
+    for (let frame = 0; frame < 32; frame++) {
+      c.update(1 / 30);
+      check("walk");
+    }
+    expect(c.moving).toBe(true);
+    c.tuckArms = true;
+    const before = c.heading;
+    void c.walkTo(c.position.x, 0);
+    for (let frame = 0; frame < 32; frame++) {
+      c.update(1 / 30);
+      check("turn and cross doorway");
+    }
+    expect(Math.abs(c.heading - before)).toBeGreaterThan(1);
+    c.carry(null);
+    expect(c.carried).toBeNull();
+  });
+
   it.each(Object.values(CAST))("keeps $name's arm segments clear in every pose and with props", ({ look }) => {
     const c = new Character(look);
     const racket = buildRacket(null);
