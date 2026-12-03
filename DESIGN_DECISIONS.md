@@ -16,6 +16,18 @@ Git is the source of truth for detailed code-change history.
 
 > If a future developer or AI could reasonably ask, "Why is it designed this way?", record the answer here.
 
+## 2026-12-03 — Space to enter / leave
+
+- **What:** In town, Space uses the same building travel as a click. The nearest unlocked door
+  gets a bilingual label within 1.2 m and keeps it until the player is more than 1.6 m away
+  or another eligible door is nearer. Inside, Space confirms the existing door bubble.
+- **Why:** Children can move between town and rooms without switching to the pointer. A stationary
+  player can enter, and a moving player must travel within 60° of the direction to the door.
+  The distance band keeps the label steady near the edge of its range. One fresh Space press
+  acts at a time, and active dialogue, speech, menus and focused controls keep their own keys.
+- **Rejected:** Entering automatically on proximity, which would take children into a shop while
+  passing its door.
+
 ## 2026-11-23 — The plan review (user plan "Magic Stationery — Restore the World")
 
 Claude reviewed the plan as product lead, at the user's request ("accept, reject, modify, or add"),

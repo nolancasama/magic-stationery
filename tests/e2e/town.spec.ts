@@ -1,9 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
+import { completePlace } from "../../src/game/debug.ts";
+import { defaults, type ToySave } from "../../src/game/save.ts";
+import { doorInsideX } from "../../src/world/areas/room.ts";
 
 interface Api {
   game: Game;
   state(): { area: string | null; waiting: string; townGuide: Game["townGuideState"] };
+  clickSlot(id: string): boolean;
+  drawExample(word: "panda"): boolean;
 }
 
 async function waitForTown(page: Page) {
@@ -248,4 +253,183 @@ test("a town ground click walks, but a building click enters directly", async ({
   const result = (await entry())!;
   expect(result.enteredAt).toBeLessThan(1500);
   expect(result.moved).toBeLessThan(0.05);
+});
+
+const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
+const navShot = (page: Page, name: string) => page.screenshot({ path: `.ai/s2-shots/nav/${name}.png` });
+const doorState = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.doorShortcutState);
+
+async function setUpToyVisit(page: Page) {
+  const save = defaults();
+  save.started = true;
+  save.settings.mic = false;
+  completePlace(save, "store");
+  await page.addInitScript((save) => localStorage.setItem("ms.save.v1", JSON.stringify(save)), save);
+  await page.goto("/?e2e=1&debug=1&go=1&speed=3");
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api | undefined)?.state()), {
+    timeout: 20_000, message: precondition("town is ready for travel")
+  }).toMatchObject({ area: "town", waiting: "place" });
+}
+
+async function standAtEntrance(page: Page, place: "toys" | "store", offset: number) {
+  await page.evaluate(({ place, offset }) => {
+    const { game } = window.__ms as unknown as Api;
+    const { door } = game.town.places[place];
+    game.player.stop();
+    game.player.place(door.x, door.z + offset);
+  }, { place, offset });
+  // The door shortcut reads the last frame's movement; let a frame pass so the teleport is not a "walk".
+  await page.waitForFunction(() => {
+    const move = (window.__ms as unknown as { game: { townMovement: { x: number; y: number } } }).game.townMovement;
+    return move.x === 0 && move.y === 0;
+  });
+}
+
+async function cameraSettled(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const { engine } = (window.__ms as unknown as Api).game;
+    return engine.camPos.distanceTo(engine.goalPos);
+  }), { message: precondition("camera reached its view") }).toBeLessThan(0.05);
+}
+
+test("Space enters an unlocked door, and one finished toy survives leaving by Space and Home", async ({ page }) => {
+  test.setTimeout(120_000);
+  await setUpToyVisit(page);
+  const prompt = page.locator("[data-test=door-enter]");
+  await standAtEntrance(page, "store", 0.8);
+  await expect(prompt, precondition("Stationery Store entrance is framed")).toBeVisible();
+  await expect(prompt).toContainText("Stationery Store");
+  await cameraSettled(page);
+  await navShot(page, "store-space-enter");
+
+  await standAtEntrance(page, "toys", 0.8);
+  await expect.poll(async () => (await doorState(page)).entrance).toBe("toys");
+  await expect(prompt).toContainText("Space — Enter");
+  await expect(prompt).toContainText("スペースキーで はいる");
+  await cameraSettled(page);
+  await navShot(page, "toys-space-enter");
+
+  await standAtEntrance(page, "toys", 1.4);
+  await expect.poll(async () => (await doorState(page)).entrance).toBe("toys");
+  await standAtEntrance(page, "toys", 1.8);
+  await expect(prompt).toBeHidden();
+  await standAtEntrance(page, "toys", 1.4);
+  await expect(prompt).toBeHidden();
+  await standAtEntrance(page, "toys", 0.8);
+  await expect(prompt).toBeVisible();
+  await page.keyboard.down("d");
+  try {
+    await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.player.moving), {
+      intervals: [20], message: precondition("the player is walking past the door")
+    }).toBe(true);
+    await expect(prompt, precondition("the prompt is still up during the pass")).toBeVisible();
+    await page.keyboard.press("Space");
+    expect(await page.evaluate(() => (window.__ms as unknown as Api).state().waiting)).toBe("place");
+  } finally {
+    await page.keyboard.up("d");
+  }
+  await standAtEntrance(page, "toys", 0.8);
+  await expect(prompt).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", repeat: true })));
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).state().waiting)).toBe("place");
+  await page.keyboard.press("Space");
+
+  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  const intro = page.locator(".dialogue:not(.hidden) .en").filter({ hasText: "Hello! Welcome to my toy store!" });
+  await expect(intro, precondition("initial entry played Tomo's introduction")).toBeVisible({ timeout: 15_000 });
+  await expect(next).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect(page.locator(".dialogue:not(.hidden) .en")).toHaveText("Oh no! My toys are missing!");
+
+  const choosing = () => page.evaluate(() => {
+    const { game } = window.__ms as unknown as Api;
+    return game.area === "toys" && !game.scripting && game.waitingFor.startsWith("slot:") &&
+      game.waitingFor.split(/[,:]/).includes("plush");
+  });
+  await expect.poll(async () => {
+    if (await choosing()) return true;
+    if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    return false;
+  }, { timeout: 20_000, message: precondition("all first-order displays are available") }).toBe(true);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).clickSlot("plush"))).toBe(true);
+
+  const stage = page.locator("[data-test=toy-stage]");
+  const done = stage.locator("[data-test=toy-done]");
+  const finishDrawing = page.locator("[data-test=draw-finish]");
+  const draw = page.locator(".draw-head .title .word");
+  const answer = (phrases: string[]) => page.locator(phrases.map((phrase) =>
+    `.ask:not(.hidden) .say-card.tappable[data-phrase="${phrase}"]`).join(", "));
+  const orderAnswer = answer(["whatAnimalDoYouWant", "yesItCan", "jump"]);
+  await expect.poll(async () => {
+    if (await stage.getByText("Well done!", { exact: false }).isVisible()) return true;
+    if (await orderAnswer.isVisible()) await orderAnswer.click();
+    else if (await finishDrawing.isVisible() && await page.evaluate(() => (window.__ms as unknown as Api).game.waitingFor === "draw")) {
+      await expect(draw).toHaveText("panda");
+      expect(await page.evaluate(() => (window.__ms as unknown as Api).drawExample("panda"))).toBe(true);
+    } else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    return false;
+  }, { timeout: 40_000, message: precondition("the plush was drawn and its three commands completed") }).toBe(true);
+  await done.click();
+  const handoffAnswer = answer(["hereYouAre", "youreWelcome"]);
+  await expect.poll(async () => {
+    if (await choosing()) return true;
+    if (await handoffAnswer.isVisible()) await handoffAnswer.click();
+    else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    return false;
+  }, { timeout: 20_000, message: precondition("the customer took the plush and the shop returned to idle") }).toBe(true);
+  const persistedToys = () => page.evaluate(() => JSON.parse(localStorage.getItem("ms.save.v1") ?? "{}").toys as ToySave);
+  const completed = await persistedToys();
+  expect(completed.steps).toEqual(["toyIntro", "plush"]);
+  expect(completed.designs.plush).toHaveLength(1);
+
+  const inside = await page.evaluate(() => (window.__ms as unknown as Api).game.room.door);
+  await page.evaluate(({ x, z }) => {
+    const { game } = window.__ms as unknown as Api;
+    game.player.stop();
+    game.player.place(x, z);
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, { x: doorInsideX(inside), z: inside.z });
+  const leave = page.locator("[data-test=door-leave-shortcut]");
+  await expect(leave, precondition("inside door bubble is open")).toBeVisible();
+  await expect(leave).toContainText("Space — Leave");
+  await expect(leave).toContainText("スペースキーで でる");
+  await cameraSettled(page);
+  await navShot(page, "toys-space-leave");
+  await page.keyboard.press("Space");
+  await waitForTown(page);
+
+  for (const visit of [1, 2]) {
+    await expect(prompt, precondition(`outside the Toy Store before revisit ${visit}`)).toBeVisible();
+    await page.keyboard.press("Space");
+    // Intro waits for input. Reaching the chooser without advancing lines proves it was skipped.
+    await expect.poll(choosing, { timeout: 15_000 }).toBe(true);
+    expect(await persistedToys()).toEqual(completed);
+    expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.toys)).toEqual(completed);
+    if (visit === 1) {
+      await page.locator("[data-test=town]").click();
+      await waitForTown(page);
+      await page.locator("[data-test=town]").blur();
+    }
+  }
+});
+
+test("capture the Toy Store roof pinwheel from the street, at an angle, and on the map", async ({ page }) => {
+  await setUpToyVisit(page);
+  const map = page.locator("[data-test=map]");
+  await map.click();
+  await expect(map, precondition("the town map is open")).toHaveAttribute("aria-pressed", "true");
+  await cameraSettled(page);
+  await navShot(page, "roof-pinwheel-map");
+
+  // Keep the map's static camera while framing the same roof from two street-side angles.
+  for (const [name, x, y, z] of [["street", 1.4, 1.65, 8], ["angled", 5, 6, 7]] as const) {
+    await page.evaluate(({ x, y, z }) => {
+      const { game } = window.__ms as unknown as Api;
+      const origin = game.town.places.toys.group.position;
+      game.engine.focus({ x: origin.x + x, y, z: origin.z + z },
+        { x: origin.x + 1.4, y: 4.1, z: origin.z + 0.68 }, true);
+    }, { x, y, z });
+    await cameraSettled(page);
+    await navShot(page, `roof-pinwheel-${name}`);
+  }
 });
