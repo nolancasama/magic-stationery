@@ -3,13 +3,37 @@
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
-§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-11-28 testing workflow pilot). All five places built.
+§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-03 store refinement). All five places built.
 
-**Live (`main` 4cdf87d, deployed 2026-12-02):** https://nolancasama.github.io/magic-stationery/ — includes the
-Toy Store and Graphics Shop (DESIGN_DECISIONS 2026-12-02); live site checked in a browser (all seven places in the
-town, toy store intro, no page errors). Pre-push: typecheck clean, 524/524 unit, Tier 1 e2e 31/31 (16.2 min, one
-worker, Apple A18 Pro ANGLE Metal) and fixes + graphics specs 18/18 after the last draw-panel tweak.
-Public repo, GitHub Pages via Actions. Working clone: ~/Projects/ESL-Games/magic-stationery.
+**Live (`main`, store-refinement pass pushed 2026-12-03):** https://nolancasama.github.io/magic-stationery/.
+Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
+~/Projects/magic-stationery (MacBook).
+
+## Store refinement pass (2026-12-03; DESIGN_DECISIONS "Plan review: Toy Store, Graphics Shop and Store Interaction Refinement")
+Three Codex slices via the router in worktrees (`shops2-toys`, `shops2-gfx`, `shops2-nav`), reviewed, test-fixed
+and merged by Claude; pinwheel + Tomo/Iro town lines by Claude directly.
+- Space: `doorExit.ts` `canUseDoorShortcut` / `movingTowardDoor`, `Game.updateTownDoorPrompt` / `useDoorShortcut`
+  (nearest open door within 1.2 m, kept to 1.6 m; stationary or moving within 60° of the door; no key repeat);
+  HUD `setTownDoorPrompt` ("Space — Enter") and "Space — Leave" inside the door bubble.
+- Toy Store: orders ask product then colour (all five kinds); mandatory body drawing per kind ("Design your
+  kite / car / spinning top / kendama ball!", "Draw your stuffed animal!"); optional picture for kite / car / top
+  after a category suggestion (animal / fruit / sports) with Add a Picture / No Thanks; `CreatedToyDesign`
+  (`creation: "body"`, `art`, `color`, `decoration?`) in `save.ts` — older designs keep their render paths;
+  Stop/Cancel with "Stop this order?" at every step; kendama handle is fixed wood.
+- Graphics: one-screen sign editor (`ui/signDesigner.ts`): canvas first, example chips, typed text layer with
+  Small/Medium/Large/Fill Sign + move + remove, Write Letters; `SignDesign.textSize`; `Character.carryPoster`
+  (both hands, upright); `ClassroomArea.setPoster` via `shopDecor.syncClassroomDecor` (commission = `designs.poster[0]`).
+- Evidence: `.ai/s2-shots/` in each worktree (toys / gfx / nav); scripts `shops-shots.mjs`, `gfx2-shots.mjs`.
+- Verification (MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck clean; 610/610 unit; Tier 1 on the
+  merged tree 32/35 (19.0 min) — the three were two Taro stroll-timing flakes (then 6/6 with --repeat-each=3) and
+  the new Space test; after test-only fixes town.spec 5/5 apart from one more Taro flake, afterTalk 4/4. Full
+  Tier 1 not re-run after those test-only edits. Screenshots judged: kite/top/kendama design canvases, kite flying,
+  car racing with the child's body, top spinning, kendama ball in the Big Cup, plush, shelves, sign editor with
+  Fill Sign, finished sign outside, Ms. Mori receiving/walking with the poster, classroom poster, Tomo and Iro
+  talking in town, Space prompts, rooftop pinwheel (street, angled, map).
+- Space test simplified: it starts with one finished toy in the save (a whole order is played in toyStore.spec).
+- Not verified: Chromebook performance; Ms. Mori turning with the poster (shot blocked by the T-shirt stand; unit
+  clearance test covers it); the pinwheel in motion (geometry is no longer coplanar).
 
 **Models:**
 - Sketch model (`public/models/sketch-model.bin`, 138 Quick, Draw! classes): int8 top-1 79.9%, top-3 93.2%.
@@ -325,11 +349,16 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   reviewed and accepted by Claude.
 - Corrective pass 2026-11-29 (pushed 2026-11-30): speech startup (Codex, SUCCESS), owner transitions and
   visuals (Codex; both runs stopped when Codex usage ran out, output reviewed and finished by Claude),
-  doorway crossings (Claude). Speech and visual slices ran in worktrees, now merged and removed. Nothing in flight.
+  doorway crossings (Claude). Speech and visual slices ran in worktrees, now merged and removed.
+- Store refinement 2026-12-03: three Codex slices (toys SUCCESS; graphics and Space/owners unvalidated because
+  Codex's sandbox could not write `node_modules` through the worktree symlink), all reviewed, tested and merged
+  by Claude. Nothing in flight. Worktrees `../ms-toys`, `../ms-gfx`, `../ms-nav` can be removed (their
+  `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
-- (2026-12-03) On a real
-  Chromebook with a microphone: make one toy of each kind, and read the speech summary in `?debug=1`.
+- (2026-12-03) On a real Chromebook with a microphone: make one toy of each kind with and without a picture,
+  stop an order midway, enter and leave shops with Space, make a sign with Fill Sign; read the speech summary
+  in `?debug=1`. Watch whether Space feels reliable when the child walks up to a door and stops.
 - (2026-11-30) Corrective pass committed and pushed to main (Pages deploy via Actions): speech one-press startup + in-memory
   diagnostics (`?debug=1`, `window.__ms.speechAttempts()`), owners inside until the first exit then at
   `OWNER_STATIONS` in town with outdoor rewards, register key presses, pencil hat fit, shared door casings,

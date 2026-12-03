@@ -16,6 +16,27 @@ Git is the source of truth for detailed code-change history.
 
 > If a future developer or AI could reasonably ask, "Why is it designed this way?", record the answer here.
 
+## 2026-12-03 — Plan review: "Toy Store, Graphics Shop and Store Interaction Refinement" (Claude as product lead)
+
+The user asked Claude to accept, reject, modify or add to their 22-part plan. It replaces parts of the 2026-12-02
+overhaul (picture-first toys, kendama handle drawing, soccer ball on the top, sign mode chooser). Implemented in
+three parallel slices through the worker router (toy store / graphics shop / Space key + owners), reviewed by Claude.
+- **Accepted:** Space to enter and leave; leaving any time between activities and a confirmed Stop during one;
+  colour + the child's own toy design mandatory and pictures optional; kendama ball only; top without the soccer
+  ball; sign editor opening on the canvas with examples below and Fill Sign; poster-specific carrying; the
+  commission in Ms. Mori's classroom; the rooftop pinwheel rebuilt as four separate wedges in front of the pole.
+- **Corrected:** the plan's code finding for the owners (missing `TOWN_TALK` entries) only removed their small talk,
+  because `pickTalk` falls back to "Hello!"; the indoor blocker was the restored shop's display wait, already
+  replaced by `pickSlot(..., { idle: true })`. Tomo and Iro got their own town lines, and an e2e test now proves
+  both talk in town, give their reward once and keep talking.
+- **Modified:** the optional picture is offered for kite, car and top only (the kendama ball and the stuffed
+  animal already *are* the child's drawing, so a second picture added nothing). Recognition never rejects an
+  optional picture; it only lets the customer name a match ("A panda! I love it!"). Stopping mid-order is offered
+  at step boundaries (menus, drawing panels, minigames), not in the middle of a spoken line. The classroom shows
+  the commission (`designs.poster[0]`), never the shop's display choice.
+- **Not possible here:** "Chromebook-like performance settings" — this machine runs hardware Chromium only;
+  real Chromebook performance stays unverified.
+
 ## 2026-12-03 — Space to enter / leave
 
 - **What:** In town, Space uses the same building travel as a click. The nearest unlocked door

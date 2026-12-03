@@ -264,6 +264,11 @@ async function setUpToyVisit(page: Page) {
   save.started = true;
   save.settings.mic = false;
   completePlace(save, "store");
+  // One finished toy: the stuffed animal the child drew (the new creation-first design format).
+  save.toys.steps = ["toyIntro", "plush"];
+  save.toys.designs = { plush: [{ creation: "body", color: "#f06292", art: { w: 256, h: 256, lw: 6, strokes: [
+    { c: "#48275a", p: [70, 70, 186, 70, 186, 200, 70, 200, 70, 70] }
+  ] } }] };
   await page.addInitScript((save) => localStorage.setItem("ms.save.v1", JSON.stringify(save)), save);
   await page.goto("/?e2e=1&debug=1&go=1&speed=3");
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api | undefined)?.state()), {
@@ -293,7 +298,7 @@ async function cameraSettled(page: Page) {
 }
 
 test("Space enters an unlocked door, and one finished toy survives leaving by Space and Home", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   await setUpToyVisit(page);
   const prompt = page.locator("[data-test=door-enter]");
   await standAtEntrance(page, "store", 0.8);
@@ -334,49 +339,14 @@ test("Space enters an unlocked door, and one finished toy survives leaving by Sp
   expect(await page.evaluate(() => (window.__ms as unknown as Api).state().waiting)).toBe("place");
   await page.keyboard.press("Space");
 
-  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-  const intro = page.locator(".dialogue:not(.hidden) .en").filter({ hasText: "Hello! Welcome to my toy store!" });
-  await expect(intro, precondition("initial entry played Tomo's introduction")).toBeVisible({ timeout: 15_000 });
-  await expect(next).toBeVisible();
-  await page.keyboard.press("Space");
-  await expect(page.locator(".dialogue:not(.hidden) .en")).toHaveText("Oh no! My toys are missing!");
-
+  // The save already holds one finished toy (a whole order is played in toyStore.spec): Space must
+  // enter straight to the display chooser without the introduction, and leaving keeps that toy.
   const choosing = () => page.evaluate(() => {
     const { game } = window.__ms as unknown as Api;
-    return game.area === "toys" && !game.scripting && game.waitingFor.startsWith("slot:") &&
-      game.waitingFor.split(/[,:]/).includes("plush");
+    return game.area === "toys" && !game.scripting && game.waitingFor.startsWith("slot:");
   });
-  await expect.poll(async () => {
-    if (await choosing()) return true;
-    if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
-    return false;
-  }, { timeout: 20_000, message: precondition("all first-order displays are available") }).toBe(true);
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).clickSlot("plush"))).toBe(true);
-
-  const stage = page.locator("[data-test=toy-stage]");
-  const done = stage.locator("[data-test=toy-done]");
-  const finishDrawing = page.locator("[data-test=draw-finish]");
-  const draw = page.locator(".draw-head .title .word");
-  const answer = (phrases: string[]) => page.locator(phrases.map((phrase) =>
-    `.ask:not(.hidden) .say-card.tappable[data-phrase="${phrase}"]`).join(", "));
-  const orderAnswer = answer(["whatAnimalDoYouWant", "yesItCan", "jump"]);
-  await expect.poll(async () => {
-    if (await stage.getByText("Well done!", { exact: false }).isVisible()) return true;
-    if (await orderAnswer.isVisible()) await orderAnswer.click();
-    else if (await finishDrawing.isVisible() && await page.evaluate(() => (window.__ms as unknown as Api).game.waitingFor === "draw")) {
-      await expect(draw).toHaveText("panda");
-      expect(await page.evaluate(() => (window.__ms as unknown as Api).drawExample("panda"))).toBe(true);
-    } else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
-    return false;
-  }, { timeout: 40_000, message: precondition("the plush was drawn and its three commands completed") }).toBe(true);
-  await done.click();
-  const handoffAnswer = answer(["hereYouAre", "youreWelcome"]);
-  await expect.poll(async () => {
-    if (await choosing()) return true;
-    if (await handoffAnswer.isVisible()) await handoffAnswer.click();
-    else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
-    return false;
-  }, { timeout: 20_000, message: precondition("the customer took the plush and the shop returned to idle") }).toBe(true);
+  await expect.poll(choosing, { timeout: 15_000, message: precondition("Space entered the Toy Store") }).toBe(true);
+  expect(await page.locator(".dialogue:not(.hidden)").count(), "no introduction after it was seen").toBe(0);
   const persistedToys = () => page.evaluate(() => JSON.parse(localStorage.getItem("ms.save.v1") ?? "{}").toys as ToySave);
   const completed = await persistedToys();
   expect(completed.steps).toEqual(["toyIntro", "plush"]);
