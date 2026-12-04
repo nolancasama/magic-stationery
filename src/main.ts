@@ -28,6 +28,11 @@ const DEBUG = params.has("debug");
 
 async function boot() {
   const app = document.getElementById("app") as HTMLElement;
+  if (params.get("scene") === "bike") {
+    const { openBikeScene } = await import("./game/bike/debugScene.ts");
+    openBikeScene(app, params);
+    return;
+  }
   if (DEBUG) loadDebugUnlock();
   const game = new Game(app);
   if (DEBUG) installDebugPanel(game);
