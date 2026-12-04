@@ -1128,3 +1128,30 @@ Accepted: the whole plan. No save-schema change. What was decided:
 - **Town labels hide while the drawing panel is open.**
 - **Bookstore shelves**: boards and back are inset and shallower than the side panels (no shared planes) instead of
   depth offsets; `bookstore.test.ts` looks for coplanar surfaces of different colours.
+
+## 2026-12-05 — Plan review: bicycle ergonomics, zoo entrance, postgame discovery, Flower Book, 2.5D toys, bus engineering (user plan; Claude as lead)
+
+Accepted with changes. Five slices routed through the worker router (bike; zoo gate; discovery + flowers; bus; toys).
+
+- **Bicycle seat and handlebars are constrained while dragging** to a region computed from the hubs, crank, wheel
+  radii and the rider's leg/arm lengths (not a fixed pixel line), with a faint guide. A saved design outside it gets an
+  "incomplete" problem with the plan's wording; a bike already restored stays restored and rides (the rider clamps).
+  *Rejected:* letting the child drop the part anywhere and only complaining at Test (the stretched rider is the bug).
+- **Rider limbs keep their length** (at most a few percent of give); reach comes from leaning the torso (capped) and
+  bending elbows/knees in a rider-only two-segment limb. The shared `Character` is not changed for other scenes.
+- **Labels and Undo/Clear sit in a reserved header strip at the top of each drawing region**, outside the ink area.
+- **Zoo gate about 4.2 zoo units wide**, still front-right, recentred so it stays inside the fence; the town gate may be
+  nudged so the two read the same. *Rejected:* keeping 1.4 and only widening the arch.
+- **Discovery states are derived from the save, no new progress fields**: not started / started (art saved, not
+  finished) / done. Markers live on the 🗺️ map with a compact list there (the "journal"), not as sparkles in the 3D town.
+  The festival hint is one line added to the existing unlock announcement, shown once.
+- **Flower Book keeps numeric design indices** (no switch to ids, so nothing to migrate); the four-design cap becomes a
+  generous cap (24) guarded by the save's own success result; a design can be removed only when no bed uses it (beds
+  re-indexed). A failed save says so and never shows success. Never substitute an older flower.
+- **Bus door: min 1.5 m clear height (1.7 preferred), 0.7 m wide, sill within a step of the road**, all measured inside
+  the drawn silhouette at world scale; it must also clear Mr. Sato's height. The opening is a real hole in the extruded
+  profile lined with a dark interior box, so the doorway is open, not a painted rectangle. Validation is a pure function
+  run once per drawing; a failure sends the child back to the drawing with their lines kept and the problem marked.
+  A saved bus that fails the new rules keeps its old fit, stays restored, and the bus stop offers a redesign.
+  *Rejected:* enlarging the door past the body (current behaviour) and replacing bad drawings with a stock bus.
+- **2.5D toys are for the shop display only**; the 2D minigames are untouched and read the same saved drawing.
