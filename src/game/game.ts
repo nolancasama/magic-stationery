@@ -418,6 +418,17 @@ export class Game {
     return persist(this.storage, this.save);
   }
 
+  /** Extra people a scene brings in (the Reading Time children): updated like the cast while added. */
+  addExtra(c: Character) {
+    if (!this.characters.includes(c)) this.characters.push(c);
+  }
+
+  removeExtra(c: Character) {
+    const i = this.characters.indexOf(c);
+    if (i >= 0 && !Object.values(this.cast).includes(c) && c !== this.player) this.characters.splice(i, 1);
+    c.root.removeFromParent();
+  }
+
   /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save. */
   resetProgress() {
     const settings = this.save.settings;

@@ -28,6 +28,9 @@ export interface Look {
 
 export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit";
 
+const REACH_DOWN = new THREE.Vector3(0, -1, 0);
+const ARM_LENGTH = 0.29;
+
 export type Collide = (x: number, z: number, radius: number) => boolean;
 
 /** Key steering: an axis slide needs at least this share of the step, else the corner is rounded. */
@@ -793,6 +796,28 @@ export class Character {
     return false;
   }
 
+  /**
+   * A world point the right hand reaches for (2026-12-04: the Bookstore reader's hand follows the
+   * turning page's corner). Null = the ordinary arm pose.
+   */
+  reachTarget: THREE.Vector3 | null = null;
+  reachHand: "left" | "right" = "right";
+  private reaching: THREE.Group | null = null;
+  private readonly reachLocal = new THREE.Vector3();
+
+  private aimReach() {
+    const arm = this.reachHand === "left" ? this.armL : this.armR;
+    if (this.reaching && (!this.reachTarget || this.reaching !== arm)) { this.reaching.scale.y = 1; this.reaching = null; }
+    if (!this.reachTarget) return;
+    this.reaching = arm;
+    this.model.updateWorldMatrix(true, false);
+    const local = this.model.worldToLocal(this.reachLocal.copy(this.reachTarget)).sub(arm.position);
+    const length = local.length();
+    // The arm hangs along -y at rest; a gentle stretch reaches a little further than an arm's length.
+    arm.quaternion.setFromUnitVectors(REACH_DOWN, local.normalize());
+    arm.scale.y = THREE.MathUtils.clamp(length / ARM_LENGTH, 0.7, 1.5);
+  }
+
   update(dt: number) {
     this.time += dt;
     if (this.poseUntil <= this.time && this.pose !== this.basePose) this.pose = this.basePose;
@@ -1043,6 +1068,7 @@ export class Character {
       const p = THREE.MathUtils.clamp(this.pitchProgress, 0, 1);
       this.applyArmPose(this.armR, 1, lerp(-0.65, -1.45, p), lerp(1, 0.5, p), this.heldBounds);
     }
+    this.aimReach();
     if (this.registerPress !== null) {
       // A short downward tap, with the palm always above the register casing.
       // Lift beside the keyboard before swinging over it; a straight reach cuts through its underside.

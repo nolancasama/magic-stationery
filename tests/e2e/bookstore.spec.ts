@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+import { completePlace } from "../../src/game/debug.ts";
+import type { Game } from "../../src/game/game.ts";
+import { defaults } from "../../src/game/save.ts";
+
+type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; drawExample(w: string, c?: string): boolean; drawStrokes(d: unknown): void };
+const precondition = (m: string) => `HARNESS_PRECONDITION_FAILED - ${m}`;
+const WORDS = ["rabbit", "balloon", "tree", "bird"];
+const COLOURS: Record<string, string> = { rabbit: "#8d6e63", balloon: "#e53935", tree: "#43a047", bird: "#1e88e5" };
+
+async function start(page: Page, keep = false) {
+  if (!keep) {
+    const save = defaults();
+    save.started = true;
+    save.settings.mic = false;
+    for (const p of ["store", "school", "zoo", "market", "gym"] as const) completePlace(save, p);
+    if (!save.gym.steps.includes("festival")) save.gym.steps.push("festival");
+    await page.addInitScript((save) => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("ms.save.v1", JSON.stringify(save)); sessionStorage.setItem("seeded", "1"); } }, save);
+  }
+  await page.goto("/?e2e=1&speed=4");
+  await page.locator("[data-test=continue]").click();
+  await expect.poll(() => page.evaluate(() => {
+    const a = window.__ms as unknown as Api | undefined;
+    return a?.state().area === "town" && a.state().waiting === "place" && !a.game.scripting;
+  }), { timeout: 30_000, message: precondition("town ready") }).toBe(true);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).clickPlace("books"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("books");
+}
+
+const bs = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bookstore);
+
+/** Play the Bookstore until `until`: lines, drawings (each story word), page editor Next, named buttons. */
+async function play(page: Page, until: () => Promise<boolean>, o: { buttons?: string[]; editor?: "next" | "cancel"; scribbleFirst?: boolean; timeout?: number } = {}) {
+  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  let scribbled = !o.scribbleFirst;
+  await expect.poll(async () => {
+    if (await until()) return true;
+    if (await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen)) {
+      const title = (await page.locator(".draw-head .title").textContent()) ?? "";
+      const word = WORDS.find((w) => title.toLowerCase().includes(w));
+      if (word && !scribbled) {
+        scribbled = true;
+        await page.evaluate(() => (window.__ms as unknown as Api).drawStrokes({ strokes: [{ color: "#333333", points: Array.from({ length: 24 }, (_, i) => [i * 10, (i % 2) * 180]) }] }));
+        await page.waitForTimeout(1500);
+        expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen), "a scribble is refused").toBe(true);
+        return false;
+      }
+      if (word) await page.evaluate(([w, c]) => (window.__ms as unknown as Api).drawExample(w, c), [word, COLOURS[word]] as const);
+      return false;
+    }
+    const editor = page.locator(`[data-test=story-page-${o.editor ?? "next"}]`);
+    if (await editor.isVisible()) { await editor.click().catch(() => {}); return false; }
+    for (const t of o.buttons ?? []) {
+      const b = page.locator(`[data-test=${t}]`);
+      if (await b.isVisible()) { await b.click().catch(() => {}); return false; }
+    }
+    if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    return false;
+  }, { timeout: o.timeout ?? 120_000, intervals: [200, 300] }).toBe(true);
+}
+
+test("illustrate, leave and resume, Reading Time restores once, browse and redraw after reload", async ({ page }) => {
+  test.setTimeout(420_000);
+  await start(page);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBeCloseTo(0.1);
+
+  // Pages 1 and 2 (the rabbit drawn once after a refused scribble, then the balloon).
+  await play(page, async () => (await bs(page)).pages[1].done, { scribbleFirst: true });
+  let s = await bs(page);
+  expect(Object.keys(s.art).sort()).toEqual(["balloon", "rabbit"]);
+  expect(s.pages[1].items.map((i) => i.ref).sort()).toEqual(["balloon", "rabbit"]);
+  // Stop on page 3 and come back later.
+  await play(page, async () => !(await page.evaluate(() => (window.__ms as unknown as Api).game.scripting)), { editor: "cancel" });
+  await start(page, true);
+  s = await bs(page);
+  expect(s.pages.map((p) => p.done)).toEqual([true, true, false, false, false]);
+
+  // Finish the book; Reading Time runs to the end; restoration happens once.
+  await play(page, async () => (await bs(page)).restored, { buttons: ["book-finished"], timeout: 240_000 });
+  s = await bs(page);
+  expect(s.finished).toBe(true);
+  expect(Object.keys(s.art).sort()).toEqual(["balloon", "bird", "rabbit", "tree"]);
+  expect(s.pages.every((p) => p.done)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel), { timeout: 20_000 }).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as { postgame: { book: { state(): { reading: boolean; shelf: boolean; kids: number } } } }).postgame.book.state()), { timeout: 20_000 })
+    .toEqual(expect.objectContaining({ reading: false, shelf: true, kids: 0 }));
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels.bookstore)).toBeCloseTo(0.1); // the town updates on return
+
+  // Reload: the book is on the shelf; look through it forwards and back.
+  await start(page, true);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
+  await play(page, () => page.locator("[data-test=book-look]").isVisible());
+  await page.locator("[data-test=book-look]").click();
+  const spread = () => page.evaluate(() => (window.__ms as unknown as { postgame: { book: { state(): { browsing: { spread: number; busy: boolean } | null } } } }).postgame.book.state().browsing);
+  await expect.poll(async () => (await spread())?.busy, { timeout: 10_000 }).toBe(false);
+  for (const [button, want] of [["book-next", 1], ["book-next", 2], ["book-prev", 1]] as const) {
+    await page.locator(`[data-test=${button}]`).click();
+    await expect.poll(async () => { const b = await spread(); return b && !b.busy ? b.spread : -1; }, { timeout: 10_000 }).toBe(want);
+  }
+  await page.locator("[data-test=book-close]").click();
+  await expect.poll(spread, { timeout: 15_000 }).toBeNull();
+
+  // Redraw the rabbit: one new drawing, used by every rabbit page; still restored.
+  const before = JSON.stringify((await bs(page)).art.rabbit);
+  COLOURS.rabbit = "#e91e63"; // a pink rabbit this time
+  await play(page, async () => JSON.stringify((await bs(page)).art.rabbit) !== before && !(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen)),
+    { buttons: ["book-change-page", "book-page-1", "book-redraw"] });
+  s = await bs(page);
+  expect(s.restored).toBe(true);
+  expect(s.pages[0].items.some((i) => i.ref === "rabbit") && s.pages[1].items.some((i) => i.ref === "rabbit")).toBe(true);
+});

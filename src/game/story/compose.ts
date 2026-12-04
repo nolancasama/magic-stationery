@@ -181,7 +181,8 @@ export function renderTitlePage(ctx: CanvasRenderingContext2D, story: Story, sav
   ctx.font = `600 ${w * 0.047}px ${FONT_JA}`;
   ctx.fillText(story.titleJa, w / 2, h * 0.32, w * 0.82);
   ctx.font = `600 ${w * 0.058}px ${FONT}`;
-  ctx.fillText(name?.trim() ? `by ${name.trim()}` : "by", w / 2, h * 0.86, w * 0.82);
+  // No name is stored: without one the page says whose book it is instead of a bare "by".
+  ctx.fillText(name?.trim() ? `by ${name.trim()}` : "My Picture Book", w / 2, h * 0.86, w * 0.82);
   ctx.restore();
 }
 
