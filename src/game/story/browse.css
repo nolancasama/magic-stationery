@@ -1,0 +1,24 @@
+.story-book-controls {
+  position: absolute;
+  z-index: 2;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+.story-book-controls button {
+  min-width: 50px;
+  min-height: 46px;
+  padding: 5px 16px;
+  border: 1px solid #a4b8b0;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: #24554e;
+  font: 750 16px var(--font-en, sans-serif);
+  white-space: nowrap;
+  box-shadow: 0 3px 0 #46716c;
+}
+.story-book-controls button:disabled { opacity: .52; }
+.story-book-controls .ja { display: block; font-size: 11px; }
