@@ -134,3 +134,18 @@ describe("vocab", () => {
     expect(withArticle("backpack")).toBe("a schoolbag");
   });
 });
+
+describe("postgame targets (2026-12-04)", () => {
+  it("accepts the thing itself and any animal for the stuffed animal", () => {
+    expect(judge(rec({ cat: 0.7 }), "cat", { misses: 0, strict: true }).kind).toBe("accept");
+    expect(judge(rec({ rabbit: 0.7 }), "rabbit", { misses: 0, strict: true }).kind).toBe("accept");
+    expect(judge(rec({ rabbit: 0.6 }), "animal", { misses: 0, strict: true }).kind).toBe("accept");
+    expect(judge(rec({ cat: 0.6 }), "animal", { misses: 0, strict: true }).kind).toBe("accept");
+  });
+  it("strict: never accepts on misses alone; scribbles and confident other things stay refused", () => {
+    expect(judge(rec({ squiggle: 0.9 }), "cat", { misses: 9, strict: true }).kind).not.toBe("accept");
+    expect(judge(rec({ backpack: 0.9 }), "cat", { misses: 9, strict: true }).kind).not.toBe("accept");
+    expect(judge(rec({ pencil: 0.9 }), "animal", { misses: 9, strict: true }).kind).not.toBe("accept");
+    expect(judge(rec({}, { ink: 5 }), "rabbit", { misses: 9, strict: true }).kind).not.toBe("accept");
+  });
+});

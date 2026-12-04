@@ -1005,3 +1005,36 @@ now reports a refused save so new artwork can tell the child. New Game resets bo
 - Open the sign editor on the drawing board. The example chips fill an optional name above the existing ink, and handwriting stays available through **Write Letters**. **Fill Sign** measures the type with margins and chooses a two-line word break when it makes the letters larger. The save keeps the ink, lettering, colours, size and position as editable data, and both shop signs use one composition renderer. Existing saves retain their original rendering. *Rejected:* a mode chooser and shrinking or shifting the drawing to make space for a name.
 - Ms. Mori supports the framed poster with both hands behind the frame. Its attachment follows her body heading and holds the poster upright while she walks or turns. The classroom mount reads her commission from the first poster slot on every entry and uses the shop decoration texture cache. Free Design reserves that slot and can still show another poster in the shop and on the town noticeboard. *Rejected:* carrying the poster from the generic left-hand grip and using the display selection for the classroom.
 - Confirming **Stop** ends an unfinished commission before it is saved, dismisses the active prompt and clears the sample and any handoff prop. The customer leaves and the display offers the same order again. The order owns its drawing panel, uses the shared recognition policy and gives wrong-picture feedback in place so the child can stop or revise the picture. Cancelling a sign offers a way to reopen it from the shop floor, and stopping Free Design discards the current work. *Rejected:* advancing the order or sending the child to town as part of cancellation.
+
+## 2026-12-04 — Plan review: postgame town restoration, Bookstore, bicycle (three user plans)
+
+Accepted in full unless noted. Shared foundation decided by Claude before delegation:
+- **One save section** `postgame` (`src/game/postgame.ts`): flowers (per-bed index into ≤4 reusable designs,
+  so a reused flower is never a second bitmap), bus (art, restored, passenger bench/away), cat (art,
+  restored), bike (design + separate `restored`, so a redesign never un-restores), bookstore (story id
+  `lostBalloon.v1`, one Art per story character, five pages of placements by reference + optional deco,
+  finished, restored). Only art and small numbers are saved; textures, contours and physics are derived.
+  Every flag is re-derived defensively (restored needs art; finished needs all five pages).
+- **Independent colour**: each spot (`bed0..5`, `busStop`, `catHouse`, `bike`, `bookstore`) gets its own
+  `RestoreUniforms`, never the district one. Unlocking (`postGameOpen`) never restores anything.
+- **Recognition**: new targets cat, rabbit, balloon, tree, bird and the category "animal" (any of the 42
+  animal labels, for the stuffed animal). The sketch model has **no balloon class** — balloon accepts
+  lollipop / light bulb / circle aliases. *Rejected:* retraining the model for one word. New targets judge
+  with `strict`: the old "accept on the third miss" is off; the outline hint (tracing) is the help instead,
+  and the traced drawing must still be recognised. A drawing is only ever *checked*; the child's own art is
+  always what is shown (never a premade sprite).
+- **Bus direction**: the follow camera looks north, so screen-right is +x; the bus travels −x in the south
+  (near) lane of the main street, which is the left-hand lane for that heading, with its door on its left
+  (south) side facing the bus-stop recess. One shared road reservation (`townTraffic`) keeps the bus and the
+  bicycle off the same stretch of road at once. *Rejected:* separate timers hoping they never overlap.
+- **Bicycle physics**: a 2D rigid-contour rolling model on the child's actual wheel outlines (hub height =
+  lowest point of the rotated contour; distance from contact rolling), fixed timestep, frame pitch from the
+  two hub heights. No steering/balance/lean dynamics are claimed. Test ride is a side-on street cutaway so
+  the bumps read clearly.
+- **Bookstore** replaces the plain house at x 1.3, z 2.7. Owner is a new cast member; Reading Time uses
+  four light background children. The book is a real 3D object (covers, spine, sheet stack, two-sided
+  sheets with a segmented bend) driven by one page-composition renderer shared by editor, preview, 3D book
+  and browsing.
+- **Delegation shape**: wave 1 (parallel) = town foundation; toy fixes + classroom poster; bike physics core;
+  storybook core. Wave 2 (after the foundation) = flowers/cat/bus; Bookstore level; bike integration; zoo
+  redesign + entrance.

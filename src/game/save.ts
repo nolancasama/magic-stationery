@@ -4,6 +4,7 @@
  */
 
 import { sanitizeArt, type Art } from "../draw/art.ts";
+import { postgameDefaults, sanitizePostgame, type PostgameSave } from "./postgame.ts";
 import { OLD_REWARD_IDS, REWARDS, type RewardId } from "./afterTalk.ts";
 
 export type StoreStep = "pen" | "pencils" | "shelf" | "ken" | "crayons" | "books" | "taro";
@@ -206,6 +207,8 @@ export interface SaveData {
   /** Optional in old saves: `sanitize` fills defaults. */
   toys: ToySave;
   graphics: GraphicsSave;
+  /** Postgame town restoration (2026-12-04, `postgame.ts`); old saves get the defaults. */
+  postgame: PostgameSave;
   settings: Settings;
   rewards?: { earned: RewardId[]; worn: RewardId[] };
 }
@@ -223,6 +226,7 @@ export function defaults(): SaveData {
     gym: { steps: [], slots: {} },
     toys: { steps: [], slots: {}, designs: {}, shown: {}, kendama: 0, records: {} },
     graphics: { steps: [], slots: {}, sign: null, designs: {}, shown: {}, shirt: null },
+    postgame: postgameDefaults(),
     rewards: { earned: [], worn: [] },
     settings: { mic: true, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false }
   };
@@ -307,6 +311,7 @@ export function sanitize(raw: unknown): SaveData {
     const rec = toys.records as Record<string, unknown> | undefined;
     if (rec && typeof rec === "object") for (const k of TOY_KINDS) if (typeof rec[k] === "number" && Number.isFinite(rec[k]) && (rec[k] as number) >= 0) t.records[k] = rec[k] as number;
   }
+  out.postgame = sanitizePostgame(r.postgame);
   const gfx = r.graphics as Record<string, unknown> | undefined;
   if (gfx && typeof gfx === "object") {
     const g = out.graphics;

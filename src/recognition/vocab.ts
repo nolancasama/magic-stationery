@@ -7,6 +7,7 @@
  * much each model label counts towards the word (1 = it is that thing).
  */
 
+/** Words that fill a display slot (each has a 3D model and a display fit). */
 export type WordId =
   | "pen"
   | "pencil"
@@ -36,9 +37,13 @@ export type WordId =
   | "hoop"
   | "racket"
   | "bat";
+/** Postgame drawing checks (2026-12-04): recognised, then shown as the child's own art only. */
+export type PostgameWordId = "cat" | "rabbit" | "balloon" | "tree" | "bird" | "animal";
+/** Anything a drawing can be checked against. */
+export type TargetId = WordId | PostgameWordId;
 
 export interface Word {
-  id: WordId;
+  id: TargetId;
   en: string;
   plural: string;
   /** "a" / "an" for "a pencil", "an eraser". */
@@ -53,7 +58,7 @@ export interface Word {
 /** longThin: ruler, bamboo. round: an orange or a tomato (the crayon tells them apart). oval: an egg. */
 export type ShapeRule = "longThin" | "round" | "oval";
 
-export const WORDS: Record<WordId, Word> = {
+export const WORDS: Record<TargetId, Word> = {
   pen: { id: "pen", en: "pen", plural: "pens", article: "a", ja: "ペン", accepts: { marker: 1, pencil: 0.9, crayon: 0.7, paintbrush: 0.6 } },
   pencil: { id: "pencil", en: "pencil", plural: "pencils", article: "a", ja: "えんぴつ", accepts: { pencil: 1, crayon: 0.8, marker: 0.8, paintbrush: 0.5 } },
   eraser: { id: "eraser", en: "eraser", plural: "erasers", article: "an", ja: "けしゴム", accepts: { eraser: 1, square: 0.7, calendar: 0.3, book: 0.3 } },
@@ -89,7 +94,16 @@ export const WORDS: Record<WordId, Word> = {
   // A ring with a net hanging below reads as a basket (or an ice cream cone).
   hoop: { id: "hoop", en: "hoop", plural: "hoops", article: "a", ja: "ゴールの わ", accepts: { basket: 0.8, "ice cream": 0.5, circle: 0.5, cup: 0.4, basketball: 0.4, mug: 0.3 } },
   racket: { id: "racket", en: "racket", plural: "rackets", article: "a", ja: "ラケット", accepts: { "tennis racquet": 1, lollipop: 0.6, "light bulb": 0.3, key: 0.25, paintbrush: 0.25 } },
-  bat: { id: "bat", en: "bat", plural: "bats", article: "a", ja: "バット", accepts: { "baseball bat": 1, "hockey stick": 0.5, "golf club": 0.4, line: 0.4, pencil: 0.3, crayon: 0.3, marker: 0.3 }, rule: "longThin" }
+  bat: { id: "bat", en: "bat", plural: "bats", article: "a", ja: "バット", accepts: { "baseball bat": 1, "hockey stick": 0.5, "golf club": 0.4, line: 0.4, pencil: 0.3, crayon: 0.3, marker: 0.3 }, rule: "longThin" },
+  // Postgame (2026-12-04). A child's cat is often read as another small furry animal.
+  cat: { id: "cat", en: "cat", plural: "cats", article: "a", ja: "ねこ", accepts: { cat: 1, dog: 0.4, mouse: 0.4, tiger: 0.4, lion: 0.3, bear: 0.3, "teddy-bear": 0.3, rabbit: 0.25, pig: 0.2, owl: 0.2 } },
+  rabbit: { id: "rabbit", en: "rabbit", plural: "rabbits", article: "a", ja: "うさぎ", accepts: { rabbit: 1, mouse: 0.4, cat: 0.35, kangaroo: 0.35, "teddy-bear": 0.3, bear: 0.25, dog: 0.2 } },
+  // The model has no balloon: a round head on a string reads as a lollipop, a light bulb or a plain circle.
+  balloon: { id: "balloon", en: "balloon", plural: "balloons", article: "a", ja: "ふうせん", accepts: { lollipop: 0.9, "light bulb": 0.7, circle: 0.5, apple: 0.35, "tennis racquet": 0.3, key: 0.2, blueberry: 0.2 } },
+  tree: { id: "tree", en: "tree", plural: "trees", article: "a", ja: "き", accepts: { tree: 1, "palm tree": 0.7, bush: 0.6, broccoli: 0.5, mushroom: 0.3, leaf: 0.25, cactus: 0.2 } },
+  bird: { id: "bird", en: "bird", plural: "birds", article: "a", ja: "とり", accepts: { bird: 1, duck: 0.7, owl: 0.6, parrot: 0.6, swan: 0.6, flamingo: 0.5, penguin: 0.4, airplane: 0.2 } },
+  // The stuffed animal: any animal the model knows counts in full.
+  animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: { lion: 1, elephant: 1, giraffe: 1, zebra: 1, monkey: 1, penguin: 1, panda: 1, duck: 1, fish: 1, tiger: 1, bear: 1, kangaroo: 1, camel: 1, crocodile: 1, flamingo: 1, owl: 1, parrot: 1, snake: 1, frog: 1, rabbit: 1, swan: 1, rhinoceros: 1, octopus: 1, whale: 1, dolphin: 1, shark: 1, "sea turtle": 1, crab: 1, snail: 1, butterfly: 1, bee: 1, spider: 1, bird: 1, horse: 1, cow: 1, pig: 1, sheep: 1, cat: 1, dog: 1, mouse: 1, "teddy-bear": 1, dragon: 1 } }
 };
 
 /** Model labels that mean "not a real thing yet": plain shapes and scribbles. */
@@ -128,7 +142,7 @@ export function withArticle(label: string): string {
   return (/^[aeiou]/i.test(w) && !/^uni/i.test(w) ? "an " : "a ") + w;
 }
 
-export function wordWithArticle(id: WordId): string {
+export function wordWithArticle(id: TargetId): string {
   const w = WORDS[id];
   return id === "scissors" || id === "bamboo" || id === "milk" ? w.en : `${w.article} ${w.en}`;
 }

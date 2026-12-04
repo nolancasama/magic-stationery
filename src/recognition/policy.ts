@@ -9,7 +9,7 @@
  */
 import type { Recognition } from "./recognizer.ts";
 import { longThinScore, ovalScore, roundScore } from "./shapeRules.ts";
-import { SHAPE_LABELS, WORDS, type WordId } from "./vocab.ts";
+import { SHAPE_LABELS, WORDS, type TargetId } from "./vocab.ts";
 
 export type Verdict =
   | { kind: "accept"; how: "model" | "rule" | "help"; score: number }
@@ -37,10 +37,12 @@ export interface JudgeOptions {
   misses: number;
   /** Labels that can appear as a surprise (default: every non-shape label). */
   canSurprise?: (label: string) => boolean;
+  /** Postgame checks (2026-12-04): never accept on misses alone; the outline hint helps instead. */
+  strict?: boolean;
 }
 
 /** Sum of the model's probabilities for labels that count as the word. */
-export function targetScore(rec: Recognition, target: WordId): number {
+export function targetScore(rec: Recognition, target: TargetId): number {
   const accepts = WORDS[target].accepts;
   let s = 0;
   rec.labels.forEach((label, i) => {
@@ -50,7 +52,7 @@ export function targetScore(rec: Recognition, target: WordId): number {
   return s;
 }
 
-export function ruleScore(rec: Recognition, target: WordId): number {
+export function ruleScore(rec: Recognition, target: TargetId): number {
   const rule = WORDS[target].rule;
   if (rule === "longThin") return longThinScore(rec.features);
   if (rule === "round") return roundScore(rec.features);
@@ -58,7 +60,7 @@ export function ruleScore(rec: Recognition, target: WordId): number {
   return 0;
 }
 
-export function judge(rec: Recognition, target: WordId, opts: JudgeOptions): Verdict {
+export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions): Verdict {
   const best = rec.ranked[0] ?? null;
   if (rec.ink < POLICY.minInk || rec.size < POLICY.minSize) {
     return { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
@@ -72,7 +74,7 @@ export function judge(rec: Recognition, target: WordId, opts: JudgeOptions): Ver
   if (topIsTarget || score >= POLICY.acceptScore || (strongInTop3 && score >= POLICY.top3Score)) {
     return { kind: "accept", how: "model", score };
   }
-  if (opts.misses + 1 >= POLICY.helpAfter) return { kind: "accept", how: "help", score };
+  if (!opts.strict && opts.misses + 1 >= POLICY.helpAfter) return { kind: "accept", how: "help", score };
   const canSurprise = opts.canSurprise ?? (() => true);
   if (best && !SHAPE_LABELS.has(best.label) && best.p >= POLICY.surpriseP && canSurprise(best.label)) {
     return { kind: "surprise", label: best.label, p: best.p };
@@ -84,7 +86,7 @@ export function judge(rec: Recognition, target: WordId, opts: JudgeOptions): Ver
 }
 
 /** A live guess worth showing while the child draws (null = say nothing yet). */
-export function liveGuess(rec: Recognition, target: WordId | null): { label: string; isTarget: boolean } | null {
+export function liveGuess(rec: Recognition, target: TargetId | null): { label: string; isTarget: boolean } | null {
   if (rec.ink < POLICY.minInk * 0.8) return null;
   if (target) {
     const score = targetScore(rec, target);

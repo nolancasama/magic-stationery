@@ -1,0 +1,175 @@
+/**
+ * Postgame town restoration (2026-12-04): the six flowerbeds, the bus stop, the cat
+ * owner's house, the bicycle by the Stationery Store and the Bookstore. Each unlocks
+ * with the main story (`postGameOpen`) and is restored only by its own activity.
+ *
+ * Only the child's art and the small numbers needed to rebuild a scene are saved;
+ * textures, contours and physics are derived on load.
+ */
+import { sanitizeArt, type Art } from "../draw/art.ts";
+
+export const BED_COUNT = 6;
+/** Reusable flower designs kept for "Use My Flower". */
+export const MAX_FLOWER_DESIGNS = 4;
+
+export interface P { x: number; y: number }
+
+/** One wheel: the child's outline (canvas art units) and the hub they placed (same units). */
+export interface WheelDesign { art: Art; hub: P }
+
+/**
+ * The child's side-view bicycle. Every part shares one canvas coordinate frame (the
+ * designer's canvas; `frame.w` x `frame.h` art units, +x towards the front, +y down).
+ */
+export interface BikeDesign {
+  rear: WheelDesign;
+  front: WheelDesign;
+  frame: Art;
+  seat: P;
+  bars: P;
+}
+
+export type StoryArtId = "rabbit" | "balloon" | "tree" | "bird";
+export const STORY_ART_IDS: StoryArtId[] = ["rabbit", "balloon", "tree", "bird"];
+export const STORY_ID = "lostBalloon.v1";
+export const STORY_PAGES = 5;
+
+/** A placed illustration on a page: x, y = centre, s = height, all as fractions of the picture area. */
+export interface Placement { ref: StoryArtId; x: number; y: number; s: number }
+
+export interface StoryPage {
+  done: boolean;
+  items: Placement[];
+  /** Optional free decorations, drawn over the whole picture area (not recognised). */
+  deco: Art | null;
+}
+
+export interface PostgameSave {
+  flowers: {
+    /** Per bed: index into `designs` once the child has made that bed's flowers. */
+    beds: (number | null)[];
+    designs: Art[];
+  };
+  bus: { art: Art | null; restored: boolean; passenger: "bench" | "away" };
+  cat: { art: Art | null; restored: boolean };
+  bike: { design: BikeDesign | null; restored: boolean };
+  bookstore: {
+    story: typeof STORY_ID;
+    art: Partial<Record<StoryArtId, Art>>;
+    pages: StoryPage[];
+    finished: boolean;
+    restored: boolean;
+  };
+}
+
+export function postgameDefaults(): PostgameSave {
+  return {
+    flowers: { beds: Array(BED_COUNT).fill(null), designs: [] },
+    bus: { art: null, restored: false, passenger: "bench" },
+    cat: { art: null, restored: false },
+    bike: { design: null, restored: false },
+    bookstore: {
+      story: STORY_ID,
+      art: {},
+      pages: Array.from({ length: STORY_PAGES }, () => ({ done: false, items: [], deco: null })),
+      finished: false,
+      restored: false
+    }
+  };
+}
+
+const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+const obj = (x: unknown): Record<string, unknown> | null => (x && typeof x === "object" ? (x as Record<string, unknown>) : null);
+const point = (x: unknown): P | null => {
+  const o = obj(x);
+  return o && num(o.x) && num(o.y) ? { x: o.x, y: o.y } : null;
+};
+
+function sanitizeWheel(raw: unknown): WheelDesign | null {
+  const o = obj(raw);
+  const art = o && sanitizeArt(o.art);
+  const hub = o && point(o.hub);
+  return art && hub ? { art, hub } : null;
+}
+
+function sanitizeBike(raw: unknown): BikeDesign | null {
+  const o = obj(raw);
+  if (!o) return null;
+  const rear = sanitizeWheel(o.rear), front = sanitizeWheel(o.front), frame = sanitizeArt(o.frame);
+  const seat = point(o.seat), bars = point(o.bars);
+  return rear && front && frame && seat && bars ? { rear, front, frame, seat, bars } : null;
+}
+
+function sanitizePage(raw: unknown): StoryPage {
+  const o = obj(raw);
+  const page: StoryPage = { done: false, items: [], deco: null };
+  if (!o) return page;
+  page.done = o.done === true;
+  if (Array.isArray(o.items)) {
+    for (const it of o.items) {
+      const p = obj(it);
+      if (p && STORY_ART_IDS.includes(p.ref as StoryArtId) && num(p.x) && num(p.y) && num(p.s) && p.s > 0) {
+        page.items.push({ ref: p.ref as StoryArtId, x: p.x, y: p.y, s: p.s });
+      }
+    }
+  }
+  page.deco = o.deco ? sanitizeArt(o.deco) : null;
+  return page;
+}
+
+/** Missing or broken sections fall back to "not done yet"; nothing else in the save is touched. */
+export function sanitizePostgame(raw: unknown): PostgameSave {
+  const out = postgameDefaults();
+  const r = obj(raw);
+  if (!r) return out;
+  const fl = obj(r.flowers);
+  if (fl) {
+    if (Array.isArray(fl.designs)) out.flowers.designs = fl.designs.map(sanitizeArt).filter((a): a is Art => !!a).slice(0, MAX_FLOWER_DESIGNS);
+    if (Array.isArray(fl.beds)) {
+      for (let i = 0; i < BED_COUNT; i++) {
+        const v = fl.beds[i];
+        out.flowers.beds[i] = num(v) && Number.isInteger(v) && v >= 0 && v < out.flowers.designs.length ? v : null;
+      }
+    }
+  }
+  const bus = obj(r.bus);
+  if (bus) {
+    out.bus.art = bus.art ? sanitizeArt(bus.art) : null;
+    out.bus.restored = bus.restored === true && !!out.bus.art;
+    out.bus.passenger = bus.passenger === "away" ? "away" : "bench";
+  }
+  const cat = obj(r.cat);
+  if (cat) {
+    out.cat.art = cat.art ? sanitizeArt(cat.art) : null;
+    out.cat.restored = cat.restored === true && !!out.cat.art;
+  }
+  const bike = obj(r.bike);
+  if (bike) {
+    out.bike.design = sanitizeBike(bike.design);
+    out.bike.restored = bike.restored === true && !!out.bike.design;
+  }
+  const bs = obj(r.bookstore);
+  if (bs && bs.story === STORY_ID) {
+    const art = obj(bs.art);
+    if (art) for (const id of STORY_ART_IDS) {
+      const a = sanitizeArt(art[id]);
+      if (a) out.bookstore.art[id] = a;
+    }
+    if (Array.isArray(bs.pages)) out.bookstore.pages = Array.from({ length: STORY_PAGES }, (_, i) => sanitizePage(bs.pages ? (bs.pages as unknown[])[i] : null));
+    out.bookstore.finished = bs.finished === true && out.bookstore.pages.every((p) => p.done);
+    out.bookstore.restored = bs.restored === true && out.bookstore.finished;
+  }
+  return out;
+}
+
+/** Restoration targets in town, each with its own colour level. */
+export type SpotId = `bed${0 | 1 | 2 | 3 | 4 | 5}` | "busStop" | "catHouse" | "bike" | "bookstore";
+export const SPOT_IDS: SpotId[] = ["bed0", "bed1", "bed2", "bed3", "bed4", "bed5", "busStop", "catHouse", "bike", "bookstore"];
+
+export function spotRestored(pg: PostgameSave, id: SpotId): boolean {
+  if (id === "busStop") return pg.bus.restored;
+  if (id === "catHouse") return pg.cat.restored;
+  if (id === "bike") return pg.bike.restored;
+  if (id === "bookstore") return pg.bookstore.restored;
+  return pg.flowers.beds[Number(id.slice(3))] !== null;
+}
