@@ -89,6 +89,8 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   border: 2px solid #c78220;
 }
 .town-door-name { color: #714610; margin-bottom: 4px; }
+.town-spot-prompt button:first-child { background: transparent; padding: 2px 0; }
+.town-spot-prompt .door-shortcut { margin-top: 2px; }
 .door-shortcut { margin-top: 8px; font-size: 13px; color: var(--ink-soft); }
 .door-bubble-buttons { display: flex; justify-content: center; gap: 8px; margin-top: 8px; }
 .door-bubble button {

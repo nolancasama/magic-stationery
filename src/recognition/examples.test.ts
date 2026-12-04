@@ -31,4 +31,18 @@ describe.skipIf(!present)("hint drawings", () => {
       expect(judge((r as Recognizer).recognize(strokes), other, { misses: 0 }).kind, other).not.toBe("accept");
     }
   });
+
+  const strict = { misses: 0, strict: true };
+
+  it.each(["cat", "rabbit", "balloon", "tree", "bird", "animal"] as const)("the %s postgame hint is accepted in strict mode", (word) => {
+    const example = exampleFor(word);
+    expect(example).not.toBeNull();
+    const recognized = r!.recognize(example!.strokes.map((stroke) => stroke.points));
+    expect(judge(recognized, word, strict).kind, JSON.stringify(recognized.ranked.slice(0, 3))).toBe("accept");
+  });
+
+  it.each([["balloon", "tree"], ["cat", "balloon"]] as const)("the %s hint is rejected as %s in strict mode", (word, other) => {
+    const recognized = r!.recognize(exampleFor(word)!.strokes.map((stroke) => stroke.points));
+    expect(judge(recognized, other, strict).kind).not.toBe("accept");
+  });
 });

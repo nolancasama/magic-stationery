@@ -1,5 +1,6 @@
 /** The town layout is consistent: every door is reachable from everywhere, paths are wide, buildings have room. */
 import { describe, expect, it } from "vitest";
+import { SPOT_IDS } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
 import type { Rect } from "../nav.ts";
 
@@ -68,6 +69,34 @@ function expectRouteClear(route: Rect, name: string): void {
 }
 
 describe("town layout", () => {
+  it("assigns exactly the intended scenery to the independent restoration spots", () => {
+    const spots = L.SPOT_GEOMETRY;
+    expect(Object.keys(spots)).toEqual(SPOT_IDS);
+    for (const [i, id] of L.BED_SPOTS.entries()) expect(spots[id]).toBe(L.BEDS[i]);
+    expect(spots.busStop.bench).toBe(L.BUS_STOP);
+    expect(spots.busStop.sign).toBe(L.BUS_SIGN);
+    expect(Object.values(spots.busStop)).not.toContain(L.NOTICEBOARD);
+    expect(spots.catHouse).toBe(L.HOUSES[0]);
+    expect(spots.catHouse.slice(0, 4)).toEqual([-14.6, 2.7, 3.6, 3]);
+    expect(spots.bike).toBe(L.BIKES[0]);
+    expect(spots.bike.slice(0, 2)).toEqual([-4.35, 4.65]);
+    expect(spots.bookstore).toBe(L.PLACES.books);
+    expect(spots.bookstore.at).toEqual({ x: 1.3, z: 2.7 });
+    expect([spots.bookstore.w, spots.bookstore.d]).toEqual([3, 2.8]);
+    expect(L.HOUSES.some(([x]) => x === 1.3)).toBe(false);
+    for (const scenery of [L.BAKERY, L.PLACES.store, ...L.HOUSES.slice(1), ...L.FAR_HOUSES, ...L.BIKES.slice(1)]) {
+      expect(Object.values(spots)).not.toContain(scenery);
+    }
+  });
+
+  it("removes only the activity bike collider when the bike is away", () => {
+    const unparked = L.townNav(false);
+    for (const [i, [x, z]] of L.BIKES.entries()) {
+      expect(nav.collides(x, z, 0.01), `parked bike ${i}`).toBe(true);
+      expect(unparked.collides(x, z, 0.01), `bike ${i} with the activity bike away`).toBe(i !== 0);
+    }
+  });
+
   it("owner stations are reachable, near their building and clear of every door", () => {
     for (const id of ids) {
       const s = L.OWNER_STATIONS[id];
@@ -102,7 +131,7 @@ describe("town layout", () => {
   });
 
   it("the farthest walk between two places stays short enough for a lesson (< 34 m)", () => {
-    const core = ids.filter((id) => id !== "toys" && id !== "graphics");
+    const core = ids.filter((id) => id !== "toys" && id !== "graphics" && id !== "books");
     let worst = 0;
     for (const a of core) for (const b of core) if (a < b) worst = Math.max(worst, length(L.PLACES[a].door, L.PLACES[b].door));
     expect(worst).toBeLessThan(34);
@@ -131,7 +160,7 @@ describe("town layout", () => {
   });
 
   it("buildings are not crowded: at least 0.8 m between footprints, a clear apron before each door", () => {
-    const boxes = (["store", "market", "school", "gym"] as L.PlaceId[]).map((id) => L.PLACES[id]);
+    const boxes = (["store", "market", "school", "gym", "books"] as const).map((id) => L.PLACES[id]);
     for (const [x, z, w, d] of L.HOUSES) boxes.push({ at: { x, z }, w, d, door: { x, z } });
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {

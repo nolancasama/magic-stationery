@@ -21,6 +21,9 @@ export class Hud {
   private readonly leaveShortcut: HTMLDivElement;
   private readonly townDoorPrompt: HTMLDivElement;
   private readonly townDoorName: HTMLDivElement;
+  private readonly townSpotPrompt: HTMLDivElement;
+  private readonly townSpotName: HTMLSpanElement;
+  private readonly townSpotJapanese: HTMLSpanElement;
   private readonly talkBubble: HTMLDivElement;
   private readonly talkButton: HTMLButtonElement;
   private toastTimer = 0;
@@ -54,6 +57,11 @@ export class Hud {
     this.townDoorName = h("div", { class: "town-door-name" });
     this.townDoorPrompt = h("div", { class: "door-bubble town-door-prompt passthrough", "data-test": "door-enter", hidden: true },
       this.townDoorName, h("div", {}, "Space — Enter"), h("div", { class: "ja" }, "スペースキーで はいる"));
+    this.townSpotName = h("span", { class: "town-door-name" });
+    this.townSpotJapanese = h("span", { class: "ja" });
+    this.townSpotPrompt = h("div", { class: "door-bubble town-door-prompt town-spot-prompt", "data-test": "town-spot", hidden: true },
+      h("button", { type: "button", onclick: () => this.onTownSpot?.() }, this.townSpotName, this.townSpotJapanese),
+      h("div", { class: "door-shortcut" }, "Space"));
     this.talkButton = h("button", { type: "button", onclick: () => {
       if (this.talkBubble.dataset.test === "talk-taro") this.onTalkTaro?.();
       else this.onTalkAmbient?.();
@@ -61,7 +69,8 @@ export class Hud {
     this.talkBubble = h("div", { class: "door-bubble talk-bubble", hidden: true }, this.talkButton);
     this.approachBubble = h("div", { class: "approach-bubble", "data-test": "approach-bubble", hidden: true, "aria-hidden": "true" },
       h("span"), h("span"), h("span"));
-    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble, this.approachBubble, this.townDoorPrompt);
+    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
+      this.approachBubble, this.townDoorPrompt, this.townSpotPrompt);
   }
 
   private readonly approachBubble: HTMLDivElement;
@@ -77,6 +86,7 @@ export class Hud {
   onDoorExit: ((yes: boolean) => void) | null = null;
   onTalkTaro: (() => void) | null = null;
   onTalkAmbient: (() => void) | null = null;
+  onTownSpot: (() => void) | null = null;
 
   setTalkBubble(p: { x: number; y: number } | null, name?: string) {
     this.talkBubble.hidden = !p;
@@ -114,6 +124,15 @@ export class Hud {
     if (this.townDoorName.textContent !== name) this.townDoorName.textContent = name;
     this.townDoorPrompt.style.setProperty("--door-x", p.x + "px");
     this.townDoorPrompt.style.top = p.y + "px";
+  }
+
+  setTownSpotPrompt(p: { x: number; y: number } | null, words?: { en: string; ja: string }) {
+    this.townSpotPrompt.hidden = !p;
+    if (!p || !words) return;
+    if (this.townSpotName.textContent !== words.en) this.townSpotName.textContent = words.en;
+    if (this.townSpotJapanese.textContent !== words.ja) this.townSpotJapanese.textContent = words.ja;
+    this.townSpotPrompt.style.setProperty("--door-x", p.x + "px");
+    this.townSpotPrompt.style.top = p.y + "px";
   }
 
   setPlace(en: string, ja: string, done: number, total: number) {

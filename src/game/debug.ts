@@ -25,13 +25,13 @@ import {
   type SaveData,
   type SlotSave
 } from "./save.ts";
-import type { RoomPlace } from "./game.ts";
+import type { PlaceId } from "../world/areas/town.ts";
 
 /** Enough tints for every display place (extra ones are ignored; drawings fall back to the example art). */
 const filled = (): SlotSave => ({ tints: Array(8).fill(null) });
 const fill = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, filled()]));
 
-export function completePlace(s: SaveData, place: RoomPlace) {
+export function completePlace(s: SaveData, place: PlaceId) {
   if (place === "store") s.store = { steps: [...STORE_STEPS], slots: fill(SLOT_KEYS) };
   else if (place === "school") {
     const glyphs: Partial<Record<GlyphKey, ReturnType<typeof artFromDrawing>>> = {};
@@ -44,6 +44,11 @@ export function completePlace(s: SaveData, place: RoomPlace) {
   else if (place === "market") s.market = { steps: [...MARKET_STEPS], slots: fill(MARKET_SLOT_KEYS) };
   else if (place === "toys") completeToys(s);
   else if (place === "graphics") completeGraphics(s);
+  else if (place === "books") {
+    const book = s.postgame.bookstore;
+    for (const page of book.pages) page.done = true;
+    book.finished = book.restored = true;
+  }
   else s.gym = { steps: [...GYM_STEPS], slots: fill(GYM_SLOT_KEYS) };
 }
 
@@ -67,9 +72,10 @@ function completeGraphics(s: SaveData) {
   PRODUCT_KINDS.forEach((k, i) => (s.graphics.designs[k] = [{ art: debugArt(i + 2), color: null }]));
 }
 
-export function resetPlace(s: SaveData, place: RoomPlace) {
+export function resetPlace(s: SaveData, place: PlaceId) {
   const fresh = defaults();
   if (place === "school") s.school = fresh.school;
+  else if (place === "books") s.postgame.bookstore = fresh.postgame.bookstore;
   else (s as unknown as Record<string, unknown>)[place] = fresh[place];
 }
 
