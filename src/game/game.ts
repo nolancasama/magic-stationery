@@ -54,7 +54,7 @@ import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { SPOT_IDS, spotRestored } from "./postgame.ts";
 import { CAT_OWNER_STATION, createTownSpots, type TownSpot } from "./townSpots.ts";
-import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES } from "./town/activities.ts";
+import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
 import { followSignals, Visit } from "./visit.ts";
 import { shopMenu } from "./toys/shopMenu.ts";
@@ -231,6 +231,8 @@ export class Game {
   readonly town = new TownArea();
   /** A level room's outdoor cutaway is showing the town scene (see cutaway.ts). */
   cutaway = false;
+  /** A town activity's own camera (2026-12-04); null = follow the player. */
+  townView: View | null = null;
   readonly ui: HTMLDivElement;
   readonly hud: Hud;
   private readonly wardrobe: Wardrobe;
@@ -364,7 +366,9 @@ export class Game {
       tomo: new Character(CAST.tomo.look),
       iro: new Character(CAST.iro.look),
       shiori: new Character(CAST.shiori.look),
-      neko: new Character(CAST.neko.look)
+      neko: new Character(CAST.neko.look),
+      sato: new Character(CAST.sato.look),
+      hana: new Character(CAST.hana.look)
     };
     this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode,
       undefined, (art, tint) => this.makeItem("schoolbag", 0, art, tint)));
@@ -375,7 +379,8 @@ export class Game {
     this.player.onStep = () => audio.step();
     this.dialogue.onSpeaking = (who, on) => {
       const c = this.charOf(who);
-      if (c) c.setBase(on ? "talk" : "idle");
+      // Someone seated (on a bench, at a desk) talks without standing up.
+      if (c && !c.seated) c.setBase(on ? "talk" : "idle");
       audio.duck(on);
     };
     tts.onSpeakingChange((on) => audio.duck(on));
@@ -557,7 +562,10 @@ export class Game {
       const { x, z } = this.player.position;
       for (const c of this.characters) if (c.root.parent === this.town.scene) c.update(dt);
       this.townMovement.set(this.player.position.x - x, this.player.position.z - z);
-      if (!this.townMap) this.updateTownFollow(false);
+      if (!this.townMap) {
+        if (this.townView) this.engine.focus(this.townView.pos, this.townView.look);
+        else this.updateTownFollow(false);
+      }
       this.updateTownPrompts();
       if (this.townSpotPrompt) {
         this.taroPromptOpen = false;
@@ -928,6 +936,18 @@ export class Game {
 
   private clickTown(x: number, y: number) {
     if (this.taroTalk || this.afterTalk || this.townActivity) return;
+    // Things a postgame activity left in town (the roof cat, the bus passenger) answer clicks.
+    if (this.townInteractionReady) {
+      for (const [n, m] of TOWN_ACTIVITY_MODULES.entries()) {
+        const objects = m.townPickables(this);
+        const hit = objects.length ? this.engine.pick(x, y, objects) : null;
+        const spot = hit && this.townSpots.find((s) => s.activity === TOWN_ACTIVITY_NAMES[n]);
+        if (hit && spot) {
+          void this.runTownActivity(spot, () => m.townClick(this, hit.object));
+          return;
+        }
+      }
+    }
     const spot = this.pickTownSpot(x, y);
     if (spot) {
       void this.runTownActivity(spot);
@@ -1050,7 +1070,7 @@ export class Game {
     if (hit) return this.townSpots.find((spot) => spot.hotspot === hit.object);
   }
 
-  private async runTownActivity(spot: TownSpot) {
+  private async runTownActivity(spot: TownSpot, play?: () => Promise<void>) {
     if (!this.townInteractionReady || !spot.available(this.save)) return;
     this.townActivity = spot;
     this.scripting = true;
@@ -1065,6 +1085,10 @@ export class Game {
     audio.unlock();
     audio.click();
     try {
+      if (play) {
+        await play();
+        return;
+      }
       const { x, z } = spot.anchor();
       if (this.townSpotDistance(spot) > spot.radius) {
         await this.player.go(x, z);
@@ -1073,6 +1097,7 @@ export class Game {
       this.player.faceTo(x, z);
       await TOWN_ACTIVITIES[spot.activity](this, spot.index);
     } finally {
+      this.townView = null;
       this.dialogue.hide();
       this.engine.setLensShift(0);
       this.wardrobe.button.disabled = false;
@@ -1471,6 +1496,7 @@ export class Game {
     if (this.area === "town") for (const activity of TOWN_ACTIVITY_MODULES) activity.leaveTown(this);
     this.townDoor = null;
     this.townSpotPrompt = null;
+    this.townView = null;
     this.hud.setTownDoorPrompt(null);
     this.hud.setTownSpotPrompt(null);
     this.stopStrollers();

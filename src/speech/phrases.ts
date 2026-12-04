@@ -14,6 +14,9 @@ type ToyPhraseId =
   | "whatAnimalDoYouWant"
   | "yesItCan"
   | "youreWelcome"
+  | "whatDoesItLookLike"
+  | "whereDoYouWantToGo"
+  | "itsOnTheRoof"
   | "jump"
   | "walk"
   | "turn"
@@ -226,6 +229,19 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     id: "youreWelcome", en: "You're welcome!", ja: "どういたしまして！",
     keys: [[...YOU, "yourewelcome", "you'rewelcome"], ["welcome", "welcomed", "wellcome", "well come", "welcom", "welkum", "yourewelcome", "you'rewelcome"]],
     distractors: ["thankYou", "hello"]
+  },
+  // Postgame town talks (2026-12-04): the missing cat and the bus passenger.
+  whatDoesItLookLike: {
+    id: "whatDoesItLookLike", en: "What does it look like?", ja: "どんな みためですか？",
+    keys: [WHAT, ["look", "looks", "luck", "like"]], distractors: ["whereDoYouWantToGo", "itsOnTheRoof"]
+  },
+  whereDoYouWantToGo: {
+    id: "whereDoYouWantToGo", en: "Where do you want to go?", ja: "どこに いきたいですか？",
+    keys: [["where", "wear", "were", "ware", "wheres", "where's"], ["go", "going", "goal"]], distractors: ["whatDoesItLookLike", "itsOnTheRoof"]
+  },
+  itsOnTheRoof: {
+    id: "itsOnTheRoof", en: "It's on the roof!", ja: "やねの うえに いるよ！",
+    keys: [["roof", "ruth", "rough", "rufe", "roofs", "proof"]], distractors: ["whatDoesItLookLike", "whereDoYouWantToGo"]
   },
   // Order questions (2026-12-02 overhaul): each one asks for a detail the customer has not given yet.
   whatPictureDoYouWant: {

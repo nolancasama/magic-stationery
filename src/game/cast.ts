@@ -10,7 +10,7 @@ import type { Look } from "../world/characters.ts";
 import type { Voice } from "../speech/tts.ts";
 import type { SaveData } from "./save.ts";
 
-export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "shiori" | "neko" | "player" | "pen";
+export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "shiori" | "neko" | "sato" | "hana" | "player" | "pen";
 
 export interface CastMember {
   id: CastId;
@@ -93,6 +93,19 @@ export const CAST: Record<Exclude<CastId, "pen">, CastMember> = {
     name: "Mrs. Neko",
     voice: { pitch: 1.02, rate: 0.89 },
     look: { skin: "#edd1b5", hair: "#847581", hairStyle: "bun", shirt: "#a86a86", legs: "#484261", skirt: true, shoes: "#59475c", scale: 1.32 }
+  },
+  // Postgame townsfolk (2026-12-04): the bus passenger and the bicycle rider.
+  sato: {
+    id: "sato",
+    name: "Mr. Sato",
+    voice: { pitch: 0.82, rate: 0.88 },
+    look: { skin: "#e8c3a0", hair: "#bdbdbd", hairStyle: "short", shirt: "#5d7f9e", legs: "#3e4a59", shoes: "#3b2f2a", extras: ["glasses"], scale: 1.36 }
+  },
+  hana: {
+    id: "hana",
+    name: "Hana",
+    voice: { pitch: 1.25, rate: 0.95 },
+    look: { skin: "#f1cfb3", hair: "#2f2321", hairStyle: "pigtails", shirt: "#ef8a62", legs: "#35536e", shoes: "#e9e3d9", scale: 1.18 }
   },
   player: {
     id: "player",

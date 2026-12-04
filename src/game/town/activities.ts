@@ -11,3 +11,5 @@ export const TOWN_ACTIVITIES: Record<TownActivity, (g: Game, spotIndex: number) 
 };
 
 export const TOWN_ACTIVITY_MODULES = [flowers, bus, cat, bike] as const;
+/** Same order as TOWN_ACTIVITY_MODULES. */
+export const TOWN_ACTIVITY_NAMES: readonly TownActivity[] = ["flowers", "bus", "cat", "bike"];

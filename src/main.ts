@@ -3,6 +3,9 @@
  * Title -> town -> a place (Level 1 the Stationery Store, Level 2 the School) -> town, with saved progress.
  */
 import "./ui/styles.css";
+import { busDebug } from "./game/town/bus.ts";
+import { catState } from "./game/town/cat.ts";
+import { flowerState } from "./game/town/flowers.ts";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
 import { Game, ROOM_PLACES } from "./game/game.ts";
@@ -12,7 +15,7 @@ import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress } from "
 import { exampleFor } from "./recognition/examples.ts";
 import { glyphExample } from "./recognition/glyphs.ts";
 import { Recognizer } from "./recognition/recognizer.ts";
-import type { WordId } from "./recognition/vocab.ts";
+import type { TargetId } from "./recognition/vocab.ts";
 import { tts } from "./speech/tts.ts";
 import { summarizeSpeechAttempts } from "./ui/ask.ts";
 import { installDebugPanel, loadDebugUnlock } from "./ui/debugPanel.ts";
@@ -195,7 +198,7 @@ function exposeHooks(game: Game) {
     clickSlot: (id: string) => game.clickSlot(id),
     clickPlace: (id: PlaceId = "store") => game.clickPlace(id),
     /** Put the target's example drawing on the canvas (scaled to it) and press Finish. */
-    drawExample: (word: WordId, color?: string) => {
+    drawExample: (word: TargetId, color?: string) => {
       const ex = exampleFor(word);
       if (!ex) return false;
       api.drawStrokes(ex, color);
@@ -228,6 +231,8 @@ function exposeHooks(game: Game) {
       const scale = 1.6;
       return game.debugSpawn({ strokes: d.strokes.map((s) => ({ color: s.color, points: s.points.map(([px, py]) => [px * scale, py * scale] as [number, number]) })) }, { x, z }, seconds);
     },
+    /** Postgame town activities (2026-12-04): flowers grown, the bus visit, the roof cat. */
+    postgame: { flowers: flowerState, bus: busDebug, cat: catState },
     wait
   };
   (window as unknown as { __ms: typeof api }).__ms = api;
