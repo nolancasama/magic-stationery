@@ -1038,3 +1038,16 @@ Accepted in full unless noted. Shared foundation decided by Claude before delega
 - **Delegation shape**: wave 1 (parallel) = town foundation; toy fixes + classroom poster; bike physics core;
   storybook core. Wave 2 (after the foundation) = flowers/cat/bus; Bookstore level; bike integration; zoo
   redesign + entrance.
+
+## 2026-12-04 — Storybook sheet order and texture lifetime
+
+- Each turned sheet carries the former right-hand page on its front and the new left-hand page on its
+  back. The five-page book opens to inside cover and title, then pages 1–2, pages 3–4, and page 5 with
+  The End on the inside back cover. An even-length story ends with The End on the left and a blank
+  inside back cover facing it. Using both faces keeps prints in reading order and lets the next page
+  appear as the sheet lifts. A stack of one-sided page cards was rejected because it cannot do both.
+- The book keeps printable textures for the current spread and the faces involved in its turn. It
+  disposes textures as those faces move out of view and regenerates them from the shared artwork when
+  revisited. Keeping a full-resolution texture for every story page was rejected to limit memory use.
+- The editor applies its draft on Next or Back, and Cancel discards it. The level owns page completion
+  and persistence so that arranging a page cannot finish a story before all of its drawings exist.
