@@ -1,0 +1,172 @@
+.bike-designer {
+  width: min(1136px, calc(100vw - 28px));
+  max-height: calc(100dvh - 28px);
+  padding: clamp(14px, 2vw, 24px);
+  border: 2px solid #ffedcb;
+  background: #fff9ee;
+  color: var(--ink);
+  text-align: left;
+  pointer-events: auto;
+}
+
+.bike-designer::backdrop { background: #1c1434ad; }
+.bike-designer [hidden] { display: none; }
+
+.bike-header, .bike-header-actions, .bike-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bike-header { justify-content: space-between; margin-bottom: 14px; }
+.bike-header h2 { margin: 0; line-height: 1.1; }
+.bike-header h2 .ja { margin-left: 12px; font-size: 0.54em; }
+.bike-header p { margin: 6px 0 0; font-size: 15px; }
+.bike-header p .ja { display: block; margin-top: 2px; font-size: 12px; }
+
+.bike-button {
+  min-width: 62px;
+  min-height: 42px;
+  padding: 5px 12px;
+  border: 1px solid #d9d2ea;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bike-button .ja { display: block; font-size: 10px; }
+.bike-button.primary { background: #e9defe; border-color: #c3adf0; color: #4f307e; }
+.bike-button[aria-pressed="true"], .bike-button[aria-expanded="true"] { background: #ede6ff; border-color: #9877cc; }
+.bike-button:disabled { opacity: 0.52; cursor: default; }
+.bike-button:hover:not(:disabled) { border-color: #8b5cb7; }
+
+.bike-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 3.25fr) minmax(215px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.bike-board {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #e1d8e8, 0 4px 9px #38235116;
+  touch-action: none;
+}
+
+.bike-board canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
+[data-stage="3"] .bike-board canvas { cursor: default; }
+
+.bike-handle {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: grab;
+  transform: translate(-50%, -50%);
+}
+
+.bike-handle:active { cursor: grabbing; }
+.bike-handle::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: auto;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background:
+    linear-gradient(#fff, #fff) center / 8px 2px no-repeat,
+    linear-gradient(#fff, #fff) center / 2px 8px no-repeat,
+    #6950a6;
+  box-shadow: 0 0 0 1px #6950a6, 0 2px 4px #3d29564d;
+}
+
+.bike-designer :focus-visible { outline: 2px solid #704abb; outline-offset: 2px; }
+.bike-board:focus-within canvas:focus-visible { outline-offset: -3px; }
+
+.bike-pen-tools, .bike-ink-actions, .bike-wheel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bike-pen-tools { gap: 8px 14px; margin-top: 10px; }
+.bike-pen-tools [role="group"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.bike-pen-tools button:not(.bike-button), .bike-pen-tools input {
+  width: 32px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #d9d2ea;
+  border-radius: 8px;
+  background: white;
+  cursor: pointer;
+}
+
+.bike-pen-tools button.bike-swatch { background: var(--bike-swatch); }
+.bike-pen-tools button[aria-pressed="true"]:not(.bike-button) { outline: 2px solid #6d449e; outline-offset: 1px; }
+.bike-width i { display: inline-block; width: var(--bike-width); height: var(--bike-width); vertical-align: middle; background: var(--ink); border-radius: 50%; }
+.bike-pad-hint { margin: 5px 0 0; font-size: 13px; font-weight: 700; }
+.bike-pad-hint .ja { margin-left: 7px; font-size: 11px; }
+.bike-wheel-actions { justify-content: space-between; margin-top: 9px; }
+.bike-frame-actions { margin-top: 9px; }
+.bike-ink-actions > span { min-width: 80px; margin-right: 4px; font-size: 13px; font-weight: 800; }
+.bike-ink-actions > span .ja { display: block; font-size: 11px; }
+.bike-ink-actions .bike-button { min-height: 36px; padding: 3px 8px; font-size: 13px; }
+
+.bike-sidebar { display: grid; gap: 10px; }
+.bike-preview { margin: 0; overflow: hidden; border: 1px solid #e3dbef; border-radius: 12px; background: #fff; }
+.bike-preview figcaption { padding: 7px 10px; color: #4e4679; background: #f1ebfc; font-size: 13px; font-weight: 800; }
+.bike-preview figcaption .ja { margin-left: 5px; font-size: 11px; }
+.bike-preview canvas { display: block; width: 100%; max-height: 160px; object-fit: contain; }
+.bike-problems { padding: 8px; border: 1px solid #f2d397; border-radius: 12px; background: #fff1d6; }
+.bike-problems h3 { margin: 0 4px 5px; color: #704713; font-size: 14px; }
+.bike-problems h3 .ja { margin-left: 5px; font-size: 11px; }
+.bike-problems ol { display: grid; gap: 4px; max-height: 280px; overflow: auto; list-style: none; margin: 0; padding: 2px; }
+.bike-problems button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px;
+  border: 1px solid #eddaa9;
+  border-radius: 8px;
+  background: #fffaf0;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bike-problems button:hover { border-color: #bd8b46; }
+.bike-problems button .ja { display: block; margin-top: 1px; font-size: 10px; }
+.bike-problem-number { display: grid; place-items: center; flex: 0 0 20px; height: 20px; border-radius: 50%; background: #a7530d; color: #fff; font-size: 12px; }
+.bike-metrics { padding: 8px; border-radius: 12px; background: #edf6f3; font-size: 12px; }
+.bike-metrics p { margin: 0; font-weight: 800; }
+.bike-metrics .ja { display: block; }
+.bike-metrics dl { display: grid; grid-template-columns: 1fr auto; gap: 4px; margin: 7px 0 0; }
+.bike-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.bike-footer { justify-content: space-between; margin-top: 12px; }
+.bike-footer .primary { min-width: 125px; margin-left: auto; }
+.bike-step { color: var(--ink-soft); font-size: 13px; font-weight: 800; }
+
+@media (max-width: 800px) {
+  .bike-workbench { grid-template-columns: minmax(0, 1fr); }
+  .bike-sidebar { grid-template-columns: minmax(125px, 0.5fr) 1fr; align-items: start; }
+}
+
+@media (max-width: 520px) {
+  .bike-header { align-items: flex-start; flex-wrap: wrap; }
+  .bike-header h2 { font-size: 24px; }
+  .bike-header h2 .ja { display: block; margin: 4px 0 0; }
+}

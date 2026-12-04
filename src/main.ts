@@ -33,6 +33,11 @@ async function boot() {
     const { showStoryDebug } = await import("./game/story/debug.ts");
     return showStoryDebug(app, scene, params);
   }
+  if (scene === "bike") {
+    const { openBikeScene } = await import("./game/bike/debugScene.ts");
+    openBikeScene(app, params);
+    return;
+  }
   if (DEBUG) loadDebugUnlock();
   const game = new Game(app);
   if (DEBUG) installDebugPanel(game);
