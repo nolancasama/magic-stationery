@@ -83,7 +83,9 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
   const prompt = page.locator(townPrompt);
   await expect(prompt.getByRole("button", { name: /Make a Bus!/ })).toBeVisible();
   await page.keyboard.press("Space");
-  await expect(page.locator(".toast")).toContainText("Coming soon!");
+  // The bus design opens; closing it changes nothing (unlocking never restores).
+  await expect(page.locator(".draw-head .title")).toHaveText("Design your bus!");
+  await page.locator("[data-test=draw-close]").click();
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState)).toEqual({ prompt: "bus", active: null });
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels)).toEqual(colours);
 
@@ -100,6 +102,14 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
     await expect(next, precondition("the greeting is ready to advance")).not.toHaveClass(/ghost/);
     await next.click();
   }
+  // The picture book starts; close its first drawing to walk freely (progress is kept for later).
+  await expect.poll(async () => {
+    if (await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen)) return true;
+    const more = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await more.isVisible()) await more.click().catch(() => {});
+    return false;
+  }, { message: precondition("the first story drawing opens"), timeout: 20_000 }).toBe(true);
+  await page.locator("[data-test=draw-close]").click();
   await expect.poll(() => page.evaluate(() => !(window.__ms as unknown as Api).game.scripting),
     { message: precondition("the Bookstore has returned to free walking") }).toBe(true);
   const inside = await page.evaluate(() => (window.__ms as unknown as Api).game.room.door);

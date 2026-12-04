@@ -23,6 +23,25 @@ Exit mechanism, unlocks, poles and pinwheel by Claude; the Toy Store picture rem
   failure was gym.spec not pressing the new unlock card; after that test fix gym.spec passed alone (the full tier was
   not repeated). Rendered views looked at: `.ai/pg-shots/`, `.ai/pg-tier1/` (local only).
 
+## Postgame pass (2026-12-04; DESIGN_DECISIONS "Plan review: postgame town restoration, Bookstore, bicycle" + "Postgame implementation decisions")
+Three user plans (town restoration + zoo, Bookstore storybook, physics bicycle). Wave 1 by Codex via the router in
+worktrees (`../ms-pg-town`, `ms-pg-toys`, `ms-pg-bike`, `ms-pg-book`; storybook SUCCESS, the other three stopped
+when Codex usage ran out and were finished by Claude). Wave 2 by Claude directly (user: "do remainder yourself").
+- Save: `game/postgame.ts` (`SaveData.postgame`: flowers, bus, cat, bike, bookstore) + `spotRestored`; recognition
+  targets cat/rabbit/balloon/tree/bird/animal (`TargetId`, `judge(..., { strict })`; balloon via aliases).
+- Town: per-spot `RestoreUniforms` (`TownArea.setSpotRestored/restoreSpot/spotUniforms`), `townSpots.ts` prompts,
+  `game/town/` modules (flowers, bus + `busCycle.ts`, cat, bike, `traffic.ts`), `Game.townView`,
+  `Game.addExtra/removeExtra`, `Character.reachTarget/reachHand`; cast Ms. Shiori, Mrs. Neko, Mr. Sato, Hana.
+- Bookstore: place `books` (house at x 1.3), `areas/bookstore.ts`, `levels/bookstoreStory.ts`, `game/story/*`
+  (story data, `compose.ts`, `bookTextures.ts`, `browse.ts`), `objects/storyBook.ts`, `ui/storyPageEditor.ts`.
+- Bike: `game/bike/*` (contour, physics, validate, townRoute, rider), `ui/bikeDesigner.ts`, `objects/drawnBike.ts`.
+- Toys: spinning-top dial (`toys/spinInput.ts`), plush = `drawFor("animal", strict)`; classroom poster beside the door.
+- Zoo: `world/town/zooMini.ts` miniature; playable gate at the east wall's front end, town gate at x -5.8.
+- Evidence (judged by Claude): `.ai/pg-shots/{town,toys,bike,book,acts,bikeplay,bookstore,zoo}/` (MacBook, Apple
+  A18 Pro ANGLE Metal, one worker). Debug surface: `window.__ms.postgame.{flowers,bus,cat,bike,book}`.
+- Not verified: real touchscreen (dial, page editor pinch, bike designer — mouse/synthetic only), Chromebook FPS,
+  real microphone for the new phrases.
+
 ## Store refinement pass (2026-12-03; DESIGN_DECISIONS "Plan review: Toy Store, Graphics Shop and Store Interaction Refinement")
 Three Codex slices via the router in worktrees (`shops2-toys`, `shops2-gfx`, `shops2-nav`), reviewed, test-fixed
 and merged by Claude; pinwheel + Tomo/Iro town lines by Claude directly.
@@ -355,6 +374,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Postgame 2026-12-04: four wave-1 Codex slices merged (worktrees `../ms-pg-*` can be removed; their
+  `node_modules` are APFS clones, not links). Codex usage window: reset ~23:10 on 2026-12-04. Nothing in flight.
 - Zoo rebuild 2026-11-28: world slice (Codex, SUCCESS) and life slice (Codex; its run stalled when Codex usage
   ran out, output was complete and passing) both reviewed and accepted by Claude; Claude added the penguin
   rest reservation, panda-garden planting and the plaza camera.
@@ -369,6 +390,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-04) On a real Chromebook touchscreen: spin the top with a finger, pinch a picture in the page editor,
+  draw a bicycle; watch Reading Time and a town bike ride for frame rate.
 - (2026-12-04) On a real Chromebook with a microphone: leave a level during a spoken question and come back.
 - (2026-12-03) On a real Chromebook with a microphone: make one toy of each kind,
   stop an order midway, enter and leave shops with Space, make a sign with Fill Sign; read the speech summary

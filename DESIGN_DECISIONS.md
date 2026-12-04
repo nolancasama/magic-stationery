@@ -1051,3 +1051,41 @@ Accepted in full unless noted. Shared foundation decided by Claude before delega
   revisited. Keeping a full-resolution texture for every story page was rejected to limit memory use.
 - The editor applies its draft on Next or Back, and Cancel discards it. The level owns page completion
   and persistence so that arranging a page cannot finish a story before all of its drawings exist.
+
+## 2026-12-04 — Postgame implementation decisions (wave 2, Claude directly after Codex usage ran out)
+
+- **Town activities** run through `game/town/*` modules behind the foundation's spot prompts; `Game.townView`
+  lets an activity hold its own camera (the follow camera otherwise overrides every frame). Things an
+  activity leaves in town answer clicks through `townPickables/townClick` (the roof cat, Mr. Sato).
+- **Flowers**: one camera-facing sprite per copy of the child's flower (never mirrored), one cached texture per
+  design, swaying by sprite rotation in the shared town update. Up to 4 reusable designs; a new one replaces
+  the oldest design no bed uses. *Rejected:* 3D flower meshes; storing a bitmap per bed.
+- **Cat** is an upright card of the child's drawing on the south slope of the house at x -14.6, z 2.7 (0.8 m,
+  45% down the slope, x -15.4: west of the utility pole; rendered check: visible above the wires from three
+  follow positions). Idle moves are whole-card transforms; it never leaves that roof.
+- **Bus**: a pure, unit-tested visit cycle (`busCycle.ts`); the child's drawing covers both long sides (the far
+  side is the same panel turned round, so neither side is reversed). Mr. Sato (new townsperson) is the one
+  passenger; his logical place (bench / away) is saved when the exchange starts/finishes, so leaving town
+  mid-visit snaps to a clean state. The bus waits for anyone in the lane ahead (found in the rendered check:
+  Taro on the crossing). Returns every 70-150 s while the child is within 12 m of the stop.
+- **Seated people keep their seat while talking** (dialogue used to set every speaker to "talk"/"idle").
+- **Bicycle**: Hana (new townsperson) is the rider. The test ride is side-on in the south lane using the same
+  simulation as the metrics (`sample()`), so the feedback is measured, never assigned. Town route: east in the
+  north lane, U-turn, west in the south lane, back into the spot from the east (vending machines block the
+  west); the bike therefore parks facing west and Hana turns it round by hand before the next ride. The bike
+  is lifted by the surface height plus half the drawn tyre line so the drawn outline touches the road.
+- **Bookstore**: one page renderer for editor, preview, Reading Time and browsing (`story/bookTextures.ts`).
+  The finished book's shelf actions (Read / Look / Change a Page) are offered by Ms. Shiori when the child
+  enters, instead of clicking the small shelf book. *Why:* rooms have no generic "click an object" wait; a menu
+  is reliable on touchscreens. Reading Time: four children (created once, registered with the frame loop via
+  `Game.addExtra`), Ms. Shiori on the stool with the book on its stand; her left hand (`Character.reachTarget`)
+  follows `handTarget` of the turning sheet every frame. Each line is read with TTS and advanced with Next,
+  so speech is never required. Restoration happens once, whenever Reading Time first completes. The title
+  page reads "My Picture Book" (no name is stored). The town exterior takes its colour on the next return to
+  town (no wave outside).
+- **Zoo**: the town shows a miniature generated from `zooLayout.ts` through one affine map (x -24..-4.6, behind
+  the fence), merged into the zoo district mesh (no extra draw calls, follows zoo restoration); the giraffe and
+  loose greenery are gone. **Gates**: the playable gate stays in the east wall (every room's door logic assumes
+  an east-wall door) but moves to its front end (z 7.6) — the bottom-right corner on screen; the town gate moves
+  to the right end of the zoo fence by the lane (x -5.8). *Rejected:* a gate in the playable zoo's front fence
+  (would need a second door model across the shared door code).

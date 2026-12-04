@@ -284,7 +284,12 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
     const from = bs.pages.findIndex((p) => !p.done);
     if (from <= 0 && !Object.keys(bs.art).length) await g.say("shiori", "This is our new picture book. Can you draw the pictures?", "えほんの えを かいてくれる？");
     else await g.say("shiori", "Let's finish your picture book!", "えほんの つづきを かこう！");
-    if (!await illustrate(g, area, from < 0 ? STORY_PAGES : from)) return;
+    if (!await illustrate(g, area, from < 0 ? STORY_PAGES : from)) {
+      // Stopped for now: back to the whole room so the child can walk about or leave.
+      g.dialogue.hide();
+      g.focus(area.views.overview);
+      return;
+    }
     bs.finished = true;
     save(g);
     await readingTime(g, area);
@@ -298,7 +303,7 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
       { value: "look", test: "book-look", label: ["Look at My Book", "えほんを みる"] },
       { value: "change", test: "book-change-page", label: ["Change a Page", "ページを なおす"] }
     ], { cancel: ["Not now", "またね"] });
-    if (!pick) return;
+    if (!pick) { g.focus(area.views.overview); return; }
     if (pick === "read") await readingTime(g, area);
     else if (pick === "look") await browse(g, area);
     else { g.focus(area.views.work); await changePage(g, area); }
