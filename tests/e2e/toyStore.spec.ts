@@ -45,7 +45,7 @@ interface Harness {
 const ORDERS: Record<ToyKind, { title: string; ja: string; colour: string }> = {
   car: { title: "Design your car!", ja: "くるまを デザインしよう！", colour: "red" },
   kite: { title: "Design your kite!", ja: "たこを デザインしよう！", colour: "blue" },
-  plush: { title: "Draw your stuffed animal!", ja: "ぬいぐるみを かこう！", colour: "pink" },
+  plush: { title: "Draw an animal!", ja: "「どうぶつ」を かこう！", colour: "pink" },
   kendama: { title: "Design your kendama ball!", ja: "けんだまの たまを デザインしよう！", colour: "blue" },
   top: { title: "Design your spinning top!", ja: "こまを デザインしよう！", colour: "yellow" }
 };
@@ -430,21 +430,33 @@ async function fly(page: Page, customer = true) {
 
 async function spin(page: Page, capture = true) {
   await stageIs(page, "top", "ready");
-  await clickButton(page, "toy-canvas");
-  await stageIs(page, "top", "spinning");
-  await advance(page, 0.65);
+  // Real mouse circles on the dial start the top and keep its momentum up.
+  const dial = await page.locator("[data-test=toy-spin-dial]").boundingBox();
+  expect(dial, precondition("the spin dial is shown")).not.toBeNull();
+  const cx = dial!.x + dial!.width / 2, cy = dial!.y + dial!.height / 2, r = dial!.width * 0.35;
+  await page.mouse.move(cx + r, cy);
+  await page.mouse.down();
+  for (let i = 1; i <= 48; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    await page.mouse.move(cx + r * Math.cos(a), cy + r * Math.sin(a));
+    await page.waitForTimeout(25); // a steady ~1.5 turns per second, like a child's finger
+  }
   if (capture) await screenshot(page, "top-spinning");
+  await page.mouse.up();
+  const circled = await page.evaluate(() => (window as unknown as Harness).__ms_toys.stage() as { phase?: string; momentum?: number } | null);
+  expect(circled?.phase).toBe("spinning");
+  expect(circled?.momentum ?? 0).toBeGreaterThan(0.5);
   const result = await page.evaluate(() => {
     const api = (window as unknown as Harness).__ms_toys;
-    let inWindow = false;
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 400; i++) {
       const s = api.stage();
       if (s?.phase !== "spinning") break;
-      if (s.timing && !inWindow) {
+      // The Space alternative: a tap about every half second.
+      if (i % 8 === 0) {
         api.input("Space");
+        api.advance(1 / 60);
         api.input("Space", false);
       }
-      inWindow = !!s.timing;
       api.advance(4 / 60);
     }
     return api.stage();

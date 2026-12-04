@@ -2185,7 +2185,7 @@ export class Game {
         wordWithArticle: wordWithArticle(word),
         ja: w.ja,
         help: Math.max(startHelp, misses >= 2 ? 2 : misses),
-        example: exampleFor(word === "animal" ? "panda" : word),
+        example: exampleFor(word),
         starColor: opts.starColor,
         color: opts.color,
         colorWord: opts.colorWord ?? null,
