@@ -3,6 +3,7 @@
  * Title -> town -> a place (Level 1 the Stationery Store, Level 2 the School) -> town, with saved progress.
  */
 import "./ui/styles.css";
+import { bikeDebug } from "./game/town/bike.ts";
 import { busDebug } from "./game/town/bus.ts";
 import { catState } from "./game/town/cat.ts";
 import { flowerState } from "./game/town/flowers.ts";
@@ -232,7 +233,7 @@ function exposeHooks(game: Game) {
       return game.debugSpawn({ strokes: d.strokes.map((s) => ({ color: s.color, points: s.points.map(([px, py]) => [px * scale, py * scale] as [number, number]) })) }, { x, z }, seconds);
     },
     /** Postgame town activities (2026-12-04): flowers grown, the bus visit, the roof cat. */
-    postgame: { flowers: flowerState, bus: busDebug, cat: catState },
+    postgame: { flowers: flowerState, bus: busDebug, cat: catState, bike: bikeDebug },
     wait
   };
   (window as unknown as { __ms: typeof api }).__ms = api;

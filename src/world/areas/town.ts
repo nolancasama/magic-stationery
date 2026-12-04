@@ -1050,6 +1050,11 @@ export class TownArea {
     return Object.fromEntries(SPOT_IDS.map((id) => [id, this.spots[id].uRestore.value])) as Record<SpotId, number>;
   }
 
+  /** A spot's own colour level, for objects an activity adds (the child's bicycle). */
+  spotUniforms(id: SpotId): RestoreUniforms {
+    return this.spots[id];
+  }
+
   setSpotRestored(id: SpotId, restored: boolean) {
     this.spotWaves.get(id)?.cancel();
     this.spotWaves.delete(id);

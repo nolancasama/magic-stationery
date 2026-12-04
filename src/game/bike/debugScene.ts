@@ -1,55 +1,13 @@
 import * as THREE from "three";
-import { buildDrawnBike, type DrawnBike } from "../../objects/drawnBike.ts";
+import { buildDrawnBike } from "../../objects/drawnBike.ts";
 import { openBikeDesigner } from "../../ui/bikeDesigner.ts";
 import { h } from "../../ui/dom.ts";
-import { Character } from "../../world/characters.ts";
 import { Parts } from "../../world/parts.ts";
 import { CAST } from "../cast.ts";
 import { bikeWheelbase } from "./layout.ts";
 import { BIKE_FIXED_STEP, BIKE_RUN_DISTANCE, createBikeSim, sample } from "./physics.ts";
 import { BIKE_SAMPLE_WHEELS, sampleBikeDesign } from "./samples.ts";
-
-function seatRider(bike: DrawnBike) {
-  const character = new Character(CAST.player.look);
-  const pivot = new THREE.Group();
-  bike.seatAnchor.add(pivot);
-  pivot.add(character.model);
-  pivot.rotation.z = -0.18;
-  const model = character.model;
-  model.rotation.set(0, Math.PI / 2, 0);
-  model.position.y = -0.355 * model.scale.y;
-  character.head.rotation.y = -0.18;
-
-  const down = new THREE.Vector3(0, -1, 0);
-  const target = new THREE.Vector3();
-  function reach(limb: THREE.Group, anchor: THREE.Object3D, length: number, z = 0) {
-    target.set(0, 0, z);
-    anchor.localToWorld(target);
-    model.worldToLocal(target);
-    target.sub(limb.position);
-    limb.scale.y = target.length() / length;
-    limb.quaternion.setFromUnitVectors(down, target.normalize());
-  }
-  reach(character.armL, bike.barsAnchor, 0.29, 0.126);
-  reach(character.armR, bike.barsAnchor, 0.29, -0.126);
-
-  const legL = character.legL;
-  const legR = character.legR;
-  const riderGeometries = new Set<THREE.BufferGeometry>();
-  model.traverse((node) => {
-    if (node instanceof THREE.Mesh) riderGeometries.add(node.geometry);
-  });
-  return {
-    pose() {
-      // Stretch the stock character's simple one-piece legs to the pedals.
-      reach(legL, bike.pedalAnchors[0], 0.34);
-      reach(legR, bike.pedalAnchors[1], 0.34);
-    },
-    dispose() {
-      for (const riderGeometry of riderGeometries) riderGeometry.dispose();
-    }
-  };
-}
+import { seatRider } from "./rider.ts";
 
 /** Standalone debug cutaway. The town and save lifecycle are handled by the game. */
 export function openBikeScene(app: HTMLElement, params: URLSearchParams) {
@@ -57,7 +15,7 @@ export function openBikeScene(app: HTMLElement, params: URLSearchParams) {
   let design = sampleBikeDesign(kind);
   let sim = createBikeSim(design);
   let bike = buildDrawnBike(design);
-  let rider = seatRider(bike);
+  let rider = seatRider(bike, CAST.player.look);
   let run = sample(design);
 
   const scene = new THREE.Scene();
@@ -175,7 +133,7 @@ export function openBikeScene(app: HTMLElement, params: URLSearchParams) {
       design = result;
       sim = createBikeSim(design);
       bike = buildDrawnBike(design);
-      rider = seatRider(bike);
+      rider = seatRider(bike, CAST.player.look);
       scene.add(bike.group);
       run = sample(design);
       setFeedback();
