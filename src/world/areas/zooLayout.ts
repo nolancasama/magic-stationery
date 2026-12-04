@@ -42,10 +42,13 @@ export type ZooSlotId = "elephants" | "monkeys" | "bananas" | "pandas" | "bamboo
 export const GROUND: Rect = { minX: -12, maxX: 12, minZ: -9.2, maxZ: 9 };
 /** Walkable bounds for people. */
 export const ROOM: Rect = { minX: -11.75, maxX: 11.75, minZ: -8.75, maxZ: 8.75 };
-/** The gate is in the east (+x) fence, near the front, like every room's door. */
-export const DOOR = { x: 11.55, z: 6.4, outsideX: 13.0 };
+/**
+ * The gate is the bottom-right corner (2026-12-04): the east (+x) fence at its front end, like
+ * every room's door, matching the town gate at the right end of the zoo's front fence.
+ */
+export const DOOR = { x: 11.55, z: 7.6, outsideX: 13.0 };
 /** The opening in the east fence (fence line at x = ROOM.maxX + 0.1). */
-export const GATE_GAP = { minZ: 5.7, maxZ: 7.1 };
+export const GATE_GAP = { minZ: 6.9, maxZ: 8.3 };
 
 /** Main path along the front, from the gate past the plaza to the elephant deck. */
 export const PROMENADE: Rect = { minX: -10.8, maxX: 11.75, minZ: 5.4, maxZ: 8.0 };
@@ -75,7 +78,7 @@ export const BEDS: Record<string, Rect> = {
   /** Corner planting west of the elephant deck. */
   cornerWest: { minX: -11.75, maxX: -10.8, minZ: 3.9, maxZ: 8.0 },
   /** Flower border along the diorama's open front: keep it below ~1.2 m except at the corners. */
-  front: { minX: -11.75, maxX: 11.75, minZ: 8.0, maxZ: 8.75 }
+  front: { minX: -11.75, maxX: 10.3, minZ: 8.0, maxZ: 8.75 }
 };
 
 /** Benches (1.0 x 0.4 m). yaw 0 = the sitter faces -z (towards the exhibits). */
@@ -497,7 +500,7 @@ export const AMBIENT: [number, number, ZooSlotId | null][] = [
 // ---------------------------------------------------------------- cameras
 export const VIEWS: Record<"overview" | "door" | "plaza" | PenId, Cam> = {
   overview: { pos: [0, 16.5, 20.5], look: [0, 0, -0.6] },
-  door: { pos: [7.4, 3.4, 11.6], look: [10.6, 0.9, 6.4] },
+  door: { pos: [7.4, 3.4, 12.4], look: [10.6, 0.9, 7.6] },
   plaza: { pos: [1.0, 5.4, 12.8], look: [0.8, 0.6, 4.8] },
   elephants: HABITATS.elephants.view,
   monkeys: HABITATS.monkeys.view,

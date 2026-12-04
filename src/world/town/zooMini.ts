@@ -1,0 +1,115 @@
+/**
+ * The zoo as seen from town (2026-12-04): a low miniature of the playable zoo behind the town
+ * fence, generated from zooLayout.ts through one affine map so every area keeps its place —
+ * elephants (yard, pond) on the left, the monkey island at the back in the middle, the panda
+ * garden at the back right, the penguin pool front right, the fountain garden in the centre,
+ * the promenade along the front. It is scenery (not walkable) and merges into the zoo
+ * district's mesh, so it follows the zoo's restoration and adds no draw calls.
+ */
+import { ELEPHANT, FOUNTAIN, GROUND, HABITATS, MONKEY, PANDA, PENGUIN, PROMENADE, BACK_PATH, EAST_PATH, WEST_PATH, CROSS_EW, CROSS_NS } from "../areas/zooLayout.ts";
+import type { Rect } from "../nav.ts";
+import type { Parts } from "../parts.ts";
+
+/** Town x of the zoo's west and east edges (west reaches the Toy Store), and its front fence line. */
+export const ZOO_TOWN = { minX: -24.0, maxX: -4.6, frontZ: -9.6, backZ: -17.2 };
+const SX = (ZOO_TOWN.maxX - ZOO_TOWN.minX) / (GROUND.maxX - GROUND.minX);
+const SZ = (ZOO_TOWN.backZ - ZOO_TOWN.frontZ) / (GROUND.minZ - GROUND.maxZ);
+
+const tx = (x: number) => ZOO_TOWN.minX + (x - GROUND.minX) * SX;
+/** The zoo's open front (+z) lands on the town fence; its back goes north (−z in town). */
+const tz = (z: number) => ZOO_TOWN.frontZ + (z - GROUND.maxZ) * SZ;
+
+/** Playable zoo point → town point. */
+export function zooToTown(p: { x: number; z: number }) {
+  return { x: tx(p.x), z: tz(p.z) };
+}
+
+export function zooRectToTown(r: Rect): Rect {
+  const a = tx(r.minX), b = tx(r.maxX), c = tz(r.minZ), d = tz(r.maxZ);
+  return { minX: Math.min(a, b), maxX: Math.max(a, b), minZ: Math.min(c, d), maxZ: Math.max(c, d) };
+}
+
+/** The miniature's footprint in town (for clearance checks). */
+export const ZOO_TOWN_RECT: Rect = { minX: ZOO_TOWN.minX, maxX: ZOO_TOWN.maxX, minZ: ZOO_TOWN.backZ, maxZ: ZOO_TOWN.frontZ };
+
+/**
+ * Build into `p`, whose origin is at town (ox, oz) (the zoo facade's local frame).
+ */
+export function buildZooMini(p: Parts, ox: number, oz: number) {
+  const at = (x: number, z: number): [number, number] => [x - ox, z - oz];
+  const flat = (r: Rect, y: number, color: string) => {
+    const t = zooRectToTown(r);
+    const [x, z] = at((t.minX + t.maxX) / 2, (t.minZ + t.maxZ) / 2);
+    p.box(t.maxX - t.minX, 0.04, t.maxZ - t.minZ, color, { p: [x, y, z] });
+  };
+  const oval = (o: { x: number; z: number; rx: number; rz: number }, y: number, h: number, color: string) => {
+    const [x, z] = at(tx(o.x), tz(o.z));
+    const rx = o.rx * SX, rz = Math.abs(o.rz * SZ);
+    p.cyl(1, 1, h, color, { p: [x, y, z], s: [rx, 1, rz] }, 18);
+  };
+  const tree = (x: number, z: number, s: number, color = "#6fb36a") => {
+    const [lx, lz] = at(tx(x), tz(z));
+    p.cyl(0.12 * s, 0.16 * s, 1.4 * s, "#8d6e63", { p: [lx, 0.7 * s, lz] }, 7);
+    p.sphere(0.75 * s, color, { p: [lx, 1.75 * s, lz] }, 9, 7);
+  };
+
+  // Lawn, then the paths and the habitats' grounds.
+  flat({ minX: GROUND.minX, maxX: GROUND.maxX, minZ: GROUND.minZ, maxZ: GROUND.maxZ }, 0.01, "#a5d17a");
+  for (const r of [PROMENADE, BACK_PATH, EAST_PATH, WEST_PATH, CROSS_EW, CROSS_NS]) flat(r, 0.035, "#ead9b8");
+  flat(HABITATS.elephants.rect, 0.03, "#d2b98d");
+  flat(HABITATS.pandas.rect, 0.03, "#8fc26f");
+  // Elephants: pond, mud, two big grey elephants.
+  oval(ELEPHANT.water, 0.045, 0.04, "#6fb7e0");
+  oval(ELEPHANT.mud, 0.04, 0.03, "#9c7a55");
+  for (const t of ELEPHANT.trees) tree(t.x, t.z, 1.1);
+  for (const [ex, ez, dir] of [[-7.6, -4.0, 1], [-9.2, 1.4, -1]] as const) {
+    const [x, z] = at(tx(ex), tz(ez));
+    p.rbox(1.1, 0.7, 0.6, 0.22, "#9aa3ad", { p: [x, 0.8, z] });
+    p.rbox(0.5, 0.48, 0.5, 0.18, "#9aa3ad", { p: [x + dir * 0.68, 0.98, z] });
+    p.cyl(0.07, 0.09, 0.55, "#9aa3ad", { p: [x + dir * 0.95, 0.68, z], r: [0, 0, dir * 0.3] }, 6);
+    for (const [lx, lz] of [[-0.35, -0.18], [0.35, -0.18], [-0.35, 0.18], [0.35, 0.18]]) p.cyl(0.11, 0.11, 0.5, "#9aa3ad", { p: [x + lx, 0.25, z + lz] }, 6);
+  }
+  // Monkey island: water ring, island, its trees.
+  oval({ ...MONKEY.island, rx: MONKEY.island.rx + 0.7, rz: MONKEY.island.rz + 0.7 }, 0.045, 0.04, "#6fb7e0");
+  oval(MONKEY.island, 0.1, 0.16, "#9ccc65");
+  for (const t of MONKEY.trees) tree(t.x, t.z, 1.15, "#5aa55a");
+  // Panda garden: bamboo clumps, a tree, a panda.
+  for (const [bx, bz] of [[6.8, -3.6], [8.2, -6.6], [10.6, -5.0], [6.2, -6.4], [11.0, -7.8]]) {
+    const [x, z] = at(tx(bx), tz(bz));
+    for (let k = 0; k < 4; k++) p.cyl(0.04, 0.05, 1.6 + k * 0.25, "#7cb342", { p: [x + (k % 2) * 0.16 - 0.08, 0.8 + k * 0.12, z + (k > 1 ? 0.12 : -0.08)] }, 5);
+    p.sphere(0.32, "#8bc34a", { p: [x, 1.85, z] }, 7, 5);
+  }
+  for (const t of PANDA.trees) tree(t.x, t.z, 1.2);
+  {
+    const [x, z] = at(tx(8.6), tz(-3.9));
+    p.rbox(0.62, 0.48, 0.44, 0.18, "#fafafa", { p: [x, 0.35, z] });
+    p.sphere(0.24, "#fafafa", { p: [x - 0.36, 0.55, z] }, 8, 6);
+    for (const s of [-1, 1]) p.sphere(0.08, "#263238", { p: [x - 0.38, 0.76, z + s * 0.15] }, 6, 4);
+    p.rbox(0.66, 0.18, 0.46, 0.08, "#263238", { p: [x, 0.3, z] });
+  }
+  // Penguin pool with its rim and a few penguins on the ice.
+  oval({ ...PENGUIN.pool, rx: PENGUIN.pool.rx + 0.35, rz: PENGUIN.pool.rz + 0.35 }, 0.05, 0.08, "#eceff1");
+  oval(PENGUIN.pool, 0.07, 0.06, "#4fa3d9");
+  for (const [px, pz] of [[7.4, 3.9], [7.9, 4.3], [11.3, 3.6]]) {
+    const [x, z] = at(tx(px), tz(pz));
+    p.rbox(0.2, 0.36, 0.18, 0.08, "#263238", { p: [x, 0.22, z] });
+    p.rbox(0.12, 0.26, 0.02, 0.04, "#fafafa", { p: [x, 0.2, z + 0.09] });
+  }
+  // The fountain garden.
+  oval({ ...FOUNTAIN, rx: FOUNTAIN.rx + 0.25, rz: FOUNTAIN.rz + 0.25 }, 0.12, 0.22, "#e0e0e0");
+  oval(FOUNTAIN, 0.2, 0.1, "#81d4fa");
+  {
+    const [x, z] = at(tx(FOUNTAIN.x), tz(FOUNTAIN.z));
+    p.cyl(0.08, 0.1, 0.7, "#e0e0e0", { p: [x, 0.5, z] }, 8);
+  }
+  // Perimeter hedges along the sides and back (the front is the town fence).
+  const hedge = (ax: number, az: number, bx: number, bz: number) => {
+    const [x1, z1] = at(ax, az), [x2, z2] = at(bx, bz);
+    p.box(Math.max(0.5, Math.abs(x2 - x1)), 0.9, Math.max(0.5, Math.abs(z2 - z1)), "#4f8f4a", { p: [(x1 + x2) / 2, 0.45, (z1 + z2) / 2] });
+  };
+  hedge(ZOO_TOWN.minX, ZOO_TOWN.frontZ, ZOO_TOWN.minX, ZOO_TOWN.backZ);
+  hedge(ZOO_TOWN.maxX, ZOO_TOWN.frontZ, ZOO_TOWN.maxX, ZOO_TOWN.backZ);
+  hedge(ZOO_TOWN.minX, ZOO_TOWN.backZ, ZOO_TOWN.maxX, ZOO_TOWN.backZ);
+  // The hedge between the monkey island and the panda garden.
+  hedge(tx(3.9), tz(-8.7), tx(3.9), tz(-2.4));
+}

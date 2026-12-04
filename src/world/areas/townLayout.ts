@@ -60,7 +60,8 @@ export const PLACES: Record<PlaceId, PlaceLayout> = {
   market: { at: { x: 6.6, z: 2.4 }, w: 5.0, d: 3.4, door: { x: 8.4, z: 5.0 } },
   school: { at: { x: 5.2, z: -10.6 }, w: 9.4, d: 3.2, door: { x: 5.2, z: -8.2 } },
   gym: { at: { x: 13.2, z: -10.3 }, w: 4.7, d: 4.1, door: { x: 13.2, z: -7.4 } },
-  zoo: { at: { x: -9, z: -9.2 }, w: 4.0, d: 0.8, door: { x: -9, z: -8.2 } },
+  // The gate at the right end of the zoo fence, by the lane (2026-12-04: matches the playable zoo's front-right gate).
+  zoo: { at: { x: -5.8, z: -9.2 }, w: 4.0, d: 0.8, door: { x: -5.8, z: -8.2 } },
   /** The west end of the shop row, past the bakery and the house beside the store (2026-12-02). */
   toys: { at: { x: -22.9, z: 2.6 }, w: 4.8, d: 3.4, door: { x: -21.9, z: 5.0 } },
   /** The east end of the shop row, in place of the last house (2026-12-02). */
@@ -142,14 +143,6 @@ export const SHOP_PAVEMENT_ROUTE: Rect = { minX: BOUNDS.minX, maxX: BOUNDS.maxX,
 export const SHRINE: P2 = { x: LANE.x, z: -12.6 };
 export const TORII_POSTS: P2[] = [-0.75, 0.75].map((dx) => ({ x: SHRINE.x + dx, z: SHRINE.z + 0.6 }));
 export const TORII_APPROACH: Rect = { minX: LANE.x - 0.45, maxX: LANE.x + 0.45, minZ: -12.4, maxZ: -10.8 };
-/** World coordinates, converted to facade-local coordinates only by the builder. */
-export const ZOO_GIRAFFE: P2 = { x: -6.4, z: -10.5 };
-export const ZOO_GREENERY: [number, number, number][] = [
-  [-14.5, -11.2, 1.5], [-11.8, -12.6, 1.7], [-6.0, -14.0, 1.2], [-4.0, -10.8, 0.65], [-8.4, -14.8, 1.5]
-];
-/** Conservative plan-view sightline: the giraffe silhouette through the south forecourt.
- * This ignores height/perspective; keeping foliage discs out also protects the elevated map view. */
-export const GIRAFFE_SIGHTLINE: Rect = { minX: -7.2, maxX: -5.0, minZ: -11.2, maxZ: -5.4 };
 
 // ---------------------------------------------------------------- street things
 /**
@@ -198,7 +191,7 @@ export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
   [-16.0, -0.6, 1.0, "round"], [-16.2, -3.0, 1.1, "round"], [-6.0, -0.4, 0.9, "sakura"],
   [-4.4, -4.0, 0.9, "round"], [-16.2, -4.8, 0.9, "pine"],
   // Zoo forecourt and fence.
-  [-15.4, -7.4, 1.0, "round"], [-3.9, -8.4, 0.8, "pine"],
+  [-15.4, -7.4, 1.0, "round"], [-11.4, -8.3, 0.8, "pine"],
   // Campus edges (out of the schoolyard's middle).
   [0.0, -14.5, 0.85, "sakura"], [0.4, -1.4, 0.8, "sakura"], [17.6, -7.1, 0.8, "sakura"], [16.6, -0.9, 0.8, "round"],
   // The lane's top.
@@ -206,8 +199,7 @@ export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
 ];
 /** Trees behind the zoo fence and the school (scenery, not walkable). */
 export const BACK_TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
-  [-16, -11, 1.4, "round"], [-12.6, -12.4, 1.6, "round"], [-6.5, -15.2, 1.1, "round"], [-4.6, -14.8, 1.2, "pine"],
-  [-14, -14.4, 1.3, "pine"], [-9.6, -13.8, 1.2, "round"], [2.2, -14.0, 1.2, "round"], [10.0, -14.8, 1.4, "round"],
+  [2.2, -14.0, 1.2, "round"], [10.0, -14.8, 1.4, "round"],
   [17.0, -12.4, 1.3, "pine"], [19.4, -4.0, 1.3, "round"],
   // West of the old edge (moved out of the extension on 2026-12-02: they stood at x -19.2/-19.4 and 19.0).
   [-28.4, -2.0, 1.3, "round"], [-28.6, 4.8, 1.1, "round"], [21.8, 3.4, 1.1, "pine"],
@@ -313,7 +305,7 @@ export const SPAWN = { x: -2.0, z: 5.4, heading: Math.PI };
 export const OWNER_STATIONS: Record<PlaceId, P2> = {
   store: { x: -9.8, z: 5.35 },
   school: { x: 3.5, z: -7.5 },
-  zoo: { x: -11, z: -7.4 },
+  zoo: { x: -8.2, z: -7.3 },
   market: { x: 6.4, z: 5.35 },
   gym: { x: 14.8, z: -6.8 },
   toys: { x: -23.9, z: 5.35 },

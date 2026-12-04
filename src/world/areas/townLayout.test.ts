@@ -1,5 +1,7 @@
 /** The town layout is consistent: every door is reachable from everywhere, paths are wide, buildings have room. */
 import { describe, expect, it } from "vitest";
+import { FOUNTAIN, MONKEY, PENGUIN } from "./zooLayout.ts";
+import { ZOO_TOWN_RECT, zooToTown } from "../town/zooMini.ts";
 import { SPOT_IDS } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
 import type { Rect } from "../nav.ts";
@@ -44,8 +46,7 @@ function foliage(): { name: string; x: number; z: number; r: number }[] {
       name: `tree ${i} (${x},${z})`, x, z,
       // tree(): round/sakura include the offset outer crown; pines use the cone base.
       r: (kind === "pine" ? 0.95 : 0.95 + 0.45) * size
-    })),
-    ...L.ZOO_GREENERY.map(([x, z, r], i) => ({ name: `zoo greenery ${i}`, x, z, r }))
+    }))
   ];
 }
 
@@ -217,14 +218,26 @@ describe("town layout", () => {
     expect(reaches(L.SPAWN, { x: L.LANE.x, z: L.SHRINE.z + 0.4 }), "walk through torii").toBe(true);
   });
 
-  it("keeps the giraffe's south-facing sightline free of tree canopies", () => {
-    // Deliberately cheap top-down approximation: reserve a box from the giraffe
-    // towards the south camera side. It protects the silhouette, not 3D visibility.
-    expect(L.GIRAFFE_SIGHTLINE.minX).toBeLessThan(L.ZOO_GIRAFFE.x);
-    expect(L.GIRAFFE_SIGHTLINE.maxX).toBeGreaterThan(L.ZOO_GIRAFFE.x);
-    expect(L.GIRAFFE_SIGHTLINE.minZ).toBeLessThanOrEqual(L.ZOO_GIRAFFE.z);
-    expect(L.GIRAFFE_SIGHTLINE.maxZ).toBeGreaterThan(L.ZOO_GIRAFFE.z);
-    for (const t of foliage()) expect(discClearance(t.x, t.z, t.r, L.GIRAFFE_SIGHTLINE), t.name).toBeGreaterThanOrEqual(0);
+  it("draws the town zoo as a miniature of the playable zoo, west to the Toy Store, clear of its neighbours", () => {
+    const at = (p: { x: number; z: number }) => zooToTown(p);
+    const el = at({ x: -8, z: -2 }), mk = at(MONKEY.island), pd = at({ x: 8.5, z: -5.5 }), pg = at(PENGUIN.pool), ft = at(FOUNTAIN);
+    // Left to right: elephants, monkey island, panda garden; penguins at the front right; fountain in the middle.
+    expect(el.x).toBeLessThan(mk.x);
+    expect(mk.x).toBeLessThan(pd.x);
+    expect(pg.x).toBeGreaterThan(ft.x);
+    expect(pg.z).toBeGreaterThan(pd.z); // nearer the fence (front)
+    expect(mk.z).toBeLessThan(ft.z); // further back
+    // Extends west to about the Toy Store and ends before the lane.
+    expect(ZOO_TOWN_RECT.minX).toBeLessThanOrEqual(-22);
+    expect(ZOO_TOWN_RECT.maxX).toBeLessThan(L.LANE.minX);
+    // Behind the fence, clear of the toy meadow, the kite plane and the forecourt.
+    expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.PLACES.zoo.at.z);
+    expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.TOY_MEADOW.minZ);
+    expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.KITE.plane.z);
+    expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.ZOO_FORECOURT.minZ);
+    // No background tree grows inside it, and the town gate is at the right end of the fence.
+    for (const [x, z] of L.BACK_TREES) expect(x < ZOO_TOWN_RECT.minX || x > ZOO_TOWN_RECT.maxX || z > ZOO_TOWN_RECT.maxZ, `tree ${x},${z}`).toBe(true);
+    expect(L.PLACES.zoo.at.x).toBeGreaterThan((ZOO_TOWN_RECT.minX + ZOO_TOWN_RECT.maxX) / 2 + 5);
   });
 
   it("parks all bicycles clear of walls, doors and the shop pavement route", () => {

@@ -8,6 +8,7 @@
  * independently, and sports-day flags go up when the festival is ready.
  */
 import * as THREE from "three";
+import { buildZooMini } from "../town/zooMini.ts";
 import { addSchoolyardGoal } from "../../objects/gym.ts";
 import { Character } from "../characters.ts";
 import { makeRestoreUniforms, startRestoreWave, vividMat, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
@@ -411,24 +412,8 @@ const SPECS: PlaceSpec[] = [
         p.box(b - a, 0.1, 0.08, "#8d6e63", { p: [(a + b) / 2, 1.0, -0.1] });
         p.box(b - a, 0.1, 0.08, "#8d6e63", { p: [(a + b) / 2, 0.4, -0.1] });
       }
-      // Greenery behind the fence, and a giraffe looking over it.
-      for (const [wx, wz, s] of L.ZOO_GREENERY) {
-        const x = wx - L.PLACES.zoo.at.x, z = wz - L.PLACES.zoo.at.z;
-        p.cyl(0.18, 0.22, 1.6, "#8d6e63", { p: [x, 0.8, z] }, 8);
-        p.sphere(s, "#81c784", { p: [x, 2.3, z] }, 10, 8);
-      }
-      p.sphere(0.8, "#9e9e9e", { p: [-3.8, 0.4, -1.2] }, 9, 6);
-      const gx = L.ZOO_GIRAFFE.x - L.PLACES.zoo.at.x;
-      const gz = L.ZOO_GIRAFFE.z - L.PLACES.zoo.at.z;
-      p.rbox(1.3, 0.8, 0.6, 0.2, "#f4c35a", { p: [gx, 1.6, gz - 0.2] });
-      for (const [lx, lz] of [[-0.45, -0.4], [0.45, -0.4], [-0.45, 0.0], [0.45, 0.0]]) p.cyl(0.07, 0.07, 1.3, "#e8b04a", { p: [gx + lx, 0.65, gz + lz] }, 6);
-      p.cyl(0.13, 0.18, 1.9, "#f4c35a", { p: [gx + 0.45, 2.75, gz + 0.05], r: [0.25, 0, -0.25] }, 8);
-      p.rbox(0.55, 0.3, 0.32, 0.1, "#f4c35a", { p: [gx + 0.75, 3.7, gz + 0.35] });
-      for (const s of [-1, 1]) {
-        p.cyl(0.03, 0.03, 0.2, "#8d5a2b", { p: [gx + 0.65 + s * 0.08, 3.92, gz + 0.3] }, 5);
-        p.sphere(0.035, "#263238", { p: [gx + 0.75 + s * 0.15, 3.76, gz + 0.5] }, 6, 4);
-      }
-      for (const [x, y, z] of [[-0.3, 1.8, 0.11], [0.2, 1.5, 0.11], [0.4, 1.85, 0.11], [0.45, 2.5, 0.25], [0.5, 3.0, 0.15]]) p.sphere(0.1, "#b5762f", { p: [gx + x, y, gz + z] }, 6, 4);
+      // A miniature of the playable zoo behind the fence (world/town/zooMini.ts).
+      buildZooMini(p, L.PLACES.zoo.at.x, L.PLACES.zoo.at.z);
       return { width: beam.width, bottom: beam.y - beam.height / 2, top: beam.y + beam.height / 2, frontZ: beam.depth / 2 };
     }
   },
