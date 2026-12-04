@@ -18,7 +18,7 @@ import { artMode } from "./config.ts";
 import { judge, liveGuess, type Verdict } from "../recognition/policy.ts";
 import type { Recognizer } from "../recognition/recognizer.ts";
 import { exampleFor } from "../recognition/examples.ts";
-import { WORDS, withArticle, wordWithArticle, type WordId } from "../recognition/vocab.ts";
+import { WORDS, withArticle, wordWithArticle, type TargetId, type WordId } from "../recognition/vocab.ts";
 import { simplifyLikeQuickDraw } from "../recognition/strokes.ts";
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import { tts } from "../speech/tts.ts";
@@ -135,6 +135,8 @@ export interface DrawOptions {
   colorWord?: Crayon | null;
   /** The product's colour under the drawing (toy store / graphics shop). */
   paper?: PaperSpec;
+  /** Postgame checks (2026-12-04): no acceptance on misses alone, no surprise scene; the outline hint helps. */
+  strict?: boolean;
 }
 
 /** Copy colours used when the magic fills a display. */
@@ -1998,7 +2000,7 @@ export class Game {
     return { text: withArticle(g.label), isTarget: false };
   }
 
-  private drawingWord: WordId | null = null;
+  private drawingWord: TargetId | null = null;
 
   /**
    * Draw anything (2026-12-02: toy and product designs, decorations): no recognition, no help
@@ -2028,7 +2030,7 @@ export class Game {
   }
 
   /** The full drawing loop for one target: help ladder, surprises, unclear tries. */
-  async drawFor(word: WordId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome> {
+  async drawFor(word: TargetId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome> {
     const w = WORDS[word];
     let misses = 0;
     const startHelp = Math.max(opts.help ?? 0, this.save.settings.help === "extra" ? 2 : 0);
@@ -2069,7 +2071,7 @@ export class Game {
         continue;
       }
       const verdict: Verdict = this.recognizer
-        ? judge(this.recognizer.recognize(strokesOf(ev.drawing)), word, { misses })
+        ? judge(this.recognizer.recognize(strokesOf(ev.drawing)), word, { misses, strict: opts.strict })
         : { kind: "accept", how: "help", score: 0 };
       this.log(`verdict:${word}:${verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
@@ -2083,12 +2085,18 @@ export class Game {
         if (verdict.how === "help" && this.recognizer) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
         return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: this.recognizer ? verdict.how : "nomodel" };
       }
+      if (verdict.kind === "surprise" && opts.strict) {
+        misses++;
+        this.draw.setHelp(misses >= 2 ? 2 : misses);
+        this.draw.feedback(`That looks like ${withArticle(verdict.label)}! Let's draw ${wordWithArticle(word)}.`, `${WORDS[word].ja}を かいてみよう！`);
+        continue;
+      }
       if (verdict.kind === "surprise") {
         misses++;
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
-        await this.surprise(verdict.label, ev.drawing, ev.rect, near, word);
+        await this.surprise(verdict.label, ev.drawing, ev.rect, near, word as WordId);
         openPanel();
         continue;
       }

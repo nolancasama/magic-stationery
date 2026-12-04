@@ -7,7 +7,7 @@
 import type { Drawing } from "../draw/drawing.ts";
 import { INK } from "../draw/drawing.ts";
 import picked from "./examples.json" with { type: "json" };
-import type { WordId } from "./vocab.ts";
+import type { TargetId, WordId } from "./vocab.ts";
 
 type Strokes = number[][][];
 
@@ -132,14 +132,14 @@ HAND.racket = [
 ];
 HAND.bat = [[[118, 250], [138, 250], [140, 180], [152, 80], [156, 20], [150, 8], [106, 8], [100, 20], [104, 80], [116, 180], [118, 250]]];
 
-const SOURCES: Partial<Record<WordId, Strokes>> = { ...(picked as Partial<Record<WordId, Strokes>>), ...HAND };
+const SOURCES: Partial<Record<TargetId, Strokes>> = { ...(picked as Partial<Record<TargetId, Strokes>>), ...HAND };
 
-export function exampleFor(word: WordId): Drawing | null {
+export function exampleFor(word: TargetId): Drawing | null {
   const s = SOURCES[word];
   if (!s) return null;
   return { strokes: s.map((pts) => ({ color: INK.hex, points: pts.map(([x, y]) => [x, y] as [number, number]) })) };
 }
 
-export function hasExample(word: WordId): boolean {
+export function hasExample(word: TargetId): boolean {
   return !!SOURCES[word];
 }
