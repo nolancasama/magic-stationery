@@ -137,6 +137,8 @@ export interface DrawOptions {
   paper?: PaperSpec;
   /** Postgame checks (2026-12-04): no acceptance on misses alone, no surprise scene; the outline hint helps. */
   strict?: boolean;
+  /** Let the caller end the drawing instead of waiting at the slot again. */
+  allowCancel?: true;
 }
 
 /** Copy colours used when the magic fills a display. */
@@ -2030,7 +2032,9 @@ export class Game {
   }
 
   /** The full drawing loop for one target: help ladder, surprises, unclear tries. */
-  async drawFor(word: TargetId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome> {
+  async drawFor(word: TargetId, near: Spot, opts: DrawOptions & { allowCancel: true }): Promise<DrawOutcome | null>;
+  async drawFor(word: TargetId, near: Spot, opts?: DrawOptions & { allowCancel?: undefined }): Promise<DrawOutcome>;
+  async drawFor(word: TargetId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome | null> {
     const w = WORDS[word];
     let misses = 0;
     const startHelp = Math.max(opts.help ?? 0, this.save.settings.help === "extra" ? 2 : 0);
@@ -2045,7 +2049,7 @@ export class Game {
         wordWithArticle: wordWithArticle(word),
         ja: w.ja,
         help: Math.max(startHelp, misses >= 2 ? 2 : misses),
-        example: exampleFor(word),
+        example: exampleFor(word === "animal" ? "panda" : word),
         starColor: opts.starColor,
         color: opts.color,
         colorWord: opts.colorWord ?? null,
@@ -2064,6 +2068,12 @@ export class Game {
       if (ev.kind === "cancel") {
         this.draw.hide();
         this.engine.renderEvery = 1;
+        if (opts.allowCancel) {
+          this.drawingWord = null;
+          this.objective(null);
+          this.checkVisit();
+          return null;
+        }
         this.objective(goal, goalJa, near.marker);
         await this.waitSlot([near.id]);
         this.setMarker(null);

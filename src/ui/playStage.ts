@@ -31,6 +31,11 @@ interface PlayStageOptions {
   instruction: PlayText;
   keys: readonly string[];
   buttons?: readonly { key: string; text: PlayText }[];
+  dial?: {
+    label: PlayText;
+    sample(x: number, y: number, seconds: number): void;
+    reset(): void;
+  };
   update(dt: number, input: PlayInput): PlayResult | undefined;
   draw(g: CanvasRenderingContext2D): void;
   retry(): void;
@@ -52,8 +57,21 @@ export function playStage(game: Game, options: PlayStageOptions) {
   const status = h("div", { class: "toy-stage__status", role: "status" });
   const canvas = h("canvas", {
     width: STAGE_WIDTH, height: STAGE_HEIGHT, tabindex: "0", "aria-label": options.title.en,
-    "data-test": "toy-canvas"
+    "data-test": "toy-canvas",
+    style: options.dial ? { touchAction: "auto", cursor: "default" } : undefined
   });
+  const dial = options.dial && h("div", {
+    "data-test": "toy-spin-dial", role: "img", "aria-label": options.dial.label.en,
+    style: {
+      position: "absolute", left: "79%", top: "57%", transform: "translate(-50%, -50%)",
+      width: "min(23%, 29vh)", aspectRatio: "1", borderRadius: "50%", touchAction: "none",
+      cursor: "grab", display: "grid", placeItems: "center", boxSizing: "border-box",
+      border: "5px dashed #456888", background: "#fdf4da", color: "#325476",
+      boxShadow: "0 5px 0 #88634560, inset 0 0 0 6px #fdf4da, inset 0 0 0 8px #b6c7d0",
+      fontSize: "clamp(26px, 7vw, 82px)", userSelect: "none"
+    }
+  }, h("span", { "aria-hidden": "true" }, "⟳"));
+  const surface: HTMLElement = dial || canvas;
   const button = (text: PlayText, test: string, extra = "") => h("button", {
     type: "button", class: `toy-stage__button ${extra}`, "data-test": test
   }, ...label(text));
@@ -69,7 +87,7 @@ export function playStage(game: Game, options: PlayStageOptions) {
   const layer = h("div", { class: "toy-stage", "data-test": "toy-stage", "data-kind": options.kind },
     h("section", { class: "toy-stage__panel", role: "dialog", "aria-modal": "true", "aria-labelledby": title.id },
       h("header", { class: "toy-stage__header" }, title, instruction),
-      canvas,
+      dial ? h("div", { style: { position: "relative" } }, canvas, dial) : canvas,
       h("footer", { class: "toy-stage__footer" }, status, ...actionButtons, retry, done)));
 
   const askPanel = game.asker.el;
@@ -92,6 +110,7 @@ export function playStage(game: Game, options: PlayStageOptions) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let pointer: number | null = null;
+  let dialRect: DOMRect | undefined;
   let prompting = false;
   let confirming = false;
   let raf = 0;
@@ -108,8 +127,9 @@ export function playStage(game: Game, options: PlayStageOptions) {
   const clearInput = () => {
     clearPulses();
     held.clear();
-    if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    if (pointer !== null && surface.hasPointerCapture(pointer)) surface.releasePointerCapture(pointer);
     pointer = null;
+    options.dial?.reset();
   };
   const close = () => {
     if (signal.aborted) return;
@@ -162,23 +182,43 @@ export function playStage(game: Game, options: PlayStageOptions) {
   window.addEventListener("keydown", onKeyDown, { capture: true, signal });
   window.addEventListener("keyup", (e) => setKey(e.code, false), { signal });
   window.addEventListener("blur", clearInput, { signal });
-  canvas.addEventListener("pointerdown", (e) => {
-    if (prompting || pointer !== null || e.button !== 0) return;
+  function sampleDial(e: PointerEvent) {
+    const rect = dialRect!;
+    const radius = rect.width / 2;
+    options.dial!.sample((e.clientX - rect.left - radius) / radius,
+      (e.clientY - rect.top - radius) / radius, e.timeStamp / 1000);
+  }
+  surface.addEventListener("pointerdown", (e) => {
+    if (prompting || confirming || pointer !== null || e.button !== 0) return;
     e.preventDefault();
     canvas.focus();
-    const rect = canvas.getBoundingClientRect();
+    const rect = surface.getBoundingClientRect();
     pointer = e.pointerId;
-    canvas.setPointerCapture(pointer);
+    surface.setPointerCapture(pointer);
+    if (options.dial) {
+      dialRect = rect;
+      sampleDial(e);
+      return;
+    }
     touches.push({ x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height });
     setKey("Pointer", true);
+  }, { signal });
+  if (options.dial) surface.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== pointer) return;
+    e.preventDefault();
+    const samples = e.getCoalescedEvents?.();
+    if (samples?.length) for (const sample of samples) sampleDial(sample);
+    else sampleDial(e);
   }, { signal });
   const releasePointer = (e: PointerEvent) => {
     if (e.pointerId !== pointer) return;
     pointer = null;
     setKey("Pointer", false);
+    options.dial?.reset();
   };
-  canvas.addEventListener("pointerup", releasePointer, { signal });
-  canvas.addEventListener("lostpointercapture", releasePointer, { signal });
+  surface.addEventListener("pointerup", releasePointer, { signal });
+  surface.addEventListener("pointercancel", releasePointer, { signal });
+  surface.addEventListener("lostpointercapture", releasePointer, { signal });
   retry.onclick = () => {
     clearInput();
     options.retry();

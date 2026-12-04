@@ -19,7 +19,7 @@ import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materia
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import { addIndoorDoorFrame, addIndoorDoorWall, type Anchor, type RoomArea, type Slot, type View, type WriteSpot } from "./room.ts";
+import { addIndoorDoorFrame, addIndoorDoorWall, INDOOR_DOOR_FRAME, type Anchor, type RoomArea, type Slot, type View, type WriteSpot } from "./room.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const e = (x = 0, y = 0, z = 0) => new THREE.Euler(x, y, z);
@@ -112,7 +112,9 @@ export class ClassroomArea implements RoomArea {
   private bellRing = 0;
   private bell: THREE.Object3D;
   private readonly poster = new THREE.Group();
-  private readonly posterPrint = new THREE.MeshBasicMaterial();
+  private readonly posterPrint = new THREE.MeshBasicMaterial({
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+  });
 
   constructor() {
     this.scene.background = new THREE.Color("#263a4a");
@@ -152,13 +154,14 @@ export class ClassroomArea implements RoomArea {
   private buildPoster() {
     const w = 0.60, h = w / PRINT_ASPECTS.poster;
     const frame = new Parts();
-    frame.box(w + 0.06, h + 0.06, 0.035, "#8b6440");
+    frame.box(w + 0.06, h + 0.06, 0.028, "#8b6440");
     const print = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.posterPrint);
     print.name = "classroom-poster-art";
-    print.position.z = 0.02;
+    print.position.z = 0.016;
     this.poster.name = "classroom-poster";
-    // Back wall to the right of the clock, below the alphabet strip.
-    this.poster.position.set(4.15, 2.25, -2.9825);
+    // Centre the print on the longer pier beside the door, facing into the room.
+    this.poster.position.set(INDOOR_DOOR_FRAME.x - 0.1, 1.5, (INDOOR_DOOR_FRAME.back - 3) / 2);
+    this.poster.rotation.y = -Math.PI / 2;
     this.poster.visible = false;
     this.poster.add(frame.mesh(worldMat), print);
     this.scene.add(this.poster);

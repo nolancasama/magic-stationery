@@ -8,6 +8,7 @@ import { talkOrder, type OrderTalk } from "../orderTalk.ts";
 import { TOY_TALKS } from "../shopOrders.ts";
 import type { PlayResult } from "../../ui/playStage.ts";
 import { CUSTOMER_SPOT, ORDER_SPOT, TOMO_SPOT, VIEWS } from "../../world/areas/toyStore.ts";
+import type { Spot } from "../../world/areas/room.ts";
 import { animate, wait } from "../../world/tween.ts";
 import type { DrawOutcome, Game, NpcId } from "../game.ts";
 import { MAX_DESIGNS, TOY_KINDS, toyUnits, type CreatedToyDesign, type Design, type ToyKind } from "../save.ts";
@@ -56,12 +57,11 @@ const ORDERS: Record<ToyKind, Order> = {
   }
 };
 
-const BODY_TITLES: Record<ToyKind, Line> = {
+const BODY_TITLES: Record<Exclude<ToyKind, "plush">, Line> = {
   kite: ["Design your kite!", "たこを デザインしよう！"],
   car: ["Design your car!", "くるまを デザインしよう！"],
   top: ["Design your spinning top!", "こまを デザインしよう！"],
-  kendama: ["Design your kendama ball!", "けんだまの たまを デザインしよう！"],
-  plush: ["Draw your stuffed animal!", "ぬいぐるみを かこう！"]
+  kendama: ["Design your kendama ball!", "けんだまの たまを デザインしよう！"]
 };
 const PLUSH_COMMANDS = ["jump", "walk", "turn", "stop"] as const;
 
@@ -199,19 +199,39 @@ function stopControl(g: Game, kind: ToyKind, phase: string, customer?: NpcId) {
   };
 }
 
+async function drawPlush(g: Game, spot: Spot, paper: PaperSpec, confirmCancel: () => Promise<boolean>) {
+  const close = g.ui.querySelector<HTMLButtonElement>("[data-test=draw-close]")!;
+  const lifetime = new AbortController();
+  const drawing = g.drawFor("animal", spot, { strict: true, paper, allowCancel: true });
+  // Keep the order's confirmation in charge of this panel's close button.
+  close.setAttribute("aria-label", "Cancel");
+  close.addEventListener("click", async (event) => {
+    event.stopImmediatePropagation();
+    audio.click();
+    if (await confirmCancel() && !lifetime.signal.aborted) g.draw.cancel();
+  }, { capture: true, signal: lifetime.signal });
+  try {
+    return await drawing;
+  } finally {
+    lifetime.abort();
+  }
+}
+
 async function makeDesign(g: Game, kind: ToyKind, order?: Order): Promise<{ drawing: DrawOutcome; design: CreatedToyDesign } | null> {
   const wanted = order ? CRAYONS.find((crayon) => crayon.id === order.colour)! : undefined;
   const colour = await colourChoice(g, kind, wanted, order?.who);
   if (!colour) return null;
   const spot = { ...g.toys.spots[kind], view: VIEWS.workbench };
   const paper = paperFor(kind, colour);
-  const [title, ja] = BODY_TITLES[kind];
+  const confirmCancel = stopControl(g, kind, "drawing", order?.who);
   shopState("drawing", kind);
-  const drawing = await g.drawFree(spot, {
-    title, ja, say: title,
-    guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H),
-    confirmCancel: stopControl(g, kind, "drawing", order?.who)
-  }, { paper });
+  const drawing = kind === "plush"
+    ? await drawPlush(g, spot, paper, confirmCancel)
+    : await g.drawFree(spot, {
+      title: BODY_TITLES[kind][0], ja: BODY_TITLES[kind][1], say: BODY_TITLES[kind][0],
+      guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H),
+      confirmCancel
+    }, { paper });
   if (!drawing) return null;
   const design: CreatedToyDesign = { creation: "body", art: artFromDrawing(drawing.drawing), color: colour.hex };
   return { drawing, design };

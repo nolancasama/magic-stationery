@@ -8,6 +8,8 @@ import { exchanges } from "../../src/game/orderTalk.ts";
 import { GFX_TALKS } from "../../src/game/shopOrders.ts";
 import { PHRASES } from "../../src/speech/phrases.ts";
 import { GYM_BANNER, NOTICEBOARD, PLACES, TOWN_BALLOON } from "../../src/world/areas/townLayout.ts";
+// @ts-expect-error Screenshot helpers are shared with the JavaScript evidence scripts.
+import { captureClassroomPoster } from "../../scripts/pg-toys-shots.mjs";
 
 interface SignState {
   stage: "letters" | "design";
@@ -260,12 +262,17 @@ async function classroomPoster(page: Page, expected: boolean, evidence = false) 
   const poster = await page.evaluate(() => {
     const g = (window as unknown as TestWindow).__ms.game;
     const group = g.school.scene.getObjectByName("classroom-poster");
-    const art = group?.getObjectByName("classroom-poster-art") as { material?: { map?: { image: HTMLCanvasElement } } } | undefined;
-    return { visible: group?.visible, print: art?.material?.map?.image.toDataURL() ?? null };
+    const art = group?.getObjectByName("classroom-poster-art") as
+      (import("three").Object3D & { material?: { map?: { image: HTMLCanvasElement } } }) | undefined;
+    const p = group?.visible && art ? g.engine.toScreen(art.getWorldPosition(art.position.clone())) : null;
+    const unobstructed = !!(group && p && p.x >= 0 && p.x < innerWidth && p.y >= 0 && p.y < innerHeight &&
+      g.engine.pick(p.x, p.y, [...g.school.solids, group])?.object === art);
+    return { visible: group?.visible, print: art?.material?.map?.image.toDataURL() ?? null, unobstructed };
   });
   expect(poster.visible).toBe(expected);
   expect(!!poster.print).toBe(expected);
-  if (evidence) await shot(page, "classroom-poster");
+  expect(poster.unobstructed, "The classroom poster is visible from the normal overview camera").toBe(expected);
+  if (evidence) await captureClassroomPoster(page);
   await ui(page, "town").click();
   await until(page, async () => (await waiting(page)) === "place", "the classroom exit returns to town");
   return poster.print;
@@ -514,6 +521,8 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
     const g = (window as unknown as TestWindow).__ms.game;
     return g.cast.iro.root.parent === g.graphics.scene;
   })).toBe(true);
+  await reached(() => waiting(page), (s) => s === `slot:${PRODUCT_KINDS.join(",")}`, "the restored shop is idle");
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.afterTalkState.available)).toContain("iro");
   await takeDisplayShots(page);
   // 2026-12-02: a finished display is clickable and opens its own menu (Free Design stays a shortcut).
   await until(page, async () => (await waiting(page)) === `slot:${PRODUCT_KINDS.join(",")}`, "the restored shop waits for any display");

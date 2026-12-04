@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newRace, RACE_LENGTH, RIVAL_SPEED, stepRace } from "./car.ts";
-import { newTop, stepTop, topTiming } from "./top.ts";
+import { newTop, stepTop } from "./spinInput.ts";
 import { kendamaString, kendamaTiming, newKendama, stepKendama, STRING_LENGTH, swingPoint } from "./kendama.ts";
 import { newPlush, plushMotion, plushPose, stepPlush } from "./plush.ts";
 
@@ -36,28 +36,9 @@ describe("toy car", () => {
 });
 
 describe("spinning top", () => {
-  it("decays and falls without well-timed input", () => {
-    let top = stepTop(newTop(), dt, true);
-    expect(top.speed).toBe(1);
-    top = stepTop(top, 1, false);
-    expect(top.speed).toBeLessThan(1);
-    expect(topTiming(top.seconds)).toBe(false);
-    while (top.seconds < 7 && top.phase === "spinning") top = stepTop(top, dt, false);
-    expect(top.phase).toBe("fallen");
-    expect(top.speed).toBe(0);
-  });
-
-  it("rewards the timing window and does not stack presses during cooldown", () => {
-    const ready = stepTop(newTop(), dt, true);
-    const early = stepTop(ready, 1, true);
-    expect(early.speed - stepTop(ready, 1, false).speed).toBeCloseTo(0.025);
-    const beat = stepTop(ready, 1.6, false);
-    expect(topTiming(beat.seconds)).toBe(true);
-    const boost = stepTop(beat, dt, true);
-    expect(boost.speed).toBeGreaterThan(beat.speed + 0.2);
-    expect(stepTop(boost, dt, true).speed).toBe(stepTop(boost, dt, false).speed);
-    let top = beat;
-    while (top.seconds < 10 && top.phase === "spinning") top = stepTop(top, dt, topTiming(top.seconds) && top.cooldown === 0);
+  it("finishes with periodic Space presses and no circular input", () => {
+    const top = newTop();
+    for (let i = 0; i < 600; i++) stepTop(top, dt, 0, i % 60 === 0);
     expect(top.phase).toBe("finished");
     expect(top.seconds).toBe(10);
   });
