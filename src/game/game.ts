@@ -30,7 +30,7 @@ import { Hud } from "../ui/hud.ts";
 import { chooseShirt, normalizeBodyClothes, toggleWardrobeReward, Wardrobe } from "../ui/wardrobe.ts";
 import { placeLabel, settingsDialog } from "../ui/screens.ts";
 import { PENNY_SPOT, StoreArea } from "../world/areas/store.ts";
-import { createDoorHotspot, doorInsideX, positionDoorHotspot, type RoomArea, type Slot, type Spot, type View } from "../world/areas/room.ts";
+import { createDoorHotspot, doorHeading, doorInside, doorOutside, positionDoorHotspot, type RoomArea, type Slot, type Spot, type View } from "../world/areas/room.ts";
 import { ClassroomArea } from "../world/areas/classroom.ts";
 import { ZooArea } from "../world/areas/zoo.ts";
 import { MarketArea } from "../world/areas/market.ts";
@@ -605,14 +605,14 @@ export class Game {
    */
   private placeLabels() {
     const hudBottom = 96;
-    // A conversation's dialogue box would sit under labels low on the screen: hide them meanwhile.
-    const talking = !this.dialogue.el.classList.contains("hidden");
+    // Labels would float over a dialogue box or the drawing panel: hide them meanwhile.
+    const covered = this.draw.isOpen || !this.dialogue.el.classList.contains("hidden");
     for (const [id, el] of this.labels) {
       const anchor = this.town.places[id].label;
       const p = this.engine.toScreen(anchor);
       const wall = this.engine.toScreen(this.labelWall.copy(anchor).setY(1.6));
       const h = el.offsetHeight || 60;
-      const shown = !talking && !!p && !!wall && wall.y > hudBottom + 12 && wall.y < window.innerHeight &&
+      const shown = !covered && !!p && !!wall && wall.y > hudBottom + 12 && wall.y < window.innerHeight &&
         p.x > 40 && p.x < window.innerWidth - 40;
       el.style.visibility = shown ? "" : "hidden";
       if (!p || !wall) continue;
@@ -647,7 +647,8 @@ export class Game {
   private doorDistance(): number {
     const { door } = this.room;
     const { x, z } = this.player.position;
-    return Math.hypot(x - doorInsideX(door), z - door.z);
+    const inside = doorInside(door);
+    return Math.hypot(x - inside.x, z - inside.z);
   }
 
   private doorShortcutAllowed(focus: EventTarget | null = null): boolean {
@@ -748,8 +749,8 @@ export class Game {
       this.doorWalk = null;
     } else {
       if (this.doorWalk) return;
-      const { door } = this.room;
-      const walk = this.player.go(doorInsideX(door), door.z);
+      const inside = doorInside(this.room.door);
+      const walk = this.player.go(inside.x, inside.z);
       this.doorWalk = walk;
       const arrived = await walk;
       if (this.doorWalk !== walk) return;
@@ -1433,6 +1434,11 @@ export class Game {
     this.unsaved.add("visitor");
   }
 
+  /** The level has stored the child's drawing itself: leaving loses nothing. */
+  markDrawingSaved() {
+    this.unsaved.delete("drawing");
+  }
+
   /** A scene's own object (a ball, a thing taken off a display): removed if the child leaves mid-scene. */
   prop<T extends THREE.Object3D>(object: T): T {
     this.props.add(object);
@@ -1541,7 +1547,10 @@ export class Game {
     add(this.player);
     if (!this.hostAway) add(this.host);
     this.ensurePen();
-    this.player.place(room.door.x - 0.6, room.door.z, -Math.PI / 2);
+    const entry = doorInside(room.door, 0.6);
+    this.player.place(entry.x, entry.z, doorHeading(room.door));
+    // Just arrived: do not ask about leaving until they have stepped away.
+    this.doorRest.copy(this.player.position);
     if (!this.hostAway) this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
     this.rebuildSlots();
     this.syncShops();
@@ -2611,17 +2620,18 @@ export class Game {
     const c = this.cast[id];
     const room = this.room;
     const door = room.door;
-    const inside = doorInsideX(door);
+    const inside = doorInside(door);
+    const outside = doorOutside(door);
     this.ambient.delete(id);
     const me = this.player?.position;
     if (me && opts.clearStage !== false) {
-      const route = room.nav.route(inside, door.z, x, z).map(([px, pz]) => ({ x: px, z: pz }));
-      this.clearStage([c], [{ x: inside, z: door.z }, ...route, { x, z }, { x: me.x, z: me.z }]);
+      const route = room.nav.route(inside.x, inside.z, x, z).map(([px, pz]) => ({ x: px, z: pz }));
+      this.clearStage([c], [inside, ...route, { x, z }, { x: me.x, z: me.z }]);
     }
     // A suspended route can resume when walkTo resolves its pending waypoint.
     c.stop();
     this.inRoom(c);
-    c.place(door.outsideX, door.z, -Math.PI / 2);
+    c.place(outside.x, outside.z, doorHeading(door));
     // The doorway is outside the walkable room: no collision until they are inside.
     c.collide = null;
     c.router = null;
@@ -2641,7 +2651,7 @@ export class Game {
     };
     try {
       this.checkVisit();
-      const crossed = await this.entranceWalk(c, inside, door.z, c.walkTo(inside, door.z), (elapsed) => {
+      const crossed = await this.entranceWalk(c, inside.x, inside.z, c.walkTo(inside.x, inside.z), (elapsed) => {
         if (follows && elapsed >= 0.35 && this.entrance) this.entrance.phase = "follow";
         track();
       });
@@ -2754,7 +2764,8 @@ export class Game {
     const room = this.room;
     this.ambient.delete(id);
     c.stop();
-    if (!this.leavingRoom) await c.go(doorInsideX(room.door), room.door.z);
+    const inside = doorInside(room.door);
+    if (!this.leavingRoom) await c.go(inside.x, inside.z);
     // The child is leaving too (this also runs in a level script's clean-up): no walk to wait for.
     if (this.leavingRoom) {
       c.root.removeFromParent();
@@ -2764,7 +2775,8 @@ export class Game {
     c.collide = null;
     c.router = null;
     c.tuckArms = true;
-    await c.walkTo(room.door.outsideX, room.door.z);
+    const outside = doorOutside(room.door);
+    await c.walkTo(outside.x, outside.z);
     c.tuckArms = false;
     room.scene.remove(c.root);
     this.closeDoorSoon(room, 0.2);

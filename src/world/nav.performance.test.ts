@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
-import { doorInsideX } from "./areas/room.ts";
+import { doorInside } from "./areas/room.ts";
 import { DOOR, ROOM, WEST_PATH, visitorOvals, visitorRects } from "./areas/zooLayout.ts";
 import { NavMap } from "./nav.ts";
 
 it("routes from the zoo gate to the north-west overlook in under 5 ms", () => {
   const nav = new NavMap(ROOM, visitorRects(), 0.28, visitorOvals());
-  const start: [number, number] = [doorInsideX(DOOR), DOOR.z];
+  const start: [number, number] = [doorInside(DOOR).x, doorInside(DOOR).z];
   const end: [number, number] = [(WEST_PATH.minX + WEST_PATH.maxX) / 2, WEST_PATH.minZ + 0.5];
   const route = () => nav.route(...start, ...end);
   const waypoints = route();

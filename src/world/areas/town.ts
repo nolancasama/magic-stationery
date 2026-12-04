@@ -399,20 +399,13 @@ const SPECS: PlaceSpec[] = [
     signMax: 2.6,
     build: (p) => {
       for (const sx of [-1, 1]) {
-        p.box(0.6, 3.2, 0.6, "#8d6e63", { p: [sx * 1.6, 1.6, 0] });
-        p.sphere(0.45, "#66bb6a", { p: [sx * 1.6, 3.4, 0] }, 10, 8);
+        p.box(0.5, 2.5, 0.5, "#8d6e63", { p: [sx * 1.6, 1.25, 0] });
+        p.sphere(0.4, "#66bb6a", { p: [sx * 1.6, 2.66, 0] }, 10, 8);
       }
-      const beam = { width: 3.8, height: 0.7, depth: 0.4, y: 2.7 };
+      // Low enough to see the penguin pool over it from the street.
+      const beam = { width: 3.7, height: 0.6, depth: 0.36, y: 2.1 };
       p.box(beam.width, beam.height, beam.depth, "#a1887f", { p: [0, beam.y, 0] });
-      // The fence runs from the edge of town to the lane (gate at local x 0).
-      const left = L.BOUNDS.minX - L.PLACES.zoo.at.x;
-      const right = L.LANE.minX - 0.4 - L.PLACES.zoo.at.x;
-      for (const [a, b] of [[left, -1.9], [1.9, right]] as const) {
-        for (let x = a; x <= b + 1e-6; x += 0.5) p.box(0.12, 1.2, 0.12, "#a1887f", { p: [x, 0.6, -0.1] });
-        p.box(b - a, 0.1, 0.08, "#8d6e63", { p: [(a + b) / 2, 1.0, -0.1] });
-        p.box(b - a, 0.1, 0.08, "#8d6e63", { p: [(a + b) / 2, 0.4, -0.1] });
-      }
-      // A miniature of the playable zoo behind the fence (world/town/zooMini.ts).
+      // The zoo's grounds, perimeter and front fence (world/town/zooMini.ts).
       buildZooMini(p, L.PLACES.zoo.at.x, L.PLACES.zoo.at.z);
       return { width: beam.width, bottom: beam.y - beam.height / 2, top: beam.y + beam.height / 2, frontZ: beam.depth / 2 };
     }
@@ -1014,7 +1007,7 @@ export class TownArea {
         p.box(0.01, 0.6 + dy, 0.01, "#eeeeee", { p: [dx * 0.5, dy - 0.45 - k * 0.02, 0] });
       }
       const m = p.mesh(worldMaterial({}, this.districts.zoo));
-      m.position.set(z.at.x + sx * 1.6, 4.1, z.at.z + 0.35);
+      m.position.set(z.at.x + sx * 1.6, 3.4, z.at.z + 0.35);
       m.userData.phase = i * 1.7;
       g.add(m);
     }

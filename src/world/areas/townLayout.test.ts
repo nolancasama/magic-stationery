@@ -1,6 +1,6 @@
 /** The town layout is consistent: every door is reachable from everywhere, paths are wide, buildings have room. */
 import { describe, expect, it } from "vitest";
-import { FOUNTAIN, MONKEY, PENGUIN } from "./zooLayout.ts";
+import { DOOR, FOUNTAIN, FRONT_FENCE_Z, GATE_GAP, GROUND, MONKEY, PENGUIN } from "./zooLayout.ts";
 import { ZOO_TOWN_RECT, zooToTown } from "../town/zooMini.ts";
 import { SPOT_IDS } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
@@ -230,14 +230,20 @@ describe("town layout", () => {
     // Extends west to about the Toy Store and ends before the lane.
     expect(ZOO_TOWN_RECT.minX).toBeLessThanOrEqual(-22);
     expect(ZOO_TOWN_RECT.maxX).toBeLessThan(L.LANE.minX);
-    // Behind the fence, clear of the toy meadow, the kite plane and the forecourt.
-    expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.PLACES.zoo.at.z);
+    // Its front edge is the gate's line, clear of the toy meadow, the kite plane and the forecourt.
+    expect(ZOO_TOWN_RECT.maxZ).toBeCloseTo(L.PLACES.zoo.at.z);
     expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.TOY_MEADOW.minZ);
     expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.KITE.plane.z);
     expect(ZOO_TOWN_RECT.maxZ).toBeLessThan(L.ZOO_FORECOURT.minZ);
     // No background tree grows inside it, and the town gate is at the right end of the fence.
     for (const [x, z] of L.BACK_TREES) expect(x < ZOO_TOWN_RECT.minX || x > ZOO_TOWN_RECT.maxX || z > ZOO_TOWN_RECT.maxZ, `tree ${x},${z}`).toBe(true);
     expect(L.PLACES.zoo.at.x).toBeGreaterThan((ZOO_TOWN_RECT.minX + ZOO_TOWN_RECT.maxX) / 2 + 5);
+    // The playable zoo's gate is the same gate: in the front fence, at the same place along it.
+    const gate = at({ x: DOOR.x, z: GROUND.maxZ });
+    expect(Math.abs(gate.x - L.PLACES.zoo.at.x)).toBeLessThan(0.1);
+    expect(gate.z).toBeCloseTo(L.PLACES.zoo.at.z);
+    expect(DOOR.outsideZ).toBeGreaterThan(FRONT_FENCE_Z);
+    expect(GATE_GAP.minX + GATE_GAP.maxX).toBeCloseTo(DOOR.x * 2);
   });
 
   it("parks all bicycles clear of walls, doors and the shop pavement route", () => {

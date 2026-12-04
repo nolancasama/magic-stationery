@@ -25,7 +25,8 @@ let time = 0;
 
 function bedId(i: number): SpotId { return `bed${i}` as SpotId; }
 
-function buildBed(g: Game, i: number, art: Art, grown = 1): Bed {
+/** The bed at full size; `setGrowth` scales it from there. */
+function buildBed(g: Game, i: number, art: Art): Bed {
   removeBed(i);
   const [x, z, w, d] = BEDS[i];
   const group = new THREE.Group();
@@ -35,13 +36,12 @@ function buildBed(g: Game, i: number, art: Art, grown = 1): Bed {
   for (const p of flowerLayout(x, z, w, d)) {
     const stem = new THREE.Mesh(stemGeo, stemMat);
     stem.position.set(p.x, SOIL_Y, p.z);
-    stem.scale.set(1, p.height * grown, 1);
+    stem.scale.set(1, p.height, 1);
     stem.userData.height = p.height;
     const head = artSprite(art, 0.26);
-    head.position.set(p.x, SOIL_Y + p.height * grown, p.z);
+    head.position.set(p.x, SOIL_Y + p.height, p.z);
     head.userData.height = p.height;
-    head.scale.multiplyScalar(grown);
-    head.userData.scale = head.scale.clone().divideScalar(Math.max(grown, 1e-3));
+    head.userData.scale = head.scale.clone();
     group.add(stem, head);
     heads.push(head);
     phases.push(p.phase);
@@ -147,7 +147,7 @@ export async function run(g: Game, i: number): Promise<void> {
 
   // Magic glow, stems grow, the child's flowers open, the bed regains its colour.
   g.effects.burst(new THREE.Vector3(x, 0.6, z), 36, { life: 1.1, speed: 1.1, colors: ["#fff59d", "#f8bbd0", "#b2ebf2"] });
-  const bed = buildBed(g, i, shown, 0);
+  const bed = buildBed(g, i, shown);
   setGrowth(bed, 0);
   await wait(0.4);
   const restore = g.town.restoreSpot(bedId(i));
@@ -183,7 +183,7 @@ export function townUpdate(_g: Game, dt: number): void {
 
 /** Test/debug view of what grows where. */
 export function flowerState() {
-  return [...beds.entries()].map(([i, b]) => ({ bed: i, heads: b.heads.length, visible: b.heads.every((h) => h.visible) }));
+  return [...beds.entries()].map(([i, b]) => ({ bed: i, heads: b.heads.length, visible: b.heads.every((h) => h.visible), size: b.heads.map((h) => [h.scale.x, h.scale.y]) }));
 }
 
 export function townPickables(_g: Game): THREE.Object3D[] { return []; }

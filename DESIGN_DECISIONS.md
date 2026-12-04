@@ -1089,3 +1089,42 @@ Accepted in full unless noted. Shared foundation decided by Claude before delega
   an east-wall door) but moves to its front end (z 7.6) — the bottom-right corner on screen; the town gate moves
   to the right end of the zoo fence by the lane (x -5.8). *Rejected:* a gate in the playable zoo's front fence
   (would need a second door model across the shared door code).
+
+## 2026-12-05 — Fix pass: exit lock, flowers, bicycle test view and eraser, drawn bus, shelves, zoo gate (user plan; Claude as lead)
+
+Accepted: the whole plan. No save-schema change. What was decided:
+
+- **The "back in colour" announcement takes the place's name from `town.places`** instead of a list of its own (the list
+  had no Bookstore, the script threw and `scripting` stayed on: the child could not move or enter anything). It also
+  runs in `try/finally`, so a failed line can never lock the town again. The school is therefore announced by its town
+  label, "Classroom". *Rejected:* adding the missing entry (the next building would repeat the fault).
+- **Flowers are always built at their full size; growing only scales from there.** They used to be built at scale 0 and
+  the growth multiplied that 0, so they appeared only after a reload.
+- **The bicycle test ride runs east in the north lane, seen from a low camera standing in the street in front of the
+  southern houses** (`game/bike/testView.ts`; distance from the bike's own length and height). It replaces the
+  south-lane ride, where the houses stood between the camera and the bike. The view leads by the camera's own lag so
+  the bike stays centred; bike and camera stay where the ride ended for the feedback and the "What next?" menu.
+  *Rejected:* hiding the houses during the ride.
+- **The bicycle eraser cuts the saved stroke geometry** (`game/bike/erase.ts`, exact circle cuts; three sizes), so what
+  is rubbed out is also gone from the wheel physics and the frame check. One drag is one Undo step; rear wheel, front
+  wheel and frame are separate layers. A wheel with a hole says so at once and its hub stays put until it is closed.
+  The existing tolerance stays: a gap under 8 % of the wheel's size still counts as closed (a hand-drawn seam), so a
+  tiny nick does not open a wheel. *Rejected:* painting white over the line (the bike would still ride on it).
+- **The bus is cut out of the child's drawing** (`draw/silhouette.ts`, `world/town/bus.ts`): the drawn outline is
+  extruded 0.95 m, both faces carry the drawing, the sides take the colour of the longest lines. The game adds wheels,
+  chassis, lights and the door (its leaves carry the drawing too), always at the same stopping point, so the passenger
+  exchange is unchanged. An open sketch becomes a 0.4 m paper cut-out in the sketch's hull. **The far side is the
+  physical mirror of the near one** — reversing "neither side is reversed" (2026-12-04, wave 2), because one silhouette
+  cannot fit both sides otherwise; writing on a bus reads correctly from the bus stop, the side children see. The
+  paper shows finished wheels and "⬅ Front". *Rejected:* the box bus with the picture as a panel (the child's shape
+  was lost); a full 3D reconstruction (cost, and unpredictable shapes).
+- **The playable zoo's gate is in the front fence near the right corner** (x 10.5, z 8.87), as in town. This reverses
+  the 2026-12-04 decision to keep it in the east wall: `Door.outsideZ` now marks a front gate and the shared door code
+  asks `doorInside / doorOutside / doorHeading` (`areas/room.ts`) instead of assuming an east wall. Habitats unchanged.
+- **The zoo in town has one perimeter**: the miniature owns its low front fence (0.62 m, on the gate line z -9.2) and
+  its hedges; the town's separate fence is gone. The east hedge stands beyond the gate's right post (x -3.65), so the
+  gateway opens onto the lawn. The town gate is lower, so the penguin pool shows over it.
+- **A room never asks "Do you want to leave?" on arrival**, only after the child has stepped away from the spot.
+- **Town labels hide while the drawing panel is open.**
+- **Bookstore shelves**: boards and back are inset and shallower than the side panels (no shared planes) instead of
+  depth offsets; `bookstore.test.ts` looks for coplanar surfaces of different colours.

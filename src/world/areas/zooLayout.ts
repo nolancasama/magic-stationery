@@ -14,8 +14,8 @@
  *   |           |------+fountain---+ E | PENGUIN    |
  *   |  mud      | bed  |  S  | bed | p | POOL       |
  *   +--deck-----+------+plaza+-----+---+-----------+
- *   |  promenade (main path) ......................  GATE (east wall)
- *   +--- front flower bed -------------------------+  z 8.75 (front)
+ *   |  promenade (main path) ...................... |
+ *   +--- front flower bed -------------+-- GATE ---+  z 8.75 (front)
  *
  * Visitors walk anywhere in ROOM except visitorRects()/visitorOvals(); the
  * paths are the walkable corridors between the habitats and beds. Each
@@ -43,12 +43,15 @@ export const GROUND: Rect = { minX: -12, maxX: 12, minZ: -9.2, maxZ: 9 };
 /** Walkable bounds for people. */
 export const ROOM: Rect = { minX: -11.75, maxX: 11.75, minZ: -8.75, maxZ: 8.75 };
 /**
- * The gate is the bottom-right corner (2026-12-04): the east (+x) fence at its front end, like
- * every room's door, matching the town gate at the right end of the zoo's front fence.
+ * The gate is in the front (+z) fence near its right-hand corner, where the town's zoo gate is
+ * (town/zooMini.ts maps one onto the other). The other rooms' doors are in the right wall.
  */
-export const DOOR = { x: 11.55, z: 7.6, outsideX: 13.0 };
-/** The opening in the east fence (fence line at x = ROOM.maxX + 0.1). */
-export const GATE_GAP = { minZ: 6.9, maxZ: 8.3 };
+export const DOOR = { x: 10.5, z: 8.55, outsideX: 10.5, outsideZ: 10.0 };
+/** The front fence line, and the opening in it. */
+export const FRONT_FENCE_Z = 8.87;
+export const GATE_GAP = { minX: 9.8, maxX: 11.2 };
+/** The bit of town path outside the gate. */
+export const FORECOURT: Rect = { minX: 9.5, maxX: 11.5, minZ: 9.0, maxZ: 10.6 };
 
 /** Main path along the front, from the gate past the plaza to the elephant deck. */
 export const PROMENADE: Rect = { minX: -10.8, maxX: 11.75, minZ: 5.4, maxZ: 8.0 };
@@ -78,7 +81,7 @@ export const BEDS: Record<string, Rect> = {
   /** Corner planting west of the elephant deck. */
   cornerWest: { minX: -11.75, maxX: -10.8, minZ: 3.9, maxZ: 8.0 },
   /** Flower border along the diorama's open front: keep it below ~1.2 m except at the corners. */
-  front: { minX: -11.75, maxX: 10.3, minZ: 8.0, maxZ: 8.75 }
+  front: { minX: -11.75, maxX: 9.3, minZ: 8.0, maxZ: 8.75 }
 };
 
 /** Benches (1.0 x 0.4 m). yaw 0 = the sitter faces -z (towards the exhibits). */
@@ -499,8 +502,8 @@ export const AMBIENT: [number, number, ZooSlotId | null][] = [
 
 // ---------------------------------------------------------------- cameras
 export const VIEWS: Record<"overview" | "door" | "plaza" | PenId, Cam> = {
-  overview: { pos: [0, 16.5, 20.5], look: [0, 0, -0.6] },
-  door: { pos: [7.4, 3.4, 12.4], look: [10.6, 0.9, 7.6] },
+  overview: { pos: [0, 17.4, 22.2], look: [0, 0, 0.2] },
+  door: { pos: [8.3, 3.5, 13.8], look: [10.3, 0.9, 8.4] },
   plaza: { pos: [1.0, 5.4, 12.8], look: [0.8, 0.6, 4.8] },
   elephants: HABITATS.elephants.view,
   monkeys: HABITATS.monkeys.view,

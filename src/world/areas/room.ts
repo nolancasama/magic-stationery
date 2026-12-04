@@ -68,16 +68,27 @@ export interface WriteSpot extends Spot {
   face: THREE.Vector3;
 }
 
-/** People come in through a door in the right (+x) wall. */
+/** People come in through a door in the right (+x) wall, or with `outsideZ` through a gate in the front (+z) fence. */
 export interface Door {
   x: number;
   z: number;
   outsideX: number;
+  outsideZ?: number;
 }
 
 /** Where a character gets back onto the nav map after crossing the threshold. */
-export function doorInsideX(door: Door): number {
-  return door.x - 0.7;
+export function doorInside(door: Door, depth = 0.7): { x: number; z: number } {
+  return door.outsideZ === undefined ? { x: door.x - depth, z: door.z } : { x: door.x, z: door.z - depth };
+}
+
+/** Where a visitor waits outside. */
+export function doorOutside(door: Door): { x: number; z: number } {
+  return { x: door.outsideX, z: door.outsideZ ?? door.z };
+}
+
+/** Facing of someone coming in. */
+export function doorHeading(door: Door): number {
+  return door.outsideZ === undefined ? -Math.PI / 2 : Math.PI;
 }
 
 /** Pick the opening even while the leaf is swung or slid out of the way. */
@@ -88,9 +99,11 @@ export function createDoorHotspot() {
   );
 }
 
-/** Place the shared hotspot in the right wall, above the door's nav point. */
+/** Place the shared hotspot in the door's wall, above the door's nav point. */
 export function positionDoorHotspot(hotspot: THREE.Mesh, door: Door): THREE.Vector3 {
-  hotspot.position.set(door.x + 0.35, 1.25, door.z);
+  const front = door.outsideZ !== undefined;
+  hotspot.position.set(door.x + (front ? 0 : 0.35), 1.25, door.z + (front ? 0.35 : 0));
+  hotspot.rotation.y = front ? Math.PI / 2 : 0;
   hotspot.updateMatrixWorld(true);
   return hotspot.position.clone().setY(2.6);
 }

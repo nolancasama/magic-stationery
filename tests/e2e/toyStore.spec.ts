@@ -7,7 +7,7 @@ import { MAX_DESIGNS, SLOT_KEYS, STORE_STEPS, TOY_KINDS, type ToyKind, type ToyS
 import { exchanges } from "../../src/game/orderTalk.ts";
 import { TOY_TALKS } from "../../src/game/shopOrders.ts";
 import { PHRASES } from "../../src/speech/phrases.ts";
-import { doorInsideX } from "../../src/world/areas/room.ts";
+import { doorInside } from "../../src/world/areas/room.ts";
 // @ts-expect-error The standalone screenshot script is JavaScript.
 import { captureToyShot } from "../../scripts/shops-shots.mjs";
 
@@ -568,7 +568,7 @@ async function stopCarOrder(page: Page) {
     const { door } = (window as unknown as Harness).__ms.game.toys;
     return { x: door.x, z: door.z, outsideX: door.outsideX };
   });
-  const x = doorInsideX(exitPoint);
+  const x = doorInside(exitPoint).x;
   await page.evaluate(({ x, z }) => (window as unknown as Harness).__ms.game.player.place(x, z), { x, z: exitPoint.z });
   const doorPrompt = page.locator("[data-test=door-exit]");
   await expect(doorPrompt).toBeVisible();

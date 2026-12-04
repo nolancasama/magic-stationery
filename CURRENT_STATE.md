@@ -5,9 +5,23 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-04 post-game shops and early exits). All five places built.
 
-**Live (`main`, post-game pass pushed 2026-12-04):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, fix pass pushed 2026-12-05):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Fix pass (2026-12-05; DESIGN_DECISIONS "Fix pass: exit lock, flowers, bicycle…"; pushed to main 2026-12-05)
+By Claude; the bicycle eraser by Codex via the router (reviewed). No save-schema change.
+- `main.ts` `announceRestored` (names from `town.places`, `try/finally`); `flowers.ts` beds built at full size.
+- Bike: `game/bike/testView.ts` (north lane, street camera), `game/bike/erase.ts` + designer eraser.
+- Bus: `draw/silhouette.ts`, `world/town/bus.ts` (body cut from the drawing; game adds wheels, door, lights).
+- Zoo: front gate (`Door.outsideZ`, `doorInside / doorOutside / doorHeading` in `areas/room.ts`); one perimeter in `zooMini.ts`.
+- Bookstore: shelf geometry; after Reading Time the last line closes, the counter reads 1 / 1 and leaving no longer
+  says work is unsaved (`Game.markDrawingSaved`). These three were found by the new exit test.
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11): typecheck, build, 709 unit tests; Tier 1 with 2 workers 50/52 (14.3 min).
+  The two: `town.spec` Space test (stood 10 cm from the arrival spot; test adjusted, then 3/3) and market.spec
+  `enter:fallback:penny` (Known Issues; the unmodified code fails the same way). Full tier not repeated after that
+  test-only edit. Rendered views judged with `scripts/fixpass-shots.mjs`.
+- Not verified: real touchscreen (eraser tested with browser touch events only), Chromebook FPS.
 
 ## Post-game shops and early exits (2026-12-04; DESIGN_DECISIONS "Plan review: Post-Game Shops…")
 Exit mechanism, unlocks, poles and pinwheel by Claude; the Toy Store picture removal by Codex via the router.
@@ -36,7 +50,7 @@ when Codex usage ran out and were finished by Claude). Wave 2 by Claude directly
   (story data, `compose.ts`, `bookTextures.ts`, `browse.ts`), `objects/storyBook.ts`, `ui/storyPageEditor.ts`.
 - Bike: `game/bike/*` (contour, physics, validate, townRoute, rider), `ui/bikeDesigner.ts`, `objects/drawnBike.ts`.
 - Toys: spinning-top dial (`toys/spinInput.ts`), plush = `drawFor("animal", strict)`; classroom poster beside the door.
-- Zoo: `world/town/zooMini.ts` miniature; playable gate at the east wall's front end, town gate at x -5.8.
+- Zoo: `world/town/zooMini.ts` miniature; playable gate in the front fence near the right corner (since the fix pass), town gate at x -5.8.
 - Evidence (judged by Claude): `.ai/pg-shots/{town,toys,bike,book,acts,bikeplay,bookstore,zoo}/` (MacBook, Apple
   A18 Pro ANGLE Metal, one worker). Debug surface: `window.__ms.postgame.{flowers,bus,cat,bike,book}`.
 - Not verified: real touchscreen (dial, page editor pinch, bike designer — mouse/synthetic only), Chromebook FPS,
@@ -367,7 +381,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Real Chromebook touchpad, microphone and Chrome recognition untested (fake recogniser only).
 - market.spec: one `enter:fallback:penny` (Penny's entrance walk missed her spot) in a full Tier 1 run on
   2026-11-30 and again on 2026-12-03; 3 later solo runs passed each time. The recovery lands her on a free spot,
-  so play continues. Cause not diagnosed (probably a stroller in her path).
+  so play continues. Measured 2026-12-05 alone: 1 failure in 8 runs on commit 13ff063, 1 in 3 on the fix pass.
+  Cause not diagnosed (probably a stroller in her path).
 - Checkout: the key press reads only faintly from the existing checkout camera (hand at the raised keypad).
 - Zoo: penguins can briefly overlap while walking past each other (resting places are reserved).
 - Zoo: performance on a real Chromebook unmeasured (SwiftShader only); the scene is ~118 draw calls.

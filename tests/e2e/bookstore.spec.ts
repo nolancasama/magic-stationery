@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
+import { doorInside } from "../../src/world/areas/room.ts";
 
 type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; drawExample(w: string, c?: string): boolean; drawStrokes(d: unknown): void };
 const precondition = (m: string) => `HARNESS_PRECONDITION_FAILED - ${m}`;
@@ -59,8 +60,26 @@ async function play(page: Page, until: () => Promise<boolean>, o: { buttons?: st
   }, { timeout: o.timeout ?? 120_000, intervals: [200, 300] }).toBe(true);
 }
 
+/** Walk-out as a child does it: at the door, Space. */
+async function leaveByDoor(page: Page) {
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).state().waiting !== "ask" && !(window.__ms as unknown as Api).game.asker.open), { timeout: 20_000 }).toBe(true);
+  const door = await page.evaluate(() => (window.__ms as unknown as Api).game.room.door);
+  await page.evaluate(({ x, z }) => {
+    const { player } = (window.__ms as unknown as Api).game;
+    player.stop();
+    player.place(x, z);
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, doorInside(door));
+  // Ms. Shiori may still have a line to say.
+  await play(page, () => page.locator("[data-test=door-leave-shortcut]").isVisible(), { timeout: 30_000 });
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("town");
+}
+
 test("illustrate, leave and resume, Reading Time restores once, browse and redraw after reload", async ({ page }) => {
   test.setTimeout(420_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
   await start(page);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBeCloseTo(0.1);
 
@@ -86,6 +105,43 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
     .toEqual(expect.objectContaining({ reading: false, shelf: true, kids: 0 }));
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels.bookstore)).toBeCloseTo(0.1); // the town updates on return
 
+  // Out through the door, the first time after finishing: the town announces it and then lets go.
+  await leaveByDoor(page);
+  await expect(page.locator(".dialogue:not(.hidden) .en")).toContainText("The Bookstore is back in colour!", { timeout: 20_000 });
+  await play(page, () => page.evaluate(() => {
+    const a = window.__ms as unknown as Api;
+    return a.state().waiting === "place" && !a.game.scripting && a.game.dialogue.el.classList.contains("hidden");
+  }));
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels.bookstore)).toBe(1);
+  const at = () => page.evaluate(() => { const { x, z } = (window.__ms as unknown as Api).game.player.position; return { x, z }; });
+  const moved = (from: { x: number; z: number }) => expect.poll(async () => { const p = await at(); return Math.hypot(p.x - from.x, p.z - from.z); }, { timeout: 10_000 }).toBeGreaterThan(0.6);
+  // WASD.
+  let from = await at();
+  await page.keyboard.down("s");
+  await page.waitForTimeout(700); // a key held for a moment
+  await page.keyboard.up("s");
+  await moved(from);
+  // Clicking the ground.
+  from = await at();
+  const spot = await page.evaluate(() => {
+    const { engine, player } = (window.__ms as unknown as Api).game;
+    return engine.toScreen(player.position.clone().setX(player.position.x - 2).setY(0));
+  });
+  await page.mouse.click(spot!.x, spot!.y);
+  await moved(from);
+  // The map, and another building and back.
+  await page.locator("[data-test=map]").click();
+  await expect(page.locator("[data-test=map]")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("[data-test=map]").click();
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).clickPlace("market"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("market");
+  // The finished book was saved.
+  expect(await page.evaluate(() => {
+    const b = JSON.parse(localStorage.getItem("ms.save.v1")!).postgame.bookstore;
+    return { finished: b.finished, restored: b.restored, drawings: Object.keys(b.art).length };
+  })).toEqual({ finished: true, restored: true, drawings: 4 });
+  expect(errors).toEqual([]);
+
   // Reload: the book is on the shelf; look through it forwards and back.
   await start(page, true);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
@@ -108,4 +164,5 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   s = await bs(page);
   expect(s.restored).toBe(true);
   expect(s.pages[0].items.some((i) => i.ref === "rabbit") && s.pages[1].items.some((i) => i.ref === "rabbit")).toBe(true);
+  expect(errors).toEqual([]);
 });

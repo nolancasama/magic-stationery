@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DOOR, FESTIVAL_AISLE, FESTIVAL_COACH, FESTIVAL_GUESTS, FESTIVAL_STUDENTS, KATO_SPOT, OBSTACLES, ROOM
 } from "../../world/areas/gym.ts";
-import { doorInsideX } from "../../world/areas/room.ts";
+import { doorInside } from "../../world/areas/room.ts";
 import { NavMap } from "../../world/nav.ts";
 import { orderedRoutesClear, type P } from "../staging.ts";
 import { GYM_SPORTS } from "./gym.ts";
@@ -39,7 +39,7 @@ describe("gym restoration order", () => {
 it("keeps festival marks clear of equipment and earlier arrivals", () => {
   const adultRadius = 0.26 * 1.42;
   const nav = new NavMap(ROOM, OBSTACLES, adultRadius);
-  const fromDoor = { x: doorInsideX(DOOR), z: DOOR.z };
+  const fromDoor = doorInside(DOOR);
   const route = (from: P, to: P) => {
     expect(nav.collides(to.x, to.z, adultRadius)).toBe(false);
     expect(nav.clearLine(from.x, from.z, to.x, to.z, adultRadius)).toBe(true);

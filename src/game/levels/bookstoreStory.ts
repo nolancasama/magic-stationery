@@ -37,7 +37,10 @@ let browsing: BookBrowser | null = null;
 let readingBook: StoryBook | null = null;
 
 function store(g: Game) { return g.save.postgame.bookstore; }
-function save(g: Game) { if (!g.persist()) g.hud.say("We couldn't save. You can keep going!", "ほぞん できなかったよ。"); }
+function save(g: Game) {
+  if (g.persist()) g.markDrawingSaved();
+  else g.hud.say("We couldn't save. You can keep going!", "ほぞん できなかったよ。");
+}
 
 function workSpot(area: BookstoreArea): Spot {
   const s = L.workSeat;
@@ -233,6 +236,8 @@ async function readingTime(g: Game, area: BookstoreArea) {
     if (!store(g).restored) {
       store(g).restored = true;
       save(g);
+      g.dialogue.hide();
+      g.updateRoomHud();
       g.focus(area.views.overview);
       audio.magic();
       await area.restore();
@@ -252,6 +257,9 @@ async function readingTime(g: Game, area: BookstoreArea) {
     readingBook = null;
     readingNow = false;
     showShelfBook(g, area);
+    // An open line would keep the door shortcut off.
+    g.dialogue.hide();
+    g.engine.setLensShift(0);
     g.focus(area.views.overview);
   }
 }

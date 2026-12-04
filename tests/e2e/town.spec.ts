@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import { defaults, type ToySave } from "../../src/game/save.ts";
-import { doorInsideX } from "../../src/world/areas/room.ts";
+import { doorInside } from "../../src/world/areas/room.ts";
 
 interface Api {
   game: Game;
@@ -353,13 +353,21 @@ test("Space enters an unlocked door, and one finished toy survives leaving by Sp
   expect(completed.steps).toEqual(["toyIntro", "plush"]);
   expect(completed.designs.plush).toHaveLength(1);
 
+  // Arriving is not asking to leave: the question comes after stepping away and back.
+  await expect(page.locator("[data-test=door-exit]")).toBeHidden();
   const inside = await page.evaluate(() => (window.__ms as unknown as Api).game.room.door);
+  await page.evaluate(async ({ x, z }) => {
+    const { player } = (window.__ms as unknown as Api).game;
+    player.stop();
+    player.place(x - 1.5, z);
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+  }, doorInside(inside));
   await page.evaluate(({ x, z }) => {
     const { game } = window.__ms as unknown as Api;
     game.player.stop();
     game.player.place(x, z);
     (document.activeElement as HTMLElement | null)?.blur();
-  }, { x: doorInsideX(inside), z: inside.z });
+  }, doorInside(inside));
   const leave = page.locator("[data-test=door-leave-shortcut]");
   await expect(leave, precondition("inside door bubble is open")).toBeVisible();
   await expect(leave).toContainText("Space — Leave");

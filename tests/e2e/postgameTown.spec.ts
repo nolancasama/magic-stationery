@@ -59,6 +59,18 @@ async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void
   }, { timeout: o.timeout ?? 60_000, intervals: [200, 300] }).toBe(true);
 }
 
+type Bed = { bed: number; heads: number; visible: boolean; size: [number, number][] };
+/** The flowers really standing in the beds: every head has a size a child can see. */
+async function grownBeds(page: Page): Promise<number[]> {
+  const beds = await page.evaluate(() => (window.__ms as unknown as { postgame: { flowers(): Bed[] } }).postgame.flowers());
+  for (const b of beds) {
+    expect(b.visible, `bed ${b.bed}`).toBe(true);
+    expect(b.size.length, `bed ${b.bed}`).toBeGreaterThan(0);
+    for (const [w, h] of b.size) expect(Math.min(w, h), `flower size in bed ${b.bed}`).toBeGreaterThan(0.1);
+  }
+  return beds.map((b) => b.bed).sort();
+}
+
 const levels = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
 const drawExample = (page: Page, word: string, color?: string) => page.evaluate(([w, c]) => (window.__ms as unknown as { drawExample(w: string, c?: string): boolean }).drawExample(w, c), [word, color] as const);
 
@@ -71,7 +83,10 @@ test("flowerbeds restore one at a time, reuse a flower, and keep after reload", 
   let l = await levels(page);
   expect(l.bed0).toBe(1);
   for (const id of ["bed1", "bed2", "bed3", "bed4", "bed5", "catHouse", "busStop", "bike", "bookstore"] as const) expect(l[id], id).toBeCloseTo(0.1);
-  expect(await page.evaluate(() => (window.__ms as unknown as { postgame: { flowers(): unknown } }).postgame.flowers())).toEqual([{ bed: 0, heads: expect.any(Number), visible: true }]);
+  // Visible at once: no reload, and still there after a visit to a building.
+  expect(await grownBeds(page)).toEqual([0]);
+  await page.evaluate(() => { const g = (window.__ms as unknown as Api).game; g.enterRoom("store", true); g.enterTown("store"); });
+  expect(await grownBeds(page)).toEqual([0]);
 
   // The second bed offers the first flower again.
   await standAt(page, BEDS[1][0], 5.3);
@@ -83,11 +98,21 @@ test("flowerbeds restore one at a time, reuse a flower, and keep after reload", 
   const save = await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.flowers);
   expect(save.designs).toHaveLength(1);
   expect(save.beds.slice(0, 3)).toEqual([0, 0, null]);
+  expect(await grownBeds(page)).toEqual([0, 1]);
+
+  // The third bed gets a new design; the others keep theirs.
+  await standAt(page, BEDS[2][0], BEDS[2][1] + 1.0);
+  await page.keyboard.press("Space");
+  await drive(page, { menu: "flower-new", draw: async () => { expect(await drawExample(page, "balloon", "#1e88e5")).toBe(true); } });
+  const now = await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.flowers);
+  expect(now.designs).toHaveLength(2);
+  expect(now.beds.slice(0, 3)).toEqual([0, 0, 1]);
+  expect(await grownBeds(page)).toEqual([0, 1, 2]);
 
   await startTown(page, true);
   l = await levels(page);
-  expect([l.bed0, l.bed1, l.bed2]).toEqual([1, 1, expect.closeTo(0.1, 2)]);
-  expect((await page.evaluate(() => (window.__ms as unknown as { postgame: { flowers(): { bed: number }[] } }).postgame.flowers())).map((b) => b.bed).sort()).toEqual([0, 1]);
+  expect([l.bed0, l.bed1, l.bed2, l.bed3]).toEqual([1, 1, 1, expect.closeTo(0.1, 2)]);
+  expect(await grownBeds(page)).toEqual([0, 1, 2]);
 });
 
 test("the missing cat: scribble refused, cat accepted, roof cat and coloured house persist", async ({ page }) => {
@@ -139,12 +164,17 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   await page.keyboard.press("Space");
   await drive(page, { draw: async () => { expect(await drawExample(page, "milk", "#1e88e5")).toBe(true); }, timeout: 120_000 });
   expect((await levels(page)).busStop).toBe(1);
-  const bus = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { state(): { phase: string; exchange: string; visible: boolean } } } }).postgame.bus.state());
+  const bus = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { state(): { phase: string; exchange: string; visible: boolean; art: unknown; fit: { width: number; height: number; wheels: { x: number[] } } } } } }).postgame.bus.state());
+  const savedArt = () => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.art);
   expect((await bus()).phase).toBe("gone");
   expect(await page.evaluate(() => {
     const g = (window.__ms as unknown as Api).game;
     return { passenger: g.save.postgame.bus.passenger, seated: g.cast.sato.seated, inTown: g.cast.sato.root.parent === g.town.scene };
   })).toEqual({ passenger: "bench", seated: true, inTown: true });
+
+  // The bus on the road is this drawing, cut to its own proportions on two wheels.
+  expect((await bus()).art).toEqual(await savedArt());
+  expect((await bus()).fit.wheels.x).toHaveLength(2);
 
   // A return visit: Mr. Sato boards.
   await page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { soon(): void } } }).postgame.bus.soon());
@@ -166,4 +196,12 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   });
   expect(after.buses).toBe(0);
   expect(after.sato).toBe(after.passenger === "bench");
+
+  // After a reload the same drawing drives in again, the same size.
+  const before = await bus();
+  await startTown(page, true);
+  await page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { soon(): void } } }).postgame.bus.soon());
+  await expect.poll(async () => (await bus()).phase, { timeout: 20_000 }).toBe("arriving");
+  expect((await bus()).art).toEqual(await savedArt());
+  expect((await bus()).fit).toEqual(before.fit);
 });

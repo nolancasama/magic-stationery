@@ -162,18 +162,20 @@ export class BookstoreArea implements RoomArea {
       const pitch = 0.58;
       const h = rows * pitch + 0.23;
       const z = -2.68;
-      p.box(w, h, 0.08, "#956849", { p: [x, h / 2, z - 0.21] });
+      // Back and boards stop inside the side panels: no two faces share a plane.
+      const inner = w - 0.22;
+      p.box(inner, h - 0.02, 0.08, "#956849", { p: [x, (h - 0.02) / 2, z - 0.2] });
       for (const side of [-1, 1]) p.box(0.12, h, 0.5, edge, { p: [x + side * (w - 0.12) / 2, h / 2, z] });
       for (let row = 0; row <= rows; row++) {
         const y = 0.14 + row * pitch;
-        p.box(w, 0.11, 0.52, wood, { p: [x, y, z] });
+        p.box(inner, 0.11, 0.48, wood, { p: [x, y, z] });
         if (row === rows) break;
         for (let i = 0; i < Math.floor((w - 0.3) / 0.135); i++) {
           const px = x - w / 2 + 0.2 + i * 0.135;
-          const bh = 0.29 + (i * 13 + row * 3) % 8 * 0.026;
+          const bh = 0.29 + (i * 13 + row * 3) % 8 * 0.022;
           const color = bookColors[(i + 2 * row) % bookColors.length];
           p.box(0.114, bh, 0.31, color, { p: [px, y + 0.055 + bh / 2, z + 0.02] });
-          p.box(0.076, 0.026, 0.006, cream, { p: [px, y + 0.01 + bh, z + 0.178] });
+          p.box(0.076, 0.026, 0.01, cream, { p: [px, y + 0.01 + bh, z + 0.176] });
         }
       }
     }

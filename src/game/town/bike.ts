@@ -13,6 +13,7 @@ import { wait } from "../../world/tween.ts";
 import { bikeScale, bikeWheelbase } from "../bike/layout.ts";
 import { BIKE_RUN_DISTANCE, createBikeSim, sample, type RideMetrics } from "../bike/physics.ts";
 import { seatRider } from "../bike/rider.ts";
+import { TEST_RIDE, testRideView } from "../bike/testView.ts";
 import { bendFactor, bikeRoute, PARK_CENTRE, parkingHub } from "../bike/townRoute.ts";
 import { CAST } from "../cast.ts";
 import type { Game } from "../game.ts";
@@ -20,11 +21,12 @@ import type { BikeDesign } from "../postgame.ts";
 import { postGameOpen } from "../save.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
 import { saveTown } from "./common.ts";
-import { SOUTH_LANE_Z, townTraffic } from "./traffic.ts";
+import { townTraffic } from "./traffic.ts";
 
 /** Hana waits west of the bike, clear of its route (which leaves and returns on the east). */
 const HANA_SPOT = { x: PARK_CENTRE.x - 1.3, z: 5.45 };
-const TEST = { startX: -2.2, z: SOUTH_LANE_Z };
+/** The seated rider's head above the saddle. */
+const RIDER_ABOVE_SADDLE = 0.95;
 const RIDE_MIN = 60, RIDE_SPAN = 60;
 
 type Ride = {
@@ -36,13 +38,16 @@ type Ride = {
   curve?: THREE.CatmullRomCurve3;
   length: number;
   done: () => void;
-  heights: number[];
+  /** Forward speed, smoothed. */
+  speed: number;
   lift: number;
 };
 
 let parked: { bike: DrawnBike; holder: THREE.Group; design: BikeDesign; facing: 1 | -1; rest: ReturnType<typeof createBikeSim>["state"] } | null = null;
 let ride: Ride | null = null;
 let rideIn = RIDE_MIN;
+/** The test bike and the camera that follows it, from before the ride until the child chooses what next. */
+let test: { bike: DrawnBike; holder: THREE.Group; height: number; length: number; centre: number } | null = null;
 let lastTest: { metrics: RideMetrics; feedback: { en: string; ja: string } } | null = null;
 
 const yaw = (dx: number, dz: number) => Math.atan2(-dz, dx);
@@ -104,7 +109,7 @@ function startRide(g: Game, kind: "test" | "town", design: BikeDesign, bike: Dra
   const rider = seatRider(bike, CAST.hana.look);
   g.cast.hana.root.visible = false;
   return new Promise((done) => {
-    ride = { kind, bike, holder, sim, rider, curve, length, done, heights: [], lift: lift(design) };
+    ride = { kind, bike, holder, sim, rider, curve, length, done, speed: 0, lift: lift(design) };
     poseRide(ride);
   });
 }
@@ -119,8 +124,7 @@ function poseRide(r: Ride) {
     r.holder.position.set(p.x, r.lift, p.z);
     r.holder.rotation.y = yaw(t.x, t.z);
   } else {
-    r.holder.position.set(TEST.startX - s.x, r.lift, TEST.z);
-    r.holder.rotation.y = Math.PI;
+    r.holder.position.set(TEST_RIDE.startX + s.x, r.lift, TEST_RIDE.z);
   }
   r.rider.pose();
 }
@@ -151,32 +155,62 @@ async function waitForRoad(owner: "bike", span: { minX: number; maxX: number }) 
   for (let i = 0; i < 120 && !townTraffic.request(owner, span, performance.now()); i++) await wait(0.5);
 }
 
-/** One side-on test ride of the design in the south lane. Returns the measured ride. */
+/** Keep the whole test bike in view; the same camera serves the start, the ride and the feedback. */
+function followTest(g: Game) {
+  if (!test || !g.townView) return;
+  // The camera eases towards its goal: aim ahead by the distance it trails at this speed.
+  const lead = ride?.kind === "test" ? ride.speed / g.engine.camEase : 0;
+  const view = testRideView(test.holder.position.x + test.centre + lead, test.height, test.length);
+  g.townView.pos.copy(view.pos);
+  g.townView.look.copy(view.look);
+}
+
+function clearTest() {
+  if (!test) return;
+  test.holder.removeFromParent();
+  test.bike.dispose();
+  test = null;
+  if (parked) parked.holder.visible = true;
+}
+
+/** One side-on test ride of the design. The bike stays where it stopped until `clearTest`. */
 async function testRide(g: Game, design: BikeDesign) {
-  await waitForRoad("bike", { minX: TEST.startX - BIKE_RUN_DISTANCE - 3, maxX: TEST.startX + 2 });
+  clearTest();
+  await waitForRoad("bike", { minX: TEST_RIDE.startX - 2, maxX: TEST_RIDE.startX + BIKE_RUN_DISTANCE + 3 });
   if (parked) parked.holder.visible = false;
   const bike = buildDrawnBike(design);
   const holder = new THREE.Group();
   holder.name = "test-bike";
   holder.add(bike.group);
   g.town.scene.add(holder);
+  const sim = createBikeSim(design);
+  bike.applyState(sim.state);
+  holder.position.set(TEST_RIDE.startX, lift(design), TEST_RIDE.z);
+  const measured = sample(design);
+  // Room for the rider above the saddle and for the bounce of these wheels.
+  const box = new THREE.Box3().setFromObject(holder);
+  const saddle = bike.seatAnchor.getWorldPosition(new THREE.Vector3()).y;
+  test = {
+    bike, holder,
+    height: Math.max(box.max.y, saddle + RIDER_ABOVE_SADDLE) + measured.metrics.heightPeakToPeak,
+    length: box.max.x - box.min.x,
+    centre: (box.max.x + box.min.x) / 2 - TEST_RIDE.startX
+  };
+  g.townView = { pos: new THREE.Vector3(), look: new THREE.Vector3() };
+  followTest(g);
   // Hana walks to the bike and gets on.
   const c = g.cast.hana;
   c.root.visible = true;
-  await c.walkTo(TEST.startX + 0.3, TEST.z - 0.6);
+  const walk = c.speed;
+  c.speed = 2.8;
+  await c.walkTo(TEST_RIDE.startX + 0.3, TEST_RIDE.z - 0.6);
+  c.speed = walk;
   audio.pop(1.1);
-  const riding = startRide(g, "test", design, bike, holder);
-  // Side-on from above the low houses across the street (they stand between z 10.7 and 13.7).
-  g.townView = { pos: new THREE.Vector3(TEST.startX, 4.6, TEST.z + 4.3), look: new THREE.Vector3(TEST.startX, 0.6, TEST.z) };
-  await riding;
-  const measured = sample(design);
+  await startRide(g, "test", design, bike, holder);
   lastTest = { metrics: measured.metrics, feedback: measured.feedback };
-  // Hana gets off beside the bike.
-  c.place(holder.position.x, TEST.z - 0.7, 0);
+  // Hana gets off and stands behind her bike.
+  c.place(holder.position.x + test.centre, TEST_RIDE.z - 0.6, 0);
   await wait(0.6);
-  holder.removeFromParent();
-  bike.dispose();
-  if (parked) parked.holder.visible = true;
   return measured;
 }
 
@@ -195,34 +229,32 @@ export async function run(g: Game, _index: number): Promise<void> {
   }
   let design = pg.design ?? undefined;
   let rode = false;
+  const tryOut = async (design: BikeDesign) => {
+    const { feedback } = await testRide(g, design);
+    g.hud.say(feedback.en, feedback.ja, 3200);
+    await g.say("hana", feedback.en, feedback.ja);
+  };
   for (;;) {
     const next = await openBikeDesigner(g.ui, { design, touchpadPen: g.save.settings.touchpadPen });
-    if (!next) {
-      if (!rode) return;
-    } else {
+    if (next) {
       design = next;
       pg.design = next;
       saveTown(g);
-      const measured = await testRide(g, next);
+      await tryOut(next);
       rode = true;
-      g.townView = { pos: new THREE.Vector3(TEST.startX - 6, 2.2, TEST.z + 6), look: new THREE.Vector3(TEST.startX - 8, 0.8, TEST.z) };
-      g.hud.say(measured.feedback.en, measured.feedback.ja, 3200);
-      await g.say("hana", measured.feedback.en, measured.feedback.ja);
-    }
-    const choice = await shopMenu<"again" | "change" | "finish">(g.ui, ["What next?", "つぎは どうする？"], [
-      { value: "again", test: "bike-again", label: ["Ride Again", "もういちど のる"] },
-      { value: "change", test: "bike-redesign", label: ["Change My Bicycle", "じてんしゃを なおす"] },
-      { value: "finish", test: "bike-finish", label: ["Finish", "おわり"] }
-    ], { cancel: false });
-    if (choice === "again" && design) {
-      const measured = await testRide(g, design);
-      g.hud.say(measured.feedback.en, measured.feedback.ja, 3200);
-      await g.say("hana", measured.feedback.en, measured.feedback.ja);
-      continue;
-    }
-    if (choice === "change") continue;
-    break;
+    } else if (!rode) return;
+    let choice: "again" | "change" | "finish" | null;
+    do {
+      choice = await shopMenu<"again" | "change" | "finish">(g.ui, ["What next?", "つぎは どうする？"], [
+        { value: "again", test: "bike-again", label: ["Ride Again", "もういちど のる"] },
+        { value: "change", test: "bike-redesign", label: ["Change My Bicycle", "じてんしゃを なおす"] },
+        { value: "finish", test: "bike-finish", label: ["Finish", "おわり"] }
+      ], { cancel: false });
+      if (choice === "again" && design) await tryOut(design);
+    } while (choice === "again");
+    if (choice !== "change") break;
   }
+  clearTest();
   // Finish: Hana thanks the child, colour spreads over the bike in its spot.
   placeHana(g);
   await g.say("hana", "Thank you! I like my bicycle!", "ありがとう！ この じてんしゃ だいすき！");
@@ -248,10 +280,9 @@ export function enterTown(g: Game): void {
 
 function snap(g: Game) {
   if (ride) {
-    const r = ride;
     endRide(g);
-    if (r.kind === "test") { r.holder.removeFromParent(); r.bike.dispose(); }
   }
+  clearTest();
   if (parked) parked.facing = 1;
   g.town.setBikeParked(true);
 }
@@ -265,16 +296,12 @@ export function townUpdate(g: Game, dt: number): void {
     const r = ride;
     if (!blocked(g, r)) {
       const slow = r.curve ? bendFactor(r.curve, r.sim.state.x, r.length) : 1;
+      const before = r.sim.state.x;
       r.sim.step(dt * slow);
-      r.heights.push(r.sim.state.frameY);
-      if (r.heights.length > 600) r.heights.shift();
+      if (dt > 0) r.speed += ((r.sim.state.x - before) / dt - r.speed) * Math.min(1, dt * 4);
     }
     poseRide(r);
-    if (r.kind === "test" && g.townView) {
-      const x = r.holder.position.x;
-      g.townView.pos.x = x - 0.5;
-      g.townView.look.x = x - 0.5;
-    }
+    if (r.kind === "test") followTest(g);
     if (r.sim.state.done) {
       if (r.kind === "town") {
         parked!.facing = -1;
@@ -326,8 +353,38 @@ export const bikeDebug = {
     x: ride?.sim.state.x ?? 0,
     parked: !!parked?.holder.visible && !ride,
     facing: parked?.facing ?? 0,
-    bikes: 0,
     lastTest: lastTest ? { bumpiness: lastTest.metrics.heightRms, pitch: lastTest.metrics.pitchRms, feedback: lastTest.feedback.en } : null
   }),
-  rideSoon: () => { rideIn = 0; }
+  rideSoon: () => { rideIn = 0; },
+  /**
+   * What the camera really sees of the test bike: rays from the camera to its corners, wheels'
+   * ground contacts and the rider's head. `blocked` names anything in between.
+   */
+  testSight: (g: Game) => {
+    if (!test) return null;
+    const { camera } = g.engine;
+    camera.updateMatrixWorld();
+    const { holder, centre, length, height } = test;
+    const x = holder.position.x + centre, z = holder.position.z;
+    const own = new Set<THREE.Object3D>();
+    holder.traverse((o) => own.add(o));
+    g.cast.hana.root.traverse((o) => own.add(o));
+    const shown = (o: THREE.Object3D | null): boolean => !o || (o.visible && shown(o.parent));
+    const ray = new THREE.Raycaster();
+    ray.camera = camera;
+    let inFrame = true;
+    const blocked: string[] = [];
+    for (const dx of [-length / 2, 0, length / 2]) for (const y of [0.06, height / 2, height]) {
+      const p = new THREE.Vector3(x + dx, y, z);
+      const ndc = p.clone().project(camera);
+      if (Math.abs(ndc.x) > 1 || Math.abs(ndc.y) > 1) inFrame = false;
+      const to = p.clone().sub(camera.position);
+      ray.set(camera.position, to.clone().normalize());
+      ray.far = to.length() - 0.05;
+      const hit = ray.intersectObjects(g.town.scene.children, true).find((h) => h.object instanceof THREE.Mesh && shown(h.object) && !own.has(h.object) &&
+        (h.object.material as THREE.Material).visible !== false);
+      if (hit) blocked.push(`${hit.object.name || hit.object.parent?.name || "mesh"} at ${hit.point.toArray().map((n) => n.toFixed(1)).join(",")}`);
+    }
+    return { x, inFrame, blocked };
+  }
 };

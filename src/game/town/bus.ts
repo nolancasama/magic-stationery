@@ -244,7 +244,7 @@ export async function townClick(g: Game, _object: THREE.Object3D): Promise<void>
 
 /** Debug/test surface. */
 export const busDebug = {
-  state: () => ({ phase: cycle.phase, purpose: cycle.purpose, x: cycle.x, door: cycle.door, exchange, returnIn, visible: !!bus?.root.visible, doorX: doorX(cycle) }),
+  state: () => ({ phase: cycle.phase, purpose: cycle.purpose, x: cycle.x, door: cycle.door, exchange, returnIn, visible: !!bus?.root.visible, doorX: doorX(cycle), closed: bus?.closed, fit: bus?.fit, art: bus?.art }),
   /** Bring the next return visit forward. */
   soon: () => { returnIn = 0; }
 };

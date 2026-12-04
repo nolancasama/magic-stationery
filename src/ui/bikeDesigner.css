@@ -61,6 +61,7 @@
 }
 
 .bike-board canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
+.bike-board canvas.bike-erasing { cursor: none; }
 [data-stage="3"] .bike-board canvas { cursor: default; }
 
 .bike-handle {
@@ -101,10 +102,13 @@
   gap: 6px;
 }
 
-.bike-pen-tools { gap: 8px 14px; margin-top: 10px; }
+.bike-pen-tools { gap: 6px; margin-top: 10px; }
 .bike-pen-tools [role="group"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.bike-pen-tools [role="group"][hidden] { display: none; }
+.bike-pen-tools .bike-button { min-width: 52px; padding: 4px 6px; font-size: 12px; }
+.bike-eraser-icon { display: inline-block; width: 13px; height: 9px; margin-right: 5px; border: 1px solid currentColor; border-radius: 2px; background: linear-gradient(90deg, #c3adf0 50%, white 50%); transform: rotate(-35deg); }
 .bike-pen-tools button:not(.bike-button), .bike-pen-tools input {
-  width: 32px;
+  width: 30px;
   height: 34px;
   padding: 0;
   border: 1px solid #d9d2ea;

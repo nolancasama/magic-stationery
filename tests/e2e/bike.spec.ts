@@ -29,6 +29,30 @@ async function start(page: Page, festival: boolean, keep = false) {
 }
 
 const bike = (page: Page) => page.evaluate(() => (window.__ms as unknown as { postgame: { bike: { state(): BikeState } } }).postgame.bike.state());
+/** Watch the whole test ride: at every look the bike and rider are in frame with nothing in front. */
+async function watchRide(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { sights: { x: number; inFrame: boolean; blocked: string[]; riding: boolean }[] };
+    const { game, postgame: { bike } } = window.__ms as unknown as Api & { postgame: { bike: { state(): BikeState; testSight(g: Game): { x: number; inFrame: boolean; blocked: string[] } | null } } };
+    w.sights = [];
+    const look = () => {
+      const s = bike.testSight(game);
+      if (s) w.sights.push({ ...s, riding: bike.state().riding === "test" });
+      else if (w.sights.length) return;
+      setTimeout(look, 150);
+    };
+    look();
+  });
+}
+async function expectClearRide(page: Page) {
+  const all = await page.evaluate(() => (window as unknown as { sights: { x: number; inFrame: boolean; blocked: string[]; riding: boolean }[] }).sights);
+  const ride = all.filter((s) => s.riding), after = all.slice(all.map((s) => s.riding).lastIndexOf(true) + 1);
+  expect(Math.max(...ride.map((s) => s.x)) - Math.min(...ride.map((s) => s.x)), "the whole route was watched").toBeGreaterThan(7);
+  expect(after.length, "feedback was watched too").toBeGreaterThan(0);
+  expect(all.filter((s) => s.blocked.length)).toEqual([]);
+  expect([...ride, ...after].filter((s) => !s.inFrame)).toEqual([]);
+}
+
 const levels = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
 
 async function standByBike(page: Page) {
@@ -70,12 +94,24 @@ test("oval wheels ride bumpier than round ones; Finish restores once; Hana rides
   await expect(page.locator("[data-test=town-spot]")).toContainText("Make a Bicycle!");
   await page.keyboard.press("Space");
   // The designer opens with the saved oval design: Test Ride.
+  await watchRide(page);
   await playUntil(page, async () => (await bike(page)).lastTest !== null, ["bike-next", "bike-test-ride"]);
   const oval = (await bike(page)).lastTest!;
   expect(oval.feedback).toBe("It's bumpy!");
+  await playUntil(page, () => page.locator("[data-test=bike-again]").isVisible());
+  await expectClearRide(page);
+  // Straight into a second ride: it starts from the beginning with the same clear view.
+  await watchRide(page);
+  await page.locator("[data-test=bike-again]").click();
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 20_000 }).toBe("test");
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 40_000 }).toBeNull();
+  await playUntil(page, () => page.locator("[data-test=bike-again]").isVisible());
+  await expectClearRide(page);
   // Finish: restored once.
   await playUntil(page, async () => (await levels(page)).bike === 1 && !(await page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active)), ["bike-finish"]);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bike.restored)).toBe(true);
+  // The town has its camera back.
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.townView ?? null)).toBeNull();
 
   // Change to round wheels and ride again: smoother, measured by the same simulation.
   await page.evaluate((d) => { (window.__ms as unknown as Api).game.save.postgame.bike.design = d; }, sampleBikeDesign("circle"));

@@ -2,6 +2,7 @@ import { audio } from "../audio/audio.ts";
 import { renderArt, type Art, type ArtStroke } from "../draw/art.ts";
 import { CRAYONS, DEFAULT_WIDTH, INK, PEN_WIDTHS } from "../draw/drawing.ts";
 import { wheelOutline } from "../game/bike/contour.ts";
+import { eraseArt } from "../game/bike/erase.ts";
 import {
   BIKE_CANVAS_HEIGHT, BIKE_CANVAS_WIDTH, DEFAULT_BARS, DEFAULT_SEAT, FRONT_HUB, REAR_HUB, bikeCrank, bikeSteering
 } from "../game/bike/layout.ts";
@@ -17,11 +18,12 @@ type Layer = Wheel | "frame";
 type Handle = Wheel | "seat" | "bars";
 type Gesture =
   | { kind: "ink"; id: number; layer: Layer; stroke: ArtStroke; latched: boolean }
+  | { kind: "erase"; id: number; layer: Layer; last: P; changed: boolean; latched: boolean }
   | { kind: "handle"; id: number; handle: Handle; offset: P };
 
 interface InkLayer {
   art: Art;
-  undo: { art: Art; hub?: P }[];
+  undo: { art: Art; hub?: P; override?: P }[];
 }
 
 interface DesignerOptions {
@@ -79,6 +81,9 @@ class BikeDesigner {
   private touchpad: boolean;
   private color: string = INK.hex;
   private width: number = DEFAULT_WIDTH;
+  private tool: "pen" | "eraser" = "pen";
+  private eraserRadius = 24;
+  private cursor: P | null = null;
   private gesture: Gesture | null = null;
   private raf = 0;
   private visibleProblems: Problem[] = [];
@@ -170,6 +175,7 @@ class BikeDesigner {
 
   private show(stage: Stage) {
     this.finish();
+    this.cursor = null;
     this.stage = stage;
     if (stage === 3) this.checked = true;
     this.dialog.dataset.stage = String(stage);
@@ -213,6 +219,18 @@ class BikeDesigner {
 
   private penTools() {
     const tools = h("div", { class: "bike-pen-tools" });
+    const selectTool = (tool: "pen" | "eraser") => {
+      this.finish();
+      this.tool = tool;
+      tools.replaceWith(this.penTools());
+      this.refresh();
+    };
+    const toggles = ([["pen", "✎ Pen", "ペン"], ["eraser", "Eraser", "けしゴム"]] as const).map(([tool, en, translation]) => {
+      const button = this.button(en, translation, `tool-${tool}`, () => selectTool(tool));
+      if (tool === "eraser") button.prepend(h("i", { class: "bike-eraser-icon", "aria-hidden": "true" }));
+      button.setAttribute("aria-pressed", String(this.tool === tool));
+      return button;
+    });
     const colorPicker = h("input", { type: "color", value: this.color, "aria-label": "Custom pen colour", "data-test": "bike-custom-colour" });
     const swatches = CRAYONS.map((crayon) => h("button", {
       type: "button", class: "bike-swatch", title: `${crayon.en} / ${crayon.ja}`,
@@ -224,6 +242,7 @@ class BikeDesigner {
       this.color = color;
       colorPicker.value = color;
       swatches.forEach((button, i) => button.setAttribute("aria-pressed", String(CRAYONS[i].hex === color)));
+      if (this.tool !== "pen") selectTool("pen");
     };
     swatches.forEach((button, i) => button.addEventListener("click", () => selectColor(CRAYONS[i].hex)));
     colorPicker.addEventListener("input", () => selectColor(colorPicker.value));
@@ -244,8 +263,20 @@ class BikeDesigner {
       this.updatePadHint();
     });
     pad.setAttribute("aria-pressed", String(this.touchpad));
-    tools.append(h("div", { role: "group", "aria-label": "Pen colours" }, ...swatches, colorPicker),
-      h("div", { role: "group", "aria-label": "Pen widths" }, ...widths), pad);
+    const sizes = ([["small", 14, "Small", "ちいさい"], ["medium", 24, "Medium", "ふつう"], ["large", 40, "Large", "おおきい"]] as const).map(([name, radius, en, translation]) => {
+      const button = this.button(en, translation, `eraser-${name}`, () => {
+        this.finish();
+        this.eraserRadius = radius;
+        tools.replaceWith(this.penTools());
+        this.redraw();
+      });
+      button.setAttribute("aria-pressed", String(this.eraserRadius === radius));
+      return button;
+    });
+    tools.append(h("div", { role: "group", "aria-label": "Drawing tools" }, ...toggles),
+      h("div", { role: "group", "aria-label": "Pen colours", hidden: this.tool !== "pen" }, ...swatches, colorPicker),
+      h("div", { role: "group", "aria-label": "Pen widths", hidden: this.tool !== "pen" }, ...widths),
+      h("div", { role: "group", "aria-label": "Eraser sizes", hidden: this.tool !== "eraser" }, ...sizes), pad);
     return tools;
   }
 
@@ -258,7 +289,10 @@ class BikeDesigner {
         this.finish();
         if (!this.layers[layer].art.strokes.length) return;
         this.setInk(layer, this.blank());
-        if (layer !== "frame") { delete this.hubOverrides[layer]; this.updateHub(layer); }
+        if (layer !== "frame") {
+          delete this.hubOverrides[layer];
+          this.hubs[layer] = this.guidePoint(layer === "rear" ? REAR_HUB : FRONT_HUB);
+        }
         this.refresh();
       })
     );
@@ -266,7 +300,7 @@ class BikeDesigner {
 
   private setInk(layer: Layer, art: Art) {
     const state = this.layers[layer];
-    state.undo.push({ art: state.art, hub: layer === "frame" ? undefined : this.hubOverrides[layer] });
+    state.undo.push({ art: state.art, hub: layer === "frame" ? undefined : this.hubs[layer], override: layer === "frame" ? undefined : this.hubOverrides[layer] });
     state.art = art;
     if (layer !== "frame") this.updateHub(layer);
   }
@@ -278,8 +312,8 @@ class BikeDesigner {
     if (!previous) return;
     state.art = previous.art;
     if (layer !== "frame") {
-      this.hubOverrides[layer] = previous.hub;
-      this.updateHub(layer);
+      this.hubOverrides[layer] = previous.override;
+      this.hubs[layer] = previous.hub!;
     }
     this.refresh();
   }
@@ -289,7 +323,7 @@ class BikeDesigner {
     if (override) this.hubs[wheel] = override;
     else {
       const outline = wheelOutline(this.layers[wheel].art);
-      this.hubs[wheel] = outline.ok ? outline.centroid : this.guidePoint(wheel === "rear" ? REAR_HUB : FRONT_HUB);
+      if (outline.ok) this.hubs[wheel] = outline.centroid;
     }
   }
 
@@ -315,8 +349,8 @@ class BikeDesigner {
       if (event.button !== 0 || !event.isPrimary) return;
       const at = point(event);
       if (this.gesture) {
-        if (this.gesture.kind === "ink" && this.gesture.latched && this.gesture.id === event.pointerId) {
-          this.extendStroke(at);
+        if (this.gesture.kind !== "handle" && this.gesture.latched && this.gesture.id === event.pointerId) {
+          this.extendGesture(at);
           this.finish();
         }
         return;
@@ -328,11 +362,15 @@ class BikeDesigner {
         this.gesture = { kind: "handle", id: event.pointerId, handle, offset: { x: start.x - at.x, y: start.y - at.y } };
       } else if (this.stage !== 3) {
         const layer = this.stage === 2 ? "frame" : at.x < this.w / 2 ? "rear" : "front";
-        if (this.layers[layer].art.strokes.length >= 200) return;
+        if (this.tool === "pen" && this.layers[layer].art.strokes.length >= 200) return;
         const latched = this.touchpad && event.pointerType === "mouse";
-        const stroke: ArtStroke = { c: this.color, w: this.width * this.scale, p: [] };
-        this.gesture = { kind: "ink", id: event.pointerId, layer, stroke, latched };
-        this.extendStroke(at);
+        if (this.tool === "eraser") this.gesture = { kind: "erase", id: event.pointerId, layer, last: at, changed: false, latched };
+        else {
+          const stroke: ArtStroke = { c: this.color, w: this.width * this.scale, p: [] };
+          this.gesture = { kind: "ink", id: event.pointerId, layer, stroke, latched };
+        }
+        this.cursor = at;
+        this.extendGesture(at);
         this.updatePadHint();
         if (latched) { event.preventDefault(); return; }
       } else return;
@@ -341,28 +379,54 @@ class BikeDesigner {
     });
     const move = (event: PointerEvent) => {
       const gesture = this.gesture;
+      if (event.pointerType === "mouse" || gesture) {
+        this.cursor = point(event);
+        if (this.tool === "eraser") this.schedulePaint();
+      }
       if (!gesture || gesture.id !== event.pointerId) return;
       const at = point(event);
       if (gesture.kind === "handle") {
         this.moveHandle(gesture.handle, { x: at.x + gesture.offset.x, y: at.y + gesture.offset.y });
         this.schedulePaint();
-      } else this.extendStroke(at);
+      } else this.extendGesture(at);
     };
     this.board.addEventListener("pointermove", move);
     this.board.addEventListener("pointerup", (event) => {
-      if (this.gesture?.id !== event.pointerId || (this.gesture.kind === "ink" && this.gesture.latched)) return;
+      if (this.gesture?.id !== event.pointerId || (this.gesture.kind !== "handle" && this.gesture.latched)) return;
       move(event);
+      if (event.pointerType !== "mouse") this.cursor = null;
       this.finish();
     });
     this.board.addEventListener("lostpointercapture", (event) => {
       if (this.gesture?.id === event.pointerId) this.finish();
     });
     this.board.addEventListener("pointercancel", (event) => {
+      this.cursor = null;
       if (this.gesture?.id === event.pointerId) this.finish();
     });
     this.board.addEventListener("pointerleave", () => {
-      if (this.gesture?.kind === "ink" && this.gesture.latched) this.finish();
+      this.cursor = null;
+      if (this.gesture && this.gesture.kind !== "handle" && this.gesture.latched) this.finish();
+      this.schedulePaint();
     });
+  }
+
+  private extendGesture(point: P) {
+    const gesture = this.gesture;
+    if (gesture?.kind !== "erase") { this.extendStroke(point); return; }
+    const state = this.layers[gesture.layer];
+    const art = eraseArt(state.art, [gesture.last, point], this.eraserRadius * this.scale);
+    gesture.last = point;
+    if (art === state.art) { this.schedulePaint(); return; }
+    if (!gesture.changed) {
+      this.setInk(gesture.layer, art);
+      gesture.changed = true;
+    } else {
+      state.art = art;
+      if (gesture.layer !== "frame") this.updateHub(gesture.layer);
+    }
+    this.checked = true;
+    this.refresh();
   }
 
   private extendStroke(point: P) {
@@ -390,9 +454,12 @@ class BikeDesigner {
   }
 
   private updatePadHint() {
-    const down = this.gesture?.kind === "ink" && this.gesture.latched;
+    const down = this.gesture && this.gesture.kind !== "handle" && this.gesture.latched;
     this.padHint.hidden = !this.touchpad;
-    this.padHint.replaceChildren(down ? "Click to lift the pen" : "Click to start drawing", ja(down ? "クリックで ペンを はなす" : "クリックで かきはじめる"));
+    this.padHint.replaceChildren(this.tool === "eraser"
+      ? down ? "Click to stop erasing" : "Click to start erasing"
+      : down ? "Click to lift the pen" : "Click to start drawing",
+    ja(this.tool === "eraser" ? down ? "クリックで けすのを やめる" : "クリックで けしはじめる" : down ? "クリックで ペンを はなす" : "クリックで かきはじめる"));
   }
 
   private refresh() {
@@ -473,6 +540,17 @@ class BikeDesigner {
       if (this.help || this.visibleProblems.length) this.frameGuides(g);
     }
     this.drawProblemRings(g);
+    this.canvas.classList.toggle("bike-erasing", this.tool === "eraser" && this.stage !== 3);
+    if (this.cursor && this.tool === "eraser" && this.stage !== 3) {
+      g.beginPath();
+      g.arc(this.cursor.x, this.cursor.y, this.eraserRadius * this.scale, 0, Math.PI * 2);
+      g.lineWidth = 3 * this.scale;
+      g.strokeStyle = "white";
+      g.stroke();
+      g.lineWidth = 1.5 * this.scale;
+      g.strokeStyle = "#6550a4";
+      g.stroke();
+    }
     for (const handle of Object.keys(this.handles) as Handle[]) {
       const marker = this.handles[handle];
       const point = this.handlePoint(handle);

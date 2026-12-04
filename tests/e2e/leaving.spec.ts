@@ -8,7 +8,9 @@ import { completePlace, presetSave } from "../../src/game/debug.ts";
 import { defaults, type SaveData } from "../../src/game/save.ts";
 import type { WordId } from "../../src/recognition/vocab.ts";
 import type { PlaceId } from "../../src/world/areas/townLayout.ts";
-import { doorInsideX } from "../../src/world/areas/room.ts";
+import { doorInside } from "../../src/world/areas/room.ts";
+import { PLACES as TOWN } from "../../src/world/areas/townLayout.ts";
+import { DOOR } from "../../src/world/areas/zooLayout.ts";
 
 interface Api {
   game: Game;
@@ -105,7 +107,7 @@ async function standAtDoor(page: Page) {
     game.player.stop();
     game.player.place(x, z);
     (document.activeElement as HTMLElement | null)?.blur();
-  }, { x: doorInsideX(inside), z: inside.z });
+  }, doorInside(inside));
   await expect(page.locator("[data-test=door-leave-shortcut]")).toBeVisible();
 }
 
@@ -333,5 +335,35 @@ test("the Toy Store pinwheel stands still until the shop is restored, then turns
   });
   await page.waitForTimeout(500);
   await shot(page, "bakery");
+  expect(errors).toEqual([]);
+});
+
+test("the zoo's front gate: no question on arrival, walk in and back with the keys, out at the town gate", async ({ page }) => {
+  const errors = await start(page, openSave("store", "school", "zoo"), 1);
+  expect(await page.evaluate(() => (window.__ms as unknown as { clickPlace(id: string): boolean }).clickPlace("zoo"))).toBe(true);
+  await expect.poll(async () => (await read(page)).area, { timeout: 20_000 }).toBe("zoo");
+  const at = () => page.evaluate(() => { const { x, z } = (window as unknown as Harness).__ms.game.player.position; return { x, z }; });
+  // Just inside the gate in the front fence, near the right corner.
+  const entry = await at();
+  expect(entry.x).toBeCloseTo(DOOR.x, 1);
+  expect(entry.z).toBeGreaterThan(7.4);
+  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.canWalk), { timeout: 20_000 }).toBe(true);
+  await page.waitForTimeout(600); // the question would have come by now
+  await expect(page.locator("[data-test=door-exit]")).toBeHidden();
+
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const walk = async (key: string, done: (p: { x: number; z: number }) => boolean) => {
+    await page.keyboard.down(key);
+    await expect.poll(async () => done(await at()), { timeout: 15_000, intervals: [50] }).toBe(true);
+    await page.keyboard.up(key);
+  };
+  await walk("w", (p) => p.z < 6);
+  await expect(page.locator("[data-test=door-exit]")).toBeHidden();
+  await walk("s", (p) => p.z > 7.7);
+  await expect(page.locator("[data-test=door-leave-shortcut]")).toBeVisible();
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await read(page)).area, { timeout: 20_000 }).toBe("town");
+  const out = await at();
+  expect(Math.hypot(out.x - TOWN.zoo.door.x, out.z - TOWN.zoo.door.z), "outside the town's zoo gate").toBeLessThan(1.2);
   expect(errors).toEqual([]);
 });

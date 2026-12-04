@@ -1,5 +1,6 @@
 /** The zoo layout is consistent: animals can reach their places, visitors every spot, nothing overlaps. */
 import { describe, expect, it } from "vitest";
+import { doorInside } from "./room.ts";
 import { NavMap } from "../nav.ts";
 import * as L from "./zooLayout.ts";
 
@@ -76,7 +77,7 @@ describe("zoo layout: animals", () => {
 
 describe("zoo layout: visitors", () => {
   const nav = new NavMap(L.ROOM, L.visitorRects(), 0.28, L.visitorOvals());
-  const gate = { x: L.DOOR.x - 0.7, z: L.DOOR.z };
+  const gate = doorInside(L.DOOR);
   const spots: [string, L.P2][] = [["plaza.oka", L.PLAZA.oka], ["plaza.player", L.PLAZA.player], ["favorite.taro", L.FAVORITE.taro]];
   for (const h of Object.values(L.HABITATS)) {
     spots.push([h.id + ".stand", h.stand], [h.id + ".oka", h.oka]);

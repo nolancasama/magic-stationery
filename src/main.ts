@@ -141,37 +141,47 @@ async function boot() {
     });
     // Only the visit that restored a place is announced, never a later one.
     if (before < 1 && placeProgress(game.save, picked) >= 1) {
+      // Whatever happens to the announcement, the town must be playable again afterwards.
       game.scripting = true;
-      const name: Record<string, [string, string]> = { school: ["School", "がっこう"], zoo: ["Zoo", "どうぶつえん"], market: ["Supermarket", "スーパー"], toys: ["Toy Store", "おもちゃや"], graphics: ["Graphics Shop", "グラフィックショップ"] };
-      if (picked === "store") {
-        await game.say("narrator", "Look! The **Stationery Store** is back in colour!", "みて！ ぶんぼうぐやに いろが もどった！");
-        await game.say("narrator", "Now you can help **more places**! Where do you want to go?", "ほかの ばしょも たすけられるよ！ どこに いく？");
-        await game.say("narrator", "Tip: click the 🗺️ to see the **map**.", "🗺️ で まちの ちずが みられるよ。");
-      } else if (picked !== "gym") {
-        const [en, ja] = name[picked];
-        await game.say("narrator", `Look! The **${en}** is back in colour!`, `みて！ ${ja}に いろが もどった！`);
-        if (mainStoryDone(game.save)) await game.say("narrator", "Thank you! You can visit every place again.", "ありがとう！ どこでも また あそびに いけるよ。");
-        else if (festivalOpen(game.save)) await game.say("narrator", "Everyone is ready! Let's go to the **Gym** for the **sports festival**!", "みんな じゅんび できた！ たいいくかんで うんどうかいだ！");
-        else await game.say("narrator", "Where next? **Choose** a place!", "つぎは どこ？ えらぼう！");
-      } else {
-        await game.say("narrator", "Wonderful! You saved **Magic Town**!", "すばらしい！ まほうの まちを すくったね！");
-        const shops = newShops(game.save);
-        if (shops.length) {
-          const names = shops.map((s) => `**${s.en}**`).join(" and ");
-          const namesJa = shops.map((s) => s.ja).join("と ");
-          const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"] : ["Two more shops need", "あと ふたつの おみせ"];
-          await game.say("narrator", `But wait! ${two} your help!`, `でも まって！ ${twoJa}が たすけを まっているよ！`);
-          await game.say("narrator", `The ${names} ${shops.length === 1 ? "is" : "are"} now **open**!`, `${namesJa}が ひらいたよ！`);
-          game.dialogue.hide();
-          game.setTownMap(true);
-          await unlockCard(game.ui, shops);
-        } else {
-          await game.say("narrator", "Thank you for using the **magic pen**! You can visit every place again.", "まほうの ペンを つかってくれて ありがとう！ どこでも また あそびに いけるよ。");
-        }
+      try {
+        await announceRestored(game, picked);
+      } catch (err) {
+        console.error("announcement failed", err);
+      } finally {
+        game.dialogue.hide();
+        game.engine.setLensShift(0);
+        game.scripting = false;
       }
+    }
+  }
+}
+
+/** Back in town after the visit that restored `picked`. */
+async function announceRestored(game: Game, picked: PlaceId) {
+  if (picked === "store") {
+    await game.say("narrator", "Look! The **Stationery Store** is back in colour!", "みて！ ぶんぼうぐやに いろが もどった！");
+    await game.say("narrator", "Now you can help **more places**! Where do you want to go?", "ほかの ばしょも たすけられるよ！ どこに いく？");
+    await game.say("narrator", "Tip: click the 🗺️ to see the **map**.", "🗺️ で まちの ちずが みられるよ。");
+  } else if (picked !== "gym") {
+    const { name, ja } = game.town.places[picked];
+    await game.say("narrator", `Look! The **${name}** is back in colour!`, `みて！ ${ja}に いろが もどった！`);
+    if (mainStoryDone(game.save)) await game.say("narrator", "Thank you! You can visit every place again.", "ありがとう！ どこでも また あそびに いけるよ。");
+    else if (festivalOpen(game.save)) await game.say("narrator", "Everyone is ready! Let's go to the **Gym** for the **sports festival**!", "みんな じゅんび できた！ たいいくかんで うんどうかいだ！");
+    else await game.say("narrator", "Where next? **Choose** a place!", "つぎは どこ？ えらぼう！");
+  } else {
+    await game.say("narrator", "Wonderful! You saved **Magic Town**!", "すばらしい！ まほうの まちを すくったね！");
+    const shops = newShops(game.save);
+    if (shops.length) {
+      const names = shops.map((s) => `**${s.en}**`).join(" and ");
+      const namesJa = shops.map((s) => s.ja).join("と ");
+      const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"] : ["Two more shops need", "あと ふたつの おみせ"];
+      await game.say("narrator", `But wait! ${two} your help!`, `でも まって！ ${twoJa}が たすけを まっているよ！`);
+      await game.say("narrator", `The ${names} ${shops.length === 1 ? "is" : "are"} now **open**!`, `${namesJa}が ひらいたよ！`);
       game.dialogue.hide();
-      game.engine.setLensShift(0);
-      game.scripting = false;
+      game.setTownMap(true);
+      await unlockCard(game.ui, shops);
+    } else {
+      await game.say("narrator", "Thank you for using the **magic pen**! You can visit every place again.", "まほうの ペンを つかってくれて ありがとう！ どこでも また あそびに いけるよ。");
     }
   }
 }

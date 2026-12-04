@@ -3,7 +3,7 @@ import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { SPOT_IDS } from "../../src/game/postgame.ts";
 import { defaults } from "../../src/game/save.ts";
-import { doorInsideX } from "../../src/world/areas/room.ts";
+import { doorInside } from "../../src/world/areas/room.ts";
 import { BEDS, BIKES, BOOKSTORE, BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
 const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
@@ -118,14 +118,14 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
     const { player } = (window.__ms as unknown as Api).game;
     player.stop();
     player.place(x, z - 1.2);
-  }, { x: doorInsideX(inside), z: inside.z });
+  }, doorInside(inside));
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.evaluate(({ x, z }) => {
     const { player } = (window.__ms as unknown as Api).game;
     player.stop();
     player.place(x, z);
     (document.activeElement as HTMLElement | null)?.blur();
-  }, { x: doorInsideX(inside), z: inside.z });
+  }, doorInside(inside));
   const leave = page.locator("[data-test=door-leave-shortcut]");
   await expect(leave, precondition("the inside door shortcut is visible")).toBeVisible();
   await page.keyboard.press("Space");

@@ -251,7 +251,7 @@ export function obstacles(bikeParked = true): { rects: Rect[]; ovals: Oval[] } {
   // East of the schoolyard's old edge: trees, not walkable.
   rects.push({ minX: OLD_EDGE.east, maxX: BOUNDS.maxX, minZ: BOUNDS.minZ, maxZ: 1.2 });
   // The zoo behind its fence (the gate is the way in).
-  rects.push({ minX: BOUNDS.minX, maxX: LANE.minX - 0.4, minZ: BOUNDS.minZ, maxZ: -9.0 });
+  rects.push({ minX: BOUNDS.minX, maxX: -3.35, minZ: BOUNDS.minZ, maxZ: -9.0 });
   // Behind the school and the gym.
   rects.push({ minX: SCHOOLYARD.minX, maxX: BOUNDS.maxX, minZ: BOUNDS.minZ, maxZ: -11.9 });
   // Campus fence on the lane, either side of the gate.

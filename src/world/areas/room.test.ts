@@ -8,7 +8,7 @@ import { stepTweens } from "../tween.ts";
 import { ClassroomArea } from "./classroom.ts";
 import { GymArea } from "./gym.ts";
 import { MarketArea } from "./market.ts";
-import { doorInsideX } from "./room.ts";
+import { doorInside, doorOutside, type Door } from "./room.ts";
 import { StoreArea } from "./store.ts";
 import { ZooArea } from "./zoo.ts";
 
@@ -46,22 +46,27 @@ describe("room entrances", () => {
     ["market", MarketArea], ["gym", GymArea]
   ] as const)("%s has a clear walk through the open door", (_name, Area) => {
     const room = new Area();
-    const { bounds, door, nav } = room;
+    const { bounds, nav } = room;
+    const door: Door = room.door;
     const radius = nav.agentRadius;
-    const insideX = doorInsideX(door);
-    expect(door.outsideX - radius).toBeGreaterThan(bounds.maxX);
-    expect(nav.collides(insideX, door.z, radius)).toBe(false);
+    const inside = doorInside(door), outside = doorOutside(door);
+    const front = door.outsideZ !== undefined;
+    if (front) expect(outside.z - radius).toBeGreaterThan(bounds.maxZ);
+    else expect(outside.x - radius).toBeGreaterThan(bounds.maxX);
+    expect(nav.collides(inside.x, inside.z, radius)).toBe(false);
 
-    // Only the right edge of the nav map is waived during the crossing.
-    const thresholdNav = new NavMap({ ...bounds, maxX: door.outsideX + radius }, nav.obstacles, radius);
-    expect(thresholdNav.clearLine(door.outsideX, door.z, insideX, door.z, radius)).toBe(true);
+    // Only the door's own edge of the nav map is waived during the crossing.
+    const waived = front ? { ...bounds, maxZ: outside.z + radius } : { ...bounds, maxX: outside.x + radius };
+    const thresholdNav = new NavMap(waived, nav.obstacles, radius);
+    expect(thresholdNav.clearLine(outside.x, outside.z, inside.x, inside.z, radius)).toBe(true);
 
     // The walk also crosses the wall's rendered opening and open door leaf.
     room.setDoor(1);
     room.scene.updateMatrixWorld(true);
     for (const y of [0.12, 0.9, 1.8]) {
-      for (const z of [door.z - radius, door.z, door.z + radius]) {
-        const ray = new Raycaster(new Vector3(door.outsideX, y, z), new Vector3(-1, 0, 0), 0, door.outsideX - insideX);
+      for (const side of [-radius, 0, radius]) {
+        const from = new Vector3(outside.x + (front ? side : 0), y, outside.z + (front ? 0 : side));
+        const ray = new Raycaster(from, new Vector3(front ? 0 : -1, 0, front ? -1 : 0), 0, Math.hypot(outside.x - inside.x, outside.z - inside.z));
         expect(ray.intersectObjects(room.scene.children, true)).toHaveLength(0);
       }
     }
@@ -77,7 +82,7 @@ describe("room entrances", () => {
     const { door } = room;
     room.setDoor(1);
     room.scene.updateMatrixWorld(true);
-    const insideX = doorInsideX(door);
+    const insideX = doorInside(door).x;
     for (const y of [0.7, 1.0, 1.3]) {
       for (const z of [door.z - 0.42, door.z + 0.42]) {
         const ray = new Raycaster(new Vector3(door.outsideX + 0.3, y, z), new Vector3(-1, 0, 0), 0, door.outsideX + 0.3 - insideX);
@@ -95,7 +100,7 @@ describe("room entrances", () => {
     camera.position.copy(view.pos);
     camera.lookAt(view.look);
     camera.updateMatrixWorld();
-    for (const x of [gym.door.outsideX, 4.6, doorInsideX(gym.door)]) {
+    for (const x of [gym.door.outsideX, 4.6, doorInside(gym.door).x]) {
       for (const y of [0.06, 0.9, 1.06]) {
         const point = new Vector3(x, y, gym.door.z);
         const line = point.clone().sub(view.pos);
