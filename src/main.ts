@@ -28,6 +28,11 @@ const DEBUG = params.has("debug");
 
 async function boot() {
   const app = document.getElementById("app") as HTMLElement;
+  const scene = params.get("scene");
+  if (scene === "book" || scene === "pageEditor") {
+    const { showStoryDebug } = await import("./game/story/debug.ts");
+    return showStoryDebug(app, scene, params);
+  }
   if (DEBUG) loadDebugUnlock();
   const game = new Game(app);
   if (DEBUG) installDebugPanel(game);
@@ -65,7 +70,6 @@ async function boot() {
   if (E2E) exposeHooks(game);
 
   // Debug views for screenshot passes: ?scene=store|school|zoo|market|gym[&fill=1][&view=counter]
-  const scene = params.get("scene");
   if (scene === "store" || scene === "school" || scene === "zoo" || scene === "market" || scene === "gym" || scene === "toys" || scene === "graphics") {
     await modelReady;
     game.enterRoom(scene, true);

@@ -37,6 +37,7 @@ import { MarketArea } from "../world/areas/market.ts";
 import { GymArea } from "../world/areas/gym.ts";
 import { ToyStoreArea } from "../world/areas/toyStore.ts";
 import { GraphicsArea } from "../world/areas/graphics.ts";
+import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
 import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS } from "../world/areas/townLayout.ts";
 import { GLYPH_POLICY, glyphExample, glyphName, glyphNameJa, glyphScore, judgeGlyph, splitGlyphs, type GlyphVerdict } from "../recognition/glyphs.ts";
@@ -51,6 +52,9 @@ import { CAST, syncTaroBag, type CastId } from "./cast.ts";
 import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_APPROACH, TOWN_DOOR_RESET, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
+import { SPOT_IDS, spotRestored } from "./postgame.ts";
+import { CAT_OWNER_STATION, createTownSpots, type TownSpot } from "./townSpots.ts";
+import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
 import { followSignals, Visit } from "./visit.ts";
 import { shopMenu } from "./toys/shopMenu.ts";
@@ -60,6 +64,7 @@ import {
   mainStoryDone,
   newShops,
   middleOpen,
+  postGameOpen,
   GLYPH_CHARS,
   GYM_SLOT_KEYS,
   GYM_STEPS,
@@ -90,12 +95,11 @@ import {
   type Step,
 } from "./save.ts";
 
-export type NpcId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro";
-/** The level rooms (places with a scene of their own), in unlock order. The toy store and the graphics
- *  shop (2026-12-02) are optional: they never gate the sports festival. */
-export type RoomPlace = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics";
-export const ROOM_PLACES: RoomPlace[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics"];
-export const HOSTS: Record<RoomPlace, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro" };
+export type NpcId = Exclude<CastId, "player" | "pen">;
+/** Rooms with an optional after-talk challenge. */
+export type RoomPlace = Exclude<PlaceId, "books">;
+export const ROOM_PLACES: PlaceId[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics", "books"];
+export const HOSTS: Record<PlaceId, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro", books: "shiori" };
 const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
   store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS, toys: TOY_STEPS, graphics: GRAPHICS_STEPS
 };
@@ -240,10 +244,10 @@ export class Game {
   recognizer: Recognizer | null = null;
   /** Digits and letters (Level 2). */
   glyphs: Recognizer | null = null;
-  area: RoomPlace | "town" | null = null;
+  area: PlaceId | "town" | null = null;
   /** The level room the player is in (or was last in). */
   room: RoomArea = this.store;
-  place: RoomPlace = "store";
+  place: PlaceId = "store";
   /** Frozen for this visit: completion during the visit leaves the host indoors. Never saved. */
   hostAway = false;
   private schoolArea: ClassroomArea | null = null;
@@ -252,6 +256,7 @@ export class Game {
   private gymArea: GymArea | null = null;
   private toyArea: ToyStoreArea | null = null;
   private graphicsArea: GraphicsArea | null = null;
+  private bookstoreArea: BookstoreArea | null = null;
   private marker: THREE.Vector3 | null = null;
   /**
    * `idle`: a restored optional shop waiting for a display click in free roam (2026-12-02): people,
@@ -289,6 +294,10 @@ export class Game {
   private townDoor: PlaceId | null = null;
   private readonly townDoorAnchor = new THREE.Vector3();
   private readonly townMovement = new THREE.Vector2();
+  private readonly townSpots = createTownSpots(() => this.cast.neko.position);
+  private readonly townSpotPoint = new THREE.Vector3();
+  private townSpotPrompt: TownSpot | null = null;
+  private townActivity: TownSpot | null = null;
   scripting = false;
   readonly events: string[] = [];
   /** The child's artwork per display: arts, and which art each place shows. */
@@ -353,7 +362,9 @@ export class Game {
       yui: new Character(CAST.yui.look),
       taro: new Character(CAST.taro.look),
       tomo: new Character(CAST.tomo.look),
-      iro: new Character(CAST.iro.look)
+      iro: new Character(CAST.iro.look),
+      shiori: new Character(CAST.shiori.look),
+      neko: new Character(CAST.neko.look)
     };
     this.cast.taro.root.addEventListener("added", () => syncTaroBag(this.cast.taro.back, this.save.store, this.drawingMode,
       undefined, (art, tint) => this.makeItem("schoolbag", 0, art, tint)));
@@ -441,9 +452,14 @@ export class Game {
     return (this.graphicsArea ??= new GraphicsArea());
   }
 
-  areaOf(place: RoomPlace): RoomArea {
+  get bookstore(): BookstoreArea {
+    return (this.bookstoreArea ??= new BookstoreArea());
+  }
+
+  areaOf(place: PlaceId): RoomArea {
     if (place === "toys") return this.toys;
     if (place === "graphics") return this.graphics;
+    if (place === "books") return this.bookstore;
     if (place === "store") return this.store;
     if (place === "school") return this.school;
     if (place === "zoo") return this.zoo;
@@ -460,7 +476,8 @@ export class Game {
   }
 
   /** Steps and saved displays of each level room. */
-  private levelSave(place: RoomPlace): { steps: string[]; slots: Partial<Record<string, SlotSave>>; order: readonly string[]; keys: readonly string[] } {
+  private levelSave(place: PlaceId): { steps: string[]; slots: Partial<Record<string, SlotSave>>; order: readonly string[]; keys: readonly string[] } {
+    if (place === "books") return { steps: [], slots: {}, order: [], keys: [] };
     if (place === "store") return { steps: this.save.store.steps, slots: this.save.store.slots, order: STORE_STEPS, keys: SLOT_KEYS };
     if (place === "school") return { steps: this.save.school.steps, slots: this.save.school.slots, order: SCHOOL_STEPS, keys: SCHOOL_SLOT_KEYS };
     if (place === "zoo") return { steps: this.save.zoo.steps, slots: this.save.zoo.slots, order: ZOO_STEPS, keys: ZOO_SLOT_KEYS };
@@ -496,11 +513,11 @@ export class Game {
   }
 
   /** Saved displays of a room. */
-  slotSaves(place: RoomPlace = this.place): Partial<Record<string, SlotSave>> {
+  slotSaves(place: PlaceId = this.place): Partial<Record<string, SlotSave>> {
     return this.levelSave(place).slots;
   }
 
-  slotKeys(place: RoomPlace = this.place): string[] {
+  slotKeys(place: PlaceId = this.place): string[] {
     return [...this.levelSave(place).keys];
   }
 
@@ -536,13 +553,19 @@ export class Game {
       this.updateAmbientTalkBubble();
     } else if (this.area === "town") {
       this.town.update(t);
+      for (const activity of TOWN_ACTIVITY_MODULES) activity.townUpdate(this, dt);
       const { x, z } = this.player.position;
-      for (const c of [this.player, ...Object.values(this.cast)]) if (c.root.parent === this.town.scene) c.update(dt);
+      for (const c of this.characters) if (c.root.parent === this.town.scene) c.update(dt);
       this.townMovement.set(this.player.position.x - x, this.player.position.z - z);
       if (!this.townMap) this.updateTownFollow(false);
-      this.updateTownDoorPrompt();
-      this.updateTaroBubble();
-      if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
+      this.updateTownPrompts();
+      if (this.townSpotPrompt) {
+        this.taroPromptOpen = false;
+        this.hud.setTalkBubble(null);
+      } else {
+        this.updateTaroBubble();
+        if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
+      }
       this.placeLabels();
     }
     this.updateApproachBubble();
@@ -588,7 +611,7 @@ export class Game {
   /** Free walking is allowed whenever clicking the floor would be. */
   get canWalk(): boolean {
     if (!this.area || this.draw.isOpen || this.asker.open) return false;
-    if (this.area === "town") return !!this.placeWait && !this.taroTalk;
+    if (this.area === "town") return !!this.placeWait && !this.taroTalk && !this.townActivity;
     return !this.scripting || !!this.slotWait;
   }
 
@@ -641,13 +664,20 @@ export class Game {
     return nearest;
   }
 
-  private updateTownDoorPrompt() {
-    this.townDoor = this.placeWait && this.doorShortcutAllowed() ? this.nearestTownDoor() : null;
+  private updateTownPrompts() {
+    const ready = this.townInteractionReady;
+    this.townDoor = ready ? this.nearestTownDoor() : null;
     if (this.townDoor) {
       const { door, name } = this.town.places[this.townDoor];
       const anchor = this.engine.toScreen(this.townDoorAnchor.set(door.x, 1.85, door.z));
       this.hud.setTownDoorPrompt(anchor, name);
     } else this.hud.setTownDoorPrompt(null);
+    const spot = ready && !this.townDoor ? this.nearestTownSpot() : null;
+    this.townSpotPrompt = spot;
+    if (spot) {
+      const { x, z } = spot.anchor();
+      this.hud.setTownSpotPrompt(this.engine.toScreen(this.townSpotPoint.set(x, spot.promptHeight, z)), spot.prompt);
+    } else this.hud.setTownSpotPrompt(null);
   }
 
   /** Read-only door interaction state for browser coverage via __ms.game. */
@@ -659,6 +689,12 @@ export class Game {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !this.doorShortcutAllowed(e.target)) return;
     if (this.area === "town" && this.placeWait) {
       const id = this.nearestTownDoor();
+      const spot = id ? null : this.nearestTownSpot();
+      if (spot) {
+        e.preventDefault();
+        if (!e.repeat) void this.runTownActivity(spot);
+        return;
+      }
       if (!id) return;
       e.preventDefault();
       const { x, z } = this.player.position;
@@ -800,6 +836,7 @@ export class Game {
     this.bindKeys();
     this.hud.onTalkTaro = () => { void this.talkToTaro(); };
     this.hud.onTalkAmbient = () => { if (this.nearbyTalker) void this.talkToAmbient(this.nearbyTalker); };
+    this.hud.onTownSpot = () => { if (this.townSpotPrompt) void this.runTownActivity(this.townSpotPrompt); };
     this.hud.onDoorExit = (yes) => {
       if (!this.canUseDoor || this.doorExit !== "open") return;
       this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), true, "dismiss");
@@ -890,7 +927,12 @@ export class Game {
   }
 
   private clickTown(x: number, y: number) {
-    if (this.taroTalk || this.afterTalk) return;
+    if (this.taroTalk || this.afterTalk || this.townActivity) return;
+    const spot = this.pickTownSpot(x, y);
+    if (spot) {
+      void this.runTownActivity(spot);
+      return;
+    }
     // A person wins over the (larger, invisible) building hotspot they stand in front of.
     if (this.canAfterTalk) {
       const talkers = this.afterTalkers();
@@ -965,6 +1007,81 @@ export class Game {
   private taroPromptDismissed = false;
   private taroPromptOpen = false;
 
+  private get townInteractionReady(): boolean {
+    return this.area === "town" && !!this.placeWait && !this.townActivity && this.doorShortcutAllowed();
+  }
+
+  /** Gameplay state for the test harness. Every read returns the current prompt and activity. */
+  get townSpotState() {
+    return { prompt: this.townSpotPrompt?.id ?? null, active: this.townActivity?.id ?? null };
+  }
+
+  private townSpotDistance(spot: TownSpot): number {
+    const { x, z } = spot.anchor();
+    return Math.hypot(this.player.position.x - x, this.player.position.z - z);
+  }
+
+  private nearestTownSpot(): TownSpot | null {
+    if (!this.townInteractionReady || !postGameOpen(this.save) || this.player.moving || this.keys.size) return null;
+    let nearest: TownSpot | null = null;
+    let best = Infinity;
+    for (const spot of this.townSpots) {
+      if (!spot.available(this.save)) continue;
+      const distance = this.townSpotDistance(spot);
+      if (distance > spot.radius || distance >= best) continue;
+      nearest = spot;
+      best = distance;
+    }
+    return nearest;
+  }
+
+  private townSpotHotspots(): THREE.Object3D[] {
+    if (!this.townInteractionReady || !postGameOpen(this.save)) return [];
+    return this.townSpots.filter((spot) => spot.available(this.save)).map((spot) => {
+      const { x, z } = spot.anchor();
+      spot.hotspot.position.set(x, spot.hotspot.scale.y / 2, z);
+      spot.hotspot.updateMatrixWorld();
+      return spot.hotspot;
+    });
+  }
+
+  private pickTownSpot(x: number, y: number): TownSpot | undefined {
+    const hit = this.engine.pick(x, y, this.townSpotHotspots());
+    if (hit) return this.townSpots.find((spot) => spot.hotspot === hit.object);
+  }
+
+  private async runTownActivity(spot: TownSpot) {
+    if (!this.townInteractionReady || !spot.available(this.save)) return;
+    this.townActivity = spot;
+    this.scripting = true;
+    this.keys.clear();
+    this.player.drive.set(0, 0);
+    this.player.stop();
+    for (const id of this.strollers) this.cast[id].stop();
+    this.wardrobe.button.disabled = true;
+    this.hud.settingsBtn.disabled = true;
+    this.updateTownPrompts();
+    this.hud.setTalkBubble(null);
+    audio.unlock();
+    audio.click();
+    try {
+      const { x, z } = spot.anchor();
+      if (this.townSpotDistance(spot) > spot.radius) {
+        await this.player.go(x, z);
+        if (this.townSpotDistance(spot) > spot.radius) return;
+      }
+      this.player.faceTo(x, z);
+      await TOWN_ACTIVITIES[spot.activity](this, spot.index);
+    } finally {
+      this.dialogue.hide();
+      this.engine.setLensShift(0);
+      this.wardrobe.button.disabled = false;
+      this.hud.settingsBtn.disabled = false;
+      this.scripting = false;
+      this.townActivity = null;
+    }
+  }
+
   /** Small read-only surface for semantic browser waits. */
   get townGuideState() {
     const c = this.cast.taro;
@@ -984,12 +1101,12 @@ export class Game {
 
   private townPickables(): THREE.Object3D[] {
     const people = this.canAfterTalk ? this.afterTalkers().map((id) => this.cast[id].root) : [];
-    return [...this.town.pickables, ...(this.canTalkTaro ? [this.cast.taro.root] : []), ...people];
+    return [...this.town.pickables, ...this.townSpotHotspots(), ...(this.canTalkTaro ? [this.cast.taro.root] : []), ...people];
   }
 
   /** A stroller is stopped for a conversation (Taro: his guide talk; others: an optional talk). */
   private strollPaused(id: NpcId): boolean {
-    return id === "taro" ? this.taroPaused : this.afterTalk?.id === id;
+    return !!this.townActivity || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id);
   }
 
   private updateTaroBubble() {
@@ -1097,7 +1214,7 @@ export class Game {
   }
 
   setTownMap(on: boolean) {
-    if (this.taroTalk && on) return;
+    if ((this.taroTalk || this.townActivity) && on) return;
     if (this.area !== "town") on = false;
     this.townMap = on;
     this.town.setMapMode(on);
@@ -1120,7 +1237,7 @@ export class Game {
   private startStrollers() {
     this.stopStrollers();
     const token = ++this.strollToken;
-    const p = (id: RoomPlace) => placeProgress(this.save, id);
+    const p = (id: PlaceId) => placeProgress(this.save, id);
     const who: [NpcId, keyof typeof TOWN_STROLL][] = [];
     who.push(["taro", "shops"]);
     if (p("school") >= 1) who.push(["ken", "campus"], ["yui", "campus"]);
@@ -1136,7 +1253,7 @@ export class Game {
       void this.stroll(id, spots, n, token);
     }
     for (const place of ROOM_PLACES) {
-      if (p(place) < 1) continue;
+      if (place === "books" || p(place) < 1) continue;
       const id = HOSTS[place];
       const c = this.cast[id];
       const station = OWNER_STATIONS[place];
@@ -1148,6 +1265,13 @@ export class Game {
       c.place(station.x, station.z, 0);
       this.strollers.add(id);
       void this.ownerIdle(id, token);
+    }
+    if (postGameOpen(this.save)) {
+      const c = this.cast.neko;
+      this.town.scene.add(c.root);
+      c.holdPosition = true;
+      c.place(CAT_OWNER_STATION.x, CAT_OWNER_STATION.z, 0);
+      this.strollers.add("neko");
     }
   }
 
@@ -1323,7 +1447,9 @@ export class Game {
     this.doorWalk = null;
     this.hud.setDoorBubble(null);
     this.townDoor = null;
+    this.townSpotPrompt = null;
     this.hud.setTownDoorPrompt(null);
+    this.hud.setTownSpotPrompt(null);
     await new Promise((r) => window.setTimeout(r, 470));
     await fn();
     this.fade.style.opacity = "0";
@@ -1338,16 +1464,21 @@ export class Game {
   }
 
   /** Walk into a level room: the player at the door, the host at work, saved things in place. */
-  enterRoom(place: RoomPlace, keepHost = false) {
+  enterRoom(place: PlaceId, keepHost = false) {
     this.finishAfterTalk();
     this.wardrobe.close();
     this.setTownMap(false);
+    if (this.area === "town") for (const activity of TOWN_ACTIVITY_MODULES) activity.leaveTown(this);
+    this.townDoor = null;
+    this.townSpotPrompt = null;
+    this.hud.setTownDoorPrompt(null);
+    this.hud.setTownSpotPrompt(null);
     this.stopStrollers();
     this.player.speed = 1.7;
     this.hud.showMap(false);
     this.area = place;
     this.place = place;
-    this.hostAway = !keepHost && placeProgress(this.save, place) >= 1;
+    this.hostAway = place !== "books" && !keepHost && placeProgress(this.save, place) >= 1;
     this.hostIdle = 0;
     this.room = this.areaOf(place);
     const room = this.room;
@@ -1388,7 +1519,7 @@ export class Game {
   }
 
   enterTown(from: PlaceId | null) {
-    const newlyComplete = from && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
+    const newlyComplete = from && from !== "books" && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
     this.finishAfterTalk();
     this.wardrobe.close();
     this.hud.setTalkBubble(null);
@@ -1419,8 +1550,9 @@ export class Game {
       const p = placeProgress(this.save, place);
       this.town.setPlaceLevel(place, 0.08 + 0.92 * p);
       progress[place] = p;
-      restored += p;
+      if (place !== "books") restored += p;
     }
+    for (const id of SPOT_IDS) this.town.setSpotRestored(id, spotRestored(this.save.postgame, id));
     this.town.setLife({ progress, festivalOpen: festivalOpen(this.save), festivalDone: this.save.gym.steps.includes("festival") });
     this.townMap = false;
     this.town.setMapMode(false);
@@ -1429,6 +1561,7 @@ export class Game {
     this.updateTownFollow(true);
     this.startStrollers();
     this.syncShops();
+    for (const activity of TOWN_ACTIVITY_MODULES) activity.enterTown(this);
     if (newlyComplete && from) {
       const owner = this.cast[HOSTS[from]];
       owner.faceTo(this.player.position.x, this.player.position.z);
@@ -1440,11 +1573,11 @@ export class Game {
     this.hud.setObjective(next ? next.en : null, next?.ja ?? "");
     this.hud.showPen(this.stepDone("pen"));
     for (const id of Object.keys(this.town.places) as PlaceId[]) {
+      if (id === "books" && !isOpen(id, this.save)) continue;
       const p = this.town.places[id];
       const el = placeLabel(this.ui);
-      const room = (ROOM_PLACES as string[]).includes(id) ? (id as RoomPlace) : null;
-      if (room && isOpen(id, this.save)) {
-        const u = this.unitsOf(room);
+      if (isOpen(id, this.save)) {
+        const u = this.unitsOf(id);
         el.innerHTML = `${p.name}<span class="ja">${p.ja}</span><span class="prog">★ ${u.done} / ${u.total}</span>`;
         if (u.done < u.total) el.classList.add("todo");
       } else {
@@ -1474,12 +1607,13 @@ export class Game {
   }
 
   /** Restoration units of a level room (HUD stars and town labels). */
-  unitsOf(place: RoomPlace): { done: number; total: number } {
+  unitsOf(place: PlaceId): { done: number; total: number } {
     if (place === "store") return { done: SLOT_KEYS.filter((k) => this.save.store.slots[k]).length, total: SLOT_KEYS.length };
     if (place === "school") return schoolUnits(this.save);
     if (place === "zoo") return zooUnits(this.save);
     if (place === "toys") return toyUnits(this.save);
     if (place === "graphics") return graphicsUnits(this.save);
+    if (place === "books") return { done: placeProgress(this.save, place), total: 1 };
     return place === "market" ? marketUnits(this.save) : gymUnits(this.save);
   }
 
@@ -1491,10 +1625,10 @@ export class Game {
 
   /**
    * The town's objective. The shop first (mandatory), then any place in any
-   * order (no single target), then the sports festival at the gym (the ending), then the two
+   * order (no single target), then the sports festival at the gym (the ending), then the
    * optional shops it opens.
    */
-  nextPlace(): { place: RoomPlace | null; en: string; ja: string } | null {
+  nextPlace(): { place: PlaceId | null; en: string; ja: string } | null {
     if (!middleOpen(this.save)) return { place: "store", en: "Go to the Stationery Store!", ja: "ぶんぼうぐやに いこう！" };
     if (mainStoryDone(this.save)) {
       const shops = newShops(this.save);
@@ -1511,7 +1645,7 @@ export class Game {
     return new Promise((resolve) => (this.placeWait = { resolve }));
   }
 
-  roomLevel(place: RoomPlace = this.place): number {
+  roomLevel(place: PlaceId = this.place): number {
     return 0.1 + 0.9 * placeProgress(this.save, place);
   }
 
@@ -1541,6 +1675,8 @@ export class Game {
     } else if (this.place === "graphics") {
       const u = graphicsUnits(this.save);
       this.hud.setPlace("Graphics Shop", "グラフィックショップ", u.done, u.total);
+    } else if (this.place === "books") {
+      this.hud.setPlace("Bookstore", "ほんや", placeProgress(this.save, "books"), 1);
     } else {
       const u = gymUnits(this.save);
       this.hud.setPlace("The Gym", "たいいくかん", u.done, u.total);
@@ -1974,7 +2110,7 @@ export class Game {
   }
 
   clickPlace(id: PlaceId): boolean {
-    if (!this.placeWait || !isBuilt(id) || !isOpen(id, this.save)) return false;
+    if (!this.placeWait || this.townActivity || !isBuilt(id) || !isOpen(id, this.save)) return false;
     const w = this.placeWait;
     this.placeWait = null;
     w.resolve(id);
@@ -2688,7 +2824,7 @@ export class Game {
     if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
     if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
-    if (!this.inLevelRoom || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
+    if (!this.inLevelRoom || this.place === "books" || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
     return true;
@@ -2790,7 +2926,8 @@ export class Game {
     if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
     const c = this.cast[id];
     const town = this.area === "town";
-    const where: RoomPlace | "town" = town ? "town" : this.place;
+    if (this.place === "books" && !town) return;
+    const where = this.place === "books" || town ? "town" : this.place;
     const talk: AfterTalkSession = {
       id, controller: new AbortController(), phase: "approaching",
       seatedHeading: c.seated ? c.heading : null, resumeFollow: !town && this.followingRoom === this.room,
@@ -2810,7 +2947,8 @@ export class Game {
     const key = `${where}:${id}`;
     const count = this.talkCounts.get(key) ?? 0;
     const rewards = this.save.rewards ?? { earned: [], worn: [] };
-    const plan = pickTalk(where, id, count, rewards.earned, rewards.worn, ROOM_PLACES.filter((p) => placeProgress(this.save, p) >= 1));
+    const plan = pickTalk(where, id, count, rewards.earned, rewards.worn,
+      ROOM_PLACES.filter((p): p is RoomPlace => p !== "books" && placeProgress(this.save, p) >= 1));
     this.acknowledgeTalk(c);
     try {
       await this.walkUpTo(c, signal);
@@ -3053,9 +3191,9 @@ export function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Why a built place is still closed: the shop comes first; the two new shops open after the festival. */
+/** Why a built place is still closed: the shop comes first; the new shops open after the festival. */
 export function lockedWhy(id: PlaceId): { en: string; ja: string } {
-  if (id === "toys" || id === "graphics") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
+  if (id === "toys" || id === "graphics" || id === "books") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }
 

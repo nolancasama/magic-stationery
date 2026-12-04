@@ -10,6 +10,7 @@
  * - `ghostMaterial`: faint glowing outline of a missing object.
  */
 import * as THREE from "three";
+import { animate, ease } from "./tween.ts";
 
 export interface RestoreUniforms {
   uRestore: { value: number };
@@ -23,6 +24,32 @@ export function makeRestoreUniforms(level = 0): RestoreUniforms {
     uWave: { value: new THREE.Vector4(0, 0, 0, -1) },
     uWaveBoost: { value: 0 }
   };
+}
+
+/** Spread full colour over an independently restored object or room. */
+export function startRestoreWave(uniforms: RestoreUniforms, from: THREE.Vector3, radius: number): Promise<void> & { cancel(): void } {
+  const wave = uniforms.uWave.value;
+  wave.set(from.x, from.y, from.z, 0.01);
+  uniforms.uWaveBoost.value = 1 - uniforms.uRestore.value;
+  let active = true;
+  const clear = () => {
+    if (!active) return;
+    active = false;
+    wave.w = -1;
+    uniforms.uWaveBoost.value = 0;
+  };
+  const animation = animate(1.8, (k) => {
+    wave.w = THREE.MathUtils.lerp(0.01, radius, ease.out(k));
+    if (k === 1) {
+      uniforms.uRestore.value = 1;
+      clear();
+    }
+  });
+  const cancelAnimation = animation.cancel;
+  return Object.assign(animation, { cancel: () => {
+    cancelAnimation();
+    clear();
+  } });
 }
 
 /** Uniforms shared by every world material of the place being shown. */

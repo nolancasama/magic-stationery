@@ -10,7 +10,7 @@ import type { Look } from "../world/characters.ts";
 import type { Voice } from "../speech/tts.ts";
 import type { SaveData } from "./save.ts";
 
-export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "player" | "pen";
+export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "shiori" | "neko" | "player" | "pen";
 
 export interface CastMember {
   id: CastId;
@@ -81,6 +81,18 @@ export const CAST: Record<Exclude<CastId, "pen">, CastMember> = {
     name: "Ms. Iro",
     voice: { pitch: 1.18, rate: 0.92 },
     look: { skin: "#f5d2b8", hair: "#6a4bb3", hairStyle: "bun", shirt: "#26c6da", legs: "#37474f", shoes: "#f06292", extras: ["apron"], extraColor: "#ffca28", scale: 1.34 }
+  },
+  shiori: {
+    id: "shiori",
+    name: "Ms. Shiori",
+    voice: { pitch: 1.1, rate: 0.86 },
+    look: { skin: "#f2ccad", hair: "#493029", hairStyle: "bob", shirt: "#e6bb78", legs: "#4f415f", skirt: true, shoes: "#654a42", extras: ["apron", "glasses"], extraColor: "#518b81", scale: 1.35 }
+  },
+  neko: {
+    id: "neko",
+    name: "Mrs. Neko",
+    voice: { pitch: 1.02, rate: 0.89 },
+    look: { skin: "#edd1b5", hair: "#847581", hairStyle: "bun", shirt: "#a86a86", legs: "#484261", skirt: true, shoes: "#59475c", scale: 1.32 }
   },
   player: {
     id: "player",

@@ -4,18 +4,19 @@
  * and its gym behind a schoolyard, and the zoo behind its fence at the edge of
  * town. Each building has its own restoration level, so a restored shop stands
  * in colour on a grey street; each district (shops, campus, zoo) follows its
- * places, and the streets follow the whole town. Restored districts flower,
- * their lamps light, and sports-day flags go up when the festival is ready.
+ * places, and the streets follow the whole town. Postgame spots restore
+ * independently, and sports-day flags go up when the festival is ready.
  */
 import * as THREE from "three";
 import { addSchoolyardGoal } from "../../objects/gym.ts";
 import { Character } from "../characters.ts";
-import { makeRestoreUniforms, vividMat, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
+import { makeRestoreUniforms, startRestoreWave, vividMat, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
 import type { NavMap } from "../nav.ts";
-import { Parts, shade } from "../parts.ts";
+import { Parts, shade, type V3 } from "../parts.ts";
 import { signTexture } from "../signs.ts";
 import { buildProduct, type Product } from "../../objects/products.ts";
 import type { Design, ProductKind } from "../../game/save.ts";
+import { SPOT_IDS, type SpotId } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
 
 export { SCHOOL_WINDOW } from "./townLayout.ts";
@@ -106,6 +107,59 @@ function neighbour(p: Parts, x: number, z: number, w: number, d: number, wall: s
   p.box(0.9, 0.6, 0.06, "#ffffff", { p: [x + w * 0.2, 1.45, z + d / 2 + 0.02] });
   p.box(0.76, 0.48, 0.07, "#cfe8f7", { p: [x + w * 0.2, 1.45, z + d / 2 + 0.025] });
   p.box(w + 0.1, 0.08, 0.1, shade(wall, 0.8), { p: [x, 0.04, z + d / 2 + 0.02] });
+}
+
+function buildBookstore(p: Parts): Facade {
+  const { w, d, at, door } = L.BOOKSTORE;
+  const h = 2.68, fz = d / 2, dx = door.x - at.x;
+  const trim = "#835632";
+  p.box(w, h, d, "#fff0ce", { p: [0, h / 2, 0] });
+  gable(p, w + 0.32, d + 0.38, 0.9, "#386d6c", 0, h, 0);
+  p.box(w, 0.14, 0.09, trim, { p: [0, 0.07, fz + 0.02] });
+  p.box(0.91, 1.8, 0.09, trim, { p: [dx, 0.9, fz + 0.035] });
+  p.box(0.72, 1.1, 0.03, "#d5e9e6", { p: [dx, 1.14, fz + 0.086] });
+  p.box(0.035, 1.1, 0.03, trim, { p: [dx, 1.14, fz + 0.104] });
+  p.box(0.036, 0.16, 0.04, "#d0a457", { p: [dx + 0.36, 0.93, fz + 0.104] });
+  const wx = 0.68;
+  p.box(1.32, 1.17, 0.09, trim, { p: [wx, 1.13, fz + 0.035] });
+  p.box(1.16, 1.01, 0.03, "#c8dcca", { p: [wx, 1.13, fz + 0.086] });
+  for (const y of [0.65, 1.19]) p.box(1.22, 0.04, 0.16, trim, { p: [wx, y, fz + 0.105] });
+  const covers = ["#ce7055", "#4d7798", "#507c70", "#e0ac53"];
+  for (let i = 0; i < covers.length; i++) {
+    const x = wx - 0.43 + i * 0.28;
+    const h = i % 2 ? 0.27 : 0.34;
+    const y = 0.67 + h / 2;
+    p.box(0.19, h, 0.045, covers[i], { p: [x, y, fz + 0.12] });
+    p.box(0.11, 0.025, 0.01, "#fff3d9", { p: [x, y + 0.05, fz + 0.146] });
+  }
+  p.box(0.34, 0.36, 0.045, "#ded0a6", { p: [wx - 0.25, 1.39, fz + 0.12] });
+  p.box(0.02, 0.36, 0.01, "#c29e69", { p: [wx - 0.25, 1.39, fz + 0.146] });
+  p.box(0.23, 0.3, 0.045, "#ae785c", { p: [wx + 0.3, 1.36, fz + 0.12] });
+  for (let i = 0; i < 7; i++) {
+    const x = (i - 3) * 0.43;
+    const color = i % 2 ? "#d5e0ca" : "#4c7b75";
+    p.box(0.429, 0.05, 0.56, color, { p: [x, 1.99, fz + 0.25], r: [0.29, 0, 0] });
+    p.box(0.429, 0.1, 0.035, color, { p: [x, 1.87, fz + 0.51] });
+  }
+  return { width: w, bottom: 2.05, top: 2.62, frontZ: fz };
+}
+
+const BIKE_SEAT: V3 = [0, 0.845, -0.22];
+const BIKE_BARS: V3 = [0, 0.87, 0.36];
+const WHEEL_Z = { rearWheel: -0.42, frontWheel: 0.42 };
+
+function bikeWheel(p: Parts, at: V3, heading: number) {
+  p.torus(0.28, 0.03, "#37474f", { p: at, r: [0, Math.PI / 2 + heading, 0] }, Math.PI * 2, 4, 14);
+}
+
+function bikeFrame(p: Parts, [x, z, heading]: [number, number, number]) {
+  const at = (y: number, lz: number): V3 => [x + Math.sin(heading) * lz, y, z + Math.cos(heading) * lz];
+  const r: V3 = [0, heading, 0];
+  p.box(0.04, 0.04, 0.8, "#e53935", { p: at(0.5, 0), r });
+  p.box(0.04, 0.4, 0.04, "#e53935", { p: at(0.6, -0.2), r });
+  p.box(0.16, 0.05, 0.22, "#263238", { p: at(0.82, BIKE_SEAT[2]), r });
+  p.box(0.4, 0.04, 0.04, "#90a4ae", { p: at(0.85, BIKE_BARS[2]), r });
+  p.box(0.28, 0.18, 0.2, "#90a4ae", { p: at(0.7, 0.5), r });
 }
 
 /** A diamond kite on a shop window (flat, facing the street). */
@@ -418,6 +472,17 @@ const SPECS: PlaceSpec[] = [
     build: buildGraphicsShop
   },
   {
+    id: "books",
+    name: "Bookstore",
+    ja: "ほんや",
+    label: L.BOOKSTORE.label.y,
+    hotHeight: L.BOOKSTORE.hotHeight,
+    signText: "BOOKS  ほんや",
+    signColor: "#386d6c",
+    signMax: 2.5,
+    build: buildBookstore
+  },
+  {
     id: "gym",
     name: "Gym",
     ja: "たいいくかん",
@@ -441,7 +506,13 @@ const SPECS: PlaceSpec[] = [
 export class TownArea {
   readonly scene = new THREE.Scene();
   readonly places: Record<PlaceId, Place>;
-  readonly nav: NavMap;
+  readonly bike: THREE.Group;
+  private readonly parkedNav = L.townNav();
+  private unparkedNav?: NavMap;
+  private bikeParked = true;
+  private readonly spots = Object.fromEntries(SPOT_IDS.map((id) => [id, makeRestoreUniforms(0.1)])) as Record<SpotId, RestoreUniforms>;
+  private readonly spotMeshes = {} as Record<SpotId, THREE.Object3D>;
+  private readonly spotWaves = new Map<SpotId, ReturnType<typeof startRestoreWave>>();
   /** The walkable ground (click to walk). */
   readonly ground: THREE.Mesh;
   readonly districts: Record<District, RestoreUniforms> = {
@@ -451,7 +522,6 @@ export class TownArea {
     zoo: makeRestoreUniforms(0.1)
   };
   /** Things that appear with progress. */
-  private flowers: Record<"shops" | "campus" | "zoo" | "park", THREE.Object3D>;
   private festival: THREE.Group;
   private balloons: THREE.Group;
   private lamps: THREE.Mesh;
@@ -482,24 +552,8 @@ export class TownArea {
     this.buildCampus(parts.campus);
     for (const d of Object.keys(parts) as District[]) this.scene.add(parts[d].mesh(worldMaterial({}, this.districts[d])));
 
-    const flowerParts = { shops: new Parts(), campus: new Parts(), zoo: new Parts(), park: new Parts() };
-    for (const [x, z, w, d, where] of L.BEDS) {
-      const n = Math.max(3, Math.round(w / 0.3));
-      for (let i = 0; i < n; i++) {
-        const fx = x - w / 2 + (w / n) * (i + 0.5);
-        for (const fz of d > 0.6 ? [z - d / 4, z + d / 4] : [z]) {
-          flowerParts[where].sphere(0.1, ["#ff7aa2", "#ffd54f", "#ffffff", "#ba68c8"][(i + Math.round(fz * 3)) & 3], { p: [fx, 0.42, fz] }, 6, 4);
-        }
-      }
-    }
-    const flowerUniform: Record<keyof typeof flowerParts, District> = { shops: "shops", campus: "campus", zoo: "zoo", park: "street" };
-    this.flowers = {} as typeof this.flowers;
-    for (const k of Object.keys(flowerParts) as (keyof typeof flowerParts)[]) {
-      const m = flowerParts[k].mesh(worldMaterial({}, this.districts[flowerUniform[k]]));
-      m.visible = false;
-      this.flowers[k] = m;
-      this.scene.add(m);
-    }
+    this.buildSpotScenery();
+    this.bike = this.buildParkedBike();
 
     // Street lamps on the poles: they light up as the shops come back.
     const lampParts = new Parts();
@@ -523,7 +577,7 @@ export class TownArea {
     const places = {} as Record<PlaceId, Place>;
     for (const s of SPECS) {
       const lay = L.PLACES[s.id];
-      const uniforms = makeRestoreUniforms(0.08);
+      const uniforms = s.id === "books" ? this.spots.bookstore : makeRestoreUniforms(0.08);
       const group = new THREE.Group();
       const p = new Parts();
       const facade = s.build(p);
@@ -553,11 +607,13 @@ export class TownArea {
       hot.position.set(lay.at.x, s.id === "zoo" ? 2 : hotH / 2, lay.at.z);
       hot.userData.place = s.id;
       this.scene.add(hot);
-      const label = new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
+      const label = s.id === "books"
+        ? new THREE.Vector3(L.BOOKSTORE.label.x, L.BOOKSTORE.label.y, L.BOOKSTORE.label.z)
+        : new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
       places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, sign, uniforms, door: { ...lay.door }, label, hotspot: hot };
     }
     this.places = places;
-    this.nav = L.townNav();
+    this.spotMeshes.bookstore = places.books.group;
     this.decor = this.buildShopDecor();
     // Window and onlooker follow the save: Game.enterTown sets them on every visit.
     this.setWindowBroken(false);
@@ -570,7 +626,7 @@ export class TownArea {
     // Grass beyond the town fades into the fog.
     street.box(110, 0.4, 90, "#86c06c", { p: [0, -0.2, -4] });
     // Main street, pavements, kerbs and the centre line.
-    flat(street, area({ minX: -60, maxX: 60, minZ: L.STREET.minZ, maxZ: L.STREET.maxZ }), 0.01, "#9aa1a8");
+    flat(street, area(L.STREET), 0.01, "#9aa1a8");
     for (let x = -40; x < 40; x += 2.4) street.box(1.3, 0.02, 0.12, "#f2f2ee", { p: [x, 0.035, L.STREET.z] });
     flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.north }), 0.03, "#e3dccd");
     flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.south }), 0.03, "#e3dccd");
@@ -589,6 +645,7 @@ export class TownArea {
     flat(street, { x: L.PLACES.market.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
     flat(street, { x: L.PLACES.toys.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
     flat(street, { x: L.PLACES.graphics.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
+    flat(street, { x: L.BOOKSTORE.door.x, z: 4.42, w: 1.1, d: 0.58 }, 0.035, "#d8cfbd");
     // The toy meadow: a lighter lawn, and the park path continued to its gate.
     flat(street, area(L.TOY_MEADOW), 0.012, "#a6d88a");
     flat(street, area(L.MEADOW_PATH), 0.02, "#e8dcc6");
@@ -603,7 +660,7 @@ export class TownArea {
   }
 
   private buildStreetThings(street: Parts, shops: Parts) {
-    for (const [x, z, w, d, wall, roof] of L.HOUSES) neighbour(shops, x, z, w, d, wall, roof);
+    for (const h of L.HOUSES) if (h !== L.SPOT_GEOMETRY.catHouse) neighbour(shops, ...h);
     bakery(shops, L.BAKERY);
     this.buildMeadow(street);
     for (const [x, z, w, d, wall, roof] of L.FAR_HOUSES) {
@@ -632,26 +689,73 @@ export class TownArea {
       shops.box(0.5, 0.7, 0.04, "#e3f2fd", { p: [v.x, 1.15, v.z + 0.28] });
       for (let k = 0; k < 4; k++) shops.box(0.08, 0.18, 0.03, ["#ffd54f", "#ef5350", "#66bb6a", "#ffffff"][k], { p: [v.x - 0.18 + k * 0.12, 1.2, v.z + 0.31] });
     }
-    for (const [x, z, r] of L.BIKES) {
-      // Rotate every local offset with the frame, including wheel centres and fittings.
-      const at = (lx: number, y: number, lz: number): [number, number, number] => [x + Math.cos(r) * lx + Math.sin(r) * lz, y, z - Math.sin(r) * lx + Math.cos(r) * lz];
-      for (const dz of [-0.42, 0.42]) shops.torus(0.28, 0.03, "#37474f", { p: at(0, 0.3, dz), r: [0, Math.PI / 2 + r, 0] }, Math.PI * 2, 4, 14);
-      shops.box(0.04, 0.04, 0.8, "#e53935", { p: [x, 0.5, z], r: [0, r, 0] });
-      shops.box(0.04, 0.4, 0.04, "#e53935", { p: at(0, 0.6, -0.2), r: [0, r, 0] });
-      shops.box(0.16, 0.05, 0.22, "#263238", { p: at(0, 0.82, -0.22), r: [0, r, 0] });
-      shops.box(0.4, 0.04, 0.04, "#90a4ae", { p: at(0, 0.85, 0.36), r: [0, r, 0] });
-      shops.box(0.28, 0.18, 0.2, "#90a4ae", { p: at(0, 0.7, 0.5), r: [0, r, 0] });
+    for (const bike of L.BIKES) {
+      if (bike === L.SPOT_GEOMETRY.bike) continue;
+      const [x, z, r] = bike;
+      bikeFrame(shops, bike);
+      for (const dz of Object.values(WHEEL_Z)) bikeWheel(shops, [x + Math.sin(r) * dz, 0.3, z + Math.cos(r) * dz], r);
     }
-    // Bus stop in its waiting recess, facing north towards the road.
-    const s = L.BUS_STOP;
-    street.box(1.6, 0.08, 0.4, "#78909c", { p: [s.x, 0.42, s.z] });
-    street.box(1.6, 0.3, 0.06, "#78909c", { p: [s.x, 0.66, s.z + 0.22] });
-    for (const dx of [-0.65, 0.65]) street.box(0.06, 0.42, 0.3, "#607d8b", { p: [s.x + dx, 0.21, s.z] });
-    // The pole stops at the disc's lower edge: nothing crosses the sign face (2026-11-29).
-    street.cyl(0.04, 0.04, 2.07, "#90a4ae", { p: [L.BUS_SIGN.x, 1.035, L.BUS_SIGN.z] }, 6);
-    street.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [L.BUS_SIGN.x, 2.3, L.BUS_SIGN.z], r: [Math.PI / 2, 0, 0] }, 16);
     // Shop-row hedge stubs between the houses and the park.
     street.box(0.4, 0.7, 0.6, "#5b9b56", { p: [-16.8, 0.35, 0.9] });
+  }
+
+  private buildSpotScenery() {
+    for (const id of L.BED_SPOTS) {
+      const [x, z, w, d] = L.SPOT_GEOMETRY[id];
+      const bed = new Parts();
+      bed.box(w, 0.32, d, "#8d6e63", { p: [x, 0.16, z] });
+      bed.box(w - 0.1, 0.06, d - 0.1, "#654934", { p: [x, 0.33, z] });
+      this.addSpotMesh(id, bed.mesh(worldMaterial({}, this.spots[id])));
+    }
+    const house = new Parts();
+    neighbour(house, ...L.SPOT_GEOMETRY.catHouse);
+    this.addSpotMesh("catHouse", house.mesh(worldMaterial({}, this.spots.catHouse)));
+
+    // Bus stop in its waiting recess, facing north towards the road.
+    const { bench, sign } = L.SPOT_GEOMETRY.busStop;
+    const stop = new Parts();
+    stop.box(1.6, 0.08, 0.4, "#78909c", { p: [bench.x, 0.42, bench.z] });
+    stop.box(1.6, 0.3, 0.06, "#78909c", { p: [bench.x, 0.66, bench.z + 0.22] });
+    for (const dx of [-0.65, 0.65]) stop.box(0.06, 0.42, 0.3, "#607d8b", { p: [bench.x + dx, 0.21, bench.z] });
+    // The pole stops at the disc's lower edge: nothing crosses the sign face (2026-11-29).
+    stop.cyl(0.04, 0.04, 2.07, "#90a4ae", { p: [sign.x, 1.035, sign.z] }, 6);
+    stop.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [sign.x, 2.3, sign.z], r: [Math.PI / 2, 0, 0] }, 16);
+    this.addSpotMesh("busStop", stop.mesh(worldMaterial({}, this.spots.busStop)));
+  }
+
+  private buildParkedBike(): THREE.Group {
+    const bike = new THREE.Group();
+    const mat = worldMaterial({}, this.spots.bike);
+    const frame = new Parts();
+    bikeFrame(frame, [0, 0, 0]);
+    const frameMesh = frame.mesh(mat);
+    frameMesh.name = "frame";
+    bike.add(frameMesh);
+    for (const [name, z] of Object.entries(WHEEL_Z)) {
+      const parts = new Parts();
+      bikeWheel(parts, [0, 0, 0], 0);
+      const wheel = parts.mesh(mat);
+      wheel.name = name;
+      wheel.position.set(0, 0.3, z);
+      bike.add(wheel);
+    }
+    for (const [name, point] of [["seat", BIKE_SEAT], ["handlebar", BIKE_BARS]] as const) {
+      const marker = new THREE.Object3D();
+      marker.name = name;
+      marker.position.set(...point);
+      bike.add(marker);
+    }
+    const [x, z, heading] = L.SPOT_GEOMETRY.bike;
+    bike.position.set(x, 0, z);
+    bike.rotation.y = heading;
+    this.addSpotMesh("bike", bike);
+    return bike;
+  }
+
+  private addSpotMesh(id: SpotId, mesh: THREE.Object3D) {
+    mesh.name = id;
+    this.spotMeshes[id] = mesh;
+    this.scene.add(mesh);
   }
 
   private buildPark(p: Parts) {
@@ -664,7 +768,6 @@ export class TownArea {
       p.box(1.5, 0.36, 0.06, "#a1887f", { p: [bx, 0.7, bz], r: [0, r, 0] });
       for (const s of [-0.62, 0.62]) p.box(0.06, 0.42, 0.36, "#6d4c41", { p: [x + Math.cos(r) * s, 0.21, z - Math.sin(r) * s], r: [0, r, 0] });
     }
-    for (const [x, z, w, d] of L.BEDS) p.box(w, 0.32, d, "#8d6e63", { p: [x, 0.16, z] }).box(w - 0.1, 0.06, d - 0.1, "#6d8f4e", { p: [x, 0.33, z] });
     // Sandbox and a slide.
     const sb = L.SANDBOX;
     p.box(1.8, 0.2, 1.8, "#bca07a", { p: [sb.x, 0.1, sb.z] }).box(1.6, 0.05, 1.6, "#f1dfb2", { p: [sb.x, 0.21, sb.z] });
@@ -939,7 +1042,41 @@ export class TownArea {
   }
 
   setPlaceLevel(id: PlaceId, level: number) {
-    this.places[id].uniforms.uRestore.value = level;
+    if (id !== "books") this.places[id].uniforms.uRestore.value = level;
+  }
+
+  /** Snapshot of the spot uniforms for the debug harness. */
+  get spotLevels(): Readonly<Record<SpotId, number>> {
+    return Object.fromEntries(SPOT_IDS.map((id) => [id, this.spots[id].uRestore.value])) as Record<SpotId, number>;
+  }
+
+  setSpotRestored(id: SpotId, restored: boolean) {
+    this.spotWaves.get(id)?.cancel();
+    this.spotWaves.delete(id);
+    this.spots[id].uRestore.value = restored ? 1 : 0.1;
+  }
+
+  async restoreSpot(id: SpotId): Promise<void> {
+    const pending = this.spotWaves.get(id);
+    if (pending) return pending;
+    if (this.spots[id].uRestore.value === 1) return;
+    const bounds = new THREE.Box3().setFromObject(this.spotMeshes[id]);
+    const from = bounds.getCenter(new THREE.Vector3());
+    from.y = bounds.min.y;
+    const radius = bounds.max.distanceTo(from) + 0.8;
+    const wave = startRestoreWave(this.spots[id], from, radius);
+    this.spotWaves.set(id, wave);
+    await wave;
+    if (this.spotWaves.get(id) === wave) this.spotWaves.delete(id);
+  }
+
+  get nav(): NavMap {
+    return this.bikeParked ? this.parkedNav : (this.unparkedNav ??= L.townNav(false));
+  }
+
+  setBikeParked(parked: boolean) {
+    this.bikeParked = parked;
+    this.bike.visible = parked;
   }
 
   /** Districts, streets and the town's extras follow restoration. */
@@ -953,10 +1090,6 @@ export class TownArea {
     this.districts.campus.uRestore.value = level(campus);
     this.districts.zoo.uRestore.value = level(p.zoo);
     this.districts.street.uRestore.value = level(all);
-    this.flowers.shops.visible = shops >= 0.5;
-    this.flowers.campus.visible = campus >= 0.5;
-    this.flowers.zoo.visible = p.zoo >= 1;
-    this.flowers.park.visible = all >= 0.4;
     this.lamps.visible = true;
     this.festival.visible = life.festivalOpen || life.festivalDone;
     this.balloons.visible = p.zoo >= 1;

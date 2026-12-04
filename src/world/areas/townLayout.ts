@@ -12,9 +12,10 @@
  * Every building faces south, towards the camera, so each sign reads.
  * +z is south (towards the camera); heading 0 faces +z.
  */
+import type { SpotId } from "../../game/postgame.ts";
 import { NavMap, type Oval, type Rect } from "../nav.ts";
 
-export type PlaceId = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics";
+export type PlaceId = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books";
 export interface P2 {
   x: number;
   z: number;
@@ -26,7 +27,7 @@ export const BOUNDS: Rect = { minX: -26.6, maxX: 19.6, minZ: -13.5, maxZ: 11.5 }
 export const OLD_EDGE = { west: -17, east: 17 };
 
 // ---------------------------------------------------------------- streets
-export const STREET = { minZ: 6.2, maxZ: 9.0, z: 7.6 };
+export const STREET = { minX: -60, maxX: 60, minZ: 6.2, maxZ: 9.0, z: 7.6 };
 export const PAVEMENT = { north: { minZ: 4.7, maxZ: 6.2 }, south: { minZ: 9.0, maxZ: 10.0 } };
 /** The lane from the main street north to the zoo and the school. */
 export const LANE = { minX: -3.2, maxX: -0.8, x: -2, minZ: -11.2, maxZ: 6.2 };
@@ -48,6 +49,12 @@ export interface PlaceLayout {
   door: P2;
 }
 
+/** The Bookstore occupies the former house footprint. Its door is west of the parked bicycle. */
+export const BOOKSTORE = {
+  at: { x: 1.3, z: 2.7 }, w: 3.0, d: 2.8, door: { x: 0.6, z: 5.0 },
+  label: { x: 1.3, y: 3.8, z: 2.7 }, hotHeight: 3.45
+};
+
 export const PLACES: Record<PlaceId, PlaceLayout> = {
   store: { at: { x: -9, z: 2.6 }, w: 4.2, d: 3.2, door: { x: -8.1, z: 5.0 } },
   market: { at: { x: 6.6, z: 2.4 }, w: 5.0, d: 3.4, door: { x: 8.4, z: 5.0 } },
@@ -57,7 +64,8 @@ export const PLACES: Record<PlaceId, PlaceLayout> = {
   /** The west end of the shop row, past the bakery and the house beside the store (2026-12-02). */
   toys: { at: { x: -22.9, z: 2.6 }, w: 4.8, d: 3.4, door: { x: -21.9, z: 5.0 } },
   /** The east end of the shop row, in place of the last house (2026-12-02). */
-  graphics: { at: { x: 16.0, z: 2.6 }, w: 4.4, d: 3.4, door: { x: 17.0, z: 5.0 } }
+  graphics: { at: { x: 16.0, z: 2.6 }, w: 4.4, d: 3.4, door: { x: 17.0, z: 5.0 } },
+  books: BOOKSTORE
 };
 
 /** The graphics shop's own signboard (world metres): the child's sign is made at this aspect. */
@@ -108,7 +116,6 @@ export const MEADOW_KITE = { x: -21.0, y: 6.2, z: -3.2 };
 /** Neighbours' houses along the shop row (x, z, width, depth, wall, roof). */
 export const HOUSES: [number, number, number, number, string, string][] = [
   [-14.6, 2.7, 3.6, 3.0, "#f3ead8", "#5c6b8a"],
-  [1.3, 2.7, 3.0, 2.8, "#fff1e0", "#b5654a"],
   [11.6, 2.7, 3.2, 3.0, "#eef2e6", "#4f6d5e"]
   // The house at x 15.4 became the graphics shop (2026-12-02).
 ];
@@ -166,6 +173,18 @@ export const BEDS: [number, number, number, number, "shops" | "campus" | "zoo" |
   [-4.6, -6.0, 1.4, 0.6, "zoo"],
   [1.8, -8.2, 1.6, 0.5, "campus"]
 ];
+
+export const BED_SPOTS = ["bed0", "bed1", "bed2", "bed3", "bed4", "bed5"] as const;
+
+/** The exact layout entries rendered with each spot's own restoration uniform. */
+export const SPOT_GEOMETRY = {
+  bed0: BEDS[0], bed1: BEDS[1], bed2: BEDS[2], bed3: BEDS[3], bed4: BEDS[4], bed5: BEDS[5],
+  busStop: { bench: BUS_STOP, sign: BUS_SIGN },
+  catHouse: HOUSES[0],
+  bike: BIKES[0],
+  bookstore: BOOKSTORE
+} satisfies Record<SpotId, unknown>;
+
 export const SANDBOX: P2 = { x: -14.6, z: -4.0 };
 export const SLIDE: P2 = { x: -12.0, z: -4.4 };
 export const BARS: P2 = { x: 16.0, z: -2.0 };
@@ -223,9 +242,9 @@ export function sceneryFootprints(): { name: string; rect: Rect }[] {
 }
 
 /** Obstacles: buildings, fences, hedges and furniture. Paths stay wide (≥ 2 m). */
-export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
+export function obstacles(bikeParked = true): { rects: Rect[]; ovals: Oval[] } {
   const rects: Rect[] = [];
-  for (const id of ["store", "market", "school", "gym", "toys", "graphics"] as PlaceId[]) {
+  for (const id of ["store", "market", "school", "gym", "toys", "graphics", "books"] as const) {
     const p = PLACES[id];
     rects.push(rect(p.at.x, p.at.z, p.w, p.d, 0.1));
   }
@@ -251,7 +270,7 @@ export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
   // Park hedge behind the shop row (with gaps either side of the store).
   rects.push({ minX: BOUNDS.minX, maxX: -16.6, minZ: 0.6, maxZ: 1.2 });
   rects.push(...sceneryFootprints().map((s) => s.rect));
-  for (const [x, z, r] of BIKES) rects.push(bikeFootprint(x, z, r));
+  for (const bike of BIKES) if (bikeParked || bike !== SPOT_GEOMETRY.bike) rects.push(bikeFootprint(...bike));
   for (const [x, z, r] of BENCHES) rects.push(Math.abs(Math.sin(r)) > 0.5 ? rect(x, z, 0.5, 1.6) : rect(x, z, 1.6, 0.5));
   // Retain the original southern limit everywhere except the waiting recess.
   rects.push({ minX: BOUNDS.minX, maxX: BUS_RECESS.minX, minZ: BUS_RECESS.minZ, maxZ: BOUNDS.maxZ });
@@ -269,8 +288,8 @@ export function obstacles(): { rects: Rect[]; ovals: Oval[] } {
   return { rects, ovals };
 }
 
-export function townNav(): NavMap {
-  const { rects, ovals } = obstacles();
+export function townNav(bikeParked = true): NavMap {
+  const { rects, ovals } = obstacles(bikeParked);
   return new NavMap(BOUNDS, rects, 0.3, ovals);
 }
 
@@ -298,7 +317,8 @@ export const OWNER_STATIONS: Record<PlaceId, P2> = {
   market: { x: 6.4, z: 5.35 },
   gym: { x: 14.8, z: -6.8 },
   toys: { x: -23.9, z: 5.35 },
-  graphics: { x: 14.9, z: 5.35 }
+  graphics: { x: 14.9, z: 5.35 },
+  books: { x: 2.1, z: 5.45 }
 };
 
 /** Where people stroll, by district. Each list is a loop of free spots. */

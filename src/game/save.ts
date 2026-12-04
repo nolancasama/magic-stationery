@@ -544,7 +544,7 @@ export function mainStoryDone(data: SaveData): boolean {
   return data.gym.steps.includes("festival");
 }
 
-/** The toy store and the graphics shop open after the main story (2026-12-04). They stay optional. */
+/** The optional shops open after the main story. */
 export function postGameOpen(data: SaveData): boolean {
   return debugUnlock.all || mainStoryDone(data);
 }
@@ -570,7 +570,8 @@ export function graphicsUnits(data: SaveData): { done: number; total: number } {
   return { done: (steps.includes("sign") ? 1 : 0) + PRODUCT_KINDS.filter((k) => steps.includes(k)).length, total: PRODUCT_KINDS.length + 1 };
 }
 
-export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics"): number {
+export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books"): number {
+  if (place === "books") return data.postgame.bookstore.restored ? 1 : 0;
   if (place === "toys") { const u = toyUnits(data); return u.done / u.total; }
   if (place === "graphics") { const u = graphicsUnits(data); return u.done / u.total; }
   if (place === "store") return storeProgress(data);

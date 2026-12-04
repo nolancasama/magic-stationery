@@ -1,17 +1,17 @@
 /**
  * Example drawings for the Hint card and the trace stencil. Most are real
  * Quick, Draw! drawings (CC BY 4.0) that the model recognises confidently,
- * chosen by tools/sketch-model/pick-examples.ts into examples.json. Words the
- * dataset lacks (ruler, notebook) are drawn by hand here.
+ * chosen by tools/sketch-model/pick-examples.ts into examples.json. The
+ * hand-drawn hints below use simple shapes a child can trace.
  */
 import type { Drawing } from "../draw/drawing.ts";
 import { INK } from "../draw/drawing.ts";
 import picked from "./examples.json" with { type: "json" };
-import type { TargetId, WordId } from "./vocab.ts";
+import type { TargetId } from "./vocab.ts";
 
 type Strokes = number[][][];
 
-const HAND: Partial<Record<WordId, Strokes>> = {
+const HAND: Partial<Record<TargetId, Strokes>> = {
   ruler: [
     [[10, 90], [245, 90], [245, 160], [10, 160], [10, 90]],
     [[35, 90], [35, 115]],
@@ -131,6 +131,47 @@ HAND.racket = [
   [[118, 196], [118, 252], [138, 252], [138, 196], [118, 196]]
 ];
 HAND.bat = [[[118, 250], [138, 250], [140, 180], [152, 80], [156, 20], [150, 8], [106, 8], [100, 20], [104, 80], [116, 180], [118, 250]]];
+
+// Postgame outlines: short, recognisable strokes for tracing on the drawing canvas.
+HAND.cat = [
+  [[55, 106], [53, 45], [98, 83], [128, 78], [159, 83], [204, 45], [202, 108], [215, 137], [210, 166], [190, 192], [162, 206], [128, 211], [94, 206], [65, 192], [45, 166], [41, 137], [55, 106]],
+  loop(93, 129, 6, 8, 8),
+  loop(164, 129, 6, 8, 8),
+  [[118, 150], [138, 150], [128, 161], [118, 150]],
+  [[128, 161], [128, 172], [116, 181], [104, 176]],
+  [[128, 172], [140, 181], [152, 176]],
+  [[17, 137], [79, 150]],
+  [[12, 177], [79, 163]],
+  [[177, 150], [239, 137]],
+  [[177, 163], [244, 177]]
+];
+HAND.animal = HAND.cat;
+HAND.rabbit = [
+  [[82, 135], [62, 98], [53, 56], [58, 26], [73, 19], [90, 34], [104, 66], [112, 118]],
+  [[144, 118], [152, 66], [166, 34], [183, 19], [198, 26], [203, 56], [194, 98], [174, 135]],
+  loop(128, 178, 72, 58),
+  loop(103, 168, 5, 7, 8),
+  loop(153, 168, 5, 7, 8),
+  [[117, 186], [139, 186], [128, 195], [117, 186]],
+  [[128, 195], [128, 205], [116, 211], [106, 205]],
+  [[128, 205], [140, 211], [150, 205]]
+];
+HAND.balloon = [
+  loop(128, 79, 62, 70),
+  [[128, 149], [119, 160], [137, 160], [128, 149]],
+  [[128, 160], [125, 176], [119, 192], [121, 208], [132, 225], [136, 240], [132, 252]]
+];
+HAND.tree = [
+  [[109, 171], [107, 202], [101, 245], [155, 245], [149, 202], [147, 171]],
+  [[110, 174], [85, 184], [59, 177], [40, 161], [34, 138], [43, 115], [37, 91], [46, 69], [66, 55], [88, 53], [100, 30], [125, 18], [150, 24], [168, 46], [192, 49], [212, 63], [220, 87], [212, 110], [224, 133], [217, 158], [196, 176], [170, 182], [147, 174]]
+];
+HAND.bird = [
+  [[24, 112], [46, 115], [59, 88], [75, 67], [93, 61], [112, 68], [128, 89], [136, 109], [164, 124], [192, 132], [232, 111], [223, 149], [196, 175], [169, 185], [131, 191], [99, 183], [75, 167], [59, 145], [46, 130], [24, 112]],
+  loop(87, 96, 5, 6, 8),
+  [[107, 132], [127, 139], [151, 147], [173, 148], [157, 164], [135, 169], [117, 161], [107, 132]],
+  [[113, 187], [107, 221], [91, 223]],
+  [[144, 189], [143, 220], [127, 224]]
+];
 
 const SOURCES: Partial<Record<TargetId, Strokes>> = { ...(picked as Partial<Record<TargetId, Strokes>>), ...HAND };
 

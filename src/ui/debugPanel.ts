@@ -5,14 +5,15 @@
  * saved and the page reloads into the town (the title is skipped).
  */
 import { completePlace, presetSave, PRESETS, resetPlace, type PresetId } from "../game/debug.ts";
-import type { Game, RoomPlace } from "../game/game.ts";
+import type { Game } from "../game/game.ts";
+import type { PlaceId } from "../world/areas/town.ts";
 import { ROOM_PLACES } from "../game/game.ts";
 import { debugUnlock, placeProgress } from "../game/save.ts";
 import { animSpeed, setAnimSpeed } from "../world/tween.ts";
 import { getSpeechAttempts, summarizeSpeechAttempts } from "./ask.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
-const NAMES: Record<RoomPlace, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics" };
+const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore" };
 
 /** Read before the game starts, so the first town already shows everything open. */
 export function loadDebugUnlock() {
