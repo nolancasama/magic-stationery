@@ -114,8 +114,8 @@ function fillPolygon(p: Point[], W: number, H: number): Uint8Array<ArrayBuffer> 
   return mask;
 }
 
-/** Closed outer loops round the filled cells (holes are left out), as edge midpoints. */
-function trace(mask: Uint8Array, W: number, H: number): Point[][] {
+/** Closed outer loops round the filled cells (holes are left out), as edge midpoints. Also used for the 2.5D toys. */
+export function trace(mask: Uint8Array, W: number, H: number): Point[][] {
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && mask[y * W + x] === 1;
   // Directed cell edges with the filled cell on the right hand (y down); right, down, left, up.
   const DIR = [[1, 0], [0, 1], [-1, 0], [0, -1]];
@@ -146,7 +146,7 @@ function trace(mask: Uint8Array, W: number, H: number): Point[][] {
 }
 
 /** Remove the grid's staircase but keep the drawn wobbles and corners. */
-function simplify(loop: Point[]): Point[] {
+export function simplify(loop: Point[]): Point[] {
   let far = 0, best = -1;
   for (let i = 0; i < loop.length; i++) {
     const d = Math.hypot(loop[i][0] - loop[0][0], loop[i][1] - loop[0][1]);

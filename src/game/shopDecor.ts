@@ -9,6 +9,7 @@ import { canvasTexture } from "../draw/artTexture.ts";
 import { renderSign } from "../graphics/signArt.ts";
 import { buildProduct, printCanvas, type Product } from "../objects/products.ts";
 import { toyPicture } from "../toys/toyArt.ts";
+import { carModel, plushModel } from "../toys/toy3d.ts";
 import type { ClassroomArea } from "../world/areas/classroom.ts";
 import type { GraphicsArea } from "../world/areas/graphics.ts";
 import type { TownArea } from "../world/areas/town.ts";
@@ -48,7 +49,11 @@ export function signTextureOf(save: SaveData): THREE.CanvasTexture | null {
 export function syncToyDisplays(area: ToyStoreArea, save: SaveData) {
   for (const kind of TOY_KINDS) {
     const list = displayOrder(save.toys.designs[kind], save.toys.shown[kind]);
-    area.setToys(kind, list.map((d) => toyPicture(kind, d)));
+    const pictures = list.map((d) => toyPicture(kind, d));
+    // The car and the stuffed animal stand as 2.5D solids made from the same pictures.
+    const models = kind === "car" ? list.map((d, i) => carModel(d, pictures[i]))
+      : kind === "plush" ? list.map((d, i) => plushModel(d, pictures[i])) : [];
+    area.setToys(kind, pictures, models);
   }
 }
 

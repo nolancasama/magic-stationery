@@ -1179,3 +1179,10 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
     then uses the same mesh for the visit. Old doors are clipped to the available profile. When an old opening is
     too small for Sato, the exchange takes place at the kerb so he never walks through solid bodywork.
 - **2.5D toys are for the shop display only**; the 2D minigames are untouched and read the same saved drawing.
+  Built by Claude directly (user's choice while Codex was out of usage). `toys/toy3d.ts` traces the picture's alpha
+  (the silhouette tracer, now exported), extrudes it and lays the picture on both faces; the car uses `carSprite`'s
+  own body canvas so its four wheels are separate cylinders (tyres and hub discs, two draw calls), the plush gets a
+  bevel inside its silhouette (never bigger than drawn). The solid stands beside the flat shelf picture, which keeps
+  its texture but is hidden (the play stage and tests still read it); a sibling rather than a child, because the
+  picture plane is scaled non-uniformly and a turned child would shear. Too intricate to extrude (over 700 outline
+  points or no outline): three stacked cards. *Rejected:* replacing the picture planes (more churn in the play stage).

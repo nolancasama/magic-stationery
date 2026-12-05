@@ -14,6 +14,7 @@
 import * as THREE from "three";
 import type { ToyKind } from "../../game/save.ts";
 import { ghostPicture } from "../../toys/toyArt.ts";
+import type { ToyModel } from "../../toys/toy3d.ts";
 import { canvasTexture } from "../../draw/artTexture.ts";
 import { lampMat, worldBasicMaterial, worldMat } from "../materials.ts";
 import { NavMap, type Rect } from "../nav.ts";
@@ -74,7 +75,12 @@ export interface ToyDisplay {
   places: ToyPlace[];
   meshes: THREE.Mesh[];
   feet: THREE.Mesh[];
+  /** 2.5D toys (car, plush) standing in place of the flat picture, which stays as the toy's cut-out. */
+  models: (ToyModel | null)[];
 }
+
+/** Toys shown as solids turn a little, so their depth reads from the shop's cameras. */
+const MODEL_YAW: Partial<Record<ToyKind, number>> = { car: -0.38, plush: 0.28 };
 
 const KIND_SIGNS: Record<ToyKind, [string, string]> = {
   kite: ["KITES", "#e53935"], car: ["TOY CARS", "#1e88e5"], top: ["TOPS", "#f9a825"], kendama: ["KENDAMA", "#8d6e63"], plush: ["PLUSH", "#ec407a"]
@@ -340,7 +346,7 @@ export class ToyStoreArea implements RoomArea {
         this.scene.add(m);
         return m;
       });
-      return { kind, places, meshes, feet, spot: { id: kind, hotspot, marker, stand, view, face } };
+      return { kind, places, meshes, feet, models: places.map(() => null), spot: { id: kind, hotspot, marker, stand, view, face } };
     };
     const hang = (x: number, y: number, h: number): ToyPlace => ({ p: v(x, y, wall + 0.02), h, ry: 0, foot: false });
     const standOn = (x: number, top: number, z: number, h: number, ry = 0): ToyPlace => ({ p: v(x, top + h / 2 + 0.035, z), h, ry, foot: true });
@@ -363,14 +369,30 @@ export class ToyStoreArea implements RoomArea {
    * the rest the child's other designs. Empty: one faded outline (the erased shop). Textures are made
    * here once per call, from canvases the caller built with toys/toyArt.ts.
    */
-  setToys(kind: ToyKind, pictures: HTMLCanvasElement[]) {
+  setToys(kind: ToyKind, pictures: HTMLCanvasElement[], models: ToyModel[] = []) {
     const d = this.displays[kind];
     const ghost = !pictures.length;
     const list = ghost ? [ghostPicture(kind)] : pictures.slice(0, d.places.length);
     d.meshes.forEach((m, i) => {
       const mat = m.material as THREE.MeshLambertMaterial;
       if (mat.map && mat.map !== this.ghosts[kind]) mat.map.dispose();
+      const old = d.models[i];
+      if (old) {
+        old.root.removeFromParent();
+        old.dispose();
+      }
       const c = list[i];
+      const model = !ghost && c ? models[i] ?? null : null;
+      d.models[i] = model;
+      // The picture keeps its texture (the toy's cut-out for the play stage) but the solid is what shows.
+      mat.visible = !model;
+      if (model) {
+        const pl = d.places[i];
+        model.root.position.copy(pl.p);
+        model.root.rotation.y = pl.ry + (MODEL_YAW[kind] ?? 0);
+        model.root.scale.setScalar(pl.h / c!.height);
+        this.scene.add(model.root);
+      }
       m.visible = !!c;
       d.feet[i].visible = !!c && !ghost && d.places[i].foot;
       if (!c) {
@@ -383,6 +405,8 @@ export class ToyStoreArea implements RoomArea {
       const h = d.places[i].h;
       m.scale.set(h * (c.width / c.height), h, 1);
     });
+    // Designs beyond the display's places are not shown: their solids are never used.
+    for (const extra of models.slice(d.places.length)) extra.dispose();
   }
 
   /** The cut-out of a display's toy (for the play stage's take-off and landing effects). */
