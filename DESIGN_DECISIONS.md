@@ -1139,6 +1139,11 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
   *Rejected:* letting the child drop the part anywhere and only complaining at Test (the stretched rider is the bug).
 - **Rider limbs keep their length** (at most a few percent of give); reach comes from leaning the torso (capped) and
   bending elbows/knees in a rider-only two-segment limb. The shared `Character` is not changed for other scenes.
+- **The saddle guide reserves a bend at full pedal extension** across the whole crank circle, with space above the
+  hubs and clear of the tyres' swept radii. The handlebar guide uses Hana's arm reach from torso angles up to 38°
+  that clear the front tyre and frame ink. The existing frame-attachment checks still apply to both fittings.
+  An imported fitting keeps its saved location until moved. The town rider keeps fixed-length limbs and reaches
+  as far as the joints allow when an older bicycle's grips or pedals are out of reach.
 - **Labels and Undo/Clear sit in a reserved header strip at the top of each drawing region**, outside the ink area.
 - **Zoo gate about 4.2 zoo units wide**, still front-right, recentred so it stays inside the fence; the town gate may be
   nudged so the two read the same. *Rejected:* keeping 1.4 and only widening the arch.

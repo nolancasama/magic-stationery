@@ -65,7 +65,7 @@ async function standByBike(page: Page) {
 }
 
 /** Advance lines until `until` holds; click menu buttons on the way when asked. */
-async function playUntil(page: Page, until: () => Promise<boolean>, click: string[] = [], timeout = 90_000) {
+async function playUntil(page: Page, until: () => Promise<boolean>, click: string[] = [], timeout = 90_000, message?: string) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
   await expect.poll(async () => {
     if (await until()) return true;
@@ -75,7 +75,7 @@ async function playUntil(page: Page, until: () => Promise<boolean>, click: strin
     }
     if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
-  }, { timeout, intervals: [200, 300] }).toBe(true);
+  }, { timeout, message, intervals: [200, 300] }).toBe(true);
 }
 
 test("the bike is locked before the festival and only the first bike is grey", async ({ page }) => {
@@ -142,18 +142,27 @@ test("oval wheels ride bumpier than round ones; Finish restores once; Hana rides
   expect((await bike(page)).parked).toBe(true);
 });
 
-test("an incomplete bicycle cannot be test-ridden", async ({ page }) => {
+test("an incomplete saved bicycle cannot be test-ridden and shows what to fix", async ({ page }) => {
   await start(page, true);
-  await page.evaluate(() => {
-    const g = (window.__ms as unknown as Api).game;
-    g.save.postgame.bike.design!.front.art.strokes = [];
-  });
+  const design = sampleBikeDesign("circle");
+  design.front.art.strokes = [];
+  design.seat.y = design.rear.hub.y;
+  design.bars.y = design.front.hub.y;
+  await page.evaluate((draft) => { (window.__ms as unknown as Api).game.save.postgame.bike.design = draft; }, design);
   await standByBike(page);
-  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt)).toBe("bike");
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt), { message: precondition("bike prompt") }).toBe("bike");
   await page.keyboard.press("Space");
-  await playUntil(page, () => page.locator("[data-test=bike-designer]").isVisible());
+  const designer = page.locator("[data-test=bike-designer]");
+  await playUntil(page, () => designer.isVisible(), [], 90_000, precondition("designer opened with the saved bicycle"));
   for (let i = 0; i < 2; i++) await page.locator("[data-test=bike-next]").click();
+  await expect(designer, precondition("designer entered the fittings stage")).toHaveAttribute("data-stage", "3");
   await expect(page.locator("[data-test=bike-test-ride]")).toBeDisabled();
-  // The child is told what to fix.
-  await expect(page.locator("[data-test=bike-problems]")).toContainText("front wheel");
+  const problems = page.locator("[data-test=bike-problems]");
+  await expect(problems).toContainText("front wheel");
+  await expect(problems).toContainText("Move the seat higher!");
+  await expect(problems).toContainText("サドルを もっと うえに！");
+  await expect(problems).toContainText("Move the handlebars higher!");
+  await expect(problems).toContainText("ハンドルを もっと うえに！");
+  await expect(designer).toHaveAttribute("data-seat", `${design.seat.x.toFixed(2)},${design.seat.y.toFixed(2)}`);
+  await expect(designer).toHaveAttribute("data-bars", `${design.bars.x.toFixed(2)},${design.bars.y.toFixed(2)}`);
 });

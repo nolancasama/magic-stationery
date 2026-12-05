@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BikeDesign } from "../postgame.ts";
-import { sampleBikeDesign } from "./samples.ts";
+import { sampleBikeDesign, sampleBikeFitting } from "./samples.ts";
 import { validate } from "./validate.ts";
 
 const codes = (d: BikeDesign) => validate(d).problems.map((p) => p.code);
@@ -65,5 +65,73 @@ describe("bicycle construction check", () => {
     const d = clone(sampleBikeDesign());
     d.frame.strokes = [];
     expect(codes(d)).toContain("frameMissing");
+  });
+
+  it("keeps low and high reachable bars and a step-through frame rideable", () => {
+    for (const fitting of ["low-bars", "high-bars", "step-through"] as const) {
+      expect(validate(sampleBikeFitting(fitting)), fitting).toMatchObject({ status: "complete", problems: [] });
+    }
+  });
+
+  it("points to low imported fittings and clamps without changing the design", () => {
+    const design = sampleBikeFitting("low-fittings");
+    const original = clone(design);
+    const { placement, status, problems } = validate(design);
+    expect(status).toBe("incomplete");
+    expect(problems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "seatLow", part: "seat", en: "Move the seat higher!", ja: "サドルを もっと うえに！" }),
+      expect.objectContaining({ code: "barsLow", part: "bars", en: "Move the handlebars higher!", ja: "ハンドルを もっと うえに！" })
+    ]));
+    expect(problems.map((p) => p.code)).not.toContain("seatAir");
+    expect(problems.map((p) => p.code)).not.toContain("barsAir");
+    for (const part of ["seat", "bars"] as const) {
+      const fitting = placement[part].clamp(design[part]);
+      expect(fitting.y).toBeLessThan(design[part].y);
+      expect(placement[part].problem(fitting)).toBeNull();
+    }
+    expect(design).toEqual(original);
+  });
+
+  it("reports unreachable bars and a saddle too far back", () => {
+    const design = sampleBikeDesign();
+    design.bars.x = 785;
+    design.seat.x = design.rear.hub.x - 30;
+    const { placement, problems } = validate(design);
+    expect(problems).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "seatFar", part: "seat" }),
+      expect.objectContaining({ code: "barsFar", part: "bars", en: "The handlebars are too far away!", ja: "ハンドルが とおすぎるよ！" })
+    ]));
+    expect(placement.seat.clamp(design.seat).x).toBeGreaterThan(design.rear.hub.x);
+    expect(placement.bars.problem(placement.bars.clamp(design.bars))).toBeNull();
+  });
+
+  it("adapts to wheel sizes and respects drawing scale", () => {
+    const circle = validate(sampleBikeDesign()).placement;
+    const design = sampleBikeDesign("mixed");
+    // Put the rear tyre into the otherwise reachable rear edge of the saddle guide.
+    const { x, y } = design.rear.hub;
+    design.rear.art.strokes[0].p = design.rear.art.strokes[0].p.map((p, i) => {
+      const hub = i % 2 === 0 ? x : y;
+      return hub + (p - hub) * 1.55;
+    });
+    const mixed = validate(design);
+    const drag = { x: design.rear.hub.x, y: 129 };
+    expect(mixed.status).toBe("imperfect");
+    expect(mixed.placement.seat.clamp(drag).x).toBeGreaterThan(circle.seat.clamp(drag).x);
+
+    const double = ({ x, y }: BikeDesign["seat"]) => ({ x: 2 * x, y: 2 * y });
+    for (const art of [design.frame, design.rear.art, design.front.art]) {
+      art.w *= 2;
+      art.h *= 2;
+      art.lw *= 2;
+      for (const stroke of art.strokes) stroke.p = stroke.p.map((p) => 2 * p);
+    }
+    design.rear.hub = double(design.rear.hub);
+    design.front.hub = double(design.front.hub);
+    design.seat = double(design.seat);
+    design.bars = double(design.bars);
+    const scaled = validate(design);
+    expect(scaled.status).toBe("imperfect");
+    expect(scaled.placement.bars.problem(design.bars)).toBeNull();
   });
 });
