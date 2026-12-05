@@ -5,9 +5,31 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-04 post-game shops and early exits). All five places built.
 
-**Live (`main`, fix pass pushed 2026-12-05):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, engineering pass pushed 2026-12-05):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Engineering pass (2026-12-05; DESIGN_DECISIONS "Plan review: bicycle ergonomics, zoo entrance, postgame discovery…")
+User plan, accepted with changes. Bike, zoo, discovery/flowers and bus by Codex via the router (worktrees `../ms-r-*`;
+all four stopped at browser acceptance: Codex's sandbox cannot open a preview port, then Codex usage ran out ~09:00,
+back ~13:48). Acceptance, harness fixes and the 2.5D toys by Claude (user's choice). No save-schema change.
+- Bike: region headers with per-layer Undo/Clear, Seat/Handlebars labels, seat/bar placement regions (clamped while
+  dragging, guides, problems for saved designs), `game/bike/riderFit.ts` two-segment fixed-length limbs, lean <= 38°.
+- Zoo: `GATE_GAP` 4.2 units centred x 9.45, town gate 3.56 (miniature x scale 0.848); the player walks through the
+  gate on entry and gate exit; the restored zoo keeps an idle `pickSlot([])` for that (as the Graphics Shop does).
+- Discovery: `game/discovery.ts` (states derived from the save), map markers + "Secrets ひみつ" list, festival hint once.
+- Flowers: `FLOWER_BOOK_CAPACITY` 24, numeric indices kept, `saveFlowerBook` commits only after storage succeeds,
+  `removeFlowerDesign` for unused designs.
+- Bus: `game/town/busFit.ts` `checkBus` (door >= 1.5 x 0.7 m inside the drawing, sill, axles, short supports), real
+  door hole lined with an interior, guides, redraw with lines kept and the problem circled; legacy buses keep a
+  clipped old fit and get an optional "Let's make your bus even better!" at the stop. New `tests/e2e/bus.spec.ts`.
+- Toys: `toys/toy3d.ts` 2.5D shelf car (extruded body, real wheels) and plush (bevelled), layered-card fallback.
+- Verified (MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck; 744 unit tests; Tier 1 on the merged four
+  slices 53/55 (afterTalk: test predicate fixed for the zoo's idle wait, then 4/4; town Taro: also fails on the
+  pre-merge baseline, 1 in 15, see Known Issues; merged main 15/15 on repeat); after the toys merge toyStore.spec
+  1/1 in its worktree. Each slice's mapped specs pass. Rendered views judged: `.ai/r-shots/{bike,zoo,disc,bus,toys}/`.
+- Not verified: real touchscreen (bike handles, labels), Chromebook FPS (bus door hole, 2.5D toys add ~16 draw calls
+  to the Toy Store), the Tier 1 run was not repeated after the toys merge.
 
 ## Fix pass (2026-12-05; DESIGN_DECISIONS "Fix pass: exit lock, flowers, bicycle…"; pushed to main 2026-12-05)
 By Claude; the bicycle eraser by Codex via the router (reviewed). No save-schema change.
@@ -370,6 +392,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- town.spec "Taro is available before the store": the player sometimes stands 6 m from Taro (limit 4.5) before the
+  click; seen in the 2026-12-05 Tier 1 and 1 in 15 on the pre-merge baseline. A walking Taro, not a regression.
+- Bike test ride: the ergonomics close-up crops the rider's head (posed evidence camera only; bike.spec checks framing).
 - Town: real Chromebook performance unmeasured; only Taro talks (other townsfolk just stroll); the bus stop
   sign pole still reads as leaning in the follow view (perspective, seen in the Taro start shot).
 - Counting camera: the crate and counter are in view but the customer's body hides their basket, so items are
@@ -389,6 +414,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Engineering pass 2026-12-05: four Codex slices (`r-bike`, `r-zoo`, `r-disc`, `r-bus`) reviewed, accepted and merged;
+  toys by Claude. Nothing in flight. Worktrees `../ms-r-*` can be removed (their `node_modules` are APFS clones).
+  Codex usage: limit hit ~09:00 2026-12-05, Codex said back ~13:48 (not recorded in the router).
 - Postgame 2026-12-04: four wave-1 Codex slices merged (worktrees `../ms-pg-*` can be removed; their
   `node_modules` are APFS clones, not links). Codex usage window: reset ~23:10 on 2026-12-04. Nothing in flight.
 - Zoo rebuild 2026-11-28: world slice (Codex, SUCCESS) and life slice (Codex; its run stalled when Codex usage
@@ -405,6 +433,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-05) On a Chromebook: draw a bus that fails and fix it; drag the bike seat/bars with a finger; watch the Toy
+  Store shelves and the bus door for frame rate.
 - (2026-12-04) On a real Chromebook touchscreen: spin the top with a finger, pinch a picture in the page editor,
   draw a bicycle; watch Reading Time and a town bike ride for frame rate.
 - (2026-12-04) On a real Chromebook with a microphone: leave a level during a spoken question and come back.
