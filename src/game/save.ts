@@ -4,7 +4,7 @@
  */
 
 import { sanitizeArt, type Art } from "../draw/art.ts";
-import { postgameDefaults, sanitizePostgame, type PostgameSave } from "./postgame.ts";
+import { postgameDefaults, sanitizePostgame, type FlowerBook, type PostgameSave } from "./postgame.ts";
 import { OLD_REWARD_IDS, REWARDS, type RewardId } from "./afterTalk.ts";
 
 export type StoreStep = "pen" | "pencils" | "shelf" | "ken" | "crayons" | "books" | "taro";
@@ -486,6 +486,13 @@ export function store(storage: Storage | null, data: SaveData): boolean {
   }
 }
 
+/** Publish a Flower Book edit only after the complete save reached storage. */
+export function saveFlowerBook(storage: Storage | null, data: SaveData, flowers: FlowerBook): boolean {
+  if (!storage || !store(storage, { ...data, postgame: { ...data.postgame, flowers } })) return false;
+  data.postgame.flowers = flowers;
+  return true;
+}
+
 export function storeProgress(data: SaveData): number {
   return SLOT_KEYS.filter((k) => data.store.slots[k]).length / SLOT_KEYS.length;
 }
@@ -549,14 +556,14 @@ export function postGameOpen(data: SaveData): boolean {
   return debugUnlock.all || mainStoryDone(data);
 }
 
-const NEW_SHOPS = [
+export const POSTGAME_SHOPS = [
   { id: "toys", en: "Toy Store", ja: "おもちゃや" },
   { id: "graphics", en: "Graphics Shop", ja: "グラフィックショップ" }
 ] as const;
 
 /** The optional shops that still need help (an older save may have finished one before they moved here). */
 export function newShops(data: SaveData) {
-  return NEW_SHOPS.filter(({ id }) => placeProgress(data, id) < 1);
+  return POSTGAME_SHOPS.filter(({ id }) => placeProgress(data, id) < 1);
 }
 
 /** Toy Store restoration units: one per toy order (the first successful play completes it). */

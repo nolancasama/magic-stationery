@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { Drawing } from "../../src/draw/drawing.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
@@ -74,45 +75,109 @@ async function grownBeds(page: Page): Promise<number[]> {
 const levels = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
 const drawExample = (page: Page, word: string, color?: string) => page.evaluate(([w, c]) => (window.__ms as unknown as { drawExample(w: string, c?: string): boolean }).drawExample(w, c), [word, color] as const);
 
-test("flowerbeds restore one at a time, reuse a flower, and keep after reload", async ({ page }) => {
+test("six flowerbeds keep distinct designs after reuse, changing a bed, and reload", async ({ page }) => {
+  test.setTimeout(150_000);
   await startTown(page);
-  await standAt(page, BEDS[0][0], 5.3);
-  await expect(page.locator("[data-test=town-spot]")).toContainText("Make Flowers!");
-  await page.keyboard.press("Space");
-  await drive(page, { draw: async () => { expect(await drawExample(page, "tree", "#e91e63")).toBe(true); } });
-  let l = await levels(page);
-  expect(l.bed0).toBe(1);
-  for (const id of ["bed1", "bed2", "bed3", "bed4", "bed5", "catHouse", "busStop", "bike", "bookstore"] as const) expect(l[id], id).toBeCloseTo(0.1);
+  const save = () => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.flowers);
+  const prompt = page.locator("[data-test=town-spot]");
+  const title = page.locator(".draw-head .title");
+  const marker = page.locator('[data-test=map-secret-marker][data-discovery=flowers]');
+  const toggleMap = () => page.locator("[data-test=map]").click();
+  const colours = ["#e91e63", "#1e88e5", "#aa00ff", "#027a62", "#e65100", "#bd0847"];
+
+  async function openBed(index: number) {
+    const [x, z] = BEDS[index];
+    const position = await page.evaluate(({ x, z }) => {
+      const { player, town } = (window.__ms as unknown as Api).game;
+      return [{ x, z: z + 1.0 }, { x, z: z - 1.0 }, { x: x + 1.4, z }, { x: x - 1.4, z }]
+        .find((p) => !town.nav.collides(p.x, p.z, player.radius));
+    }, { x, z });
+    expect(position, precondition(`walkable approach to bed ${index}`)).toBeDefined();
+    await standAt(page, position!.x, position!.z);
+    await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt),
+      { message: precondition(`the prompt belongs to bed ${index}`) }).toBe(`flowers${index}`);
+    await expect(prompt, precondition("the flower prompt is visible")).toContainText("Make Flowers!");
+    await page.keyboard.press("Space");
+    await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
+      { message: precondition(`bed ${index} is active`) }).toBe(`flowers${index}`);
+  }
+
+  const toast = page.locator(".toast");
+  const substitutions: string[] = [];
+  await page.exposeFunction("recordFlowerToast", (message: string) => {
+    if (/newest saved flower|さいきんの おはな/.test(message)) substitutions.push(message);
+  });
+  await toast.evaluate((el) => {
+    const record = (window as unknown as { recordFlowerToast(message: string): void }).recordFlowerToast;
+    new MutationObserver(() => record(el.textContent ?? "")).observe(el, { childList: true });
+  });
+
+  async function draw(index: number) {
+    await expect(title, precondition("the flower drawing is open")).toHaveText("Draw a flower!");
+    const drawn = await page.evaluate(({ index, color }) => {
+      const api = window.__ms as unknown as Api & { drawStrokes(drawing: Drawing): void };
+      if (!api.game.draw.isOpen) return false;
+      const points = Array.from({ length: 121 }, (_, n): [number, number] => {
+        const angle = n * Math.PI / 60;
+        const radius = 65 + 25 * Math.cos((index + 3) * angle);
+        return [128 + radius * Math.cos(angle), 128 + radius * Math.sin(angle)];
+      });
+      api.drawStrokes({ strokes: [{ color, points }] });
+      return true;
+    }, { index, color: colours[index] });
+    expect(drawn, precondition("the flower drawing was submitted")).toBe(true);
+    await drive(page);
+    expect((await save()).beds[index]).toBe(index);
+  }
+
+  await openBed(0);
+  await draw(0);
+  const first = await levels(page);
+  expect(first.bed0).toBe(1);
+  for (const id of ["bed1", "bed2", "bed3", "bed4", "bed5", "catHouse", "busStop", "bike", "bookstore"] as const) expect(first[id], id).toBeCloseTo(0.1);
   // Visible at once: no reload, and still there after a visit to a building.
   expect(await grownBeds(page)).toEqual([0]);
   await page.evaluate(() => { const g = (window.__ms as unknown as Api).game; g.enterRoom("store", true); g.enterTown("store"); });
   expect(await grownBeds(page)).toEqual([0]);
 
-  // The second bed offers the first flower again.
-  await standAt(page, BEDS[1][0], 5.3);
-  await page.keyboard.press("Space");
-  await drive(page, { menu: "flower-reuse" });
-  l = await levels(page);
-  expect(l.bed1).toBe(1);
-  expect(l.bed2).toBeCloseTo(0.1);
-  const save = await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.flowers);
-  expect(save.designs).toHaveLength(1);
-  expect(save.beds.slice(0, 3)).toEqual([0, 0, null]);
+  await openBed(1);
+  const reuse = page.locator("[data-test=flower-reuse]");
+  await expect(reuse, precondition("the Flower Book offers the existing design")).toBeVisible();
+  await reuse.click();
+  await drive(page);
+  expect((await save()).designs).toHaveLength(1);
+  expect((await save()).beds.slice(0, 3)).toEqual([0, 0, null]);
   expect(await grownBeds(page)).toEqual([0, 1]);
 
-  // The third bed gets a new design; the others keep theirs.
-  await standAt(page, BEDS[2][0], BEDS[2][1] + 1.0);
-  await page.keyboard.press("Space");
-  await drive(page, { menu: "flower-new", draw: async () => { expect(await drawExample(page, "balloon", "#1e88e5")).toBe(true); } });
-  const now = await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.flowers);
-  expect(now.designs).toHaveLength(2);
-  expect(now.beds.slice(0, 3)).toEqual([0, 0, 1]);
-  expect(await grownBeds(page)).toEqual([0, 1, 2]);
+  await toggleMap();
+  await expect(page.locator("[data-test=map-secrets]"), precondition("the map journal is open")).toBeVisible();
+  await expect(marker).toHaveText("✦");
+  await expect(page.locator("[data-test=secret-flowers]")).toHaveAttribute("data-state", "started");
+  await toggleMap();
 
+  for (let i = 1; i < BEDS.length; i++) {
+    await openBed(i);
+    const make = page.locator("[data-test=flower-new]");
+    await expect(make, precondition(`the Flower Book can draw design ${i + 1}`)).toBeVisible();
+    await make.click();
+    await draw(i);
+  }
+  const all = [0, 1, 2, 3, 4, 5];
+  const planted = await save();
+  expect(planted.beds).toEqual(all);
+  expect(planted.designs.map((art) => art.strokes[0].c)).toEqual(colours);
+  expect(await grownBeds(page)).toEqual(all);
+  expect(substitutions).toEqual([]);
+
+  await toggleMap();
+  await expect(page.locator("[data-test=map-secrets]"), precondition("the map journal reopened after planting")).toBeVisible();
+  await expect(page.locator("[data-test=secret-flowers]")).toHaveAttribute("data-state", "done");
+  await expect(marker).toHaveCount(0);
   await startTown(page, true);
-  l = await levels(page);
-  expect([l.bed0, l.bed1, l.bed2, l.bed3]).toEqual([1, 1, 1, expect.closeTo(0.1, 2)]);
-  expect(await grownBeds(page)).toEqual([0, 1, 2]);
+  expect(await save()).toEqual(planted);
+  expect(await grownBeds(page)).toEqual(all);
+  const restored = await levels(page);
+  expect(all.map((i) => restored[`bed${i}` as keyof typeof restored])).toEqual(all.map(() => 1));
 });
 
 test("the missing cat: scribble refused, cat accepted, roof cat and coloured house persist", async ({ page }) => {
