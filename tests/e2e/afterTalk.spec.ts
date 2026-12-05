@@ -25,7 +25,8 @@ const OWNERS = [
 async function roomReady(page: Page, place: typeof OWNERS[number]["place"]) {
   await expect.poll(() => page.evaluate((id) => {
     const g = (window as unknown as { __ms: Api }).__ms.game;
-    return g.area === id && !g.scripting && g.waitingFor === "";
+    // Free roam, or a restored room's idle wait (the zoo keeps one so its gate exit stays scripted).
+    return g.area === id && !g.scripting && (g.waitingFor === "" || g.waitingFor === "slot:");
   }, place), { timeout: 30_000 }).toBe(true);
 }
 
