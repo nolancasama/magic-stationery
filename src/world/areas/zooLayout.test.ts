@@ -1,6 +1,6 @@
 /** The zoo layout is consistent: animals can reach their places, visitors every spot, nothing overlaps. */
 import { describe, expect, it } from "vitest";
-import { doorInside } from "./room.ts";
+import { doorInside, doorOutside } from "./room.ts";
 import { NavMap } from "../nav.ts";
 import * as L from "./zooLayout.ts";
 
@@ -85,6 +85,37 @@ describe("zoo layout: visitors", () => {
     if (h.arrive) spots.push([h.id + ".arrive", h.arrive]);
   }
   L.AMBIENT.forEach(([x, z], i) => spots.push(["ambient" + i, { x, z }]));
+
+  it("fits the full gate and its inward swing at the front-right corner", () => {
+    const { minX, maxX } = L.GATE_GAP;
+    const width = maxX - minX;
+    expect(width).toBeGreaterThanOrEqual(4);
+    expect(width).toBeLessThanOrEqual(4.7);
+    expect(minX).toBeGreaterThan(0);
+    expect(maxX).toBeLessThan(L.ROOM.maxX);
+    expect(L.GATE_POST_X[0] - L.GATE_POST.width / 2).toBeGreaterThan(L.ROOM.minX);
+    expect(L.GATE_POST_X[1] + L.GATE_POST.width / 2).toBeLessThan(L.ROOM.maxX);
+    expect(L.FRONT_FENCE_Z).toBeGreaterThan(L.ROOM.maxZ);
+    expect(L.FRONT_FENCE_Z).toBeLessThan(L.GROUND.maxZ);
+    expect(L.BEDS.front.maxX).toBeLessThan(L.GATE_POST_X[0] - L.GATE_POST.width / 2);
+    for (const { rect } of Object.values(L.HABITATS)) {
+      expect(rect.maxX <= minX || rect.minX >= maxX || rect.maxZ <= L.FRONT_FENCE_Z - width / 2).toBe(true);
+    }
+  });
+
+  it("connects the outside spawn to the promenade through the gate and blocks the rest of the fence", () => {
+    const passage = L.gateNav();
+    const spawn = doorOutside(L.DOOR);
+    const inside = doorInside(L.DOOR, 0.6);
+    expect(inside.z).toBeLessThan(L.FRONT_FENCE_Z);
+    expect(spawn.z).toBeGreaterThan(L.FRONT_FENCE_Z);
+    expect(passage.clearLine(spawn.x, spawn.z, inside.x, inside.z)).toBe(true);
+    expect(reaches(passage, spawn, inside)).toBe(true);
+    expect(reaches(passage, inside, spawn)).toBe(true);
+    expect(reaches(passage, spawn, L.PLAZA.player)).toBe(true);
+    expect(passage.collides(L.GATE_GAP.minX - 0.5, L.FRONT_FENCE_Z, passage.agentRadius)).toBe(true);
+    expect(passage.collides(L.GATE_GAP.maxX + 0.1, L.FRONT_FENCE_Z, passage.agentRadius)).toBe(true);
+  });
 
   it("every spot people use is free and reachable from the gate", () => {
     for (const [k, p] of spots) {

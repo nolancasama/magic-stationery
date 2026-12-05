@@ -1,7 +1,7 @@
 /** The town layout is consistent: every door is reachable from everywhere, paths are wide, buildings have room. */
 import { describe, expect, it } from "vitest";
-import { DOOR, FOUNTAIN, FRONT_FENCE_Z, GATE_GAP, GROUND, MONKEY, PENGUIN } from "./zooLayout.ts";
-import { ZOO_TOWN_RECT, zooToTown } from "../town/zooMini.ts";
+import { DOOR, FOUNTAIN, FRONT_FENCE_Z, GATE_GAP, MONKEY, PENGUIN } from "./zooLayout.ts";
+import { ZOO_TOWN_GATE, ZOO_TOWN_RECT, zooToTown } from "../town/zooMini.ts";
 import { SPOT_IDS } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
 import type { Rect } from "../nav.ts";
@@ -239,9 +239,13 @@ describe("town layout", () => {
     for (const [x, z] of L.BACK_TREES) expect(x < ZOO_TOWN_RECT.minX || x > ZOO_TOWN_RECT.maxX || z > ZOO_TOWN_RECT.maxZ, `tree ${x},${z}`).toBe(true);
     expect(L.PLACES.zoo.at.x).toBeGreaterThan((ZOO_TOWN_RECT.minX + ZOO_TOWN_RECT.maxX) / 2 + 5);
     // The playable zoo's gate is the same gate: in the front fence, at the same place along it.
-    const gate = at({ x: DOOR.x, z: GROUND.maxZ });
+    const gate = at({ x: DOOR.x, z: FRONT_FENCE_Z });
     expect(Math.abs(gate.x - L.PLACES.zoo.at.x)).toBeLessThan(0.1);
     expect(gate.z).toBeCloseTo(L.PLACES.zoo.at.z);
+    expect(ZOO_TOWN_GATE.minX).toBeCloseTo(at({ x: GATE_GAP.minX, z: FRONT_FENCE_Z }).x);
+    expect(ZOO_TOWN_GATE.maxX).toBeCloseTo(at({ x: GATE_GAP.maxX, z: FRONT_FENCE_Z }).x);
+    expect(ZOO_TOWN_GATE.maxX - ZOO_TOWN_GATE.minX).toBeCloseTo(3.56, 2);
+    expect(ZOO_TOWN_GATE.postX[1] + ZOO_TOWN_GATE.postWidth / 2).toBeLessThan(ZOO_TOWN_RECT.maxX);
     expect(DOOR.outsideZ).toBeGreaterThan(FRONT_FENCE_Z);
     expect(GATE_GAP.minX + GATE_GAP.maxX).toBeCloseTo(DOOR.x * 2);
   });

@@ -10,7 +10,7 @@ import type { WordId } from "../../src/recognition/vocab.ts";
 import type { PlaceId } from "../../src/world/areas/townLayout.ts";
 import { doorInside } from "../../src/world/areas/room.ts";
 import { PLACES as TOWN } from "../../src/world/areas/townLayout.ts";
-import { DOOR } from "../../src/world/areas/zooLayout.ts";
+import { DOOR, FRONT_FENCE_Z, GATE_GAP, type P2 } from "../../src/world/areas/zooLayout.ts";
 
 interface Api {
   game: Game;
@@ -340,29 +340,80 @@ test("the Toy Store pinwheel stands still until the shop is restored, then turns
 
 test("the zoo's front gate: no question on arrival, walk in and back with the keys, out at the town gate", async ({ page }) => {
   const errors = await start(page, openSave("store", "school", "zoo"), 1);
+  const passages = await page.evaluateHandle((fenceZ) => {
+    type Passage = { start: P2 | null; previous: P2 | null; crossingX: number | null };
+    const samples: Record<"entering" | "exiting", Passage> = {
+      entering: { start: null, previous: null, crossingX: null },
+      exiting: { start: null, previous: null, crossingX: null }
+    };
+    const { game } = (window as unknown as Harness).__ms;
+    const sample = () => {
+      const phase = game.area === "zoo" ? game.zoo.gatePassage : null;
+      if (phase) {
+        const { x, z } = game.player.position;
+        const trace = samples[phase];
+        trace.start ??= { x, z };
+        const previous = trace.previous;
+        if (trace.crossingX === null && previous && (previous.z > fenceZ) !== (z > fenceZ)) {
+          const fraction = (fenceZ - previous.z) / (z - previous.z);
+          trace.crossingX = previous.x + fraction * (x - previous.x);
+        }
+        trace.previous = { x, z };
+      }
+      if (samples.exiting.crossingX === null) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    return samples;
+  }, FRONT_FENCE_Z);
   expect(await page.evaluate(() => (window.__ms as unknown as { clickPlace(id: string): boolean }).clickPlace("zoo"))).toBe(true);
-  await expect.poll(async () => (await read(page)).area, { timeout: 20_000 }).toBe("zoo");
-  const at = () => page.evaluate(() => { const { x, z } = (window as unknown as Harness).__ms.game.player.position; return { x, z }; });
-  // Just inside the gate in the front fence, near the right corner.
+  const at = () => page.evaluate(() => {
+    const { x, z } = (window as unknown as Harness).__ms.game.player.position;
+    return { x, z };
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = (window as unknown as Harness).__ms;
+    return game.area === "zoo" && game.zoo.gatePassage === null && game.canWalk;
+  }), {
+    timeout: 20_000, message: "HARNESS_PRECONDITION_FAILED - zoo entry finished and keyboard movement is available"
+  }).toBe(true);
+  await expect.poll(async () => (await read(page)).fade, {
+    message: "HARNESS_PRECONDITION_FAILED - the zoo transition has cleared"
+  }).toBe("0");
+  const inside = doorInside(DOOR);
   const entry = await at();
   expect(entry.x).toBeCloseTo(DOOR.x, 1);
-  expect(entry.z).toBeGreaterThan(7.4);
-  await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.canWalk), { timeout: 20_000 }).toBe(true);
-  await page.waitForTimeout(600); // the question would have come by now
+  expect(entry.z).toBeGreaterThan(inside.z - 0.35);
+  expect(entry.z).toBeLessThan(FRONT_FENCE_Z);
+  // Let the door HUD update on a frame with the transition cleared.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.locator("[data-test=door-exit]")).toBeHidden();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, done: (p: { x: number; z: number }) => boolean) => {
     await page.keyboard.down(key);
-    await expect.poll(async () => done(await at()), { timeout: 15_000, intervals: [50] }).toBe(true);
-    await page.keyboard.up(key);
+    try {
+      await expect.poll(async () => done(await at()), { timeout: 15_000, intervals: [50] }).toBe(true);
+    } finally {
+      await page.keyboard.up(key);
+    }
   };
-  await walk("w", (p) => p.z < 6);
+  await walk("w", (p) => p.z < inside.z - 2);
   await expect(page.locator("[data-test=door-exit]")).toBeHidden();
-  await walk("s", (p) => p.z > 7.7);
+  await walk("s", (p) => p.z > inside.z - 0.45);
   await expect(page.locator("[data-test=door-leave-shortcut]")).toBeVisible();
   await page.keyboard.press("Space");
   await expect.poll(async () => (await read(page)).area, { timeout: 20_000 }).toBe("town");
+  const { entering, exiting } = await passages.jsonValue();
+  await passages.dispose();
+  expect(entering.start, "HARNESS_PRECONDITION_FAILED - the entrance animation was observed").not.toBeNull();
+  expect(exiting.start, "HARNESS_PRECONDITION_FAILED - Space triggered the gate exit animation").not.toBeNull();
+  expect(entering.start!.z).toBeGreaterThan(FRONT_FENCE_Z);
+  expect(exiting.start!.z).toBeLessThan(FRONT_FENCE_Z);
+  for (const [action, passage] of [["entering", entering], ["exiting", exiting]] as const) {
+    expect(passage.crossingX, `the player crosses the fence line when ${action}`).not.toBeNull();
+    expect(passage.crossingX).toBeGreaterThan(GATE_GAP.minX);
+    expect(passage.crossingX).toBeLessThan(GATE_GAP.maxX);
+  }
   const out = await at();
   expect(Math.hypot(out.x - TOWN.zoo.door.x, out.z - TOWN.zoo.door.z), "outside the town's zoo gate").toBeLessThan(1.2);
   expect(errors).toEqual([]);

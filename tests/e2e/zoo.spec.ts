@@ -6,6 +6,8 @@
  */
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import type { Game } from "../../src/game/game.ts";
+import { FRONT_FENCE_Z, GATE_GAP, type P2 } from "../../src/world/areas/zooLayout.ts";
 
 type Strokes = number[][][];
 const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", import.meta.url), "utf8")) as Record<string, Strokes>;
@@ -17,13 +19,42 @@ interface Api {
   clickPlace(id?: string): boolean;
   drawExample(word: string): boolean;
   drawStrokes(d: { strokes: { color: string; points: [number, number][] }[] }): void;
-  game: { save: { zoo: { steps: string[]; slots: Record<string, unknown> } }; events: string[] };
+  game: Game;
 }
-const state = (page: Page) => page.evaluate(() => (window as unknown as { __ms: Api }).__ms.state());
+const state = (page: Page) => page.evaluate(() => {
+  const api = (window as unknown as { __ms: Api }).__ms;
+  return { ...api.state(), scripting: api.game.scripting };
+});
 const zoo = (page: Page) => page.evaluate(() => {
   const z = (window as unknown as { __ms: Api }).__ms.game.save.zoo;
   return { steps: z.steps.slice(), slots: Object.keys(z.slots) };
 });
+
+async function observeGateEntries(page: Page) {
+  return page.evaluateHandle((fenceZ) => {
+    type Entry = { outside: P2 | null; crossingX: number | null };
+    const entries: Record<"ken" | "taro", Entry> = {
+      ken: { outside: null, crossingX: null }, taro: { outside: null, crossingX: null }
+    };
+    const { game } = (window as unknown as { __ms: Api }).__ms;
+    const sample = () => {
+      const id = game.entranceState?.id;
+      if (game.area === "zoo" && (id === "ken" || id === "taro")) {
+        const { x, z } = game.cast[id].position;
+        const entry = entries[id];
+        if (z > fenceZ) entry.outside = { x, z };
+        else if (entry.outside && entry.crossingX === null) {
+          const from = entry.outside;
+          const fraction = (from.z - fenceZ) / (from.z - z);
+          entry.crossingX = from.x + fraction * (x - from.x);
+        }
+      }
+      if (entries.ken.crossingX === null || entries.taro.crossingX === null) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    return entries;
+  }, FRONT_FENCE_Z);
+}
 
 const art = { w: 10, h: 10, lw: 9, strokes: [{ c: "#2f3a75", p: [0, 0, 5, 5] }] };
 const SAVE = {
@@ -72,7 +103,13 @@ async function step(page: Page) {
     await next.click({ timeout: 2000 }).catch(() => {});
     return;
   }
-  await page.waitForTimeout(120);
+  await page.waitForFunction((previous) => {
+    const { game } = (window as unknown as { __ms: Api }).__ms;
+    const next = document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost), [data-test=complete-next]");
+    return game.waitingFor !== previous || !!next?.getClientRects().length || !game.scripting;
+  }, s.waiting, { timeout: 30_000 }).catch((cause: unknown) => {
+    throw new Error("HARNESS_PRECONDITION_FAILED - the next zoo interaction did not become ready", { cause });
+  });
 }
 
 test("Level 3 can be completed: elephants, monkeys and bananas, pandas and bamboo, penguins, favourite animal", async ({ page }) => {
@@ -84,14 +121,18 @@ test("Level 3 can be completed: elephants, monkeys and bananas, pandas and bambo
   await page.evaluate((s) => localStorage.setItem("ms.save.v1", JSON.stringify(s)), SAVE);
   await page.reload();
   await page.click("[data-test=continue]");
-  await expect.poll(async () => (await state(page)).waiting, { timeout: 20000 }).toBe("place");
+  await expect.poll(async () => (await state(page)).waiting, {
+    timeout: 20_000, message: "HARNESS_PRECONDITION_FAILED - the town is ready for a zoo visit"
+  }).toBe("place");
+  const gateEntries = await observeGateEntries(page);
   expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.clickPlace("zoo"))).toBe(true);
-  await expect.poll(async () => (await state(page)).area).toBe("zoo");
+  await expect.poll(async () => (await state(page)).area, { timeout: 20_000 }).toBe("zoo");
   const t0 = Date.now();
   for (;;) {
     const z = await zoo(page);
     const s = await state(page);
-    if (z.steps.includes("favorite") && !(await page.locator("[data-test=complete-next]").isVisible()) && s.waiting === "" && !s.dialogue) break;
+    // Finished: free roam, or the restored zoo's idle wait that keeps the gate exit scripted.
+    if (z.steps.includes("favorite") && (s.waiting === "slot:" || (!s.scripting && s.waiting === "")) && !s.dialogue) break;
     if (Date.now() - t0 > 400_000) throw new Error("stuck: " + JSON.stringify(s) + JSON.stringify(z));
     await step(page);
   }
@@ -103,6 +144,14 @@ test("Level 3 can be completed: elephants, monkeys and bananas, pandas and bambo
   expect(events.filter((e) => e.startsWith("step:")).map((e) => e.slice(5)))
     .toEqual(["welcome", "penguins", "pandas", "monkeys", "elephants", "favorite"]);
   for (const w of ["elephant", "monkey", "panda", "penguin", "banana"]) expect(events, w).toContain(`verdict:${w}:accept`);
+  const entries = await gateEntries.jsonValue();
+  await gateEntries.dispose();
+  for (const [id, entry] of Object.entries(entries)) {
+    expect(entry.outside, `HARNESS_PRECONDITION_FAILED - ${id} starts outside the zoo gate`).not.toBeNull();
+    expect(entry.crossingX, `${id} crosses the front fence line`).not.toBeNull();
+    expect(entry.crossingX).toBeGreaterThan(GATE_GAP.minX);
+    expect(entry.crossingX).toBeLessThan(GATE_GAP.maxX);
+  }
   expect((await state(page)).stats.calls).toBeLessThan(140);
   expect(errors).toEqual([]);
 });

@@ -74,6 +74,8 @@ export interface Door {
   z: number;
   outsideX: number;
   outsideZ?: number;
+  /** Clear width of a front gate, for picking its full opening. */
+  width?: number;
 }
 
 /** Where a character gets back onto the nav map after crossing the threshold. */
@@ -104,6 +106,7 @@ export function positionDoorHotspot(hotspot: THREE.Mesh, door: Door): THREE.Vect
   const front = door.outsideZ !== undefined;
   hotspot.position.set(door.x + (front ? 0 : 0.35), 1.25, door.z + (front ? 0.35 : 0));
   hotspot.rotation.y = front ? Math.PI / 2 : 0;
+  hotspot.scale.z = front && door.width !== undefined ? door.width / 1.4 : 1;
   hotspot.updateMatrixWorld(true);
   return hotspot.position.clone().setY(2.6);
 }

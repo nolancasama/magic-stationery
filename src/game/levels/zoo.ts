@@ -18,6 +18,7 @@ import { music } from "../../audio/music.ts";
 import { artToDrawing } from "../../draw/art.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
+import { doorHeading, doorInside, doorOutside } from "../../world/areas/room.ts";
 import { AMBIENT, FAVORITE, FOUNTAIN, HABITATS, PLAZA, SLOT_PEN, VIEWS, type Cam, type P2, type PenId, type ZooSlotId } from "../../world/areas/zooLayout.ts";
 import { wait } from "../../world/tween.ts";
 import { placeProgress } from "../save.ts";
@@ -36,6 +37,33 @@ function sayOka(g: Game, en: string, ja: string) {
 
 export async function runZoo(g: Game) {
   g.scripting = true;
+  const { door, views } = g.zoo;
+  const inside = doorInside(door);
+  try {
+    await g.hold(async () => {
+      const outside = doorOutside(door);
+      g.player.place(outside.x, outside.z, doorHeading(door));
+      g.focus(views.door, true);
+      audio.door();
+      await g.zoo.crossGate(g.player, "entering");
+    });
+    g.checkVisit();
+    await playZoo(g);
+    // Keep the visit script available for a gate exit while the restored zoo is in free roam.
+    await g.pickSlot([], { idle: true });
+  } finally {
+    const { x, z } = g.player.position;
+    if (g.leavingRoom && Math.hypot(x - inside.x, z - inside.z) <= 1.6) {
+      g.engine.setLensShift(0);
+      g.focus(views.door);
+      await g.player.go(inside.x, inside.z);
+      audio.door();
+      await g.zoo.crossGate(g.player, "exiting");
+    }
+  }
+}
+
+async function playZoo(g: Game) {
   startZooLife(g);
   // Visitors who have already been here come back to look at the animals.
   if (g.stepDone("elephants")) visitor(g, "yui", "elephants");

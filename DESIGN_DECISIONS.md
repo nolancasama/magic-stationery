@@ -1142,6 +1142,11 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
 - **Labels and Undo/Clear sit in a reserved header strip at the top of each drawing region**, outside the ink area.
 - **Zoo gate about 4.2 zoo units wide**, still front-right, recentred so it stays inside the fence; the town gate may be
   nudged so the two read the same. *Rejected:* keeping 1.4 and only widening the arch.
+  The clear opening is 4.2 units, centred at x 9.45. The town projection uses the full 20.35-unit footprint between its
+  hedges, giving an x scale of 20.35 / 24 ≈ 0.848 and a matching 3.56-unit opening. The projected centre is within 0.02
+  units of the existing town doorway. Two leaves swing inward along the sides of the approach. On town visits the
+  player walks in from the forecourt, and leaving from the gate walks them back out before the scene fades. Home
+  from farther inside the zoo keeps its immediate transition.
 - **Discovery states are derived from the save, no new progress fields**: not started / started (art saved, not
   finished) / done. Markers live on the 🗺️ map with a compact list there (the "journal"), not as sparkles in the 3D town.
   The festival hint is one line added to the existing unlock announcement, shown once.

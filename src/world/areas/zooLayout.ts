@@ -42,19 +42,19 @@ export type ZooSlotId = "elephants" | "monkeys" | "bananas" | "pandas" | "bamboo
 export const GROUND: Rect = { minX: -12, maxX: 12, minZ: -9.2, maxZ: 9 };
 /** Walkable bounds for people. */
 export const ROOM: Rect = { minX: -11.75, maxX: 11.75, minZ: -8.75, maxZ: 8.75 };
-/**
- * The gate is in the front (+z) fence near its right-hand corner, where the town's zoo gate is
- * (town/zooMini.ts maps one onto the other). The other rooms' doors are in the right wall.
- */
-export const DOOR = { x: 10.5, z: 8.55, outsideX: 10.5, outsideZ: 10.0 };
-/** The front fence line, and the opening in it. */
+/** The front fence and the clear opening between its gate posts. */
 export const FRONT_FENCE_Z = 8.87;
-export const GATE_GAP = { minX: 9.8, maxX: 11.2 };
+export const GATE_GAP = { minX: 7.35, maxX: 11.55 };
+export const GATE_POST = { width: 0.19, depth: 0.28 };
+export const GATE_POST_X = [GATE_GAP.minX - GATE_POST.width / 2, GATE_GAP.maxX + GATE_POST.width / 2] as const;
+const gateCenter = (GATE_GAP.minX + GATE_GAP.maxX) / 2;
+export const DOOR = { x: gateCenter, z: FRONT_FENCE_Z - 0.32, outsideX: gateCenter, outsideZ: 10.0, width: GATE_GAP.maxX - GATE_GAP.minX };
 /** The bit of town path outside the gate. */
-export const FORECOURT: Rect = { minX: 9.5, maxX: 11.5, minZ: 9.0, maxZ: 10.6 };
+export const FORECOURT: Rect = { minX: GATE_GAP.minX - GATE_POST.width, maxX: GATE_GAP.maxX + GATE_POST.width, minZ: 8.65, maxZ: 10.6 };
 
 /** Main path along the front, from the gate past the plaza to the elephant deck. */
 export const PROMENADE: Rect = { minX: -10.8, maxX: 11.75, minZ: 5.4, maxZ: 8.0 };
+export const GATE_PATH: Rect = { ...GATE_GAP, minZ: 7.75, maxZ: FORECOURT.minZ };
 /** Viewing deck in front of the elephants (walkable). */
 export const ELEPHANT_DECK: Rect = { minX: -10.8, maxX: -4.6, minZ: 3.9, maxZ: 5.4 };
 /** Path along the elephants' east fence, with a dead-end spur to a side overlook. */
@@ -81,7 +81,7 @@ export const BEDS: Record<string, Rect> = {
   /** Corner planting west of the elephant deck. */
   cornerWest: { minX: -11.75, maxX: -10.8, minZ: 3.9, maxZ: 8.0 },
   /** Flower border along the diorama's open front: keep it below ~1.2 m except at the corners. */
-  front: { minX: -11.75, maxX: 9.3, minZ: 8.0, maxZ: 8.75 }
+  front: { minX: -11.75, maxX: GATE_GAP.minX - 0.46, minZ: 8.0, maxZ: 8.75 }
 };
 
 /** Benches (1.0 x 0.4 m). yaw 0 = the sitter faces -z (towards the exhibits). */
@@ -503,7 +503,7 @@ export const AMBIENT: [number, number, ZooSlotId | null][] = [
 // ---------------------------------------------------------------- cameras
 export const VIEWS: Record<"overview" | "door" | "plaza" | PenId, Cam> = {
   overview: { pos: [0, 17.4, 22.2], look: [0, 0, 0.2] },
-  door: { pos: [8.3, 3.5, 13.8], look: [10.3, 0.9, 8.4] },
+  door: { pos: [DOOR.x - 2.8, 3.8, FRONT_FENCE_Z + 6.8], look: [DOOR.x, 1.1, FRONT_FENCE_Z - 0.3] },
   plaza: { pos: [1.0, 5.4, 12.8], look: [0.8, 0.6, 4.8] },
   elephants: HABITATS.elephants.view,
   monkeys: HABITATS.monkeys.view,
@@ -528,6 +528,17 @@ export function visitorRects(): Rect[] {
 }
 export function visitorOvals(): Oval[] {
   return [FOUNTAIN];
+}
+
+/** During a crossing, extend the promenade onto the forecourt through the fence opening. */
+export function gateNav(): NavMap {
+  const minZ = FRONT_FENCE_Z - GATE_POST.depth / 2;
+  const maxZ = FORECOURT.maxZ;
+  return new NavMap({ ...ROOM, maxZ }, [
+    ...visitorRects(),
+    { minX: ROOM.minX, maxX: GATE_GAP.minX, minZ, maxZ },
+    { minX: GATE_GAP.maxX, maxX: ROOM.maxX, minZ, maxZ }
+  ], 0.28, visitorOvals());
 }
 
 /** The animals' own floor in a habitat (monkeys use the climbing graph instead). */
