@@ -44,6 +44,8 @@ export function startBus(c: BusCycle, purpose: BusPurpose): boolean {
 }
 
 export const doorX = (c: BusCycle) => c.x + DOOR_FROM_CENTRE;
+/** Shift the body so its fitted door lands at the cycle's door position. */
+export const busRootX = (x: number, localDoorX: number) => x + DOOR_FROM_CENTRE - localDoorX;
 
 /** The passenger may step through only while the bus stands still with the door fully open. */
 export const canPass = (c: BusCycle) => c.phase === "exchange" && c.door === 1 && c.speed === 0;

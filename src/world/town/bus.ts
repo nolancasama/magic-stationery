@@ -2,56 +2,20 @@
  * The child's bus (2026-12-04). The drawing is the bus: its own outline is cut out and given
  * some depth, and both faces carry the child's lines and colours, so nothing but the drawing
  * gives the body its shape. The game only adds what makes it run: wheels on a low chassis, a
- * working front door cut into the drawing on the kerb (south) side, small lights. An open
- * sketch without a body of its own rides as a thin paper cut-out. The front is the -x end.
+ * working front door cut into the drawing on the kerb (south) side, small lights. Legacy
+ * open sketches still ride as thin paper cut-outs. The front is the -x end.
  */
 import * as THREE from "three";
 import { mainColour, renderArt, type Art } from "../../draw/art.ts";
 import { softTint } from "../../draw/fill.ts";
-import { silhouette, type Silhouette } from "../../draw/silhouette.ts";
-import { BUS_LENGTH, BUS_WIDTH, DOOR_FROM_CENTRE } from "../../game/town/busCycle.ts";
+import type { Silhouette } from "../../draw/silhouette.ts";
+import { BUS_WIDTH, busRootX } from "../../game/town/busCycle.ts";
+import { BODY_Y, DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, busScale, wheelRadius, type BusFit } from "../../game/town/busFit.ts";
 import { Parts } from "../parts.ts";
 
-const MAX_HEIGHT = 2.9;
-/** The body's lowest point above the road. */
-const BODY_Y = 0.3;
-const DEPTH = 0.95, CARD_DEPTH = 0.4;
 /** The kerb-side face stays where the kerb and the stop expect it. */
 const SOUTH = BUS_WIDTH / 2;
 const PAPER = "#fffaf0";
-
-/** Where the parts go for this drawing, in metres: x along the bus (front = -x), y above the road. */
-export interface BusFit {
-  scale: number;
-  width: number;
-  height: number;
-  depth: number;
-  door: { x: number; w: number; h: number; bottom: number };
-  wheels: { x: number[]; r: number };
-}
-
-export function fitBus(art: Art, shape: Silhouette): BusFit {
-  const scale = Math.min(BUS_LENGTH / art.w, MAX_HEIGHT / art.h);
-  const width = art.w * scale, height = art.h * scale;
-  const covered = (x: number, y: number) => shape.covers((x + width / 2) / scale, art.h - (y - BODY_Y) / scale);
-  const r = Math.min(0.4, Math.max(0.2, width * 0.075));
-  const w = Math.min(0.9, width * 0.3);
-  // The door goes as far forward as the drawn body leaves room for a person to step through.
-  let door: BusFit["door"] | null = null;
-  for (let x = -width / 2 + w / 2 + 0.12; x <= w / 2; x += 0.05) {
-    const column = (y: number) => [-w / 2, 0, w / 2].every((dx) => covered(x + dx, y));
-    let bottom = BODY_Y + 0.06;
-    while (bottom < BODY_Y + height * 0.4 && !column(bottom)) bottom += 0.04;
-    let top = bottom;
-    while (top < bottom + 1.7 && column(top + 0.12)) top += 0.04;
-    if (!door || top - bottom > door.h + 0.15) door = { x, w, h: top - bottom, bottom };
-    if (top - bottom >= Math.min(1.55, height * 0.75)) break;
-  }
-  door!.h = Math.max(door!.h, Math.min(0.9, height * 0.6));
-  const behindDoor = door!.x + w / 2 + r + 0.1, rear = width / 2 - Math.max(r * 1.1, width * 0.16);
-  const wheels = rear - behindDoor > r * 2.4 ? [behindDoor, rear] : [-width / 2 + r, width / 2 - r];
-  return { scale, width, height, depth: shape.closed ? DEPTH : CARD_DEPTH, door: door!, wheels: { x: wheels, r } };
-}
 
 /** The drawing on the body's own colour: opaque, so the faces need no blending. */
 function skin(art: Art, paper: string): THREE.CanvasTexture {
@@ -84,16 +48,14 @@ export class DrawnBus {
   readonly root = new THREE.Group();
   private wheels: THREE.Mesh[] = [];
   private leaves: THREE.Mesh[] = [];
-  private opening: THREE.Mesh | null = null;
   private owned: { dispose(): void }[] = [];
   private spin = 0;
-  fit!: BusFit;
-  closed = true;
-  art!: Art;
+  readonly closed: boolean;
 
-  constructor(art: Art) {
+  constructor(readonly art: Art, shape: Silhouette, readonly fit: BusFit, readonly legacy: boolean) {
     this.root.name = "drawn-bus";
-    this.setArt(art);
+    this.closed = shape.closed;
+    this.build(shape);
   }
 
   private own<T extends { dispose(): void }>(o: T): T {
@@ -102,13 +64,8 @@ export class DrawnBus {
   }
 
   /** Build the bus from this drawing. */
-  setArt(art: Art) {
-    this.clear();
-    this.art = art;
-    const shape = silhouette(art);
-    if (!shape) return;
-    const fit = this.fit = fitBus(art, shape);
-    this.closed = shape.closed;
+  private build(shape: Silhouette) {
+    const { art, fit } = this;
     const { scale, width, height, depth, door } = fit;
     const colour = lineColour(art);
     const paper = shape.closed ? softTint(mainColour(art)) : PAPER;
@@ -119,6 +76,17 @@ export class DrawnBus {
     const u = (x: number) => x / width + 0.5, v = (y: number) => (y - BODY_Y) / height;
 
     const shapes = shape.outlines.map((o) => new THREE.Shape(o.map(([x, y]) => new THREE.Vector2(x * scale - width / 2, BODY_Y + (art.h - y) * scale))));
+    const left = door.x - door.w / 2, right = door.x + door.w / 2;
+    const top = door.bottom + door.h;
+    if (door.w > 0 && door.h > 0) {
+      const hole = new THREE.Path();
+      hole.moveTo(left, door.bottom);
+      hole.lineTo(right, door.bottom);
+      hole.lineTo(right, top);
+      hole.lineTo(left, top);
+      hole.closePath();
+      shapes[0].holes.push(hole);
+    }
     const body = this.own(new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false }));
     const at = body.getAttribute("position"), uv = body.getAttribute("uv");
     for (let i = 0; i < at.count; i++) uv.setXY(i, u(at.getX(i)), v(at.getY(i)));
@@ -131,14 +99,15 @@ export class DrawnBus {
     const p = new Parts();
     const [front, back] = fit.wheels.x;
     const { r } = fit.wheels;
-    const inner = depth - 0.16;
-    p.box(back - front + r * 1.4, 0.16, inner, "#37474f", { p: [(front + back) / 2, r, SOUTH - depth / 2] });
+    const chassis = fit.chassis;
+    const midZ = SOUTH - depth / 2;
+    p.box(chassis.width, chassis.top - chassis.bottom, chassis.depth, "#37474f", { p: [(front + back) / 2, (chassis.top + chassis.bottom) / 2, midZ] });
     for (const x of fit.wheels.x) {
-      // Up to wherever the drawn body starts above this axle.
-      let top = BODY_Y;
-      while (top < BODY_Y + height && !shape.covers((x + width / 2) / scale, art.h - (top - BODY_Y) / scale)) top += 0.03;
-      top = Math.max(top + 0.12, r + 0.1);
-      p.box(0.14, top - r, inner, "#37474f", { p: [x, (top + r) / 2, SOUTH - depth / 2] });
+      p.cyl(0.06, 0.06, depth - 0.07, "#90a4ae", { p: [x, r, midZ], r: [Math.PI / 2, 0, 0] }, 10);
+    }
+    for (const support of fit.supports) {
+      const bottom = chassis.top - 0.035;
+      p.box(support.width, support.top - bottom, chassis.depth, "#546e7a", { p: [support.x, (support.top + bottom) / 2, midZ] });
     }
     for (const [s, lamp] of [[-1, "#fff59d"], [1, "#e57373"]] as const) {
       const y = BODY_Y + Math.min(0.5, height * 0.25);
@@ -163,28 +132,51 @@ export class DrawnBus {
       this.root.add(wheel);
     }
 
-    // The door is part of the drawing: shut, its leaves show the same lines as the body behind them.
-    const frame = this.own(new THREE.MeshBasicMaterial({ color: "#455a64" }));
+    if (!door.w || !door.h) return;
+    // Line the well at the cut edges. The back surface retains the drawing viewed from the north.
+    const lining = new Parts();
+    const linerDepth = depth - 0.025, linerZ = SOUTH - linerDepth / 2;
     const middle = door.bottom + door.h / 2;
+    lining.box(door.w, 0.025, linerDepth, "#52646e", { p: [door.x, door.bottom - 0.0125, linerZ] });
+    lining.box(door.w, 0.025, linerDepth, "#263238", { p: [door.x, top + 0.0125, linerZ] });
+    for (const x of [left - 0.0125, right + 0.0125]) {
+      lining.box(0.025, door.h, linerDepth, "#35454f", { p: [x, middle, linerZ] });
+    }
+    lining.box(door.w, door.h, 0.025, "#263238", { p: [door.x, middle, north + 0.0375] });
+    const liningMaterial = this.own(new THREE.MeshLambertMaterial({
+      vertexColors: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+    }));
+    const well = lining.mesh(liningMaterial);
+    this.own(well.geometry);
+    well.name = "bus-door-interior";
+    this.root.add(well);
+    const cap = this.own(new THREE.PlaneGeometry(door.w, door.h).rotateY(Math.PI));
+    const capPos = cap.getAttribute("position"), capUv = cap.getAttribute("uv");
+    for (let i = 0; i < capPos.count; i++) capUv.setXY(i, u(door.x + capPos.getX(i)), v(middle + capPos.getY(i)));
+    const backSkin = new THREE.Mesh(cap, face);
+    backSkin.position.set(door.x, middle, north);
+    this.root.add(backSkin);
+
+    // Shut, the leaves carry the same lines as the surrounding body.
+    const frame = this.own(new THREE.MeshBasicMaterial({ color: "#455a64" }));
     const bar = (w: number, h: number, x: number, y: number) => {
       const m = new THREE.Mesh(this.own(new THREE.BoxGeometry(w, h, 0.05)), frame);
       m.position.set(x, y, SOUTH + 0.025);
       this.root.add(m);
     };
-    for (const s of [-1, 1]) bar(0.04, door.h + 0.04, door.x + s * (door.w / 2 + 0.02), middle);
-    bar(door.w + 0.08, 0.04, door.x, door.bottom + door.h + 0.02);
-    bar(door.w + 0.08, 0.05, door.x, door.bottom - 0.025);
-    this.opening = new THREE.Mesh(this.own(new THREE.PlaneGeometry(1, door.h)), this.own(new THREE.MeshBasicMaterial({ color: "#2b3a42" })));
-    this.opening.position.set(door.x, middle, SOUTH + 0.01);
-    this.root.add(this.opening);
+    const trim = Math.min(0.02, door.w * 0.03, door.h * 0.03);
+    for (const s of [-1, 1]) bar(trim, door.h, door.x + s * (door.w + trim) / 2, middle);
+    bar(door.w + 2 * trim, trim, door.x, top + trim / 2);
+    bar(door.w + 2 * trim, trim, door.x, door.bottom - trim / 2);
     for (const s of [-1, 1]) {
-      const w = door.w / 2 - 0.008, x = door.x + s * door.w / 4;
+      const w = door.w * 0.49, x = door.x + s * door.w / 4;
       const plane = this.own(new THREE.PlaneGeometry(w, door.h));
       const pos = plane.getAttribute("position"), map2 = plane.getAttribute("uv");
       for (let i = 0; i < pos.count; i++) map2.setXY(i, u(x + pos.getX(i)), v(middle + pos.getY(i)));
       const leaf = new THREE.Mesh(plane, face);
       leaf.position.set(x, middle, SOUTH + 0.03);
-      leaf.userData = { closedX: x, side: s };
+      leaf.name = "bus-door-leaf";
+      leaf.userData = { side: s };
       this.leaves.push(leaf);
       this.root.add(leaf);
     }
@@ -192,22 +184,20 @@ export class DrawnBus {
   }
 
   private setDoor(open: number) {
-    if (!this.opening) return;
     const { door } = this.fit;
-    this.opening.visible = true;
-    // Shut, a thin dark seam shows between the leaves.
-    this.opening.scale.x = 0.016 + (door.w - 0.016) * open;
-    // The leaves fold flat against the sides of the opening.
+    // Fold at the jambs, leaving the full width clear when the bus is stopped.
+    const angle = open * Math.PI / 2;
     for (const leaf of this.leaves) {
-      leaf.scale.x = 1 - 0.82 * open;
-      leaf.position.x = leaf.userData.closedX + leaf.userData.side * (door.w / 4) * 0.82 * open;
+      const side = leaf.userData.side as number;
+      leaf.rotation.y = side * angle;
+      leaf.position.x = door.x + side * (door.w / 2 - door.w / 4 * Math.cos(angle));
+      leaf.position.z = SOUTH + 0.03 + door.w / 4 * Math.sin(angle);
     }
   }
 
   /** Place for a visit at cycle position x (the door always stops at the same place); wheels roll with distance. */
   pose(x: number, z: number, door: number, moved: number) {
-    if (!this.fit) return;
-    this.root.position.set(x + DOOR_FROM_CENTRE - this.fit.door.x, 0, z);
+    this.root.position.set(busRootX(x, this.fit.door.x), 0, z);
     this.spin += moved / this.fit.wheels.r;
     for (const w of this.wheels) w.rotation.z = this.spin;
     this.setDoor(door);
@@ -215,7 +205,7 @@ export class DrawnBus {
 
   /** World position of the door threshold (on the kerb side). */
   doorWorld(): THREE.Vector3 {
-    return new THREE.Vector3(this.root.position.x + this.fit.door.x, 0, this.root.position.z + SOUTH);
+    return new THREE.Vector3(this.root.position.x + this.fit.door.x, this.fit.door.bottom, this.root.position.z + SOUTH);
   }
 
   private clear() {
@@ -224,7 +214,6 @@ export class DrawnBus {
     this.owned = [];
     this.wheels = [];
     this.leaves = [];
-    this.opening = null;
   }
 
   dispose() {
@@ -236,17 +225,25 @@ export class DrawnBus {
 /** The design paper: a faint body outline, the wheels the game adds, and which end is the front. */
 export function drawBusGuide(g: CanvasRenderingContext2D, Wd: number, Hd: number) {
   const x0 = Wd * 0.08, x1 = Wd * 0.92, y0 = Hd * 0.22, y1 = Hd * 0.76;
+  const w = x1 - x0, scale = busScale(w, y1 - y0);
+  const radius = wheelRadius(w * scale) / scale, road = y1 + BODY_Y / scale;
+  const sill = road - DOOR_MAX_SILL / scale;
+  const lintel = sill - DOOR_MIN_HEIGHT / scale;
+  const front = x0 + w * 0.16;
   g.save();
   // Finished wheels, so nobody has to draw them.
-  for (const x of [x0 + (x1 - x0) * 0.3, x1 - (x1 - x0) * 0.16]) {
-    g.fillStyle = "rgba(55, 71, 79, 0.45)";
+  for (const x of [x0 + w * 0.38, x1 - w * 0.16]) {
+    const y = road - radius;
+    g.fillStyle = "rgba(55, 71, 79, 0.25)";
     g.beginPath();
-    g.arc(x, y1 + Hd * 0.02, Hd * 0.075, 0, Math.PI * 2);
+    g.arc(x, y, radius, 0, Math.PI * 2);
     g.fill();
     g.fillStyle = "rgba(255, 255, 255, 0.8)";
     g.beginPath();
-    g.arc(x, y1 + Hd * 0.02, Hd * 0.032, 0, Math.PI * 2);
+    g.arc(x, y, radius * 0.43, 0, Math.PI * 2);
     g.fill();
+    g.strokeStyle = "rgba(50, 112, 105, 0.35)";
+    g.strokeRect(x - radius, road - 2 * radius, radius * 2, y1 - (road - 2 * radius));
   }
   g.strokeStyle = "rgba(80, 110, 140, 0.35)";
   g.lineWidth = Math.max(2, Wd * 0.006);
@@ -254,7 +251,10 @@ export function drawBusGuide(g: CanvasRenderingContext2D, Wd: number, Hd: number
   g.beginPath();
   g.roundRect(x0, y0, x1 - x0, y1 - y0, Hd * 0.05);
   g.stroke();
+  g.strokeStyle = "rgba(50, 112, 105, 0.4)";
+  g.strokeRect(x0, lintel, w, sill - lintel);
   g.setLineDash([]);
+  g.strokeRect(front, lintel, DOOR_MIN_WIDTH / scale, sill - lintel);
   g.fillStyle = "rgba(60, 90, 120, 0.6)";
   g.font = `700 ${Math.round(Hd * 0.045)}px sans-serif`;
   g.textBaseline = "middle";

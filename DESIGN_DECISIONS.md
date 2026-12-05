@@ -1154,4 +1154,12 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
   run once per drawing; a failure sends the child back to the drawing with their lines kept and the problem marked.
   A saved bus that fails the new rules keeps its old fit, stays restored, and the bus stop offers a redesign.
   *Rejected:* enlarging the door past the body (current behaviour) and replacing bad drawings with a stock bus.
+  - **Implementation:** fit against the largest extruded outline, using continuous clear strips to catch notches
+    between the corners of a proposed door. The door is centred in the front half and clears Sato's roughly 0.80 m
+    width with ears at his 1.36 scale. Compact wheels may sit wholly below the sill. Separate axles join a low beam,
+    with short mounts only where the actual outline can connect. Open sketches remain available as legacy cut-outs.
+  - **Finish validates before celebration** and leaves failed submissions in the same panel with the original Undo
+    history and a circle on the guide layer. The valid bus previews on the road with the traffic reservation held,
+    then uses the same mesh for the visit. Old doors are clipped to the available profile. When an old opening is
+    too small for Sato, the exchange takes place at the kerb so he never walks through solid bodywork.
 - **2.5D toys are for the shop display only**; the 2D minigames are untouched and read the same saved drawing.
