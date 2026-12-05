@@ -351,6 +351,33 @@ async function shelf(page: Page, kind: ToyKind, ink: string) {
   }, { kind, ink });
 }
 
+/** The 2.5D solid on a display's main place (null: the flat picture shows), measured in world metres. */
+async function solid(page: Page, kind: ToyKind) {
+  return page.evaluate((kind) => {
+    const { game } = (window as unknown as Harness).__ms;
+    const model = game.toys.displays[kind].models[0];
+    if (!model) return null;
+    // three.js's Box3, borrowed from a mesh (bare module imports do not resolve in the page).
+    let first: Mesh | undefined;
+    model.root.traverse((o) => { if (!first && (o as Mesh).isMesh) first = o as Mesh; });
+    first!.geometry.computeBoundingBox();
+    const Box3 = first!.geometry.boundingBox!.constructor as typeof import("three").Box3;
+    // Measure in the toy's own frame (its turn on the shelf would widen a world box).
+    const root = model.root;
+    const yaw = root.rotation.y;
+    root.rotation.y = 0;
+    root.updateMatrixWorld(true);
+    const box = new Box3().setFromObject(root);
+    root.rotation.y = yaw;
+    root.updateMatrixWorld(true);
+    const parts: string[] = [];
+    root.traverse((o) => { if ((o as Mesh).isMesh && o.name) parts.push(o.name); });
+    const material = game.toys.toyMesh(kind).material as MeshLambertMaterial;
+    return { layered: model.layered, pictureShown: material.visible, inScene: root.parent === game.toys.scene,
+      depth: box.max.z - box.min.z, height: box.max.y - box.min.y, parts };
+  }, kind);
+}
+
 const advance = (page: Page, seconds: number) => page.evaluate((s) => (window as unknown as Harness).__ms_toys.advance(s), seconds);
 
 async function stageIs(page: Page, kind: ToyKind, phase: string) {
@@ -620,6 +647,15 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
     return game.cast.tomo.root.parent === game.toys.scene;
   })).toBe(true);
   for (const kind of TOY_KINDS) expect(await shelf(page, kind, ART_COLOUR), kind).toMatchObject({ mainVisible: true, painted: true });
+  // The car and the stuffed animal stand as 2.5D solids cut from the child's picture; the others stay pictures.
+  for (const kind of ["car", "plush"] as const) {
+    const s = await solid(page, kind);
+    expect(s, kind).toMatchObject({ layered: false, pictureShown: false, inScene: true });
+    expect(s!.depth / s!.height, `${kind} has visible depth`).toBeGreaterThan(0.15);
+    expect(s!.depth / s!.height, `${kind} stays shallow`).toBeLessThan(0.6);
+  }
+  if (await solid(page, "car")) expect((await solid(page, "car"))!.parts).toEqual(["toy-car-body", "toy-car-tyres", "toy-car-wheel-faces"]);
+  for (const kind of ["kite", "top", "kendama"] as const) expect(await solid(page, kind), kind).toBeNull();
   expect((await saved(page)).kendama, "big cup alone restores the shop").toBe(1);
   await expect(button(page, "objective")).toContainText(/Free Toy.Making/i);
   await expect.poll(() => page.evaluate(() => {
