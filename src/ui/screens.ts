@@ -125,11 +125,14 @@ export function completionCard(parent: HTMLElement, title: string, ja: string, i
 /** The clear notice after the sports festival: which shops have just opened. */
 export function unlockCard(parent: HTMLElement, shops: readonly { en: string; ja: string }[]): Promise<void> {
   return new Promise((resolve) => {
+    const title = shops.length === 0 ? "Magic Town" : shops.length === 1 ? "A new shop is open!" : "New shops are open!";
     const btn = h("button", { class: "big-btn", "data-test": "unlock-next" }, "OK!", h("span", { class: "ja" }, "わかった！"));
-    const veil = h("div", { class: "modal-veil unlock-veil", "data-test": "unlock-card", role: "dialog", "aria-modal": "true", "aria-label": "New shops are open" },
-      h("div", { class: "card" }, h("h1", {}, shops.length === 1 ? "A new shop is open!" : "New shops are open!"),
-        h("div", { class: "ja" }, "あたらしい おみせが ひらいたよ！"),
-        h("div", { class: "unlock-shops" }, ...shops.map((s) => h("div", { class: "unlock-shop" }, `🔓 ${s.en}`, h("span", { class: "ja" }, s.ja)))),
+    const veil = h("div", { class: "modal-veil unlock-veil", "data-test": "unlock-card", role: "dialog", "aria-modal": "true", "aria-label": title },
+      h("div", { class: "card" }, h("h1", {}, title),
+        shops.length > 0 && h("div", { class: "ja" }, "あたらしい おみせが ひらいたよ！"),
+        shops.length > 0 && h("div", { class: "unlock-shops" }, ...shops.map((s) => h("div", { class: "unlock-shop" }, `🔓 ${s.en}`, h("span", { class: "ja" }, s.ja)))),
+        h("p", { "data-test": "festival-secrets-hint" }, "Magic Town still has secrets! Look around and see what else you can create!",
+          h("br"), h("span", { class: "ja" }, "まちには まだ ひみつが あるよ！ さがしてみよう！")),
         h("div", { class: "row" }, btn)));
     btn.addEventListener("click", () => {
       audio.click();

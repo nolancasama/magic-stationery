@@ -1,7 +1,36 @@
 /** Place card with restoration pips, objective line, the ★ marker and buttons. */
 import { h } from "./dom.ts";
+import type { Discovery } from "../game/discovery.ts";
 
 const PEN_ICON = `<svg viewBox="0 0 40 40"><g transform="rotate(35 20 20)"><rect x="16" y="4" width="8" height="26" rx="3" fill="#fff"/><rect x="16" y="8" width="8" height="3" fill="#ffd54f"/><path d="M16 30 L24 30 L20 37Z" fill="#ffd54f"/></g><path d="M8 6 l2 4 4 1 -4 1 -2 4 -2-4 -4-1 4-1z" fill="#fff59d"/></svg>`;
+
+const DISCOVERY_STYLES = `
+  .map-secrets {
+    position: absolute; inset: auto 12px 12px; margin: auto; width: max-content; max-width: calc(100% - 24px);
+    padding: 8px 14px 10px; border: 1px solid #e2cda5; border-radius: 16px;
+    background: var(--panel); box-shadow: var(--shadow);
+  }
+  .map-secrets h2 { margin: 0 0 6px; font-size: 16px; }
+  .map-secrets h2 .ja { margin-left: 6px; }
+  .map-secrets ul { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 0; margin: 0; list-style: none; }
+  .map-secrets li { display: flex; align-items: center; gap: 4px; font-size: 13px; line-height: 1.2; }
+  .map-secrets li .ja { display: block; font-size: 11px; color: var(--ink-soft); }
+  .map-secret-icon {
+    display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--cream); color: var(--ink); font-size: 14px; font-weight: 800;
+  }
+  .map-secrets [data-state="done"] .map-secret-icon { background: #e3f5e8; color: #24623b; }
+  .map-secret-marker {
+    position: absolute; translate: -50% -55%; border: 1px solid #ac8131;
+    box-shadow: 0 2px 5px #30142d40; animation: map-secret-pulse 2.8s ease-in-out infinite;
+  }
+  .map-secret-marker[hidden], .map-secrets[hidden] { display: none; }
+  @keyframes map-secret-pulse { 50% { transform: scale(1.12); } }
+  @media (prefers-reduced-motion: reduce) { .map-secret-marker { animation: none; } }
+`;
+
+const JOURNAL_ICONS = { "not-started": "?", started: "…", done: "✓" };
+const JOURNAL_STATUS = { "not-started": "Not started", started: "Started", done: "Done" };
 
 export class Hud {
   readonly place: HTMLDivElement;
@@ -26,6 +55,9 @@ export class Hud {
   private readonly townSpotJapanese: HTMLSpanElement;
   private readonly talkBubble: HTMLDivElement;
   private readonly talkButton: HTMLButtonElement;
+  private readonly secrets: HTMLElement;
+  private readonly secretList: HTMLUListElement;
+  private discoveryMarkers: { element: HTMLSpanElement; at: Discovery["at"] }[] = [];
   private toastTimer = 0;
 
   constructor(parent: HTMLElement, private japanese: () => boolean) {
@@ -69,8 +101,11 @@ export class Hud {
     this.talkBubble = h("div", { class: "door-bubble talk-bubble", hidden: true }, this.talkButton);
     this.approachBubble = h("div", { class: "approach-bubble", "data-test": "approach-bubble", hidden: true, "aria-hidden": "true" },
       h("span"), h("span"), h("span"));
+    this.secretList = h("ul");
+    this.secrets = h("section", { class: "map-secrets passthrough", "aria-labelledby": "map-secrets-title", "data-test": "map-secrets", hidden: true },
+      h("h2", { id: "map-secrets-title" }, "Secrets", h("span", { class: "ja" }, "ひみつ")), this.secretList);
     parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
-      this.approachBubble, this.townDoorPrompt, this.townSpotPrompt);
+      this.approachBubble, this.townDoorPrompt, this.townSpotPrompt, this.secrets, h("style", {}, DISCOVERY_STYLES));
   }
 
   private readonly approachBubble: HTMLDivElement;
@@ -108,6 +143,34 @@ export class Hud {
   setMapOn(on: boolean) {
     this.mapBtn.setAttribute("aria-pressed", String(on));
     this.mapBtn.classList.toggle("on", on);
+  }
+
+  setDiscoveries(entries: readonly Discovery[]) {
+    for (const marker of this.discoveryMarkers) marker.element.remove();
+    this.discoveryMarkers = [];
+    this.secrets.hidden = entries.length === 0;
+    this.secretList.replaceChildren();
+    for (const { id, en, ja, state, at } of entries) {
+      this.secretList.append(h("li", { "data-test": `secret-${id}`, "data-state": state },
+        h("span", { class: "map-secret-icon", role: "img", "aria-label": JOURNAL_STATUS[state] }, JOURNAL_ICONS[state]),
+        h("span", {}, en, h("span", { class: "ja" }, ja))));
+      if (state === "done") continue;
+      const element = h("span", { class: "map-secret-icon map-secret-marker passthrough", "data-test": "map-secret-marker",
+        "data-discovery": id, "aria-hidden": "true", hidden: true }, state === "started" ? "✦" : "?");
+      this.secrets.before(element);
+      this.discoveryMarkers.push({ element, at });
+    }
+  }
+
+  positionDiscoveryMarkers(project: (at: Discovery["at"]) => { x: number; y: number } | null) {
+    for (const { element, at } of this.discoveryMarkers) {
+      const point = project(at);
+      element.hidden = !point;
+      if (point) {
+        element.style.left = point.x + "px";
+        element.style.top = point.y + "px";
+      }
+    }
   }
 
   setDoorBubble(p: { x: number; y: number } | null, shortcut = false) {

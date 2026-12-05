@@ -9,8 +9,8 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 
 export const BED_COUNT = 6;
-/** Reusable flower designs kept for "Use My Flower". */
-export const MAX_FLOWER_DESIGNS = 4;
+/** Safety ceiling for the Flower Book and for imported saves. */
+export const FLOWER_BOOK_CAPACITY = 24;
 
 export interface P { x: number; y: number }
 
@@ -59,6 +59,17 @@ export interface PostgameSave {
     pages: StoryPage[];
     finished: boolean;
     restored: boolean;
+  };
+}
+
+export type FlowerBook = PostgameSave["flowers"];
+
+/** Remove an unused design, retaining the artwork assigned to every bed. */
+export function removeFlowerDesign(book: FlowerBook, index: number): FlowerBook | null {
+  if (!book.designs[index] || book.beds.includes(index)) return null;
+  return {
+    designs: book.designs.filter((_, n) => n !== index),
+    beds: book.beds.map((bed) => bed !== null && bed > index ? bed - 1 : bed)
   };
 }
 
@@ -124,11 +135,19 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
   if (!r) return out;
   const fl = obj(r.flowers);
   if (fl) {
-    if (Array.isArray(fl.designs)) out.flowers.designs = fl.designs.map(sanitizeArt).filter((a): a is Art => !!a).slice(0, MAX_FLOWER_DESIGNS);
+    const kept = new Map<number, number>();
+    if (Array.isArray(fl.designs)) {
+      for (let i = 0; i < fl.designs.length && out.flowers.designs.length < FLOWER_BOOK_CAPACITY; i++) {
+        const art = sanitizeArt(fl.designs[i]);
+        if (!art) continue;
+        kept.set(i, out.flowers.designs.length);
+        out.flowers.designs.push(art);
+      }
+    }
     if (Array.isArray(fl.beds)) {
       for (let i = 0; i < BED_COUNT; i++) {
         const v = fl.beds[i];
-        out.flowers.beds[i] = num(v) && Number.isInteger(v) && v >= 0 && v < out.flowers.designs.length ? v : null;
+        out.flowers.beds[i] = kept.get(v) ?? null;
       }
     }
   }

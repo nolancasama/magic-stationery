@@ -52,7 +52,8 @@ import { CAST, syncTaroBag, type CastId } from "./cast.ts";
 import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_APPROACH, TOWN_DOOR_RESET, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
-import { SPOT_IDS, spotRestored } from "./postgame.ts";
+import { discoveries } from "./discovery.ts";
+import { SPOT_IDS, spotRestored, type FlowerBook } from "./postgame.ts";
 import { CAT_OWNER_STATION, createTownSpots, type TownSpot } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
@@ -86,6 +87,7 @@ import {
   expandSlotSave,
   load,
   placeProgress,
+  saveFlowerBook,
   schoolUnits,
   store as persist,
   unlockReward,
@@ -418,6 +420,10 @@ export class Game {
     return persist(this.storage, this.save);
   }
 
+  persistFlowerBook(flowers: FlowerBook) {
+    return saveFlowerBook(this.storage, this.save, flowers);
+  }
+
   /** Extra people a scene brings in (the Reading Time children): updated like the cast while added. */
   addExtra(c: Character) {
     if (!this.characters.includes(c)) this.characters.push(c);
@@ -586,6 +592,9 @@ export class Game {
         if (!this.taroPromptOpen) this.updateAmbientTalkBubble();
       }
       this.placeLabels();
+      if (this.townMap) {
+        this.hud.positionDiscoveryMarkers(({ x, z }) => this.engine.toScreen(this.labelWall.set(x, 0.9, z)));
+      }
     }
     this.updateApproachBubble();
     this.obstruction.update(dt,this.engine.camPos, this.cutaway || !this.inLevelRoom ? this.town.scene : this.room.scene,
@@ -1256,6 +1265,7 @@ export class Game {
     this.townMap = on;
     this.town.setMapMode(on);
     this.hud.setMapOn(on);
+    this.hud.setDiscoveries(on ? discoveries(this.save) : []);
     if (on) {
       this.player.stop();
       this.engine.focus(TOWN_MAP.pos, TOWN_MAP.look);
@@ -1600,9 +1610,7 @@ export class Game {
     }
     for (const id of SPOT_IDS) this.town.setSpotRestored(id, spotRestored(this.save.postgame, id));
     this.town.setLife({ progress, festivalOpen: festivalOpen(this.save), festivalDone: this.save.gym.steps.includes("festival") });
-    this.townMap = false;
-    this.town.setMapMode(false);
-    this.hud.setMapOn(false);
+    this.setTownMap(false);
     this.hud.showMap(true);
     this.updateTownFollow(true);
     this.startStrollers();
@@ -2191,7 +2199,7 @@ export class Game {
    * ladder; every finished drawing is accepted. `base` (a recognised picture) stays on the paper.
    * Resolves null if the child closes the panel (the caller decides what that means).
    */
-  async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string; paper?: PaperSpec } = {}): Promise<DrawOutcome | null> {
+  async drawFree(near: Spot, free: FreeDrawing, opts: { color?: string; paper?: PaperSpec; celebrate?: boolean } = {}): Promise<DrawOutcome | null> {
     this.checkVisit();
     this.drawingWord = null;
     this.focus(near.view);
@@ -2207,7 +2215,7 @@ export class Game {
     }
     this.unsaved.add("drawing");
     this.log("verdict:free:accept");
-    await this.draw.celebrate("Great");
+    if (opts.celebrate !== false) await this.draw.celebrate("Great");
     this.settleArrivals();
     await this.draw.leave();
     return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: "nomodel" };

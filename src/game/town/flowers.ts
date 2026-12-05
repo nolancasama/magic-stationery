@@ -9,9 +9,9 @@ import { BEDS } from "../../world/areas/townLayout.ts";
 import { artSprite, artTexture, disposeSprites } from "../../world/town/artSprite.ts";
 import { animate, wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
-import { MAX_FLOWER_DESIGNS, type SpotId } from "../postgame.ts";
-import { shopMenu } from "../toys/shopMenu.ts";
-import { saveTown, townDrawSpot, townView } from "./common.ts";
+import { FLOWER_BOOK_CAPACITY, removeFlowerDesign, type FlowerBook, type SpotId } from "../postgame.ts";
+import { shopMenu, type ShopOption } from "../toys/shopMenu.ts";
+import { townDrawSpot, townView } from "./common.ts";
 import { flowerLayout } from "./flowerLayout.ts";
 
 const SOIL_Y = 0.36;
@@ -77,77 +77,100 @@ function setGrowth(bed: Bed, k: number) {
   }
 }
 
-async function chooseArt(g: Game, i: number): Promise<Art | null> {
-  const designs = g.save.postgame.flowers.designs;
-  if (designs.length) {
-    const pick = await shopMenu<"new" | "reuse">(g.ui, ["Make Flowers!", "おはなを つくろう！"], [
-      { value: "new", test: "flower-new", label: ["Draw a New Flower", "あたらしい おはなを かく"] },
-      { value: "reuse", test: "flower-reuse", label: ["Use My Flower", "わたしの おはなを つかう"], picture: preview(designs[designs.length - 1]) }
-    ], { cancel: ["Not now", "またね"] });
-    if (!pick) return null;
-    if (pick === "reuse") {
-      if (designs.length === 1) return designs[0];
-      const which = await shopMenu<number>(g.ui, ["Which flower?", "どの おはな？"],
-        designs.map((a, n) => ({ value: n, test: `flower-design-${n}`, label: [`Flower ${n + 1}`, `おはな ${n + 1}`], picture: preview(a) })),
-        { cancel: ["Back", "もどる"] });
-      return which === null ? null : designs[which];
-    }
-  }
+async function drawFlower(g: Game, i: number): Promise<Art | null> {
   const [x, z] = BEDS[i];
   const out = await g.drawFree(townDrawSpot(`flowers${i}`, { x, z }), {
     title: "Draw a flower!", ja: "おはなを かこう！", say: "Draw a flower!",
     confirmCancel: async () => true
-  });
+  }, { celebrate: false });
+  g.markDrawingSaved();
   return out ? artFromDrawing(out.drawing) : null;
 }
 
-function preview(art: Art): HTMLCanvasElement {
-  return artTexture(art).texture.image as HTMLCanvasElement;
+function designOption(art: Art, index: number, current = false): ShopOption<number> {
+  return {
+    value: index, test: `flower-design-${index}`, label: [`Flower ${index + 1}`, `おはな ${index + 1}`],
+    picture: artTexture(art).texture.image as HTMLCanvasElement, current
+  };
 }
 
-/** Keep a new design for reuse: replace the oldest one no bed uses once the shelf is full. */
-function storeDesign(g: Game, art: Art): number {
-  const fl = g.save.postgame.flowers;
-  const existing = fl.designs.indexOf(art);
-  if (existing >= 0) return existing;
-  if (fl.designs.length < MAX_FLOWER_DESIGNS) {
-    fl.designs.push(art);
-    return fl.designs.length - 1;
+type BookAction = "new" | "add" | "reuse" | "remove";
+
+async function chooseFlower(g: Game, book: FlowerBook, i: number): Promise<{ index: number; designs: Art[] } | null> {
+  if (!book.designs.length) {
+    const art = await drawFlower(g, i);
+    return art ? { index: 0, designs: [art] } : null;
   }
-  const free = fl.designs.findIndex((_, n) => !fl.beds.includes(n));
-  if (free >= 0) {
-    fl.designs[free] = art;
-    return free;
+
+  for (;;) {
+    const full = book.designs.length >= FLOWER_BOOK_CAPACITY;
+    const uses = book.beds[i];
+    const options: ShopOption<BookAction>[] = [];
+    if (!full) {
+      options.push(
+        { value: "new", test: "flower-new", label: ["Draw a New Flower", "あたらしい おはなを かく"] },
+        { value: "add", test: "flower-add", label: ["Add a Flower to the Book", "ほんに おはなを ふやす"] }
+      );
+    }
+    options.push({ value: "reuse", test: "flower-reuse",
+      label: uses === null ? ["Use My Flower", "わたしの おはなを つかう"] : ["Change This Bed", "この かだんの おはなを かえる"] });
+    const unused = book.designs.flatMap((art, index) => book.beds.includes(index) ? [] : [{ art, index }]);
+    if (unused.length) options.push({
+      value: "remove", test: "flower-remove", label: ["Remove an Unused Flower", "つかっていない おはなを けす"]
+    });
+
+    const action = await shopMenu(g.ui, full
+      ? ["Flower Book is full. Remove an unused flower or use one you have.", "おはなの ほんが いっぱい！ つかっていない おはなを けすか、ある おはなを つかってね。"]
+      : ["Flower Book", "おはなの ほん"], options, { cancel: ["Not now", "またね"] });
+    if (!action) return null;
+    if (action === "reuse") {
+      const index = book.designs.length === 1 ? 0 : await shopMenu(g.ui, ["Flower Book — Choose a Flower", "おはなの ほん — おはなを えらぶ"],
+        book.designs.map((art, index) => designOption(art, index, index === uses)), { cancel: ["Back", "もどる"] });
+      if (index === null) continue;
+      return { index, designs: book.designs };
+    }
+    if (action === "remove") {
+      const index = await shopMenu(g.ui, ["Remove which unused flower?", "どの おはなを けす？"],
+        unused.map(({ art, index }) => designOption(art, index)), { cancel: ["Back", "もどる"] });
+      if (index === null) continue;
+      const removal = removeFlowerDesign(book, index);
+      if (!removal) continue;
+      if (!persistBook(g, removal)) return null;
+      book = removal;
+      continue;
+    }
+
+    const art = await drawFlower(g, i);
+    if (!art) continue;
+    const designs = [...book.designs, art];
+    if (action === "new") return { index: book.designs.length, designs };
+    if (persistBook(g, { beds: book.beds, designs })) {
+      g.hud.say("Your flower is in the Flower Book!", "おはなの ほんに はいったよ！");
+    }
+    return null;
   }
-  // Every stored design is growing somewhere: replace the one this bed used (if any).
-  return -1;
+}
+
+function persistBook(g: Game, book: FlowerBook): boolean {
+  if (g.persistFlowerBook(book)) return true;
+  g.hud.say("Your flower could not be saved.", "おはなを ほぞん できなかったよ。");
+  return false;
 }
 
 export async function run(g: Game, i: number): Promise<void> {
   const [x, z] = BEDS[i];
   g.townView = townView({ x, z }, { back: 4.2, up: 3.2, lookUp: 0.5 });
-  const art = await chooseArt(g, i);
-  if (!art) return;
-  let index = storeDesign(g, art);
-  if (index < 0) {
-    const previous = g.save.postgame.flowers.beds[i];
-    const fl = g.save.postgame.flowers;
-    if (previous !== null && fl.beds.filter((b) => b === previous).length === 1) {
-      fl.designs[previous] = art;
-      index = previous;
-    } else {
-      // Nothing can be replaced safely: this bed shows the most recent design instead of a fifth copy.
-      index = fl.designs.length - 1;
-      g.hud.say("Your flower book is full! This bed uses your newest saved flower.", "おはなが いっぱい！ さいきんの おはなを つかうよ。", 3200);
-    }
-  }
-  const shown = g.save.postgame.flowers.designs[index];
-  g.save.postgame.flowers.beds[i] = index;
-  saveTown(g);
+  const choice = await chooseFlower(g, g.save.postgame.flowers, i);
+  if (!choice) return;
+  const { index, designs } = choice;
+  const assignments = g.save.postgame.flowers.beds.slice();
+  if (assignments[i] === index) return;
+  assignments[i] = index;
+  if (!persistBook(g, { beds: assignments, designs })) return;
 
   // Magic glow, stems grow, the child's flowers open, the bed regains its colour.
   g.effects.burst(new THREE.Vector3(x, 0.6, z), 36, { life: 1.1, speed: 1.1, colors: ["#fff59d", "#f8bbd0", "#b2ebf2"] });
-  const bed = buildBed(g, i, shown);
+  const bed = buildBed(g, i, designs[index]);
   setGrowth(bed, 0);
   await wait(0.4);
   const restore = g.town.restoreSpot(bedId(i));

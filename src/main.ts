@@ -8,12 +8,13 @@ import { bookDebug } from "./game/levels/bookstoreStory.ts";
 import { busDebug } from "./game/town/bus.ts";
 import { catState } from "./game/town/cat.ts";
 import { flowerState } from "./game/town/flowers.ts";
+import { discoveries } from "./game/discovery.ts";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
 import { Game, ROOM_PLACES } from "./game/game.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
-import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress } from "./game/save.ts";
+import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress, postGameOpen } from "./game/save.ts";
 import { exampleFor } from "./recognition/examples.ts";
 import { glyphExample } from "./recognition/glyphs.ts";
 import { Recognizer } from "./recognition/recognizer.ts";
@@ -132,6 +133,7 @@ async function boot() {
     const door = game.town.places[picked].door;
     if (!game.takeQuickTravel()) await game.player.go(door.x, door.z);
     const before = placeProgress(game.save, picked);
+    const festivalBefore = mainStoryDone(game.save);
     await game.fadeTo(() => game.enterRoom(picked));
     game.objective(null);
     await game.runVisit(async () => LEVELS[picked].run?.(game));
@@ -140,7 +142,8 @@ async function boot() {
       game.enterTown(picked);
     });
     // Only the visit that restored a place is announced, never a later one.
-    if (before < 1 && placeProgress(game.save, picked) >= 1) {
+    const festivalFinished = picked === "gym" && !festivalBefore && mainStoryDone(game.save) && postGameOpen(game.save);
+    if (festivalFinished || (picked !== "gym" && before < 1 && placeProgress(game.save, picked) >= 1)) {
       // Whatever happens to the announcement, the town must be playable again afterwards.
       game.scripting = true;
       try {
@@ -177,12 +180,12 @@ async function announceRestored(game: Game, picked: PlaceId) {
       const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"] : ["Two more shops need", "あと ふたつの おみせ"];
       await game.say("narrator", `But wait! ${two} your help!`, `でも まって！ ${twoJa}が たすけを まっているよ！`);
       await game.say("narrator", `The ${names} ${shops.length === 1 ? "is" : "are"} now **open**!`, `${namesJa}が ひらいたよ！`);
-      game.dialogue.hide();
-      game.setTownMap(true);
-      await unlockCard(game.ui, shops);
     } else {
       await game.say("narrator", "Thank you for using the **magic pen**! You can visit every place again.", "まほうの ペンを つかってくれて ありがとう！ どこでも また あそびに いけるよ。");
     }
+    game.dialogue.hide();
+    if (shops.length) game.setTownMap(true);
+    await unlockCard(game.ui, shops);
   }
 }
 
@@ -246,7 +249,8 @@ function exposeHooks(game: Game) {
     /** Postgame town activities (2026-12-04): flowers grown, the bus visit, the roof cat. */
     /** Animation speed (evidence scripts slow page turns down). */
     setAnimSpeed,
-    postgame: { flowers: flowerState, bus: busDebug, cat: catState, bike: bikeDebug, book: bookDebug },
+    postgame: { flowers: flowerState, bus: busDebug, cat: catState, bike: bikeDebug, book: bookDebug,
+      discoveries: () => discoveries(game.save) },
     wait
   };
   (window as unknown as { __ms: typeof api }).__ms = api;

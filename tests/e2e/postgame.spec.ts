@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { completePlace } from "../../src/game/debug.ts";
+import { completePlace, presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { SPOT_IDS } from "../../src/game/postgame.ts";
 import { defaults } from "../../src/game/save.ts";
@@ -9,6 +9,10 @@ import { BEDS, BIKES, BOOKSTORE, BUS_STOP } from "../../src/world/areas/townLayo
 const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
 const townPrompt = "[data-test=town-spot]";
 const doorPrompt = "[data-test=door-enter]";
+const mapButton = "[data-test=map]";
+const journal = "[data-test=map-secrets]";
+const markers = "[data-test=map-secret-marker]";
+const hint = "[data-test=festival-secrets-hint]";
 
 type Api = typeof window.__ms & { game: Game; clickPlace: (id: "books") => boolean };
 
@@ -49,6 +53,12 @@ async function standInTown(page: Page, x: number, z: number) {
 
 test("the festival locks the Bookstore and town activities", async ({ page }) => {
   await startTown(page, false);
+  await page.locator(mapButton).click();
+  await expect(page.locator(mapButton), precondition("the pre-festival map is open")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(journal)).toBeHidden();
+  await expect(page.locator(markers)).toHaveCount(0);
+  await expect(page.locator(hint)).toHaveCount(0);
+  await page.locator(mapButton).click();
   const { door } = BOOKSTORE;
   await standInTown(page, door.x, door.z + 0.5);
   await expect(page.locator(doorPrompt)).toBeHidden();
@@ -66,6 +76,12 @@ test("the festival locks the Bookstore and town activities", async ({ page }) =>
 
 test("the festival opens town activities and Space enters and leaves the grey Bookstore", async ({ page }) => {
   await startTown(page, true);
+  await page.locator(mapButton).click();
+  await expect(page.locator(journal), precondition("the post-festival map is open")).toBeVisible();
+  await expect(page.locator(markers)).toHaveCount(7);
+  await expect(page.locator("[data-test=secret-books]")).toHaveAttribute("data-state", "not-started");
+  await expect(page.locator(hint)).toHaveCount(0);
+  await page.locator(mapButton).click();
   const colours = await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
   expect(Object.keys(colours).sort()).toEqual(SPOT_IDS.slice().sort());
   for (const id of SPOT_IDS) expect(colours[id], id).toBeCloseTo(0.1);
@@ -131,4 +147,64 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
   await page.keyboard.press("Space");
   await waitForTown(page);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels)).toEqual(colours);
+});
+
+test("the discovery hint appears once in the festival unlock card", async ({ page }) => {
+  test.setTimeout(180_000);
+  const save = presetSave("festival", { ...defaults().settings, mic: false });
+  await page.addInitScript((seed) => {
+    if (!sessionStorage.getItem("festival-seeded")) {
+      localStorage.setItem("ms.save.v1", JSON.stringify(seed));
+      sessionStorage.setItem("festival-seeded", "1");
+    }
+  }, save);
+  await page.goto("/?e2e=1&speed=5");
+  await page.locator("[data-test=continue]").click();
+  await waitForTown(page);
+  const festivalDone = () => page.evaluate(() => (window.__ms as unknown as Api).game.save.gym.steps.includes("festival"));
+  expect(await festivalDone(), precondition("the festival has yet to start")).toBe(false);
+  await expect(page.locator(hint)).toHaveCount(0);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.travelTo("gym")),
+    precondition("the festival-ready gym is open")).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__ms.state().area),
+    { message: precondition("the player arrived at the gym"), timeout: 20_000 }).toBe("gym");
+
+  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  const complete = page.locator("[data-test=complete-next]");
+  const answer = page.locator(".ask .say-card.tappable").first();
+  // "Start the sports festival!" offers distractors: tap the right card.
+  const letsPlay = page.locator('.ask:not(.hidden) [data-phrase="letsPlay"]');
+  const home = page.locator("[data-test=town]");
+  const card = page.locator("[data-test=unlock-card]");
+  let left = false;
+  await expect.poll(async () => {
+    if (await card.isVisible()) return true;
+    if (await complete.isVisible()) await complete.click();
+    else if (await letsPlay.isVisible()) await letsPlay.click();
+    else if (await answer.isVisible()) await answer.click();
+    else if (await next.isVisible()) await next.click();
+    else if (!left && await page.evaluate(() => {
+      const { game } = window.__ms as unknown as Api;
+      return game.area === "gym" && !game.scripting && game.save.gym.steps.includes("festival");
+    })) {
+      await home.click();
+      left = true;
+    }
+    return false;
+  }, { message: precondition("the festival ends and opens its unlock card"), timeout: 120_000, intervals: [150, 300] }).toBe(true);
+  expect(await festivalDone(), precondition("the festival completion is recorded")).toBe(true);
+  await expect(page.locator(hint)).toHaveCount(1);
+  await expect(page.locator(hint)).toContainText("Magic Town still has secrets! Look around and see what else you can create!");
+  await expect(page.locator(hint)).toContainText("まちには まだ ひみつが あるよ！ さがしてみよう！");
+  await page.locator("[data-test=unlock-next]").click();
+  await waitForTown(page);
+  await expect(page.locator(journal)).toBeVisible();
+  await expect(page.locator(hint)).toHaveCount(0);
+  await page.reload();
+  await page.locator("[data-test=continue]").click();
+  await waitForTown(page);
+  expect(await festivalDone(), precondition("the saved festival survived reload")).toBe(true);
+  await page.locator(mapButton).click();
+  await expect(page.locator(journal), precondition("the journal is visible after reload")).toBeVisible();
+  await expect(page.locator(hint)).toHaveCount(0);
 });

@@ -1,9 +1,62 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
-import { postgameDefaults, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID } from "./postgame.ts";
-import { defaults, sanitize } from "./save.ts";
+import { FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID } from "./postgame.ts";
+import { defaults, load, sanitize, saveFlowerBook } from "./save.ts";
 
 const art: Art = { w: 100, h: 100, lw: 9, strokes: [{ c: "#222222", p: [10, 10, 90, 90] }] };
+const designs = Array.from({ length: FLOWER_BOOK_CAPACITY + 1 }, (_, i) => ({ ...art, w: art.w + i }));
+
+describe("Flower Book", () => {
+  it("keeps old four-design saves and their numeric assignments", () => {
+    const flowers = { beds: [3, null, 1, 0, 3, 2], designs: designs.slice(0, 4) };
+    expect(sanitizePostgame({ flowers }).flowers).toEqual(flowers);
+  });
+
+  it("keeps six distinct beds and extra designs, bounded by the book capacity", () => {
+    const beds = [0, 1, 2, 3, 4, 5];
+    for (const length of [6, 9, designs.length]) {
+      const flowers = { beds, designs: designs.slice(0, length) };
+      expect(sanitizePostgame({ flowers }).flowers).toEqual({ beds, designs: flowers.designs.slice(0, FLOWER_BOOK_CAPACITY) });
+    }
+  });
+
+  it("drops invalid references and preserves which designs surviving beds use", () => {
+    const flowers = { beds: [3, 2, 1, 24, -1, 1.5], designs: [designs[0], null, designs[1], designs[2]] };
+    expect(sanitizePostgame({ flowers }).flowers).toEqual({ beds: [2, 1, null, null, null, null], designs: designs.slice(0, 3) });
+  });
+
+  it("protects planted designs and re-indexes all beds after an unused design is removed", () => {
+    const flowers = { beds: [3, 1, null, 1, 3, 0], designs: designs.slice(0, 4) };
+    expect(removeFlowerDesign(flowers, 1)).toBeNull();
+    expect(removeFlowerDesign(flowers, 2)).toEqual({ beds: [2, 1, null, 1, 2, 0], designs: [designs[0], designs[1], designs[3]] });
+    expect(flowers.beds).toEqual([3, 1, null, 1, 3, 0]);
+  });
+
+  it("keeps the previous in-memory and persisted book when storage refuses a replacement", () => {
+    const save = defaults();
+    let text = "";
+    let refuse = false;
+    const storage: Storage = {
+      length: 1,
+      clear: () => { text = ""; },
+      key: () => null,
+      removeItem: () => { text = ""; },
+      setItem: (_key: string, value: string) => {
+        if (refuse) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        text = value;
+      },
+      getItem: () => text
+    };
+    const first = { beds: [0, null, null, null, null, null], designs: [art] };
+    const replacement = { beds: [1, null, null, null, null, null], designs: designs.slice(0, 2) };
+    expect(saveFlowerBook(storage, save, first)).toBe(true);
+    refuse = true;
+    expect(saveFlowerBook(storage, save, replacement)).toBe(false);
+    expect(saveFlowerBook(null, save, replacement)).toBe(false);
+    expect(save.postgame.flowers).toBe(first);
+    expect(load(storage).postgame.flowers).toEqual(first);
+  });
+});
 
 describe("postgame save", () => {
   it("an old save without the section gets every spot unrestored, other progress kept", () => {

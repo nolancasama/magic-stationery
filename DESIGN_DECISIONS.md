@@ -1145,9 +1145,15 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
 - **Discovery states are derived from the save, no new progress fields**: not started / started (art saved, not
   finished) / done. Markers live on the 🗺️ map with a compact list there (the "journal"), not as sparkles in the 3D town.
   The festival hint is one line added to the existing unlock announcement, shown once.
+  The journal lists seven activities. A single Flowerbeds marker points to the first unfinished bed and moves as
+  beds are planted. The hint follows the transition of the saved festival step and also appears if an older save
+  already finished both shops before holding the festival.
 - **Flower Book keeps numeric design indices** (no switch to ids, so nothing to migrate); the four-design cap becomes a
   generous cap (24) guarded by the save's own success result; a design can be removed only when no bed uses it (beds
   re-indexed). A failed save says so and never shows success. Never substitute an older flower.
+  The book can hold unused designs drawn for later. Planting, adding and removing each save a candidate book before
+  updating the live book or world. If a saved drawing is corrupt, beds that referenced it are cleared and beds
+  referencing surviving drawings are re-indexed to keep their artwork.
 - **Bus door: min 1.5 m clear height (1.7 preferred), 0.7 m wide, sill within a step of the road**, all measured inside
   the drawn silhouette at world scale; it must also clear Mr. Sato's height. The opening is a real hole in the extruded
   profile lined with a dark interior box, so the doorway is open, not a painted rectangle. Validation is a pure function
