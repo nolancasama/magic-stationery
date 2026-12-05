@@ -8,12 +8,14 @@
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
+import { silhouette } from "../../draw/silhouette.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
 import { DrawnBus, drawBusGuide } from "../../world/town/bus.ts";
 import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
-import { BUS_END_X, BUS_LENGTH, BUS_START_X, BUS_WIDTH, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
+import { BUS_END_X, BUS_START_X, BUS_STOP_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
+import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, legacyBusFit } from "./busFit.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
 import { BUS_KERB_Z, townTraffic } from "./traffic.ts";
 
@@ -26,6 +28,8 @@ const NEAR_STOP = 12;
 const RETURN_MIN = 70, RETURN_SPAN = 80;
 
 let bus: DrawnBus | null = null;
+let preview = false;
+let crossing = false;
 const cycle: BusCycle = newBusCycle();
 /** The passenger's part of a visit: idle, walking, or done. */
 let exchange: "idle" | "walking" | "done" = "idle";
@@ -35,20 +39,27 @@ let idleIn = 4;
 let token = 0;
 
 const stopView = () => townView({ x: BUS_STOP.x + 1.2, z: 9.6 }, { back: 7.5, up: 4.4, lookUp: 1.0, dx: 1.5 });
+const reserveTraffic = () => townTraffic.request("bus", { minX: BUS_END_X - 4, maxX: BUS_START_X + 4 }, performance.now());
 
 function ensureBus(g: Game) {
   const art = g.save.postgame.bus.art;
   if (!art) return null;
-  if (!bus) bus = new DrawnBus(art);
-  else if (bus.art !== art) bus.setArt(art);
+  if (bus?.art !== art) {
+    const shape = silhouette(art);
+    if (!shape) return null;
+    const result = checkBus(art, shape);
+    bus?.dispose();
+    bus = new DrawnBus(art, shape, result.fit ?? legacyBusFit(art, shape), !result.ok);
+  }
   if (bus.root.parent !== g.town.scene) g.town.scene.add(bus.root);
-  bus.root.visible = cycle.phase !== "gone";
+  bus.root.visible = preview || cycle.phase !== "gone";
   return bus;
 }
 
 function seat(g: Game) {
   const c = g.cast.sato;
   c.stop();
+  c.tuckArms = false;
   c.collide = null;
   g.town.scene.add(c.root);
   c.place(SEAT.x, SEAT.z, 0);
@@ -59,6 +70,8 @@ function seat(g: Game) {
 function hidePassenger(g: Game) {
   const c = g.cast.sato;
   c.stop();
+  c.tuckArms = false;
+  c.position.y = 0;
   c.setBase("idle");
   c.root.removeFromParent();
 }
@@ -67,19 +80,44 @@ function hidePassenger(g: Game) {
 async function passengerExchange(g: Game, purpose: "drop" | "pick") {
   const my = token;
   const c = g.cast.sato;
-  const door = bus!.doorWorld();
-  const kerb = { x: door.x, z: BUS_KERB_Z + 0.35 };
+  const visiting = bus!;
+  const door = visiting.doorWorld();
+  const kerb = BUS_KERB_Z + 0.4;
+  const inside = door.z - 0.46;
+  const fit = visiting.fit;
+  const passable = fit.door.h >= DOOR_MIN_HEIGHT && fit.door.w >= DOOR_MIN_WIDTH &&
+    fit.door.bottom <= DOOR_MAX_SILL && fit.depth >= 0.9 &&
+    fit.wheels.x.every((x) => Math.abs(x - fit.door.x) >= fit.door.w / 2 + fit.wheels.r || fit.wheels.r * 2 < fit.door.bottom);
+  const cross = async (to: number, heading: number) => {
+    // With a running bus, the narrow step is a straight walk. Pavement traffic cannot steer
+    // the passenger into a jamb. Each foot reaches the floor height before crossing the sill.
+    c.place(door.x, c.position.z, heading);
+    c.tuckArms = true;
+    crossing = true;
+    setPassengerHeight(g);
+    const drive = c.driveCollide;
+    c.driveCollide = () => false;
+    try {
+      await c.walkTo(door.x, to);
+    } finally {
+      c.driveCollide = drive;
+    }
+    if (my !== token) return;
+    crossing = false;
+    c.tuckArms = false;
+  };
   exchange = "walking";
   if (purpose === "drop") {
     g.town.scene.add(c.root);
     c.collide = null;
     c.setBase("idle");
-    c.place(door.x, door.z - 0.25, 0);
+    c.place(door.x, passable ? inside : kerb, 0);
     // The passenger now belongs at the stop, whatever happens to this visit.
     g.save.postgame.bus.passenger = "bench";
     saveTown(g);
-    await c.walkTo(kerb.x, kerb.z);
+    if (passable) await cross(kerb, 0);
     if (my !== token) return;
+    c.position.y = 0;
     await c.walkTo(BENCH_FRONT.x, BENCH_FRONT.z);
     if (my !== token) return;
     exchange = "done";
@@ -88,9 +126,9 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
   } else {
     c.setBase("idle");
     c.place(BENCH_FRONT.x, BENCH_FRONT.z, 0);
-    await c.walkTo(kerb.x, kerb.z);
+    await c.walkTo(door.x, kerb);
     if (my !== token) return;
-    await c.walkTo(door.x, door.z - 0.2);
+    if (passable) await cross(inside, Math.PI);
     if (my !== token) return;
     hidePassenger(g);
     g.save.postgame.bus.passenger = "away";
@@ -99,10 +137,15 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
   }
 }
 
-function startVisit(g: Game, purpose: "drop" | "pick", force = false): boolean {
+function setPassengerHeight(g: Game) {
+  const c = g.cast.sato;
+  const z = c.position.z;
+  c.position.y = bus!.fit.door.bottom * THREE.MathUtils.clamp((BUS_KERB_Z + 0.4 - z) / 0.28, 0, 1);
+}
+
+function startVisit(g: Game, purpose: "drop" | "pick"): boolean {
   if (!ensureBus(g) || cycle.phase !== "gone") return false;
-  if (!townTraffic.request("bus", { minX: BUS_END_X - 4, maxX: BUS_START_X + 4 }, performance.now()) && !force) return false;
-  if (force) townTraffic.request("bus", { minX: BUS_END_X - 4, maxX: BUS_START_X + 4 }, performance.now());
+  if (!reserveTraffic()) return false;
   startBus(cycle, purpose);
   exchange = "idle";
   bus!.root.visible = true;
@@ -114,6 +157,8 @@ function startVisit(g: Game, purpose: "drop" | "pick", force = false): boolean {
 function endVisit() {
   townTraffic.release("bus");
   if (bus) bus.root.visible = false;
+  preview = false;
+  crossing = false;
   returnIn = RETURN_MIN + Math.random() * RETURN_SPAN;
   exchange = "idle";
   visitDone?.();
@@ -126,6 +171,8 @@ function snap(g: Game) {
   if (cycle.phase !== "gone") Object.assign(cycle, newBusCycle());
   townTraffic.release("bus");
   if (bus) bus.root.visible = false;
+  preview = false;
+  crossing = false;
   exchange = "idle";
   visitDone?.();
   visitDone = null;
@@ -133,14 +180,49 @@ function snap(g: Game) {
 }
 
 async function design(g: Game): Promise<boolean> {
+  // A Finish submission can populate this only after the physical checks pass.
+  let accepted: { art: ReturnType<typeof artFromDrawing>; shape: NonNullable<ReturnType<typeof silhouette>>; fit: DrawnBus["fit"] } | undefined;
   const out = await g.drawFree(townDrawSpot("bus", BUS_STOP, stopView()), {
     title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
     guide: drawBusGuide,
+    validate: (drawing) => {
+      const art = artFromDrawing(drawing);
+      const shape = silhouette(art);
+      const result = checkBus(art, shape);
+      if (result.ok && shape) {
+        accepted = { art, shape, fit: result.fit };
+        return null;
+      }
+      const problem = result.problems[0]!;
+      // Translate the cropped Art coordinate back to the child's paper.
+      const [x, y] = drawing.strokes[0].points[0];
+      const [cropX, cropY] = art.strokes[0].p;
+      return { ...problem, at: [problem.at[0] + x - cropX, problem.at[1] + y - cropY] };
+    },
     confirmCancel: async () => true
   });
-  if (!out) return false;
-  g.save.postgame.bus.art = artFromDrawing(out.drawing);
+  if (!out || !accepted) return false;
+  const { art, shape, fit } = accepted;
+  const my = token;
+  while (my === token && (cycle.phase !== "gone" || !reserveTraffic())) await wait(0.25);
+  if (my !== token) return false;
+
+  bus?.dispose();
+  bus = new DrawnBus(art, shape, fit, false);
+  g.town.scene.add(bus.root);
+  bus.pose(BUS_STOP_X, BUS_Z, 0, 0);
+  preview = true;
+  const x = bus.root.position.x;
+  g.townView = townView({ x, z: BUS_Z }, { back: 6.2, up: 2.8, lookUp: fit.height * 0.52, dx: -0.55 });
+  await wait(2);
+  if (my !== token) return false;
+  preview = false;
+  bus.root.visible = false;
+  townTraffic.release("bus");
+  g.townView = stopView();
+  g.save.postgame.bus.art = art;
   saveTown(g);
+  g.markDrawingSaved();
   return true;
 }
 
@@ -148,7 +230,10 @@ export async function run(g: Game, _index: number): Promise<void> {
   const pg = g.save.postgame.bus;
   g.townView = stopView();
   if (pg.restored) {
-    const pick = await shopMenu<"new">(g.ui, ["Make a new bus?", "あたらしい バスを つくる？"], [
+    const title: [string, string] = bus?.legacy
+      ? ["Let's make your bus even better!", "バスを もっと すてきに しよう！"]
+      : ["Make a new bus?", "あたらしい バスを つくる？"];
+    const pick = await shopMenu<"new">(g.ui, title, [
       { value: "new", test: "bus-new", label: ["Make a New Bus", "あたらしい バスを つくる"] }
     ], { cancel: ["Not now", "またね"] });
     if (pick && await design(g)) {
@@ -164,9 +249,14 @@ export async function run(g: Game, _index: number): Promise<void> {
   audio.magic();
   await wait(0.6);
   snap(g);
+  const my = token;
+  while (!startVisit(g, "drop")) {
+    await wait(0.25);
+    if (my !== token) return;
+  }
   const done = new Promise<void>((resolve) => { visitDone = resolve; });
-  startVisit(g, "drop", true);
   await done;
+  if (my !== token) return;
   await g.town.restoreSpot("busStop");
   pg.restored = true;
   pg.passenger = "bench";
@@ -211,6 +301,7 @@ export function townUpdate(g: Game, dt: number): void {
   }
   const before = cycle.x;
   if (cycle.phase === "exchange" && exchange === "idle" && canPass(cycle)) void passengerExchange(g, cycle.purpose);
+  if (crossing) setPassengerHeight(g);
   // Never drive through people: wait while anyone stands in the lane just ahead of the front.
   if ((cycle.phase === "arriving" || cycle.phase === "leaving") && laneBlocked(g)) return;
   stepBus(cycle, dt, exchange === "done");
@@ -219,7 +310,8 @@ export function townUpdate(g: Game, dt: number): void {
 }
 
 function laneBlocked(g: Game): boolean {
-  const front = cycle.x - BUS_LENGTH / 2;
+  if (!bus) return false;
+  const front = busRootX(cycle.x, bus.fit.door.x) - bus.fit.width / 2;
   const people = [g.player, ...Object.values(g.cast)];
   return people.some((c) => c !== g.cast.sato && c.root.parent === g.town.scene &&
     c.position.x < front + 0.3 && c.position.x > front - 3.2 &&
@@ -244,7 +336,14 @@ export async function townClick(g: Game, _object: THREE.Object3D): Promise<void>
 
 /** Debug/test surface. */
 export const busDebug = {
-  state: () => ({ phase: cycle.phase, purpose: cycle.purpose, x: cycle.x, door: cycle.door, exchange, returnIn, visible: !!bus?.root.visible, doorX: doorX(cycle), closed: bus?.closed, fit: bus?.fit, art: bus?.art }),
+  state: () => ({
+    phase: cycle.phase, purpose: cycle.purpose, x: cycle.x, door: cycle.door, exchange, returnIn,
+    visible: !!bus?.root.visible, doorX: doorX(cycle), closed: bus?.closed,
+    preview, crossing, legacy: bus?.legacy,
+    threshold: bus?.root.visible ? bus.doorWorld() : null,
+    fit: bus?.fit ? structuredClone(bus.fit) : undefined,
+    art: bus?.art ? structuredClone(bus.art) : undefined
+  }),
   /** Bring the next return visit forward. */
   soon: () => { returnIn = 0; }
 };

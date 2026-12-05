@@ -67,7 +67,15 @@ export interface FreeDrawing {
   fitBase?: { x: number; y: number; w: number; h: number };
   /** Faint guide lines under the drawing (a toy's outline, where its wheels go); never part of it. */
   guide?: (g: CanvasRenderingContext2D, W: number, H: number) => void;
+  /** Reject Finish in place with a message and a marker in canvas pixels. */
+  validate?: (drawing: Drawing) => DrawingProblem | null;
   confirmCancel?: () => Promise<boolean>;
+}
+
+export interface DrawingProblem {
+  en: string;
+  ja: string;
+  at: Point;
 }
 
 export interface Guess {
@@ -121,6 +129,7 @@ export class DrawPanel {
   private current: DrawnStroke | null = null;
   private color: Crayon = INK;
   private spec: DrawSpec | null = null;
+  private problem: DrawingProblem | null = null;
   private help = 0;
   private resolve: ((e: DrawEvent) => void) | null = null;
   private confirmingCancel = false;
@@ -254,6 +263,7 @@ export class DrawPanel {
 
   open(spec: DrawSpec) {
     this.spec = spec;
+    this.problem = null;
     const base = spec.free?.base;
     this.strokes = base ? base.strokes.map((st) => ({ color: st.color, points: st.points.slice(), width: st.width })) : [];
     this.fills = base?.fills ? base.fills.map((f) => ({ ...f })) : [];
@@ -596,10 +606,23 @@ export class DrawPanel {
     const g = this.stencil.getContext("2d") as CanvasRenderingContext2D;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.stencil.width, this.stencil.height);
+    this.stencil.toggleAttribute("data-problem", !!this.problem);
     const guide = this.spec?.free?.guide;
-    if (guide) {
+    if (guide || this.problem) {
       g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      guide(g, this.stencil.width / this.dpr, this.stencil.height / this.dpr);
+      const w = this.stencil.width / this.dpr, h = this.stencil.height / this.dpr;
+      guide?.(g, w, h);
+      if (this.problem) {
+        const r = 18;
+        const [x, y] = this.problem.at;
+        g.beginPath();
+        g.arc(Math.max(r, Math.min(w - r, x)), Math.max(r, Math.min(h - r, y)), r, 0, 2 * Math.PI);
+        g.fillStyle = "rgba(255,167,38,0.27)";
+        g.fill();
+        g.strokeStyle = "#d84315";
+        g.lineWidth = 3;
+        g.stroke();
+      }
       g.setTransform(1, 0, 0, 1, 0, 0);
       return;
     }
@@ -637,6 +660,10 @@ export class DrawPanel {
     this.redraw();
     this.finishBtn.classList.toggle("ready", !!this.spec?.free);
     this.setBubble("Let's draw!", "");
+    if (this.problem) {
+      this.problem = null;
+      this.drawStencil();
+    }
   }
 
   private pick(c: Crayon, user: boolean) {
@@ -708,8 +735,18 @@ export class DrawPanel {
       this.feedback("Draw something first!", "まず なにか かいてね！");
       return;
     }
+    const drawing = this.drawing;
+    if (this.spec?.free?.validate) {
+      this.problem = this.spec.free.validate(drawing);
+      this.drawStencil();
+      if (this.problem) {
+        this.feedback(this.problem.en, this.problem.ja);
+        void tts.speak(this.problem.en, PEN_VOICE);
+        return;
+      }
+    }
     window.clearTimeout(this.guessTimer);
-    this.emit({ kind: "finish", drawing: this.drawing, rect: this.canvasRect });
+    this.emit({ kind: "finish", drawing, rect: this.canvasRect });
   }
 
   /** Accepted: the lines glow and the word pops. */
