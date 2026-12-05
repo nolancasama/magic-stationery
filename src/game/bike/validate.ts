@@ -5,7 +5,7 @@
  */
 import type { BikeDesign, P } from "../postgame.ts";
 import { wheelContour, type WheelContourResult } from "./contour.ts";
-import { bikeCrank, bikeScale, bikeSteering } from "./layout.ts";
+import { bikeCrank, bikeScale, bikeSteering, handlebarRegion, seatRegion, type PlacementRegion } from "./layout.ts";
 
 /** Effective radii differing by more than this fraction read as "different wheels". */
 export const WHEEL_SIZE_DIFFERENCE = 0.2;
@@ -33,6 +33,7 @@ export interface Validation {
   status: "complete" | "imperfect" | "incomplete";
   problems: Problem[];
   wheels: { rear: WheelContourResult; front: WheelContourResult };
+  placement: { seat: PlacementRegion; bars: PlacementRegion };
 }
 
 type Seg = [P, P];
@@ -107,6 +108,9 @@ export function validate(design: BikeDesign): Validation {
   const scale = bikeScale(design);
   const rear = wheelContour(design.rear, scale);
   const front = wheelContour(design.front, scale);
+  const wheels = { rear, front };
+  const seat = seatRegion(design, wheels);
+  const bars = handlebarRegion(design, wheels, seat.clamp(design.seat));
   const problems: Problem[] = [...wheelProblems("rear", rear), ...wheelProblems("front", front)];
   // Off-centre hubs (in metres via the contour's hub-relative coordinates).
   for (const [part, r] of [["rear", rear], ["front", front]] as const) {
@@ -129,6 +133,14 @@ export function validate(design: BikeDesign): Validation {
   if (!pieces.length) {
     frameBad("frameMissing", { x: (rearHub.x + frontHub.x) / 2, y: crank.y - 60 }, "Draw the frame!", "フレームを かこう！");
   } else {
+    const seatProblem = seat.problem(design.seat);
+    const barsProblem = bars.problem(design.bars);
+    if (seatProblem === "low") frameBad("seatLow", design.seat, "Move the seat higher!", "サドルを もっと うえに！", "seat");
+    if (seatProblem === "high") frameBad("seatHigh", design.seat, "Move the seat lower!", "サドルを もっと したに！", "seat");
+    if (seatProblem === "far") frameBad("seatFar", design.seat, "Move the seat closer to the pedals!", "サドルを ペダルに ちかづけよう！", "seat");
+    if (barsProblem === "low") frameBad("barsLow", design.bars, "Move the handlebars higher!", "ハンドルを もっと うえに！", "bars");
+    if (barsProblem === "far") frameBad("barsFar", design.bars, "The handlebars are too far away!", "ハンドルが とおすぎるよ！", "bars");
+    if (barsProblem === "close") frameBad("barsClose", design.bars, "Move the handlebars forward!", "ハンドルを もっと まえに！", "bars");
     const toRear = pieces.filter((p) => near(rearHub, p, FRAME_REACH));
     const toFront = pieces.filter((p) => near(frontHub, p, FRAME_REACH) || near(steering, p, FRAME_REACH));
     const main = toRear.find((p) => toFront.includes(p));
@@ -144,5 +156,5 @@ export function validate(design: BikeDesign): Validation {
     }
   }
   const status = problems.some((p) => p.severity === "incomplete") ? "incomplete" : problems.length ? "imperfect" : "complete";
-  return { status, problems, wheels: { rear, front } };
+  return { status, problems, wheels, placement: { seat, bars } };
 }

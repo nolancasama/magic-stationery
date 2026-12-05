@@ -6,6 +6,8 @@ import {
 
 export const BIKE_SAMPLE_WHEELS = ["circle", "oval", "offset", "irregular", "mixed"] as const;
 export type BikeSampleWheel = typeof BIKE_SAMPLE_WHEELS[number];
+export const BIKE_SAMPLE_FITTINGS = ["low-bars", "high-bars", "low-fittings", "step-through"] as const;
+export type BikeSampleFitting = typeof BIKE_SAMPLE_FITTINGS[number];
 
 function artwork(lw: number, strokes: ArtStroke[]): Art {
   return { w: BIKE_CANVAS_WIDTH, h: BIKE_CANVAS_HEIGHT, lw, strokes };
@@ -47,4 +49,28 @@ export function sampleBikeDesign(kind: BikeSampleWheel = "circle"): BikeDesign {
     line("#e26462", steering, DEFAULT_BARS)
   ]);
   return { rear, front, frame, seat: { ...DEFAULT_SEAT }, bars: { ...DEFAULT_BARS } };
+}
+
+/** Ergonomics fixtures keep the fittings on the ink, including designs that fail the fit check. */
+export function sampleBikeFitting(fitting: BikeSampleFitting): BikeDesign {
+  const design = sampleBikeDesign();
+  const [frame, seatTube, fork, seatPost, stem] = design.frame.strokes;
+  if (fitting === "step-through") {
+    const rear = design.rear.hub;
+    const front = design.front.hub;
+    const crank = bikeCrank(rear, front);
+    const steering = bikeSteering(rear, front);
+    frame.p = [rear.x, rear.y, 348, 143, 373, 207, 400, 240, 445, 243, 514, 215, steering.x, steering.y,
+      crank.x, crank.y, rear.x, rear.y];
+    return design;
+  }
+  if (fitting === "low-fittings") {
+    design.seat = { x: 350, y: 178 };
+    seatPost.p = [seatTube.p[0], seatTube.p[1], design.seat.x, design.seat.y];
+    design.bars = { x: 565, y: 205 };
+  } else {
+    design.bars = fitting === "low-bars" ? { x: 530, y: 133 } : { x: 520, y: 38 };
+  }
+  stem.p = [fork.p[0], fork.p[1], design.bars.x, design.bars.y];
+  return design;
 }

@@ -4,10 +4,11 @@ import { CRAYONS, DEFAULT_WIDTH, INK, PEN_WIDTHS } from "../draw/drawing.ts";
 import { wheelOutline } from "../game/bike/contour.ts";
 import { eraseArt } from "../game/bike/erase.ts";
 import {
-  BIKE_CANVAS_HEIGHT, BIKE_CANVAS_WIDTH, DEFAULT_BARS, DEFAULT_SEAT, FRONT_HUB, REAR_HUB, bikeCrank, bikeSteering
+  BIKE_CANVAS_HEIGHT, BIKE_CANVAS_WIDTH, DEFAULT_BARS, DEFAULT_SEAT, FRONT_HUB, REAR_HUB,
+  bikeCrank, bikeRegionSplit, bikeSteering, handlebarRegion, type PlacementRegion
 } from "../game/bike/layout.ts";
 import { sample } from "../game/bike/physics.ts";
-import { validate, type Problem } from "../game/bike/validate.ts";
+import { validate, type Problem, type Validation } from "../game/bike/validate.ts";
 import type { BikeDesign, P } from "../game/postgame.ts";
 import { h } from "./dom.ts";
 import "./bikeDesigner.css";
@@ -16,6 +17,7 @@ type Stage = 1 | 2 | 3;
 type Wheel = "rear" | "front";
 type Layer = Wheel | "frame";
 type Handle = Wheel | "seat" | "bars";
+type Fitting = "seat" | "bars";
 type Gesture =
   | { kind: "ink"; id: number; layer: Layer; stroke: ArtStroke; latched: boolean }
   | { kind: "erase"; id: number; layer: Layer; last: P; changed: boolean; latched: boolean }
@@ -45,8 +47,18 @@ const HANDLES: Record<Handle, [string, string]> = {
   rear: ["Rear hub", "うしろの タイヤの ちゅうしん"], front: ["Front hub", "まえの タイヤの ちゅうしん"],
   seat: ["Seat", "サドル"], bars: ["Handlebars", "ハンドル"]
 };
+const FITTINGS = ["seat", "bars"] as const;
+const LAYER_LABELS: Record<Layer, [string, string]> = {
+  rear: ["Rear Wheel", "うしろの タイヤ"], front: ["Front Wheel", "まえの タイヤ"], frame: ["Frame", "フレーム"]
+};
 const ja = (label: string) => h("span", { class: "ja", lang: "ja" }, label);
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
+interface LabelBox extends P { w: number; h: number }
+
+function overlaps(a: LabelBox, b: LabelBox, gap = 0) {
+  return a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+}
 
 /** A full-screen editor over the caller's scene. The caller can then run the test ride. */
 export function openBikeDesigner(parent: HTMLElement, options: DesignerOptions = {}): Promise<BikeDesign | null> {
@@ -73,6 +85,9 @@ class BikeDesigner {
   private seat: P;
   private bars: P;
   private readonly handles: Record<Handle, HTMLButtonElement>;
+  private readonly labels: Record<Fitting, HTMLSpanElement>;
+  private readonly boardResize = new ResizeObserver(() => { if (this.stage === 3) this.schedulePaint(); });
+  private placement: { wheels: Validation["wheels"]; seat: PlacementRegion; bars: PlacementRegion; forSeat: P } | null = null;
   private readonly filledArt: Partial<Record<Layer, { art: Art; canvas: HTMLCanvasElement }>> = {};
   private stage: Stage;
   private help = false;
@@ -117,6 +132,7 @@ class BikeDesigner {
     this.handles = {
       rear: this.marker("rear"), front: this.marker("front"), seat: this.marker("seat"), bars: this.marker("bars")
     };
+    this.labels = { seat: this.fittingLabel("seat"), bars: this.fittingLabel("bars") };
     this.stage = options.stage ?? 1;
     this.checked = options.showProblems ?? false;
     this.touchpad = options.touchpadPen ?? false;
@@ -128,6 +144,8 @@ class BikeDesigner {
     parent.append(this.dialog);
     this.show(this.stage);
     this.dialog.showModal();
+    if (this.stage === 3) this.positionLabels();
+    this.boardResize.observe(this.board);
   }
 
   private blank(): Art {
@@ -173,6 +191,13 @@ class BikeDesigner {
     return marker;
   }
 
+  private fittingLabel(fitting: Fitting) {
+    const [label, translation] = HANDLES[fitting];
+    const badge = h("span", { class: "bike-fitting-label", "data-test": `bike-${fitting}-label`, "aria-hidden": "true" }, label, " ", ja(translation));
+    this.board.append(badge);
+    return badge;
+  }
+
   private show(stage: Stage) {
     this.finish();
     this.cursor = null;
@@ -186,10 +211,13 @@ class BikeDesigner {
       this.redraw();
     });
     help.setAttribute("aria-pressed", String(this.help));
-    const panel = h("div", { class: "bike-editor" }, this.board);
+    const layers = stage === 1 ? ["rear", "front"] as const : ["frame"] as const;
+    const paper = h("div", { class: "bike-paper" }, stage === 3 ? null : h("div", {
+      class: "bike-region-headers", "data-test": "bike-region-headers",
+      style: { gridTemplateColumns: stage === 1 ? `${100 * bikeRegionSplit(this.w) / this.w}% 1fr` : "1fr" }
+    }, ...layers.map((layer) => this.inkActions(layer))), this.board);
+    const panel = h("div", { class: "bike-editor" }, paper);
     if (stage !== 3) panel.append(this.penTools(), this.padHint);
-    if (stage === 1) panel.append(h("div", { class: "bike-wheel-actions" }, this.inkActions("rear"), this.inkActions("front")));
-    if (stage === 2) panel.append(h("div", { class: "bike-frame-actions" }, this.inkActions("frame")));
     const engineering = this.button("Engineering view", "しくみを みる", "engineering", () => {
       this.engineering = !this.engineering;
       engineering.setAttribute("aria-expanded", String(this.engineering));
@@ -281,21 +309,20 @@ class BikeDesigner {
   }
 
   private inkActions(layer: Layer) {
-    const label = layer === "rear" ? ["Rear wheel", "うしろの タイヤ"] : layer === "front" ? ["Front wheel", "まえの タイヤ"] : ["Frame", "フレーム"];
-    return h("div", { class: "bike-ink-actions", role: "group", "aria-label": label[0] },
-      h("span", {}, label[0], ja(label[1])),
-      this.button("Undo", "もどす", `${layer}-undo`, () => this.undo(layer)),
-      this.button("Clear", "ぜんぶ けす", `${layer}-clear`, () => {
-        this.finish();
-        if (!this.layers[layer].art.strokes.length) return;
-        this.setInk(layer, this.blank());
-        if (layer !== "frame") {
-          delete this.hubOverrides[layer];
-          this.hubs[layer] = this.guidePoint(layer === "rear" ? REAR_HUB : FRONT_HUB);
-        }
-        this.refresh();
-      })
-    );
+    const [label, translation] = LAYER_LABELS[layer];
+    const clear = this.button("Clear", "ぜんぶ けす", `${layer}-clear`, () => {
+      this.finish();
+      if (!this.layers[layer].art.strokes.length) return;
+      this.setInk(layer, this.blank());
+      if (layer !== "frame") {
+        delete this.hubOverrides[layer];
+        this.hubs[layer] = this.guidePoint(layer === "rear" ? REAR_HUB : FRONT_HUB);
+      }
+      this.refresh();
+    });
+    return h("div", { class: "bike-ink-actions", role: "group", "aria-label": label, "data-test": `bike-${layer}-header` },
+      h("span", { class: "bike-region-title" }, label, " / ", ja(translation)),
+      h("div", { class: "bike-region-buttons" }, this.button("Undo", "もどす", `${layer}-undo`, () => this.undo(layer)), clear));
   }
 
   private setInk(layer: Layer, art: Art) {
@@ -331,13 +358,24 @@ class BikeDesigner {
     return handle === "rear" || handle === "front" ? this.hubs[handle] : this[handle];
   }
 
+  private markerPoint(handle: Handle): P {
+    const at = this.handlePoint(handle);
+    if (handle === "rear" || handle === "front" || (at.x >= 0 && at.x <= this.w && at.y >= 0 && at.y <= this.ht)) return at;
+    // Keep imported off-paper fittings selectable while reporting their saved position.
+    const margin = Math.min(12 * this.scale, this.ht / 2);
+    return { x: clamp(at.x, margin, this.w - margin), y: clamp(at.y, margin, this.ht - margin) };
+  }
+
   private moveHandle(handle: Handle, point: P) {
     const margin = Math.min(12 * this.scale, this.ht / 2);
     const at = { x: clamp(point.x, margin, this.w - margin), y: clamp(point.y, margin, this.ht - margin) };
     if (handle === "rear" || handle === "front") {
       this.hubOverrides[handle] = at;
       this.hubs[handle] = at;
-    } else this[handle] = at;
+    } else {
+      const region = this.placement?.[handle];
+      if (region?.outline.length) this[handle] = region.clamp(at);
+    }
   }
 
   private bindBoard() {
@@ -358,10 +396,10 @@ class BikeDesigner {
       const handle = (event.target as HTMLElement).dataset.handle as Handle | undefined;
       if (handle) {
         (event.target as HTMLElement).focus({ preventScroll: true });
-        const start = this.handlePoint(handle);
+        const start = this.markerPoint(handle);
         this.gesture = { kind: "handle", id: event.pointerId, handle, offset: { x: start.x - at.x, y: start.y - at.y } };
       } else if (this.stage !== 3) {
-        const layer = this.stage === 2 ? "frame" : at.x < this.w / 2 ? "rear" : "front";
+        const layer = this.stage === 2 ? "frame" : at.x < bikeRegionSplit(this.w) ? "rear" : "front";
         if (this.tool === "pen" && this.layers[layer].art.strokes.length >= 200) return;
         const latched = this.touchpad && event.pointerType === "mouse";
         if (this.tool === "eraser") this.gesture = { kind: "erase", id: event.pointerId, layer, last: at, changed: false, latched };
@@ -465,6 +503,7 @@ class BikeDesigner {
   private refresh() {
     const design = this.design();
     const result = validate(design);
+    this.placement = this.stage === 3 ? { ...result.placement, wheels: result.wheels, forSeat: this.seat } : null;
     const data = this.dialog.dataset;
     data.status = result.status;
     for (const layer of ["rear", "front", "frame"] as const) {
@@ -533,6 +572,7 @@ class BikeDesigner {
     g.clearRect(0, 0, this.w, this.ht);
     g.lineCap = g.lineJoin = "round";
     if (this.stage === 1) this.wheelZones(g);
+    if (this.stage === 3) this.placementGuides(g);
     this.drawBike(g, this.stage > 1, this.stage === 3);
     if (this.stage === 2) {
       this.drawHub(g, this.hubs.rear);
@@ -554,11 +594,14 @@ class BikeDesigner {
     for (const handle of Object.keys(this.handles) as Handle[]) {
       const marker = this.handles[handle];
       const point = this.handlePoint(handle);
+      const markerAt = this.markerPoint(handle);
       marker.hidden = this.stage !== (handle === "rear" || handle === "front" ? 1 : 3);
-      marker.style.left = `${100 * point.x / this.w}%`;
-      marker.style.top = `${100 * point.y / this.ht}%`;
+      marker.style.left = `${100 * markerAt.x / this.w}%`;
+      marker.style.top = `${100 * markerAt.y / this.ht}%`;
       this.dialog.dataset[handle] = `${point.x.toFixed(2)},${point.y.toFixed(2)}`;
     }
+    for (const fitting of FITTINGS) this.labels[fitting].hidden = this.stage !== 3;
+    if (this.stage === 3) this.positionLabels();
     const p = this.previewPaint;
     p.setTransform(this.preview.width / this.w, 0, 0, this.preview.height / this.ht, 0, 0);
     p.clearRect(0, 0, this.w, this.ht);
@@ -566,11 +609,81 @@ class BikeDesigner {
     this.drawBike(p, true, !!this.layers.frame.art.strokes.length);
   }
 
+  private positionLabels() {
+    const width = this.board.clientWidth, height = this.board.clientHeight;
+    if (!width || !height) return;
+    const edge = 4, gap = 6;
+    const handles = FITTINGS.map((fitting) => {
+      const at = this.markerPoint(fitting);
+      const w = this.handles[fitting].offsetWidth, h = this.handles[fitting].offsetHeight;
+      return { x: at.x * width / this.w - w / 2, y: at.y * height / this.ht - h / 2, w, h };
+    });
+    const candidates = FITTINGS.map((fitting, i) => {
+      const label = this.labels[fitting];
+      const w = label.offsetWidth, h = label.offsetHeight;
+      const handle = handles[i];
+      const at = (x: number, y: number): LabelBox => ({
+        x: clamp(x, edge, width - edge - w), y: clamp(y, edge, height - edge - h), w, h
+      });
+      const beside = handle.y + (handle.h - h) / 2;
+      const left = at(handle.x - w - gap, beside);
+      const right = at(handle.x + handle.w + gap, beside);
+      const centre = handle.x + (handle.w - w) / 2;
+      return [
+        ...(i === 0 ? [left, right] : [right, left]),
+        at(centre, handle.y - h - gap), at(centre, handle.y + handle.h + gap),
+        at(edge, edge), at(width - edge - w, edge),
+        at(edge, height - edge - h), at(width - edge - w, height - edge - h)
+      ].filter((box) => handles.every((handle) => !overlaps(box, handle)));
+    });
+    // Keep both badges at the closest preferred sides that fit together.
+    const positions = [candidates[0][0], candidates[1][0]];
+    let rank = Infinity;
+    candidates[0].forEach((seat, i) => candidates[1].forEach((bars, j) => {
+      if (i + j >= rank || overlaps(seat, bars, gap)) return;
+      positions[0] = seat;
+      positions[1] = bars;
+      rank = i + j;
+    }));
+    FITTINGS.forEach((fitting, i) => {
+      const box = positions[i];
+      if (!box) return;
+      this.labels[fitting].style.left = `${box.x}px`;
+      this.labels[fitting].style.top = `${box.y}px`;
+    });
+  }
+
+  private placementGuides(g: CanvasRenderingContext2D) {
+    const placement = this.placement;
+    if (!placement) return;
+    if (placement.forSeat !== this.seat) {
+      placement.bars = handlebarRegion(this.design(), placement.wheels, this.seat);
+      placement.forSeat = this.seat;
+    }
+    g.save();
+    g.lineWidth = 1.5 * this.scale;
+    g.setLineDash([5 * this.scale, 4 * this.scale]);
+    for (const fitting of FITTINGS) {
+      const outline = placement[fitting].outline;
+      if (!outline.length) continue;
+      g.beginPath();
+      g.moveTo(outline[0].x, outline[0].y);
+      for (let i = 1; i < outline.length; i++) g.lineTo(outline[i].x, outline[i].y);
+      g.closePath();
+      g.fillStyle = fitting === "seat" ? "#7256a815" : "#20877d15";
+      g.strokeStyle = fitting === "seat" ? "#7256a876" : "#20877d76";
+      g.fill();
+      g.stroke();
+    }
+    g.restore();
+  }
+
   private wheelZones(g: CanvasRenderingContext2D) {
     const inset = 8 * this.scale;
-    const width = this.w / 2 - inset * 2;
+    const split = bikeRegionSplit(this.w);
     for (const [i, center] of [REAR_HUB, FRONT_HUB].entries()) {
-      const x = this.w / 2 * i + inset;
+      const x = (i === 0 ? 0 : split) + inset;
+      const width = (i === 0 ? split : this.w - split) - inset * 2;
       g.beginPath();
       g.roundRect(x, inset, width, this.ht - inset * 2, 14 * this.scale);
       g.fillStyle = i === 0 ? "#f0f1fd" : "#edf8f3";
@@ -707,6 +820,7 @@ class BikeDesigner {
 
   private close(design: BikeDesign | null) {
     this.options.signal?.removeEventListener("abort", this.abort);
+    this.boardResize.disconnect();
     cancelAnimationFrame(this.raf);
     this.gesture = null;
     this.dialog.close();

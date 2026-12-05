@@ -6,16 +6,18 @@ import { Parts } from "../../world/parts.ts";
 import { CAST } from "../cast.ts";
 import { bikeWheelbase } from "./layout.ts";
 import { BIKE_FIXED_STEP, BIKE_RUN_DISTANCE, createBikeSim, sample } from "./physics.ts";
-import { BIKE_SAMPLE_WHEELS, sampleBikeDesign } from "./samples.ts";
+import { BIKE_SAMPLE_FITTINGS, BIKE_SAMPLE_WHEELS, sampleBikeDesign, sampleBikeFitting } from "./samples.ts";
 import { seatRider } from "./rider.ts";
 
 /** Standalone debug cutaway. The town and save lifecycle are handled by the game. */
 export function openBikeScene(app: HTMLElement, params: URLSearchParams) {
   const kind = BIKE_SAMPLE_WHEELS.find((name) => name === params.get("wheel")) ?? "circle";
-  let design = sampleBikeDesign(kind);
+  const fitting = BIKE_SAMPLE_FITTINGS.find((name) => name === params.get("fitting"));
+  const look = params.get("rider") === "hana" ? CAST.hana.look : CAST.player.look;
+  let design = fitting ? sampleBikeFitting(fitting) : sampleBikeDesign(kind);
   let sim = createBikeSim(design);
   let bike = buildDrawnBike(design);
-  let rider = seatRider(bike, CAST.player.look);
+  let rider = seatRider(bike, look);
   let run = sample(design);
 
   const scene = new THREE.Scene();
@@ -133,7 +135,7 @@ export function openBikeScene(app: HTMLElement, params: URLSearchParams) {
       design = result;
       sim = createBikeSim(design);
       bike = buildDrawnBike(design);
-      rider = seatRider(bike, CAST.player.look);
+      rider = seatRider(bike, look);
       scene.add(bike.group);
       run = sample(design);
       setFeedback();

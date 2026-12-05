@@ -4,17 +4,20 @@ import { renderArt, type Art } from "../draw/art.ts";
 import { canvasTexture } from "../draw/artTexture.ts";
 import { bikeCrank, bikeHeading, bikeScale } from "../game/bike/layout.ts";
 import type { BikeState } from "../game/bike/physics.ts";
+import { BIKE_RIDER } from "../game/bike/riderFit.ts";
 import type { BikeDesign, P } from "../game/postgame.ts";
 import { worldBasicMaterial, type RestoreUniforms } from "../world/materials.ts";
 import { Parts, type V3 } from "../world/parts.ts";
 
 export interface DrawnBike {
+  design: BikeDesign;
   group: THREE.Group;
   rearWheel: THREE.Group;
   frontWheel: THREE.Group;
   frame: THREE.Group;
   seatAnchor: THREE.Object3D;
   barsAnchor: THREE.Object3D;
+  crankAnchor: THREE.Object3D;
   /** Near (+Z) pedal, then far (−Z) pedal. */
   pedalAnchors: readonly [THREE.Object3D, THREE.Object3D];
   applyState(state: Readonly<BikeState>): void;
@@ -39,7 +42,7 @@ interface BikeTextures {
 
 const MAX_TEXTURE_SIZE = 384;
 const METRES_PER_CRANK_TURN = 2.5;
-const CRANK_ARM = 0.092;
+const { crankArm: CRANK_ARM, gripHalf, pedalHalf } = BIKE_RIDER;
 const TYRE_DETAIL = "#33354c";
 const METAL = "#74819a";
 const GRIP = "#42455f";
@@ -177,7 +180,7 @@ export function buildDrawnBike(design: BikeDesign, restore?: RestoreUniforms): D
   parts.rbox(0.24, 0.036, 0.135, 0.016, TYRE_DETAIL, { p: [seatAnchor.position.x, seatAnchor.position.y - 0.018, 0] }, 1);
   parts.cyl(0.012, 0.012, 0.29, METAL, { p: [barsAnchor.position.x, barsAnchor.position.y, 0], r: AXLE_ROTATION }, 8);
   for (const side of [-1, 1]) {
-    parts.cyl(0.02, 0.02, 0.074, GRIP, { p: [barsAnchor.position.x, barsAnchor.position.y, side * 0.126], r: AXLE_ROTATION }, 8);
+    parts.cyl(0.02, 0.02, 0.074, GRIP, { p: [barsAnchor.position.x, barsAnchor.position.y, side * gripHalf], r: AXLE_ROTATION }, 8);
   }
   addChain(parts, crank.position.x, crank.position.y);
   frame.add(parts.mesh(hardware));
@@ -188,7 +191,7 @@ export function buildDrawnBike(design: BikeDesign, restore?: RestoreUniforms): D
     crankParts.box(CRANK_ARM + 0.016, 0.023, 0.021, METAL, { p: [side * CRANK_ARM / 2, 0, side * 0.099] });
   }
   crank.add(crankParts.mesh(hardware));
-  const pedalAnchors = [at(crank, CRANK_ARM, 0, 0.146), at(crank, -CRANK_ARM, 0, -0.146)] as const;
+  const pedalAnchors = [at(crank, CRANK_ARM, 0, pedalHalf), at(crank, -CRANK_ARM, 0, -pedalHalf)] as const;
   const pedalGeometry = new Parts().box(0.082, 0.019, 0.102, TYRE_DETAIL).build();
   for (const pedal of pedalAnchors) pedal.add(new THREE.Mesh(pedalGeometry, hardware));
 
@@ -203,7 +206,7 @@ export function buildDrawnBike(design: BikeDesign, restore?: RestoreUniforms): D
 
   let disposed = false;
   return {
-    group, rearWheel, frontWheel, frame, seatAnchor, barsAnchor, pedalAnchors,
+    design, group, rearWheel, frontWheel, frame, seatAnchor, barsAnchor, crankAnchor: crank, pedalAnchors,
     applyState(state) {
       rearWheel.position.set(state.x, state.hR, 0);
       frontWheel.position.set(state.frontX, state.hF, 0);
