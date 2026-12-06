@@ -107,8 +107,24 @@ test("oval wheels ride bumpier than round ones; Finish restores once; Hana rides
   await expect.poll(async () => (await bike(page)).riding, { timeout: 40_000 }).toBeNull();
   await playUntil(page, () => page.locator("[data-test=bike-again]").isVisible());
   await expectClearRide(page);
-  // Finish: restored once.
+  // Finish: Hana thanks the child in shot, beside the bike (2026-12-06), then it is restored once.
+  await page.evaluate(() => {
+    const w = window as unknown as { thanks: unknown[] };
+    const { game, postgame: { bike } } = window.__ms as unknown as Api & { postgame: { bike: { thankSight(g: Game): unknown } } };
+    w.thanks = [];
+    const look = () => {
+      const line = document.querySelector(".dialogue:not(.hidden)")?.textContent ?? "";
+      if (line.includes("Thank you! I like my bicycle!")) w.thanks.push(bike.thankSight(game));
+      if (w.thanks.length < 6) setTimeout(look, 60);
+    };
+    look();
+  });
   await playUntil(page, async () => (await levels(page)).bike === 1 && !(await page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active)), ["bike-finish"]);
+  const thanks = await page.evaluate(() => (window as unknown as { thanks: { hanaVisible: boolean; hanaInFrame: boolean; bikeInFrame: boolean; clear: boolean }[] }).thanks);
+  expect(thanks.length, "Hana's thank-you line was seen").toBeGreaterThan(0);
+  // The camera moves before she walks over, so at every look during the line all of her and the bike are in shot.
+  expect(thanks.filter((s) => !(s.hanaVisible && s.hanaInFrame && s.bikeInFrame && s.clear))).toEqual([]);
+  if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/hana-thanks.png` });
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bike.restored)).toBe(true);
   // The town has its camera back.
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.townView ?? null)).toBeNull();

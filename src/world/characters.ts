@@ -26,7 +26,7 @@ export interface Look {
   scale?: number;
 }
 
-export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit";
+export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit" | "bow";
 
 const REACH_DOWN = new THREE.Vector3(0, -1, 0);
 const ARM_LENGTH = 0.29;
@@ -469,11 +469,47 @@ export class Character {
     return this.root.position;
   }
 
+  /**
+   * Bench sitting (2026-12-06): the seat top this character's waist rests on, or null (desk
+   * sitting and standing). The lift towards it is eased, so sitting down and getting up move.
+   */
+  private benchSeatY: number | null = null;
+  private benchLift = 0;
+  get benchSeat(): number | null {
+    return this.benchSeatY;
+  }
+
+  /** Sit on a bench: root at (x, z), facing (faceX, faceZ), waist on a seat `seatY` high. */
+  sitAt(x: number, z: number, faceX: number, faceZ: number, seatY: number) {
+    this.stop();
+    this.place(x, z, Math.atan2(faceX - x, faceZ - z));
+    this.benchSeatY = seatY;
+    this.setBase("sit");
+  }
+
+  /** Get up from a bench where you are (the eased lift lowers the body back onto the feet). */
+  standUp() {
+    if (this.benchSeatY === null && this.basePose !== "sit") return;
+    this.benchSeatY = null;
+    this.setBase("idle");
+  }
+
+  /** The hips' height above the ground (world units): for tests and seat checks. */
+  get hipHeight(): number {
+    return this.root.position.y + this.model.position.y + this.legL.position.y * this.model.scale.y;
+  }
+
+  /** The bottom of the waist band (world units), which rests on a bench seat. */
+  get seatContactY(): number {
+    return this.root.position.y + this.model.position.y + WAIST.bottom * this.model.scale.y;
+  }
+
   place(x: number, z: number, heading = 0) {
     this.root.position.set(x, 0, z);
     this.heading = this.headingGoal = heading;
     this.root.rotation.y = heading;
     if (this.basePose === "sit") this.basePose = "idle";
+    this.benchSeatY = null;
     this.pose = this.basePose;
     this.poseUntil = 0;
     this.hop = 0;
@@ -513,6 +549,8 @@ export class Character {
   }
 
   setBase(pose: Pose) {
+    // Any other base pose leaves the bench (a later desk "sit" is not a bench sit).
+    if (pose !== "sit") this.benchSeatY = null;
     this.basePose = pose;
     if (this.poseUntil <= this.time) this.pose = pose;
   }
@@ -572,7 +610,11 @@ export class Character {
     }
   }
 
+  /** Debug: why the last walk ended. */
+  walkEnd = "";
+
   walkTo(x: number, z: number): Promise<void> {
+    if (this.arrive) this.walkEnd = "replaced";
     this.arrive?.();
     this.target = new THREE.Vector3(x, 0, z);
     this.walkOrder = nextWalkOrder++;
@@ -746,6 +788,16 @@ export class Character {
     return !!this.collide?.(x, z, this.radius) || (keyboard && !!this.driveCollide?.(x, z, this.radius)) || this.peopleBlockStep(dx, dz);
   }
 
+  /** Debug: what refuses a step of (dx, dz) — "wall", a person's position, or null. */
+  stepBlocker(dx: number, dz: number): string | null {
+    const x = this.position.x + dx, z = this.position.z + dz;
+    if (this.collide?.(x, z, this.radius)) return "wall";
+    if (!this.peopleBlockStep(dx, dz)) return null;
+    const o = liveCharacters.find((other) => this.sharesSpace(other) && other !== this &&
+      Math.hypot(other.position.x - x, other.position.z - z) < this.radius + other.radius + 0.1);
+    return o ? `person@${o.position.x.toFixed(2)},${o.position.z.toFixed(2)}` : "person";
+  }
+
   private tryStep(dx: number, dz: number, keyboard: boolean): boolean {
     if (this.stepBlocked(dx, dz, keyboard)) return false;
     this.position.x += dx;
@@ -865,6 +917,7 @@ export class Character {
       const dx = this.stopPoint.x - p.x, dz = this.stopPoint.y - p.z;
       const dist = Math.hypot(dx, dz);
       if (dist < (adjusted ? 0.004 : STOP_DISTANCE)) {
+        this.walkEnd = adjusted ? "arrived-adjusted" : "arrived";
         this.target = null;
         this.moving = false;
         this.arrive?.();
@@ -895,6 +948,7 @@ export class Character {
           this.detourStall = 0;
         } else if (steered || this.detourStall > 0) this.detourStall += dt;
         if (!moved || this.detourStall >= DETOUR_TIMEOUT) {
+          this.walkEnd = !moved ? `blocked:${this.stepBlocker(sx, sz)}` : "stall";
           this.target = null;
           this.moving = false;
           this.arrive?.();
@@ -1029,7 +1083,26 @@ export class Character {
       case "shake":
         hy = Math.sin(t * 12) * 0.35;
         break;
+      case "bow":
+        // A shrine bow (2026-12-06): head down, hands together in front.
+        hx = 0.62;
+        aLx = -0.45;
+        aRx = -0.45;
+        aLz = -0.18;
+        aRz = -0.18;
+        break;
       case "sit":
+        if (this.benchSeatY !== null) {
+          // On a bench: thighs forward and lower legs hanging, hands on the knees.
+          lL = -1.25;
+          lR = -1.25;
+          aLx = -0.6;
+          aRx = -0.6;
+          aLz = 0.2;
+          aRz = 0.2;
+          hy = Math.sin(t * 0.43) * 0.08;
+          break;
+        }
         // Seated at a desk: thighs forward, hands resting in front, a little lower.
         lL = -1.45;
         lR = -1.45;
@@ -1044,6 +1117,13 @@ export class Character {
         hz = Math.sin(t * 0.7) * 0.05;
         // Idle glances around, but much less while looking at someone.
         hy = Math.sin(t * 0.43) * (this.lookTarget ? 0.04 : 0.12);
+    }
+    // A gesture made on a bench (wave, laugh, nod) keeps the legs seated.
+    const onBench = this.benchSeatY !== null && this.basePose === "sit";
+    if (onBench) {
+      lL = -1.25;
+      lR = -1.25;
+      bodyY = 0;
     }
     // The head turns towards whoever they are looking at (on top of the pose).
     hy += this.lookYaw;
@@ -1079,8 +1159,12 @@ export class Character {
       this.head.rotation.x = 0.2;
     }
     this.hop = lerp(this.hop, lift, k);
-    const groundY = pose === "sit" ? 0 : -Math.min(shoeBottom(this.legL), shoeBottom(this.legR)) * this.model.scale.y;
-    this.model.position.y = groundY + bodyY + this.hop;
+    const benchSitting = onBench;
+    const groundY = pose === "sit" || onBench ? 0 : -Math.min(shoeBottom(this.legL), shoeBottom(this.legR)) * this.model.scale.y;
+    // On a bench the waist band's bottom rests 1 cm above the seat top (eased, both ways).
+    const benchGoal = benchSitting ? this.benchSeatY! + 0.01 - WAIST.bottom * this.model.scale.y - groundY : 0;
+    this.benchLift = lerp(this.benchLift, benchGoal, Math.min(1, dt * 6));
+    this.model.position.y = groundY + bodyY + this.hop + this.benchLift;
     // A carried basket hangs upright from the hand whatever the arm does (exact inverse of the arm's XYZ turn).
     if (this.carrier && !this.posterCarry) this.carrier.rotation.set(-this.armL.rotation.x, -this.armL.rotation.y, -this.armL.rotation.z, "ZYX");
   }

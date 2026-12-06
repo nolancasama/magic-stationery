@@ -3,12 +3,42 @@
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
-§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-04 post-game shops and early exits). All five places built.
+§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-06 town life / zoo / bus chassis / Toy Store / Bookstore stories). All five places built.
 
-**Live (`main`, engineering pass pushed 2026-12-05):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-06 expansion pushed 2026-12-06):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
+## Town life, zoo, bicycle, bus chassis, Toy Store and Bookstore expansion (2026-12-06; DESIGN_DECISIONS "Plan review: town life…" + its implementation subsections)
+User plan (Parts A–I), accepted with changes. Save fields frozen first by Claude (`postgame.bus.chassis`,
+`CreatedToyDesign.species`). Wave 1 by Codex via the router in worktrees `../ms-x-{zoo,bus,book,toys}` (all
+merged, worktrees removed). Wave 2 (Hana's thanks, seating, owner routines, sparkles) by Claude directly after
+Codex usage ran out (back 2026-12-07 02:40).
+- Zoo/town: follow camera restored after every zoo beat (`Game.resumeZooFollow`); gate leaves removed; one shared
+  entrance builder `world/zooEntrance.ts` for the playable zoo and the town miniature; ground layer tiers in
+  `townLayout.ts`; Toy Store window toys in a recess behind the glass.
+- Bus: chassis drawing stage after the body (`busFit.checkChassis`: reaches both hubs, joins the body, clearance,
+  door clear; EN/JA messages); the chassis mesh is built from the child's strokes; legacy buses unchanged.
+- Bookstore: three stories (`game/story/registry.ts`; Lost Balloon content unchanged), per-story progress in
+  `postgame.bookstore.stories` (legacy saves migrate), chooser, shelf books, restoration once, the bird flies.
+- Toy Store: flat plush again (2.5D car kept), one stepped plush stand, race ~16.8 s, plush species
+  (`recognition/species.ts`, tap confirmation, "Other" grid of all species).
+- Bike: Hana walks round the back wheel and thanks the child in shot before the park fade (`bike.thankSight`).
+- Seating: `world/town/seats.ts` anchors, `Character.sitAt/standUp`; Mr. Sato sits on the bus-stop anchor and
+  stands to board.
+- Owner routines: `game/town/ownerLife.ts` + `Game.ownerLife/runOuting` (stroll, chat, bench, shrine bow; max two
+  away; a click interrupts; debug `ownerLifeState()` with a transition `log`, `Character.walkEnd`).
+- Sparkles: `game/town/sparkles.ts` over unfinished postgame activities (next flowerbed only).
+- "Walk!" speech: no file under `src/speech/`, `src/ui/ask.ts`, `src/game/toys/plush.ts` or `activities.ts` changed.
+- New e2e `tests/e2e/townLife.spec.ts`; `bike.spec`, `postgameTown.spec`, `bookstore.spec`, `toyStore.spec`, `bus.spec`
+  extended. MS_SHOTS now also captures `hana-thanks`, `owner-bench/-shrine`, `owners-chat`, `sparkle-bike`,
+  `book-chooser-*`, `book-shelf-two`, `species-confirm`, `species-other-grid`.
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11, one worker): typecheck; build; 791 unit tests; Tier 1 59/60 (28.6 min); the one, afterTalk's Toy Store/Graphics owner check, expected the owner exactly at the shop while out on an outing (test now turns outings off and waits for them home), then afterTalk 4/4; townLife 3/3, bookstore + toyStore 4/4 with shots. Full tier not repeated after that test-only edit.
+  Rendered views judged in `.ai/w2-shots/` (local): zoo entrance without leaves and matching signs, follow camera,
+  bus chassis guide, flat plush stand, 2.5D cars, species confirm + grid at 1366x768, three-story chooser,
+  shelf books, Hana thanks, owners chatting / at the shrine, bench sitter, sparkles.
+- Not verified: Chromebook FPS (sparkles add up to ~10 sprites; owner routes are computed per leg only), real
+  touchscreen and microphone.
 ## Engineering pass (2026-12-05; DESIGN_DECISIONS "Plan review: bicycle ergonomics, zoo entrance, postgame discovery…")
 User plan, accepted with changes. Bike, zoo, discovery/flowers and bus by Codex via the router (worktrees `../ms-r-*`;
 all four stopped at browser acceptance: Codex's sandbox cannot open a preview port, then Codex usage ran out ~09:00,
@@ -414,6 +444,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Expansion 2026-12-06: wave-1 Codex slices x-zoo, x-bus, x-book, x-toys reviewed, accepted and merged (worktrees removed);
+  wave 2 by Claude. Nothing in flight. Codex usage limit until 2026-12-07 02:40.
 - Engineering pass 2026-12-05: four Codex slices (`r-bike`, `r-zoo`, `r-disc`, `r-bus`) reviewed, accepted and merged;
   toys by Claude. Nothing in flight. Worktrees `../ms-r-*` can be removed (their `node_modules` are APFS clones).
   Codex usage: limit hit ~09:00 2026-12-05, Codex said back ~13:48 (not recorded in the router).
@@ -433,6 +465,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-06) On a Chromebook: watch the town with owners out and sparkles for frame rate; draw a bus chassis with a
+  finger; choose each Bookstore story; confirm a plush species by tapping.
 - (2026-12-05) On a Chromebook: draw a bus that fails and fix it; drag the bike seat/bars with a finger; watch the Toy
   Store shelves and the bus door for frame rate.
 - (2026-12-04) On a real Chromebook touchscreen: spin the top with a finger, pinch a picture in the page editor,

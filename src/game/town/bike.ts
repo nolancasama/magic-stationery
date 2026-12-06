@@ -254,14 +254,22 @@ export async function run(g: Game, _index: number): Promise<void> {
     } while (choice === "again");
     if (choice !== "change") break;
   }
-  clearTest();
-  // Finish: Hana thanks the child, colour spreads over the bike in its spot.
-  placeHana(g);
-  await g.say("hana", "Thank you! I like my bicycle!", "ありがとう！ この じてんしゃ だいすき！");
+  // Finish (2026-12-06): Hana thanks the child beside the bike she just rode, in the test camera's
+  // shot, so she never speaks from off-screen. Then a short fade takes the scene to the parking
+  // spot, where colour spreads over the bike. (Before, she was put back at her spot while the
+  // camera still looked at the test lane: she vanished just before her line.)
+  await thankBesideBike(g);
   const first = !pg.restored;
   pg.restored = true;
-  showParked(g);
-  g.townView = { pos: new THREE.Vector3(PARK_CENTRE.x, 2.6, PARK_CENTRE.z + 4.4), look: new THREE.Vector3(PARK_CENTRE.x, 0.6, PARK_CENTRE.z) };
+  const parkView = { pos: new THREE.Vector3(PARK_CENTRE.x - 0.6, 2.6, PARK_CENTRE.z + 4.4), look: new THREE.Vector3(PARK_CENTRE.x - 0.6, 0.6, PARK_CENTRE.z) };
+  await g.fadeTo(() => {
+    clearTest();
+    placeHana(g);
+    showParked(g);
+    g.townView = parkView;
+    g.engine.focus(parkView.pos, parkView.look, true);
+  });
+  g.cast.hana.faceTo(parkView.pos.x, parkView.pos.z);
   if (first) {
     g.town.setSpotRestored("bike", false);
     audio.magic();
@@ -269,6 +277,36 @@ export async function run(g: Game, _index: number): Promise<void> {
   }
   saveTown(g);
   rideIn = RIDE_MIN;
+}
+
+/** West of the stopped test bike, clear of it, both in one side-on shot; she faces the camera. */
+export function thankSpot(t: { x: number; centre: number; length: number }) {
+  return { x: t.x + t.centre - t.length / 2 - 0.5, z: TEST_RIDE.z + 0.15 };
+}
+
+async function thankBesideBike(g: Game) {
+  const c = g.cast.hana;
+  if (!test) {
+    placeHana(g);
+    await g.say("hana", "Thank you! I like my bicycle!", "ありがとう！ この じてんしゃ だいすき！");
+    return;
+  }
+  const spot = thankSpot({ x: test.holder.position.x, centre: test.centre, length: test.length });
+  // Frame the bike and the space beside it where she will stand (about 0.9 m more to the west).
+  const span = test.length + 1.0;
+  const view = testRideView(spot.x + span / 2 - 0.4, test.height, span);
+  g.townView = { pos: new THREE.Vector3(view.pos.x, view.pos.y, view.pos.z), look: new THREE.Vector3(view.look.x, view.look.y, view.look.z) };
+  c.root.visible = true;
+  c.collide = null;
+  // She got off behind the bike: go round its back wheel, never through it.
+  await c.walkTo(spot.x, c.position.z);
+  await c.walkTo(spot.x, spot.z);
+  c.faceTo(view.pos.x, view.pos.z);
+  await wait(0.25);
+  await g.say("hana", "Thank you! I like my bicycle!", "ありがとう！ この じてんしゃ だいすき！");
+  c.emote("cheer", 1.4);
+  audio.pop(1.3);
+  await wait(1.2);
 }
 
 export function enterTown(g: Game): void {
@@ -356,6 +394,28 @@ export const bikeDebug = {
     lastTest: lastTest ? { bumpiness: lastTest.metrics.heightRms, pitch: lastTest.metrics.pitchRms, feedback: lastTest.feedback.en } : null
   }),
   rideSoon: () => { rideIn = 0; },
+  /**
+   * Hana and the bike she thanks the child for, as the camera sees them now (2026-12-06): her
+   * feet and head and the bike's ends in frame, her visible, and her clear of the bike.
+   */
+  thankSight: (g: Game) => {
+    const { camera } = g.engine;
+    camera.updateMatrixWorld();
+    const c = g.cast.hana;
+    const inFrame = (p: THREE.Vector3) => { const n = p.clone().project(camera); return Math.abs(n.x) <= 1 && Math.abs(n.y) <= 1 && n.z < 1; };
+    const s = c.look.scale ?? 1;
+    const hana = [new THREE.Vector3(c.position.x, 0.05, c.position.z), new THREE.Vector3(c.position.x, 1.05 * s, c.position.z)];
+    const bikeObject = test?.holder ?? parked?.holder ?? null;
+    const box = bikeObject ? new THREE.Box3().setFromObject(bikeObject) : null;
+    const bikeEnds = box ? [new THREE.Vector3(box.min.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2), new THREE.Vector3(box.max.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2)] : [];
+    const clear = !box || !box.clone().expandByScalar(0.05).containsPoint(new THREE.Vector3(c.position.x, 0.6, c.position.z));
+    return {
+      hanaVisible: c.root.visible && c.root.parent === g.town.scene,
+      hanaInFrame: hana.every(inFrame),
+      bikeInFrame: bikeEnds.length > 0 && bikeEnds.every(inFrame),
+      clear
+    };
+  },
   /**
    * What the camera really sees of the test bike: rays from the camera to its corners, wheels'
    * ground contacts and the rider's head. `blocked` names anything in between.

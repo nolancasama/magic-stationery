@@ -39,9 +39,12 @@ import { ToyStoreArea } from "../world/areas/toyStore.ts";
 import { GraphicsArea } from "../world/areas/graphics.ts";
 import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
-import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS } from "../world/areas/townLayout.ts";
+import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
+import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
+import { awayCount, chooseOuting, OWNER_LIFE, shouldReturn, type OwnerState, type Outing } from "./town/ownerLife.ts";
+import { sparkleSpots, TownSparkles } from "./town/sparkles.ts";
 import { GLYPH_POLICY, glyphExample, glyphName, glyphNameJa, glyphScore, judgeGlyph, splitGlyphs, type GlyphVerdict } from "../recognition/glyphs.ts";
-import { Character } from "../world/characters.ts";
+import { Character, type Pose } from "../world/characters.ts";
 import { Effects } from "../world/effects.ts";
 import { Engine } from "../world/engine.ts";
 import { worldUniforms } from "../world/materials.ts";
@@ -106,6 +109,8 @@ const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
   store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS, toys: TOY_STEPS, graphics: GRAPHICS_STEPS
 };
 const CLASSMATES: readonly NpcId[] = ["ken", "yui", "taro"];
+/** Where a visitor stands before the shrine: on the approach, just inside the torii. */
+const SHRINE_STAND: P2 = { x: SHRINE.x, z: SHRINE.z + 1.4 };
 
 interface AfterTalkSession {
   id: NpcId;
@@ -589,6 +594,7 @@ export class Game {
         else this.updateTownFollow(false);
       }
       this.updateTownPrompts();
+      this.updateSparkles(dt);
       if (this.townSpotPrompt) {
         this.taroPromptOpen = false;
         this.hud.setTalkBubble(null);
@@ -696,6 +702,22 @@ export class Game {
       best = distance;
     }
     return nearest;
+  }
+
+  /** Stars over unfinished outdoor postgame activities (hidden while one runs or a scene plays). */
+  readonly sparkles = new TownSparkles();
+  private updateSparkles(dt: number) {
+    if (this.sparkles.group.parent !== this.town.scene) this.town.scene.add(this.sparkles.group);
+    if (this.townActivity || this.scripting) {
+      this.sparkles.hideAll();
+      return;
+    }
+    const ids = sparkleSpots(this.save, this.townSpots.map((s) => s.id));
+    this.sparkles.update(dt, ids.map((id) => {
+      const spot = this.townSpots.find((s) => s.id === id)!;
+      const { x, z } = spot.anchor();
+      return { id, x, z, height: spot.promptHeight };
+    }), this.player.position);
   }
 
   private updateTownPrompts() {
@@ -1312,11 +1334,15 @@ export class Game {
       c.stop();
       this.town.scene.add(c.root);
       c.holdPosition = true;
-      c.collide = (x, z, r) => this.town.nav.collides(x, z, r);
+      // Walls are checked at the radius the routes are planned for, less the 5 cm a waypoint counts
+      // as reached within: a tall owner (Penny is 1.38x) would otherwise be refused at the very
+      // corners the route turns round.
+      c.collide = (x, z, r) => this.town.nav.collides(x, z, Math.min(r, this.town.nav.agentRadius - 0.06));
       c.router = (ax, az, bx, bz) => this.town.nav.route(ax, az, bx, bz);
       c.place(station.x, station.z, 0);
       this.strollers.add(id);
-      void this.ownerIdle(id, token);
+      this.ownerHomes.set(id, station);
+      void this.ownerLife(id, token);
     }
     if (postGameOpen(this.save)) {
       const c = this.cast.neko;
@@ -1327,16 +1353,223 @@ export class Game {
     }
   }
 
-  /** Owners stay findable at their station; conversations interrupt these little idle turns. */
-  private async ownerIdle(id: NpcId, token: number) {
+  // ------------------------------------------------------------ owners' outings (2026-12-06)
+  /** Each restored owner's routine state in town (`game/town/ownerLife.ts`). */
+  readonly ownerStates = new Map<NpcId, OwnerState>();
+  private readonly ownerHomes = new Map<NpcId, P2>();
+  /** Owners at their station who are chatting with a visiting owner. */
+  private readonly ownerChatting = new Set<NpcId>();
+  /** Tests/debug: the next outing for this owner (skips the dice, still respects the two-away cap). */
+  ownerOutingNext: { id: NpcId; outing: Outing } | null = null;
+  /** Tests/debug: scales the waits between and during outings (1 = normal). */
+  ownerLifeScale = 1;
+  /** Tests/debug: false = owners take only forced outings (deterministic browser tests). */
+  ownerOutingsFree = true;
+  /** The last few routine transitions ("penny:walking", "penny:end:interrupted"), for diagnosis. */
+  private readonly ownerLog: string[] = [];
+  private noteOwner(entry: string) {
+    this.ownerLog.push(entry);
+    if (this.ownerLog.length > 40) this.ownerLog.shift();
+  }
+
+  /**
+   * An owner's day: little idle turns at the station, and now and then one short outing, then
+   * home again. Findable throughout: a click interrupts (the talk runs, then they walk home), and
+   * the player walking up to their shop sends them home.
+   */
+  private async ownerLife(id: NpcId, token: number) {
     const c = this.cast[id];
-    while (token === this.strollToken && this.area === "town") {
-      await wait(3 + Math.random() * 3);
-      if (token !== this.strollToken || this.area !== "town") return;
-      if (this.strollPaused(id) || this.scripting) continue;
-      c.faceHeading((Math.random() - 0.5) * 1.2);
-      if (Math.random() < 0.35) c.emote("wave", 1.2);
+    const home = this.ownerHomes.get(id)!;
+    const alive = () => token === this.strollToken && this.area === "town";
+    const set = (s: OwnerState) => { this.ownerStates.set(id, s); this.noteOwner(`${id}:${s}`); };
+    set("atStore");
+    while (alive()) {
+      // At the station: a few idle turns, then maybe an outing.
+      const due = (OWNER_LIFE.waitMin + Math.random() * OWNER_LIFE.waitSpan) * this.ownerLifeScale;
+      for (let t = 0; t < due && alive(); ) {
+        const step = Math.min(due - t, (3 + Math.random() * 3) * Math.min(1, this.ownerLifeScale * 4));
+        await wait(step);
+        t += step;
+        if (!alive() || this.strollPaused(id) || this.scripting || this.ownerChatting.has(id)) continue;
+        if (this.ownerOutingNext?.id === id) break;
+        c.faceHeading((Math.random() - 0.5) * 1.2);
+        if (Math.random() < 0.35) c.emote("wave", 1.2);
+      }
+      if (!alive()) return;
+      if (this.strollPaused(id) || this.scripting || this.ownerChatting.has(id) || c.root.parent !== this.town.scene) continue;
+      const outing = this.pickOuting(id, home);
+      if (!outing) continue;
+      try {
+        await this.runOuting(id, outing, alive);
+      } finally {
+        if (c.benchSeat !== null) c.standUp();
+        releaseSeat(id);
+      }
+      // Home again, after any conversation that interrupted the outing.
+      while (alive() && (this.strollPaused(id) || this.scripting)) await wait(0.2);
+      if (!alive()) return;
+      set("returning");
+      await this.ownerWalkHome(id, home, alive);
+      if (!alive()) return;
+      c.faceHeading(0);
+      set("atStore");
     }
+  }
+
+  /**
+   * Walk home and make sure of it: `go` also ends without arriving (no route from a tight spot
+   * beside a bench, a walk that ended blocked). Step a little towards home and try again; only
+   * if that fails twice is the owner put back at the station (never left stranded).
+   */
+  private async ownerWalkHome(id: NpcId, home: P2, alive: () => boolean) {
+    const c = this.cast[id];
+    const far = () => Math.hypot(c.position.x - home.x, c.position.z - home.z) > 0.6;
+    await c.go(home.x, home.z);
+    for (let tries = 0; tries < 2 && alive() && far(); tries++) {
+      while (alive() && (this.strollPaused(id) || this.scripting)) await wait(0.2);
+      const d = Math.hypot(home.x - c.position.x, home.z - c.position.z) || 1;
+      const collide = c.collide;
+      c.collide = null;
+      try {
+        await c.walkTo(c.position.x + (home.x - c.position.x) / d * 0.8, c.position.z + (home.z - c.position.z) / d * 0.8);
+      } finally {
+        c.collide = collide;
+      }
+      if (alive()) await c.go(home.x, home.z);
+    }
+    if (alive() && far()) c.place(home.x, home.z, 0);
+  }
+
+  private pickOuting(id: NpcId, home: P2): Outing | null {
+    const forced = this.ownerOutingNext?.id === id ? this.ownerOutingNext.outing : null;
+    const away = awayCount(this.ownerStates.values());
+    if (away >= OWNER_LIFE.maxAway) return null;
+    if (forced) {
+      this.ownerOutingNext = null;
+      return forced;
+    }
+    if (!this.ownerOutingsFree) return null;
+    const partners = [...this.ownerHomes].filter(([other]) => other !== id && this.ownerStates.get(other) === "atStore" &&
+      !this.ownerChatting.has(other) && !this.strollPaused(other) && this.cast[other].root.parent === this.town.scene)
+      .map(([other, at]) => ({ id: other, at }));
+    return chooseOuting({
+      home, away, partners, seats: freeSeats(), shrine: SHRINE_STAND,
+      spots: [...TOWN_STROLL.shops, ...TOWN_STROLL.market, ...TOWN_STROLL.zoo, ...TOWN_STROLL.campus]
+    });
+  }
+
+  /** One outing. Returns when it ends or is interrupted (a talk, a scene, the player at the shop). */
+  private async runOuting(id: NpcId, outing: Outing, alive: () => boolean) {
+    const c = this.cast[id];
+    const home = this.ownerHomes.get(id)!;
+    const set = (s: OwnerState) => { this.ownerStates.set(id, s); this.noteOwner(`${id}:${s}`); };
+    const interrupted = () => !alive() || this.strollPaused(id) || this.scripting ||
+      shouldReturn(this.ownerStates.get(id) ?? "atStore", home, this.player.position);
+    /** Stay for `seconds` unless interrupted; false when interrupted. */
+    const stay = async (seconds: number) => {
+      for (let left = seconds * this.ownerLifeScale; left > 0; left -= 0.2) {
+        await wait(0.2);
+        if (interrupted()) return false;
+      }
+      return true;
+    };
+    const walk = async (to: P2) => {
+      set("walking");
+      const ok = await c.go(to.x, to.z);
+      const arrived = Math.hypot(c.position.x - to.x, c.position.z - to.z) < 0.7;
+      if (!ok || !arrived || interrupted()) {
+        let at = `${c.position.x.toFixed(2)},${c.position.z.toFixed(2)}->${to.x.toFixed(2)},${to.z.toFixed(2)}`;
+        if (ok && !arrived) {
+          const route = this.town.nav.route(c.position.x, c.position.z, to.x, to.z);
+          const next = route[0];
+          const wall = next ? c.stepBlocker(Math.sign(next[0] - c.position.x) * 0.05, Math.sign(next[1] - c.position.z) * 0.05) : null;
+          const near = Object.entries(this.cast).filter(([, o]) => o !== c && o.root.parent === this.town.scene && Math.hypot(o.position.x - c.position.x, o.position.z - c.position.z) < 1.2).map(([n]) => n);
+          if (Math.hypot(this.player.position.x - c.position.x, this.player.position.z - c.position.z) < 1.2) near.push("player");
+          at += ` end=${c.walkEnd} route=${route.length} next=${JSON.stringify(next)} wall=${wall} near=${near.join("/")}`;
+        }
+        this.noteOwner(`${id}:end:${!ok ? "stopped" : !arrived ? "no-route" : "interrupted"}@${at}`);
+        return false;
+      }
+      return true;
+    };
+    if (outing.kind === "stroll") {
+      if (!await walk({ x: outing.to.x + (Math.random() - 0.5) * 0.8, z: outing.to.z + (Math.random() - 0.5) * 0.6 })) return;
+      c.faceHeading(Math.random() * Math.PI * 2);
+      if (Math.random() < 0.5) c.emote(Math.random() < 0.5 ? "point" : "think", 1.3);
+      await stay(2.5 + Math.random() * 2.5);
+    } else if (outing.kind === "meet") {
+      const other = outing.with as NpcId;
+      const partner = this.cast[other];
+      if (this.ownerStates.get(other) !== "atStore" || this.ownerChatting.has(other)) return;
+      this.ownerChatting.add(other);
+      try {
+        if (!await walk(outing.to)) return;
+        if (this.ownerStates.get(other) !== "atStore" || this.strollPaused(other)) return;
+        set("talking");
+        c.faceTo(partner.position.x, partner.position.z);
+        partner.faceTo(c.position.x, c.position.z);
+        c.emote("wave", 0.9);
+        partner.emote("wave", 0.9);
+        const beats: [Character, Pose][] = [[c, "talk"], [partner, "nod"], [partner, "talk"], [c, "laugh"], [c, "talk"], [partner, "laugh"]];
+        const chat = OWNER_LIFE.chatMin + Math.random() * OWNER_LIFE.chatSpan;
+        for (let i = 0, t = 0; t < chat; i++, t += 1.1) {
+          const [who, pose] = beats[i % beats.length];
+          who.emote(pose, 1.0);
+          if (!await stay(1.1) || this.strollPaused(other)) return;
+        }
+        c.emote("wave", 0.9);
+        partner.emote("wave", 0.9);
+        await stay(0.8);
+      } finally {
+        this.ownerChatting.delete(other);
+        if (this.ownerStates.get(other) === "atStore" && !this.strollPaused(other)) partner.faceHeading(0);
+      }
+    } else if (outing.kind === "bench") {
+      const seat = seatById(outing.seat);
+      if (!seat || !reserveSeat(seat.id, id)) return;
+      const p = sitPoint(seat, c.look.scale ?? 1);
+      // The bench is solid to the nav: stop at its approach spot, then step up to the seat without it.
+      const front = seat.approach ?? { x: seat.x + seat.facing.x * 1.6, z: seat.z + seat.facing.z * 1.6 };
+      if (!await walk(front)) return;
+      const collide = c.collide;
+      c.collide = null;
+      try {
+        await c.walkTo(p.x + seat.facing.x * 0.14, p.z + seat.facing.z * 0.14);
+        if (interrupted()) return;
+        c.faceTo(p.faceX, p.faceZ);
+        await wait(0.35);
+        if (interrupted()) return;
+        c.sitAt(p.x, p.z, p.faceX, p.faceZ, p.seatY);
+        set("sitting");
+        await stay(OWNER_LIFE.sitMin + Math.random() * OWNER_LIFE.sitSpan);
+        if (c.benchSeat !== null) {
+          c.standUp();
+          await wait(0.45);
+        }
+        if (alive() && !this.strollPaused(id)) await c.walkTo(front.x, front.z);
+      } finally {
+        c.collide = collide;
+      }
+    } else {
+      if (!await walk(SHRINE_STAND)) return;
+      set("shrine");
+      c.faceTo(SHRINE.x, SHRINE.z);
+      if (!await stay(0.5)) return;
+      c.emote("bow", 1.6);
+      if (!await stay(2.0)) return;
+      c.emote("nod", 0.6);
+      await stay(0.8);
+    }
+  }
+
+  /** Read-only view for tests and the debug panel. */
+  ownerLifeState() {
+    return {
+      states: Object.fromEntries(this.ownerStates) as Partial<Record<NpcId, OwnerState>>,
+      chatting: [...this.ownerChatting],
+      seated: [...this.ownerHomes.keys()].filter((id) => this.cast[id].benchSeat !== null),
+      log: [...this.ownerLog]
+    };
   }
 
   private async stroll(id: NpcId, spots: { x: number; z: number }[], n: number, token: number) {
@@ -1382,9 +1615,14 @@ export class Game {
       const c = this.cast[id];
       c.holdPosition = false;
       c.stop();
+      if (c.benchSeat !== null) c.standUp();
+      if (this.ownerHomes.has(id)) releaseSeat(id);
       c.root.removeFromParent();
     }
     this.strollers.clear();
+    this.ownerStates.clear();
+    this.ownerHomes.clear();
+    this.ownerChatting.clear();
   }
 
   // ------------------------------------------------------------ leaving a place (visit.ts)
@@ -3022,6 +3260,12 @@ export class Game {
     this.hud.setTalkBubble(null);
     this.wardrobe.close();
     this.wardrobe.button.disabled = true;
+    // An owner resting on a town bench gets up to talk (never turns round on the seat).
+    if (town && c.benchSeat !== null) {
+      c.standUp();
+      releaseSeat(id);
+      talk.seatedHeading = null;
+    }
     const { signal } = talk.controller;
     const key = `${where}:${id}`;
     const count = this.talkCounts.get(key) ?? 0;

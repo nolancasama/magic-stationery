@@ -331,7 +331,16 @@ async function startOrder(page: Page, kind: ToyKind) {
       await expect(page.locator(".toy-menu h2")).toContainText("I think it's a rabbit. Is that right?");
       await showButton(page, "toy-species-cat");
       await showButton(page, "toy-species-other");
-      await clickButton(page, "toy-species-yes");
+      await screenshot(page, "species-confirm");
+      await clickButton(page, "toy-species-other");
+      // "Other" offers every species: the grid must fit the 1366x768 screen.
+      await showButton(page, "toy-species-rabbit");
+      await screenshot(page, "species-other-grid");
+      expect(await page.evaluate(() => {
+        const r = document.querySelector(".toy-menu")!.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth;
+      }), "the species grid fits on screen").toBe(true);
+      await clickButton(page, "toy-species-rabbit");
       await line(page, "It's a rabbit!");
     } finally {
       await page.evaluate(() => (window as unknown as Harness).restoreToyRecognizer?.());

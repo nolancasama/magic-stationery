@@ -270,6 +270,11 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
     const g = (window.__ms as unknown as Api).game;
     return { passenger: g.save.postgame.bus.passenger, seated: g.cast.sato.seated, inTown: g.cast.sato.root.parent === g.town.scene };
   })).toEqual({ passenger: "bench", seated: true, inTown: true });
+  // 2026-12-06 seating anchor: his waist rests on the 0.46 m seat (not sunk in, not hovering), facing the road.
+  await expect.poll(() => page.evaluate(() => {
+    const c = (window.__ms as unknown as Api).game.cast.sato;
+    return { bench: c.benchSeat, contact: Math.round(c.seatContactY * 100) / 100, facesRoad: Math.cos(c.heading) < -0.99 };
+  }), { timeout: 5_000 }).toEqual({ bench: 0.46, contact: 0.47, facesRoad: true });
 
   // The bus on the road is this drawing, cut to its own proportions on two wheels.
   expect((await bus()).art).toEqual(await savedArt());
@@ -278,6 +283,11 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   // A return visit: Mr. Sato boards.
   await page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { soon(): void } } }).postgame.bus.soon());
   await expect.poll(async () => (await bus()).phase, { timeout: 20_000 }).not.toBe("gone");
+  // He gets up from the seat (no bench left on him) before walking to the door.
+  await expect.poll(() => page.evaluate(() => {
+    const c = (window.__ms as unknown as Api).game.cast.sato;
+    return c.root.parent === null || (c.benchSeat === null && !c.seated);
+  }), { timeout: 60_000 }).toBe(true);
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.passenger), { timeout: 60_000 }).toBe("away");
   await expect.poll(async () => (await bus()).phase, { timeout: 60_000 }).toBe("gone");
 

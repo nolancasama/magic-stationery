@@ -378,6 +378,8 @@ test("restored Toy Store and Graphics Shop owners talk and give their reward onc
   await expect.poll(() => api(page), { message: "HARNESS_PRECONDITION_FAILED - saved game started" }).toMatchObject({
     area: "town", waiting: "place"
   });
+  // Owners' outings (townLife.spec) are off here: this test is about the talk and the reward.
+  await page.evaluate(() => { (window as unknown as { __ms: Api }).__ms.game.ownerOutingsFree = false; });
 
   for (const { place, who, reward, first, later } of [
     { place: "toys", who: "tomo", reward: "toyCrown", first: "My shop is full of toys again!", later: "My toy store is full again!" },
@@ -388,7 +390,12 @@ test("restored Toy Store and Graphics Shop owners talk and give their reward onc
       const c = g.cast[id];
       return { x: c.position.x, z: c.position.z, outside: c.root.parent === g.town.scene };
     }, who);
-    expect(await station()).toEqual({ ...OWNER_STATIONS[place], outside: true });
+    // An outing already under way when the test began ends with a walk home.
+    await expect.poll(async () => {
+      const s = await station();
+      return s.outside && Math.hypot(s.x - OWNER_STATIONS[place].x, s.z - OWNER_STATIONS[place].z) < 0.6 &&
+        await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.ownerLifeState().states[id as "tomo"] === "atStore", who);
+    }, { timeout: 45_000, message: `${who} is at the shop` }).toBe(true);
     expect((await talkState(page)).available).toContain(who);
     expect((await talkState(page)).earned).not.toContain(reward);
     await standNear(page, who);

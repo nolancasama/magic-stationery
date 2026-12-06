@@ -11,6 +11,7 @@ import { artFromDrawing, artToDrawing, CANVAS_LINE, type Art } from "../../draw/
 import type { Drawing } from "../../draw/drawing.ts";
 import { silhouette } from "../../draw/silhouette.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
+import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/seats.ts";
 import { DrawnBus, drawBusGuide, drawChassisGuide, chassisPaper } from "../../world/town/bus.ts";
 import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
@@ -63,19 +64,38 @@ function ensureBus(g: Game) {
   return bus;
 }
 
+/** Mr. Sato on the bus-stop bench through the shared seating anchor (2026-12-06). */
+function satoSeat(g: Game) {
+  return sitPoint(seatById("busStop")!, g.cast.sato.look.scale ?? 1);
+}
+
 function seat(g: Game) {
   const c = g.cast.sato;
-  c.stop();
   c.tuckArms = false;
   c.collide = null;
   g.town.scene.add(c.root);
-  c.place(SEAT.x, SEAT.z, 0);
-  c.faceTo(SEAT.x, SEAT.z - 1);
-  c.setBase("sit");
+  reserveSeat("busStop", "sato");
+  const p = satoSeat(g);
+  c.sitAt(p.x, p.z, p.faceX, p.faceZ, p.seatY);
+}
+
+/** Walk up in front of the bench, turn round, then sit (the seated lift eases him onto the seat). */
+async function sitDown(g: Game, my: number) {
+  const c = g.cast.sato;
+  const p = satoSeat(g);
+  const anchor = seatById("busStop")!;
+  await c.walkTo(p.x + anchor.facing.x * 0.14, p.z + anchor.facing.z * 0.14);
+  if (my !== token) return false;
+  c.faceTo(p.faceX, p.faceZ);
+  await wait(0.35);
+  if (my !== token) return false;
+  seat(g);
+  return true;
 }
 
 function hidePassenger(g: Game) {
   const c = g.cast.sato;
+  releaseSeat("sato");
   c.stop();
   c.tuckArms = false;
   c.position.y = 0;
@@ -127,12 +147,17 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
     c.position.y = 0;
     await c.walkTo(BENCH_FRONT.x, BENCH_FRONT.z);
     if (my !== token) return;
+    if (!await sitDown(g, my)) return;
     exchange = "done";
-    seat(g);
     if (Math.random() < 0.5) c.emote("wave", 1.2);
   } else {
-    c.setBase("idle");
-    c.place(BENCH_FRONT.x, BENCH_FRONT.z, 0);
+    // He gets up where he sits (the lift eases him down onto his feet), then walks to the door.
+    c.standUp();
+    releaseSeat("sato");
+    await wait(0.45);
+    if (my !== token) return;
+    await c.walkTo(BENCH_FRONT.x, BENCH_FRONT.z);
+    if (my !== token) return;
     await c.walkTo(door.x, kerb);
     if (my !== token) return;
     if (passable) await cross(inside, Math.PI);
@@ -371,7 +396,12 @@ export function townUpdate(g: Game, dt: number): void {
       const r = Math.random();
       if (r < 0.3) c.emote("think", 1.4);
       else if (r < 0.5) c.emote("wave", 1.2);
-      else if (r < 0.75) { c.faceTo(SEAT.x + 3, SEAT.z - 1); window.setTimeout(() => c.seated && c.faceTo(SEAT.x, SEAT.z - 1), 1800); }
+      else if (r < 0.75) {
+        // A glance down the road: head only (under the body-turn angle), so he stays on the seat.
+        const glance = new THREE.Vector3(SEAT.x + 2, 1.2, SEAT.z - 2.5);
+        c.lookTarget = glance;
+        window.setTimeout(() => { if (c.lookTarget === glance) c.lookTarget = null; }, 1800);
+      }
       else c.emote("nod", 0.8);
     }
     const near = g.player.position.distanceTo(new THREE.Vector3(BUS_STOP.x, 0, BUS_STOP.z)) < NEAR_STOP;

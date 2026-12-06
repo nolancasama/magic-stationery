@@ -1303,3 +1303,46 @@ Bookstore implementation decisions for this plan:
   `species-confirm`, `species-choose`, and `species-celebration`. Race state remains available
   through `__ms_toys.stage()`. The screenshot script prepares empty/full stand views and car angles;
   browser acceptance and aesthetic review belong to the controller.
+
+### 2026-12-06 — Wave 2 implementation: Hana's thanks, seating, owner routines, sparkles (Claude directly; Codex usage out)
+
+- **Hana thanks the child beside the bike, in shot.** Root cause of the bug: `placeHana` teleported her to the
+  park while the camera still framed the test lane. Finish now keeps the test-lane camera, frames the bike plus
+  a spot just behind its back wheel, walks her round the back wheel to it, and she faces the camera to say the line
+  and cheer. Only then does a fade put her and the bike back in the park and restore the town camera.
+  `postgame.bike.thankSight(g)` reports visibility and framing, and `bike.spec` samples it through the whole line.
+  *Rejected:* moving the camera to wherever she was teleported (she would thank the child away from the bike).
+- **Seat anchors (`world/town/seats.ts`).** Seat top 0.46 m. The backrest front face is 0.17–0.19 m behind the
+  seat centre and the seat front edge 0.20–0.21 m ahead. The hips sit forward of the backrest by the scaled hip
+  radius (0.2) plus 3 cm, and never past the seat front less 2 cm. `Character.sitAt` eases the waist down to the
+  seat top plus 1 cm, and emotes on a bench keep the legs and lift. A seat has one sitter (`reserveSeat`).
+  Mr. Sato uses the bus-stop anchor. He walks to a spot 14 cm in front of the seat, turns, then sits. He stands
+  up before walking to the bus. Park benches have an `approach` spot, the layout's tested `BENCH_TARGETS`: the
+  bench is solid to the nav, so the owner routes there, then steps up to the seat with collision off.
+- **Owner routines (`game/town/ownerLife.ts` + `Game.ownerLife`).** A small state machine:
+  atStore → walking → sitting | talking | shrine → returning. Every 7–16 s an owner at their shop has a 50% chance
+  to go out:
+  - a short stroll;
+  - a chat with another owner at their shops' midpoint, 4–7 s of alternating talk/nod/laugh beats;
+  - a park bench, 6–12 s;
+  - a bow at the shrine (new `bow` pose).
+
+  The rules:
+  - At most two owners are away at once.
+  - An owner heads home when the player comes within 3.5 m of their shop.
+  - A click stands a seated owner up and runs the normal talk.
+  - `ownerWalkHome` retries with a small nudge and only places them as a last resort.
+
+  Owners check walls at the nav's planning radius less 6 cm. A tall owner (Penny is 1.38×) has a wider body
+  radius than the 0.3 m the routes are planned for, and `walkTo` counts a waypoint as reached within 5 cm. So
+  the corners the route turns round refused the next step. `Character.walkEnd` and the owner transition log
+  (`ownerLifeState().log`) record why a walk or outing ended.
+  *Rejected:* per-frame route choice, and teleporting owners home.
+- **Postgame sparkles (`game/town/sparkles.ts`).** One shared canvas star texture and one sprite per spot. A spot
+  shows only after the main story is done and only while its activity is unfinished, and only the next unplanted
+  flowerbed gets one (a single cue, not six). The star is 0.45 opacity at a distance and 0.95 close by, with a
+  slow bob. Stars hide during activities and scripted scenes. *Rejected:* a star per flowerbed, and
+  pulsing scale (too busy at Chromebook resolution).
+- **Plush celebration says the species.** `DrawOptions.celebrateAs` lets a level choose the celebration word.
+  The plush passes the clear species, so the line is "Rabbit!" then "It's a rabbit!". An uncertain species
+  says "Great!" and leaves naming to the confirmation menu.

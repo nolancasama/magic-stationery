@@ -55,8 +55,20 @@ try {
   await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
   await page.waitForFunction(() => window.__ms?.state().waiting === "place");
   await page.evaluate(() => window.__ms.game.travelTo("toys"));
-  await page.waitForFunction(() => window.__ms.game.area === "toys" && window.__ms.state().waiting.startsWith("slot:"), null, { timeout: 30_000 })
-    .catch((error) => { throw new Error(`HARNESS_PRECONDITION_FAILED: Toy Store idle display was not reached: ${error.message}`); });
+  // The finished-game preset leaves the Toy Store unplayed: click through Mr. Tomo's greeting first.
+  for (let i = 0; i < 60; i++) {
+    const s = await page.evaluate(() => ({ area: window.__ms.game.area, waiting: window.__ms.state().waiting }));
+    if (s.area === "toys" && s.waiting) break;
+    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await next.isVisible().catch(() => false)) await next.click({ timeout: 800 }).catch(() => {});
+    await page.waitForTimeout(400); // timed: dialogue pacing
+  }
+  await page.waitForFunction(() => window.__ms.game.area === "toys" && !window.__ms.game.leavingRoom
+    && (window.__ms.state().waiting.startsWith("slot:") || window.__ms.state().waiting === "place" || !!document.querySelector(".toy-menu")), null, { timeout: 30_000 })
+    .catch(async (error) => {
+      const seen = await page.evaluate(() => ({ area: window.__ms.game.area, waiting: window.__ms.state().waiting, dialogue: document.querySelector(".dialogue:not(.hidden)")?.textContent?.slice(0, 120) }));
+      throw new Error(`HARNESS_PRECONDITION_FAILED: Toy Store idle display was not reached (${JSON.stringify(seen)}): ${error.message}`);
+    });
   const shot = async (name, pos, look) => {
     await page.evaluate(({ pos, look }) => {
       const { game } = window.__ms;

@@ -55,6 +55,7 @@ async function chooseStory(page: Page, id: StoryId) {
     await expect(option).toContainText(ja);
     await expect(option.locator("canvas"), precondition(`${en} has a cover`)).toHaveCount(1);
   }
+  if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/book-chooser-${id}.png` });
   await card.click();
   await expect.poll(async () => (await bookState(page)).selectedStory,
     { message: precondition(`${id} is selected`) }).toBe(id);
@@ -246,6 +247,7 @@ test("choose either new story independently; two Reading Times leave two books a
   expect(Object.keys((await bs(page, "catAndBird.v1")).art).sort()).toEqual(["bird", "cat", "tree"]);
   expect(await restoreCalls()).toBe(1);
   expect((await bookState(page)).shelfStories.slice().sort()).toEqual(["catAndBird.v1", "hungryPanda.v1"]);
+  if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/book-shelf-two.png` });
   const saved = await bookstore(page);
   expect(saved.stories["hungryPanda.v1"]?.finished).toBe(true);
   expect(saved.stories["catAndBird.v1"]?.finished).toBe(true);
