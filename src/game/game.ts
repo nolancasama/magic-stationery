@@ -1866,6 +1866,21 @@ export class Game {
 
   // ------------------------------------------------------------ camera
   private followingRoom: RoomArea | null = null;
+  private readonly followPosition = new THREE.Vector3();
+  private readonly followLook = new THREE.Vector3();
+
+  /** Read-only camera ownership for the zoo acceptance harness. */
+  get zooCameraMode(): "follow" | "scripted" | null {
+    return this.area === "zoo" ? (this.followingRoom === this.zoo ? "follow" : "scripted") : null;
+  }
+
+  /** Release a zoo beat's fixed view back to the existing bounded, eased camera. */
+  resumeZooFollow() {
+    if (this.area !== "zoo" || this.leavingRoom) return;
+    this.engine.setLensShift(0);
+    this.startFollow();
+    this.updateFollow(this.zoo);
+  }
 
   private startFollow() {
     if (this.inLevelRoom && this.room.follow) this.followingRoom = this.room;
@@ -1878,8 +1893,8 @@ export class Game {
     const lookX = THREE.MathUtils.clamp(x, follow.look.minX, follow.look.maxX);
     const lookZ = THREE.MathUtils.clamp(z - follow.lookAhead, follow.look.minZ, follow.look.maxZ);
     this.engine.focus(
-      { x: lookX, y: y + follow.up, z: lookZ + follow.lookAhead + follow.back },
-      { x: lookX, y: y + follow.lookUp, z: lookZ }
+      this.followPosition.set(lookX, y + follow.up, lookZ + follow.lookAhead + follow.back),
+      this.followLook.set(lookX, y + follow.lookUp, lookZ)
     );
   }
 
@@ -2021,6 +2036,8 @@ export class Game {
     this.dialogue.hide();
     this.engine.setLensShift(0);
     this.focus(view);
+    // A zoo choice is free walking; the chooser's overview must not retain camera ownership.
+    this.resumeZooFollow();
     const id = (await this.waitClick({ ids })) as T;
     this.setMarker(null);
     const slot = this.room.slots[id];
@@ -3088,7 +3105,8 @@ export class Game {
     if (this.area === "town") return; // the stroll loop picks the walk up again
     if (talk.host) c.faceHeading(this.room.hostSpot.facing);
     this.focus(this.room.views.overview);
-    if (talk.resumeFollow) this.startFollow();
+    if (this.area === "zoo") this.resumeZooFollow();
+    else if (talk.resumeFollow) this.startFollow();
     if (this.ambient.delete(talk.id)) this.startAmbient(talk.id);
   }
 

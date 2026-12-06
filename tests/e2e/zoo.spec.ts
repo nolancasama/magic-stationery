@@ -30,6 +30,64 @@ const zoo = (page: Page) => page.evaluate(() => {
   return { steps: z.steps.slice(), slots: Object.keys(z.slots) };
 });
 
+/** Check ownership before any movement can itself enable the follow camera. */
+async function checkFollowWalk(page: Page) {
+  await page.waitForFunction(() => {
+    const { game } = (window as unknown as { __ms: Api }).__ms;
+    return game.area === "zoo" && game.zoo.gatePassage === null && game.canWalk && game.waitingFor.startsWith("slot:");
+  }, undefined, { timeout: 20_000 }).catch((cause: unknown) => {
+    throw new Error("HARNESS_PRECONDITION_FAILED - zoo entry and greeting reached a walkable habitat choice", { cause });
+  });
+  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.zooCameraMode)).toBe("follow");
+  expect(await page.evaluate(() => {
+    const { scene } = (window as unknown as { __ms: Api }).__ms.game.zoo;
+    return {
+      entrance: !!scene.getObjectByName("zooEntrance"),
+      westLeaf: !!scene.getObjectByName("West zoo gate leaf"),
+      eastLeaf: !!scene.getObjectByName("East zoo gate leaf")
+    };
+  })).toEqual({ entrance: true, westLeaf: false, eastLeaf: false });
+  await page.waitForFunction(() => {
+    const { engine } = (window as unknown as { __ms: Api }).__ms.game;
+    return engine.camPos.distanceTo(engine.goalPos) < 0.1 && engine.camLook.distanceTo(engine.goalLook) < 0.1;
+  }, undefined, { timeout: 10_000 }).catch((cause: unknown) => {
+    throw new Error("HARNESS_PRECONDITION_FAILED - the zoo follow view settled before walking", { cause });
+  });
+  const walk = await page.evaluate(async () => {
+    const { game } = (window as unknown as { __ms: Api }).__ms;
+    const start = game.player.position.clone();
+    const target = { x: start.x + 2.0, z: start.z };
+    if (!game.zoo.nav.clearLine(start.x, start.z, target.x, target.z)) {
+      throw new Error("HARNESS_PRECONDITION_FAILED - the promenade walk has a clear route");
+    }
+    let samples = 0, visible = true, following = true, active = true;
+    const initialCameraX = game.engine.camPos.x;
+    let cameraTravel = 0;
+    const point = start.clone();
+    const sample = () => {
+      samples++;
+      following &&= game.zooCameraMode === "follow";
+      cameraTravel = Math.max(cameraTravel, Math.abs(game.engine.camPos.x - initialCameraX));
+      for (const y of [0.05, 1.7]) {
+        const p = game.engine.toScreen(point.copy(game.player.position).setY(y));
+        visible &&= !!p && p.x >= 0 && p.x <= innerWidth && p.y >= 0 && p.y <= innerHeight;
+      }
+      if (active) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    // Direct walking deliberately bypasses click/key handlers that also start follow mode.
+    const arrived = await game.player.go(target.x, target.z);
+    const returned = await game.player.go(start.x, start.z);
+    active = false;
+    return { arrived, returned, samples, visible, following, cameraTravel };
+  });
+  expect(walk.samples, "HARNESS_PRECONDITION_FAILED - walking was sampled on rendered frames").toBeGreaterThan(2);
+  expect(walk.arrived && walk.returned, "the player walks along the promenade and back").toBe(true);
+  expect(walk.following).toBe(true);
+  expect(walk.visible, "the whole player stays in the viewport while walking").toBe(true);
+  expect(walk.cameraTravel, "the camera follows without a floor click").toBeGreaterThan(0.5);
+}
+
 async function observeGateEntries(page: Page) {
   return page.evaluateHandle((fenceZ) => {
     type Entry = { outside: P2 | null; crossingX: number | null };
@@ -128,15 +186,26 @@ test("Level 3 can be completed: elephants, monkeys and bananas, pandas and bambo
   expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.clickPlace("zoo"))).toBe(true);
   await expect.poll(async () => (await state(page)).area, { timeout: 20_000 }).toBe("zoo");
   const t0 = Date.now();
+  let checkedEntryFollow = false;
   for (;;) {
     const z = await zoo(page);
     const s = await state(page);
+    if (!checkedEntryFollow && s.waiting.startsWith("slot:")) {
+      await checkFollowWalk(page);
+      checkedEntryFollow = true;
+    }
+    if (s.waiting.startsWith("slot:")) {
+      expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.zooCameraMode),
+        "each zoo activity returns to follow while the player chooses").toBe("follow");
+    }
     // Finished: free roam, or the restored zoo's idle wait that keeps the gate exit scripted.
     if (z.steps.includes("favorite") && (s.waiting === "slot:" || (!s.scripting && s.waiting === "")) && !s.dialogue) break;
     if (Date.now() - t0 > 400_000) throw new Error("stuck: " + JSON.stringify(s) + JSON.stringify(z));
     await step(page);
   }
   const z = await zoo(page);
+  expect(checkedEntryFollow, "HARNESS_PRECONDITION_FAILED - reached the first habitat choice").toBe(true);
+  expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.zooCameraMode)).toBe("follow");
   // The save lists steps in canonical order; the order they were played is in the step events.
   expect(z.steps).toEqual(["welcome", "elephants", "monkeys", "pandas", "penguins", "favorite"]);
   expect(z.slots.sort()).toEqual(["bamboo", "bananas", "elephants", "monkeys", "pandas", "penguins"]);

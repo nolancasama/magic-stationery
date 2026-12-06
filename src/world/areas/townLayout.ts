@@ -185,6 +185,55 @@ export const GOAL: P2 = { x: 15.8, z: -5.4 };
 export const SCHOOL_WINDOW = { x: 3.4, y: 1.25 };
 export const WINDOW_ONLOOKER: P2 = { x: 9.25, z: -8.0 };
 
+/** Top faces in metres. Adjacent layers have at least a centimetre of depth separation. */
+export const GROUND_TOP = {
+  grass: 0, meadow: 0.012, road: 0.024, roadPaint: 0.036,
+  path: 0.04, track: 0.052, pavement: 0.064, goalMat: 0.076,
+  plaza: 0.088, plazaBorder: 0.1, kerb: 0.1
+} as const;
+
+export interface GroundPatch extends Rect {
+  name: string;
+  top: number;
+  thickness: number;
+  color: string;
+  district: "street" | "campus" | "zoo";
+}
+
+/** Every rectangular ground face rendered by TownArea; also checked for coplanar overlap. */
+export const TOWN_GROUND_PATCHES: readonly GroundPatch[] = (() => {
+  const patches: GroundPatch[] = [];
+  const add = (name: string, bounds: Rect, top: number, color: string, district: GroundPatch["district"] = "street", thickness = 0.04) =>
+    patches.push({ name, ...bounds, top, color, district, thickness });
+  const centered = (x: number, z: number, w: number, d: number): Rect =>
+    ({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2 });
+  add("base grass", centered(0, -4, 110, 90), GROUND_TOP.grass, "#86c06c", "street", 0.4);
+  add("main street", STREET, GROUND_TOP.road, "#9aa1a8");
+  for (const side of ["north", "south"] as const) add(`${side} pavement`, { minX: -60, maxX: 60, ...PAVEMENT[side] }, GROUND_TOP.pavement, "#e3dccd");
+  add("bus waiting recess", BUS_RECESS, GROUND_TOP.pavement, "#e3dccd");
+  for (const z of [STREET.minZ, STREET.maxZ]) add(`kerb ${z}`, centered(0, z, 120, 0.14), GROUND_TOP.kerb, "#c9c2b4", "street", 0.1);
+  // End the centre line before the crossing instead of stacking two paint boxes.
+  for (let x = -40; x < 40; x += 2.4) {
+    const line = centered(x, STREET.z, 1.3, 0.12);
+    if (line.minX < LANE.minX) add(`centre line west ${x}`, { ...line, maxX: Math.min(line.maxX, LANE.minX) }, GROUND_TOP.roadPaint, "#f2f2ee", "street", 0.012);
+    if (line.maxX > LANE.maxX) add(`centre line east ${x}`, { ...line, minX: Math.max(line.minX, LANE.maxX) }, GROUND_TOP.roadPaint, "#f2f2ee", "street", 0.012);
+  }
+  for (let z = STREET.minZ + 0.35; z < STREET.maxZ - 0.2; z += 0.6) add(`crosswalk ${z}`, centered(LANE.x, z, 2.4, 0.34), GROUND_TOP.roadPaint, "#ffffff", "street", 0.012);
+  add("north lane", { minX: LANE.minX, maxX: LANE.maxX, minZ: -13.4, maxZ: PAVEMENT.north.minZ }, GROUND_TOP.path, "#e8dcc6");
+  add("zoo forecourt", ZOO_FORECOURT, GROUND_TOP.plaza, "#e8d9bd", "zoo");
+  for (const z of [ZOO_FORECOURT.minZ + 0.15, ZOO_FORECOURT.maxZ - 0.15]) add(`forecourt border ${z}`, centered((ZOO_FORECOURT.minX + ZOO_FORECOURT.maxX) / 2, z, ZOO_FORECOURT.maxX - ZOO_FORECOURT.minX, 0.3), GROUND_TOP.plazaBorder, "#cdb48c", "zoo", 0.012);
+  add("park path", PARK_PATH, GROUND_TOP.path, "#e8dcc6");
+  for (const id of ["store", "market", "toys", "graphics"] as const) add(`${id} entrance`, centered(PLACES[id].door.x, 4.45, 1.4, 0.5), GROUND_TOP.pavement, "#d8cfbd");
+  // The Bookstore apron stops at the pavement instead of sharing its top face.
+  add("bookstore entrance", { minX: BOOKSTORE.door.x - 0.55, maxX: BOOKSTORE.door.x + 0.55, minZ: 4.13, maxZ: PAVEMENT.north.minZ }, GROUND_TOP.pavement, "#d8cfbd");
+  add("toy meadow", TOY_MEADOW, GROUND_TOP.meadow, "#a6d88a");
+  add("meadow path", MEADOW_PATH, GROUND_TOP.path, "#e8dcc6");
+  add("schoolyard", SCHOOLYARD, GROUND_TOP.path, "#e4cfa3", "campus");
+  add("school frontage", { minX: SCHOOLYARD.minX, maxX: SCHOOLYARD.maxX, minZ: -11.9, maxZ: SCHOOLYARD.minZ }, GROUND_TOP.path, "#e8dcc6", "campus");
+  add("goal mat", centered(GOAL.x - 0.02, GOAL.z, 2.05, 2.65), GROUND_TOP.goalMat, "#8fb568", "campus", 0.02);
+  return patches;
+})();
+
 /** Trees: x, z, size, kind. */
 export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
   // Park.

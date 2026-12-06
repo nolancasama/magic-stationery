@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { doorInside, doorOutside } from "./room.ts";
 import { NavMap } from "../nav.ts";
 import * as L from "./zooLayout.ts";
+import { ZOO_ENTRANCE } from "../zooEntrance.ts";
+import { ZOO_MINI_GROUND_PATCHES } from "../town/zooMini.ts";
 
 /** Routes end within a grid cell of the target, through free space. */
 function reaches(nav: NavMap, a: L.P2, b: L.P2): boolean {
@@ -86,11 +88,43 @@ describe("zoo layout: visitors", () => {
   }
   L.AMBIENT.forEach(([x, z], i) => spots.push(["ambient" + i, { x, z }]));
 
-  it("fits the full gate and its inward swing at the front-right corner", () => {
+  it("keeps all entrance supports behind the tilted sign face", () => {
+    const { post, cap, arch, bracket, sign } = ZOO_ENTRANCE;
+    const supports = [
+      { name: "posts", y: post.height / 2, z: 0, h: post.height, d: post.depth },
+      { name: "caps", y: post.height + cap.height / 2, z: 0, h: cap.height, d: post.depth + cap.overhang * 2 },
+      { name: "arch", y: arch.y, z: 0, h: arch.height, d: arch.depth },
+      { name: "brackets", y: bracket.y, z: bracket.z, h: bracket.height, d: bracket.depth }
+    ];
+    // Project each support's furthest corner onto the board's actual tilted face normal.
+    for (const support of supports) {
+      const front = Math.sin(sign.lean) * (support.y - sign.y + support.h / 2)
+        + Math.cos(sign.lean) * (support.z - sign.z + support.d / 2);
+      expect(front, support.name).toBeLessThan(sign.depth / 2 - 0.01);
+    }
+    expect(sign.faceClearance).toBeGreaterThan(0.005);
+    // The board has no part at a visitor's head height inside the opening.
+    const bottom = sign.y - Math.cos(sign.lean) * sign.height / 2 - Math.sin(sign.lean) * sign.depth / 2;
+    expect(bottom).toBeGreaterThan(2.3);
+    expect(bracket.y - bracket.height / 2).toBeLessThan(arch.y + arch.height / 2);
+  });
+
+  it("gives the town miniature's overlapping ground patches distinct top faces", () => {
+    const patches = ZOO_MINI_GROUND_PATCHES;
+    for (let i = 0; i < patches.length; i++) for (let j = i + 1; j < patches.length; j++) {
+      const a = patches[i], b = patches[j];
+      const overlaps = Math.min(a.rect.maxX, b.rect.maxX) - Math.max(a.rect.minX, b.rect.minX) > 1e-6
+        && Math.min(a.rect.maxZ, b.rect.maxZ) - Math.max(a.rect.minZ, b.rect.minZ) > 1e-6;
+      if (overlaps) expect(Math.abs(a.top - b.top), `${i} overlaps ${j}`).toBeGreaterThanOrEqual(0.014);
+    }
+  });
+
+  it("keeps a leaf-free 4.2-unit entrance between the front-right posts", () => {
     const { minX, maxX } = L.GATE_GAP;
     const width = maxX - minX;
-    expect(width).toBeGreaterThanOrEqual(4);
-    expect(width).toBeLessThanOrEqual(4.7);
+    expect(width).toBeCloseTo(4.2);
+    expect(L.GATE_POST_X[0] + L.GATE_POST.width / 2).toBeCloseTo(minX);
+    expect(L.GATE_POST_X[1] - L.GATE_POST.width / 2).toBeCloseTo(maxX);
     expect(minX).toBeGreaterThan(0);
     expect(maxX).toBeLessThan(L.ROOM.maxX);
     expect(L.GATE_POST_X[0] - L.GATE_POST.width / 2).toBeGreaterThan(L.ROOM.minX);
@@ -99,7 +133,7 @@ describe("zoo layout: visitors", () => {
     expect(L.FRONT_FENCE_Z).toBeLessThan(L.GROUND.maxZ);
     expect(L.BEDS.front.maxX).toBeLessThan(L.GATE_POST_X[0] - L.GATE_POST.width / 2);
     for (const { rect } of Object.values(L.HABITATS)) {
-      expect(rect.maxX <= minX || rect.minX >= maxX || rect.maxZ <= L.FRONT_FENCE_Z - width / 2).toBe(true);
+      expect(rect.maxX <= minX || rect.minX >= maxX || rect.maxZ < L.FRONT_FENCE_Z - L.GATE_POST.depth / 2).toBe(true);
     }
   });
 
@@ -113,6 +147,10 @@ describe("zoo layout: visitors", () => {
     expect(reaches(passage, spawn, inside)).toBe(true);
     expect(reaches(passage, inside, spawn)).toBe(true);
     expect(reaches(passage, spawn, L.PLAZA.player)).toBe(true);
+    // Every lane across the opening remains clear; there is no closed-door blocker.
+    for (const x of [L.GATE_GAP.minX + 0.4, L.DOOR.x, L.GATE_GAP.maxX - 0.4]) {
+      expect(passage.clearLine(x, spawn.z, x, inside.z)).toBe(true);
+    }
     expect(passage.collides(L.GATE_GAP.minX - 0.5, L.FRONT_FENCE_Z, passage.agentRadius)).toBe(true);
     expect(passage.collides(L.GATE_GAP.maxX + 0.1, L.FRONT_FENCE_Z, passage.agentRadius)).toBe(true);
   });

@@ -23,6 +23,7 @@
  * (habitatNav). Positions are the root of a drawing: its bottom centre.
  */
 import { NavMap, type Oval, type Rect } from "../nav.ts";
+import { ZOO_ENTRANCE } from "../zooEntrance.ts";
 
 export type V3 = [number, number, number];
 export interface P2 {
@@ -45,7 +46,7 @@ export const ROOM: Rect = { minX: -11.75, maxX: 11.75, minZ: -8.75, maxZ: 8.75 }
 /** The front fence and the clear opening between its gate posts. */
 export const FRONT_FENCE_Z = 8.87;
 export const GATE_GAP = { minX: 7.35, maxX: 11.55 };
-export const GATE_POST = { width: 0.19, depth: 0.28 };
+export const GATE_POST = ZOO_ENTRANCE.post;
 export const GATE_POST_X = [GATE_GAP.minX - GATE_POST.width / 2, GATE_GAP.maxX + GATE_POST.width / 2] as const;
 const gateCenter = (GATE_GAP.minX + GATE_GAP.maxX) / 2;
 export const DOOR = { x: gateCenter, z: FRONT_FENCE_Z - 0.32, outsideX: gateCenter, outsideZ: 10.0, width: GATE_GAP.maxX - GATE_GAP.minX };

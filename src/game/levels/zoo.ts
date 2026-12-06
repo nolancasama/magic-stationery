@@ -48,6 +48,7 @@ export async function runZoo(g: Game) {
       await g.zoo.crossGate(g.player, "entering");
     });
     g.checkVisit();
+    g.resumeZooFollow();
     await playZoo(g);
     // Keep the visit script available for a gate exit while the restored zoo is in free roam.
     await g.pickSlot([], { idle: true });
@@ -70,6 +71,7 @@ async function playZoo(g: Game) {
   if (g.stepDone("penguins")) visitor(g, "ken", "penguins");
   if (g.stepDone("favorite")) visitor(g, "taro", "monkeys");
   if (!g.stepDone("welcome")) await stepWelcome(g);
+  g.resumeZooFollow();
   // The four habitats in any order the child likes (2026-11-29); one begun is finished first.
   const steps: Record<HabitatStep, (g: Game, clicked: boolean) => Promise<void>> = {
     elephants: stepElephants, monkeys: stepMonkeys, pandas: stepPandas, penguins: stepPenguins
@@ -79,6 +81,7 @@ async function playZoo(g: Game) {
     if (next.resume) await steps[next.resume](g, false);
     else if (next.choose.length) await steps[await chooseHabitat(g, next.choose)](g, true);
     else break;
+    g.resumeZooFollow();
   }
   if (!g.stepDone("favorite")) {
     await stepFavorite(g);
@@ -86,7 +89,7 @@ async function playZoo(g: Game) {
   }
   g.startAmbient("oka");
   g.scripting = false;
-  g.focus(view(VIEWS.overview));
+  g.resumeZooFollow();
   g.engine.setLensShift(0);
   g.dialogue.hide();
   g.objective("The zoo is open! Click the 🏠 to go to town.", "どうぶつえんが ひらいた！ 🏠 で まちに もどれるよ。");
@@ -147,6 +150,7 @@ async function drawSlot(g: Game, id: ZooSlotId, objective: [string, string], opt
   g.focus(view(habitat.view));
   if (SLOT_PEN[id] === id) await zooIntro(g, id);
   else startZooLife(g);
+  g.resumeZooFollow();
 }
 
 /** "Do you like X?" — a preference: either answer is right, and the asker answers back. */
@@ -163,6 +167,7 @@ async function doYouLike(g: Game, who: NpcId, animal: string, ja: string) {
     c.emote("surprised", 1.2);
     await g.say(who, `Oh! I **like** ${animal}!`, `そうなんだ！ わたしは ${ja}が すき！`);
   }
+  g.resumeZooFollow();
 }
 
 async function npcVisit(g: Game, id: NpcId, spot: P2, player: P2, arrive?: P2) {

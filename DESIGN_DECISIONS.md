@@ -1216,3 +1216,28 @@ User plan (20 items, Parts A–I), reviewed by Claude and accepted with these ch
   existing strict check → the existing drawing help. The "Walk!" speech path is out of scope and untouched.
 - **Race:** target 15–20 s for a good run, obstacles re-spaced with the distance, not just a speed multiplier.
 - **Plush display:** flat pictures again (the 2.5D car stays); the 2.5D plush code path is removed, not hidden.
+
+### 2026-12-06 — Zoo camera, shared entrance and town surface implementation
+
+- **Zoo camera ownership returns explicitly after scripted beats.** The entrance's `focus(views.door, true)`
+  cleared `followingRoom`; the chooser and restored-zoo overview then kept it cleared until movement restarted it.
+  Entry, restoration beats, habitat choices, conversations and completed visits now release their fixed views to
+  the existing bounded/eased `RoomArea.follow` camera. Its offsets and bounds stay unchanged; reused vectors avoid
+  per-frame camera allocations. `__ms.game.zooCameraMode` exposes read-only ownership for acceptance.
+  *Rejected:* a second camera rig, changing the zoo's bounds, or relying on a floor click to release the entrance.
+- **One entrance builder owns both structures.** `world/zooEntrance.ts` supplies the posts, caps, arch, tilted
+  signboard, lettering, border and palette; the town instance uses a uniform scale matching its projected opening
+  and the same south-facing orientation. Supports stay below/behind the sign and its lettering follows the board's
+  normal with a small physical clearance. Both leaves and their animation state are removed; `setDoor` remains a
+  no-op for the existing NPC door contract, and `gatePassage` describes the player's crossing walk.
+  *Rejected:* separate town/playable entrance designs, supports through the sign face, global depth bias, or a
+  blocker across the 4.2-unit opening.
+- **Town ground is rendered from an enumerated patch list with named elevation tiers.** Overlapping top faces must
+  differ by at least 1 cm, checked by `townLayout.test.ts`; aprons and road paint are trimmed where a shared-height
+  overlap is redundant. The miniature's paths form a nonoverlapping rectangle union over separate lawn/habitat tiers.
+  The slide, sandbox, benches and routes remain in place. *Rejected:* arbitrary per-mesh
+  nudges, coincident overlay boxes, or global material/polygon offsets.
+- **The Toy Store display occupies a real facade recess.** A sky-blue back panel, interior shelf and toys sit behind
+  a separate low-opacity glass pane with depth writing disabled, sharing the shop's restore uniforms. The frame
+  leaves the existing door clear. *Rejected:* toys in front of an opaque window panel, high-resolution textures,
+  or changes to the indoor product displays.

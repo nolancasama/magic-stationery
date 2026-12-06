@@ -338,7 +338,7 @@ test("the Toy Store pinwheel stands still until the shop is restored, then turns
   expect(errors).toEqual([]);
 });
 
-test("the zoo's front gate: no question on arrival, walk in and back with the keys, out at the town gate", async ({ page }) => {
+test("the zoo's open entrance: no question on arrival, walk in and back with the keys, return in follow mode", async ({ page }) => {
   const errors = await start(page, openSave("store", "school", "zoo"), 1);
   const passages = await page.evaluateHandle((fenceZ) => {
     type Passage = { start: P2 | null; previous: P2 | null; crossingX: number | null };
@@ -379,6 +379,7 @@ test("the zoo's front gate: no question on arrival, walk in and back with the ke
   await expect.poll(async () => (await read(page)).fade, {
     message: "HARNESS_PRECONDITION_FAILED - the zoo transition has cleared"
   }).toBe("0");
+  expect(await page.evaluate(() => (window as unknown as Harness).__ms.game.zooCameraMode)).toBe("follow");
   const inside = doorInside(DOOR);
   const entry = await at();
   expect(entry.x).toBeCloseTo(DOOR.x, 1);
@@ -416,5 +417,16 @@ test("the zoo's front gate: no question on arrival, walk in and back with the ke
   }
   const out = await at();
   expect(Math.hypot(out.x - TOWN.zoo.door.x, out.z - TOWN.zoo.door.z), "outside the town's zoo gate").toBeLessThan(1.2);
+  await expect.poll(async () => (await read(page)).waiting, {
+    timeout: 20_000, message: "HARNESS_PRECONDITION_FAILED - town is ready after the zoo gate exit"
+  }).toBe("place");
+  expect(await page.evaluate(() => (window.__ms as unknown as { clickPlace(id: string): boolean }).clickPlace("zoo"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => {
+    const { game } = (window as unknown as Harness).__ms;
+    return game.area === "zoo" && game.zoo.gatePassage === null && game.canWalk && game.waitingFor === "slot:";
+  }), {
+    timeout: 20_000, message: "HARNESS_PRECONDITION_FAILED - returning through the open zoo entrance reached free roam"
+  }).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as Harness).__ms.game.zooCameraMode)).toBe("follow");
   expect(errors).toEqual([]);
 });

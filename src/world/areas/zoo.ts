@@ -6,7 +6,7 @@ import { ghostMaterial, worldBasicMaterial, worldFoliageMaterial, worldMat, worl
 import { NavMap, type Oval, type Rect } from "../nav.ts";
 import { Parts, type Col } from "../parts.ts";
 import { signTexture } from "../signs.ts";
-import { animate, ease } from "../tween.ts";
+import { buildZooEntrance } from "../zooEntrance.ts";
 import { doorInside, doorOutside, type RoomArea, type Slot, type View } from "./room.ts";
 import {
   AMBIENT, ANCHORS, BACK_PATH, BEDS, BENCHES, CROSS_EW, CROSS_NS, DOOR, EAST_PATH, ELEPHANT, ELEPHANT_DECK,
@@ -193,12 +193,9 @@ export class ZooArea implements RoomArea {
   readonly spots = {};
   readonly floor: THREE.Mesh;
   readonly solids: THREE.Object3D[] = [];
-  private readonly gate: readonly [THREE.Mesh, THREE.Mesh];
-  private visitorGateOpen = 0;
-  private playerGateOpen = 0;
   private passage: "entering" | "exiting" | null = null;
 
-  /** Current player passage, including the gate swing. */
+  /** Current player passage through the permanently open entrance. */
   get gatePassage() { return this.passage; }
   private readonly sway = { value: 0.012 };
   private readonly shimmer = { value: 0.022 };
@@ -219,7 +216,7 @@ export class ZooArea implements RoomArea {
     this.buildPenguins(water);
     this.scene.add(water.mesh(worldWaterMaterial(this.shimmer)));
     this.buildFences();
-    this.gate = this.buildGate();
+    this.buildGate();
     this.slots = this.buildSlots();
   }
 
@@ -511,8 +508,8 @@ export class ZooArea implements RoomArea {
     const east = ROOM.maxX + 0.1;
     fence(fences, { x: east, z: ROOM.minZ }, { x: east, z: FRONT_FENCE_Z }, 0.92);
     // The front fence is low: the camera looks over it.
-    fence(fences, { x: ROOM.minX, z: FRONT_FENCE_Z }, { x: GATE_POST_X[0], z: FRONT_FENCE_Z }, 0.62);
-    fence(fences, { x: GATE_POST_X[1], z: FRONT_FENCE_Z }, { x: east, z: FRONT_FENCE_Z }, 0.62);
+    fence(fences, { x: ROOM.minX, z: FRONT_FENCE_Z }, { x: GATE_POST_X[0] - GATE_POST.width / 2 - 0.041, z: FRONT_FENCE_Z }, 0.62);
+    fence(fences, { x: GATE_POST_X[1] + GATE_POST.width / 2 + 0.041, z: FRONT_FENCE_Z }, { x: east, z: FRONT_FENCE_Z }, 0.62);
     fence(fences, { x: ROOM.minX, z: ROOM.minZ }, { x: east, z: ROOM.minZ }, 0.95);
     fence(fences, { x: ROOM.minX, z: ROOM.minZ }, { x: ROOM.minX, z: FRONT_FENCE_Z }, 0.92);
     this.solid(fences.mesh(worldMat), "Habitat and perimeter fences");
@@ -539,36 +536,10 @@ export class ZooArea implements RoomArea {
   }
 
   private buildGate() {
-    const arch = new Parts();
-    const z = FRONT_FENCE_Z;
-    const { minX, maxX } = GATE_GAP;
-    const span = DOOR.width;
-    for (const x of GATE_POST_X) {
-      arch.rbox(GATE_POST.width, 2.32, GATE_POST.depth, 0.04, wood, { p: [x, 1.16, z] });
-      arch.rbox(GATE_POST.width, 0.17, GATE_POST.depth + 0.06, 0.04, rail, { p: [x, 2.24, z] });
-    }
-    const center = DOOR.x;
-    arch.rbox(span + 2 * GATE_POST.width, 0.16, 0.2, 0.05, rail, { p: [center, 2.36, z] });
-    // Leaning back towards the high camera, so the name can be read.
-    const lean = 0.6;
-    arch.rbox(span * 0.76, 0.54, 0.14, 0.05, "#78a962", { p: [center, 2.6, z + 0.04], r: [-lean, 0, 0] });
-    this.solid(arch.mesh(worldMat), "Zoo gate arch");
-    this.sign("ZOO", span * 0.72, 0.46, "#78a962", [center, 2.6 + Math.sin(lean) * 0.076, z + 0.04 + Math.cos(lean) * 0.076]).rotation.x = -lean;
-
-    const leaf = new Parts();
-    const hingeInset = 0.035;
-    const length = span / 2 - hingeInset - 0.025;
-    const pickets = Math.ceil(length / 0.19);
-    for (let index = 0; index < pickets; index++) {
-      leaf.rbox(0.062, 1.08, 0.055, 0.018, wood, { p: [(index + 0.5) * length / pickets, 0.57, 0] }, 1);
-    }
-    for (const y of [0.22, 0.89]) leaf.box(length, 0.08, 0.07, rail, { p: [length / 2, y, 0] });
-    const left = this.solid(leaf.mesh(worldMat), "West zoo gate leaf");
-    const right = this.solid(new THREE.Mesh(left.geometry, worldMat), "East zoo gate leaf");
-    left.position.set(minX + hingeInset, 0, z);
-    right.position.set(maxX - hingeInset, 0, z);
-    right.scale.x = -1;
-    return [left, right] as const;
+    const entrance = buildZooEntrance({ scale: 1, gap: GATE_GAP.maxX - GATE_GAP.minX });
+    entrance.root.position.set(DOOR.x, 0, FRONT_FENCE_Z);
+    this.scene.add(entrance.root);
+    this.solids.push(entrance.structure, entrance.sign);
   }
 
   private buildSlots() {
@@ -613,35 +584,20 @@ export class ZooArea implements RoomArea {
 
   update() {}
 
-  setDoor(open: number) {
-    this.visitorGateOpen = open;
-    this.updateGate();
-  }
-
-  private updateGate() {
-    const swing = Math.max(this.visitorGateOpen, this.playerGateOpen) * Math.PI / 2;
-    this.gate[0].rotation.y = swing;
-    this.gate[1].rotation.y = -swing;
-  }
+  /** NPC entry keeps the RoomArea door contract; this entrance has no moving leaves. */
+  setDoor(_open: number) {}
 
   async crossGate(player: Character, direction: "entering" | "exiting") {
     const { collide, router } = player;
     const target = direction === "entering" ? doorInside(this.door, 0.6) : doorOutside(this.door);
     this.passage = direction;
-    const swing = (open: number) => {
-      this.playerGateOpen = open;
-      this.updateGate();
-    };
     try {
-      await animate(0.4, (k) => swing(ease.inOut(k)));
       player.collide = (x, z, radius) => this.gateNav.collides(x, z, radius);
       player.router = (ax, az, bx, bz) => this.gateNav.route(ax, az, bx, bz);
       await player.go(target.x, target.z);
-      await animate(0.35, (k) => swing(1 - ease.inOut(k)));
     } finally {
       player.collide = collide;
       player.router = router;
-      swing(0);
       this.passage = null;
     }
   }

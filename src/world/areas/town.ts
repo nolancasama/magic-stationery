@@ -8,7 +8,7 @@
  * independently, and sports-day flags go up when the festival is ready.
  */
 import * as THREE from "three";
-import { buildZooMini, ZOO_TOWN_GATE } from "../town/zooMini.ts";
+import { buildZooMini, buildZooTownEntrance, ZOO_TOWN_GATE } from "../town/zooMini.ts";
 import { addSchoolyardGoal } from "../../objects/gym.ts";
 import { Character } from "../characters.ts";
 import { makeRestoreUniforms, startRestoreWave, vividMat, worldBasicMaterial, worldMaterial, type RestoreUniforms } from "../materials.ts";
@@ -173,28 +173,36 @@ function windowKite(p: Parts, x: number, y: number, z: number, s: number, color:
 
 /** The toy store (2026-12-02): a traditional neighbourhood toy shop, wood and red-and-yellow stripes. */
 function buildToyStore(p: Parts): Facade {
-  const facade = house(p, 4.8, 3.2, 3.4, "#fff2d0", "#e8453c");
   const fz = 1.7;
+  const wx = -0.95;
+  // Leave a real opening in the front wall: the display occupies the last 40 cm of the shop.
+  p.box(4.8, 3.2, 3.0, "#fff2d0", { p: [0, 1.6, -0.2] });
+  p.box(0.12, 3.2, 0.4, "#fff2d0", { p: [-2.34, 1.6, 1.5] });
+  p.box(2.02, 3.2, 0.4, "#fff2d0", { p: [1.39, 1.6, 1.5] });
+  p.box(2.66, 0.49, 0.4, "#fff2d0", { p: [wx, 0.245, 1.5] });
+  p.box(2.66, 1.15, 0.4, "#fff2d0", { p: [wx, 2.625, 1.5] });
+  p.box(5.1, 0.25, 3.7, shade("#e8453c", 0.85), { p: [0, 3.32, 0] });
+  p.box(4.416, 0.12, 0.05, "#ffffff", { p: [0, 0.06, fz + 0.01] });
   // Wooden corner posts and a beam under the sign.
   for (const x of [-2.33, 2.33]) p.box(0.18, 3.2, 0.16, "#a0643c", { p: [x, 1.6, fz + 0.04] });
   p.box(4.84, 0.12, 0.14, "#a0643c", { p: [0, 2.42, fz + 0.05] });
-  // The big display window: a sky-blue backdrop with toys in front of it, framed in wood.
-  const wx = -0.95;
-  p.box(2.66, 1.56, 0.06, "#8a5a36", { p: [wx, 1.27, fz + 0.02] });
-  p.box(2.46, 1.36, 0.07, "#dff1fb", { p: [wx, 1.29, fz + 0.03] });
-  p.box(2.8, 0.08, 0.26, "#8a5a36", { p: [wx, 0.5, fz + 0.12] });
-  windowKite(p, wx - 0.8, 1.62, fz + 0.09, 1, "#e53935");
-  windowKite(p, wx - 0.1, 1.74, fz + 0.09, 0.9, "#1e88e5");
-  windowKite(p, wx + 0.66, 1.6, fz + 0.09, 1, "#fdd835");
-  // A teddy bear, a toy car and a spinning top on the sill.
-  const tz = fz + 0.16;
+  // Four frame rails surround the recess; no opaque window panel sits in front of the toys.
+  for (const y of [0.49, 2.0]) p.box(2.66, 0.1, 0.1, "#8a5a36", { p: [wx, y, fz - 0.01] });
+  for (const x of [wx - 1.28, wx + 1.28]) p.box(0.1, 1.41, 0.1, "#8a5a36", { p: [x, 1.245, fz - 0.01] });
+  p.box(2.46, 1.41, 0.04, "#dff1fb", { p: [wx, 1.245, 1.32] });
+  p.box(2.46, 0.06, 0.32, "#8a5a36", { p: [wx, 0.495, 1.51] });
+  windowKite(p, wx - 0.8, 1.62, 1.37, 1, "#e53935");
+  windowKite(p, wx - 0.1, 1.74, 1.37, 0.9, "#1e88e5");
+  windowKite(p, wx + 0.66, 1.6, 1.37, 1, "#fdd835");
+  // The toys sit between the backdrop and the separate glass pane (z = 1.7).
+  const tz = 1.51;
   p.sphere(0.16, "#b07a4a", { p: [wx + 0.62, 0.7, tz] }, 10, 8).sphere(0.12, "#b07a4a", { p: [wx + 0.62, 0.93, tz] }, 10, 8);
   for (const sx of [-1, 1]) p.sphere(0.05, "#8d5a33", { p: [wx + 0.62 + sx * 0.09, 1.04, tz] }, 6, 5);
   p.sphere(0.04, "#f3d9b8", { p: [wx + 0.62, 0.9, tz + 0.1] }, 6, 5);
   p.rbox(0.44, 0.14, 0.18, 0.05, "#e53935", { p: [wx - 0.75, 0.66, tz] }).box(0.22, 0.1, 0.16, "#ef9a9a", { p: [wx - 0.78, 0.77, tz] });
   for (const dx of [-0.13, 0.13]) p.cyl(0.055, 0.055, 0.2, "#263238", { p: [wx - 0.75 + dx, 0.58, tz], r: [Math.PI / 2, 0, 0] }, 10);
-  p.cone(0.15, 0.18, "#fdd835", { p: [wx - 0.08, 0.66, tz], r: [Math.PI, 0, 0] }, 10).cyl(0.16, 0.16, 0.05, "#43a047", { p: [wx - 0.08, 0.77, tz] }, 12);
-  p.cyl(0.02, 0.02, 0.1, "#a0643c", { p: [wx - 0.08, 0.84, tz] }, 6);
+  p.cone(0.15, 0.18, "#fdd835", { p: [wx - 0.08, 0.615, tz], r: [Math.PI, 0, 0] }, 10).cyl(0.16, 0.16, 0.05, "#43a047", { p: [wx - 0.08, 0.725, tz] }, 12);
+  p.cyl(0.02, 0.02, 0.1, "#a0643c", { p: [wx - 0.08, 0.8, tz] }, 6);
   // Wooden sliding door with glass, and a short red noren over it.
   const dx = L.PLACES.toys.door.x - L.PLACES.toys.at.x;
   p.box(1.04, 2.1, 0.08, "#8a5a36", { p: [dx, 1.05, fz + 0.02] });
@@ -208,7 +216,15 @@ function buildToyStore(p: Parts): Facade {
   p.cyl(0.66, 0.66, 0.16, "#e8453c", { p: [-1.1, roof + 0.62, 0.1] }, 18).cyl(0.5, 0.52, 0.03, "#ffffff", { p: [-1.1, roof + 0.71, 0.1] }, 18);
   p.cyl(0.07, 0.08, 0.36, "#a0643c", { p: [-1.1, roof + 0.88, 0.1] }, 8);
   p.cyl(0.035, 0.035, 1.2, "#a0643c", { p: [1.4, roof + 0.6, 0.6] }, 6);
-  return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: facade.frontZ };
+  return { width: 4.4, bottom: 2.5, top: 3.04, frontZ: fz };
+}
+
+function toyStoreGlass(uniforms: RestoreUniforms): THREE.Mesh {
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(2.46, 1.41), worldBasicMaterial({ color: "#b9e5f5", transparent: true, opacity: 0.16, depthWrite: false }, uniforms));
+  glass.name = "toy-store-display-glass";
+  glass.position.set(-0.95, 1.245, 1.7);
+  glass.renderOrder = 1;
+  return glass;
 }
 
 /** The roof pinwheel's axle, from the toy store's own origin: above its pole, in front of it. */
@@ -399,17 +415,10 @@ const SPECS: PlaceSpec[] = [
     signMax: 2.6,
     build: (p) => {
       const { x: ox, z: oz } = L.PLACES.zoo.at;
-      const { postX, postWidth, minX, maxX } = ZOO_TOWN_GATE;
-      for (const x of postX) {
-        p.box(postWidth, 2.5, 0.36, "#8d6e63", { p: [x - ox, 1.25, 0] });
-        p.sphere(0.23, "#66bb6a", { p: [x - ox, 2.57, 0] }, 10, 8);
-      }
-      // Low enough to see the penguin pool over it from the street.
-      const beam = { width: maxX - minX + 2 * postWidth, height: 0.6, depth: 0.36, y: 2.1 };
-      p.box(beam.width, beam.height, beam.depth, "#a1887f", { p: [ZOO_TOWN_GATE.x - ox, beam.y, 0] });
       // The zoo's grounds, perimeter and front fence (world/town/zooMini.ts).
       buildZooMini(p, ox, oz);
-      return { width: beam.width, bottom: beam.y - beam.height / 2, top: beam.y + beam.height / 2, frontZ: beam.depth / 2 };
+      // Entrance geometry and lettering are added together with this place's restore uniforms.
+      return { width: 3.88, bottom: 1.8, top: 2.4, frontZ: 0.18 };
     }
   },
   {
@@ -564,19 +573,27 @@ export class TownArea {
       group.add(p.mesh(worldMaterial({}, uniforms)));
       if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
       if (s.id === "toys") {
+        group.add(toyStoreGlass(uniforms));
         const wheel = new Parts();
         buildPinwheel(wheel);
         this.pinwheel.add(wheel.mesh(worldMaterial({}, uniforms)));
         this.pinwheel.position.set(PINWHEEL_AT.x, PINWHEEL_AT.y, PINWHEEL_AT.z);
         group.add(this.pinwheel);
       }
-      const custom = s.id === "graphics";
-      const width = custom ? L.GRAPHICS_SIGN.w : Math.min(facade.width * 0.82, s.signMax);
-      const height = custom ? L.GRAPHICS_SIGN.h : Math.min(0.55, facade.top - facade.bottom - 0.06);
-      const map = custom ? blankSignTexture() : signTexture(s.signText, { w: 512, h: Math.round(512 * height / width), bg: s.signColor, fg: "#ffffff", border: "#ffffff" });
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(width, height), worldBasicMaterial({ map, transparent: true }, uniforms));
-      sign.position.set(0, (facade.bottom + facade.top) / 2, facade.frontZ + 0.035);
-      group.add(sign);
+      let sign: THREE.Mesh;
+      if (s.id === "zoo") {
+        const entrance = buildZooTownEntrance(lay.at.x, lay.at.z, uniforms);
+        group.add(entrance.root);
+        sign = entrance.sign;
+      } else {
+        const custom = s.id === "graphics";
+        const width = custom ? L.GRAPHICS_SIGN.w : Math.min(facade.width * 0.82, s.signMax);
+        const height = custom ? L.GRAPHICS_SIGN.h : Math.min(0.55, facade.top - facade.bottom - 0.06);
+        const map = custom ? blankSignTexture() : signTexture(s.signText, { w: 512, h: Math.round(512 * height / width), bg: s.signColor, fg: "#ffffff", border: "#ffffff" });
+        sign = new THREE.Mesh(new THREE.PlaneGeometry(width, height), worldBasicMaterial({ map, transparent: true }, uniforms));
+        sign.position.set(0, (facade.bottom + facade.top) / 2, facade.frontZ + 0.035);
+        group.add(sign);
+      }
       group.position.set(lay.at.x, 0, lay.at.z);
       this.scene.add(group);
       const hotH = s.hotHeight ?? s.label - 0.6;
@@ -601,39 +618,14 @@ export class TownArea {
 
   // ------------------------------------------------------------ building
   private buildGround(street: Parts, campus: Parts, zoo: Parts) {
-    const flat = (p: Parts, r: L.P2 & { w: number; d: number }, y: number, color: string) => p.box(r.w, 0.04, r.d, color, { p: [r.x, y, r.z] });
-    const area = (r: { minX: number; maxX: number; minZ: number; maxZ: number }) => ({ x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2, w: r.maxX - r.minX, d: r.maxZ - r.minZ });
-    // Grass beyond the town fades into the fog.
-    street.box(110, 0.4, 90, "#86c06c", { p: [0, -0.2, -4] });
-    // Main street, pavements, kerbs and the centre line.
-    flat(street, area(L.STREET), 0.01, "#9aa1a8");
-    for (let x = -40; x < 40; x += 2.4) street.box(1.3, 0.02, 0.12, "#f2f2ee", { p: [x, 0.035, L.STREET.z] });
-    flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.north }), 0.03, "#e3dccd");
-    flat(street, area({ minX: -60, maxX: 60, ...L.PAVEMENT.south }), 0.03, "#e3dccd");
-    flat(street, area(L.BUS_RECESS), 0.03, "#e3dccd");
-    for (const z of [L.STREET.minZ, L.STREET.maxZ]) street.box(120, 0.1, 0.14, "#c9c2b4", { p: [0, 0.05, z] });
-    // Crosswalk at the lane.
-    for (let z = L.STREET.minZ + 0.35; z < L.STREET.maxZ - 0.2; z += 0.6) street.box(2.4, 0.02, 0.34, "#ffffff", { p: [L.LANE.x, 0.04, z] });
-    // The lane, the zoo forecourt and the park path.
-    flat(street, area({ minX: L.LANE.minX, maxX: L.LANE.maxX, minZ: -13.4, maxZ: L.PAVEMENT.north.minZ }), 0.02, "#e8dcc6");
-    flat(zoo, area(L.ZOO_FORECOURT), 0.025, "#e8d9bd");
-    const fc = L.ZOO_FORECOURT;
-    for (const z of [fc.minZ + 0.15, fc.maxZ - 0.15]) zoo.box(fc.maxX - fc.minX, 0.03, 0.3, "#cdb48c", { p: [(fc.minX + fc.maxX) / 2, 0.04, z] });
-    flat(street, area(L.PARK_PATH), 0.02, "#e8dcc6");
-    // Paths from the pavement to the doors (round the backs of the shop row).
-    flat(street, { x: L.PLACES.store.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
-    flat(street, { x: L.PLACES.market.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
-    flat(street, { x: L.PLACES.toys.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
-    flat(street, { x: L.PLACES.graphics.door.x, z: 4.45, w: 1.4, d: 0.5 }, 0.035, "#d8cfbd");
-    flat(street, { x: L.BOOKSTORE.door.x, z: 4.42, w: 1.1, d: 0.58 }, 0.035, "#d8cfbd");
-    // The toy meadow: a lighter lawn, and the park path continued to its gate.
-    flat(street, area(L.TOY_MEADOW), 0.012, "#a6d88a");
-    flat(street, area(L.MEADOW_PATH), 0.02, "#e8dcc6");
-    // The schoolyard: packed earth with a white running track.
-    flat(campus, area(L.SCHOOLYARD), 0.02, "#e4cfa3");
-    flat(campus, area({ minX: L.SCHOOLYARD.minX, maxX: L.SCHOOLYARD.maxX, minZ: -11.9, maxZ: L.SCHOOLYARD.minZ }), 0.022, "#e8dcc6");
+    const parts = { street, campus, zoo };
+    for (const patch of L.TOWN_GROUND_PATCHES) {
+      parts[patch.district].box(patch.maxX - patch.minX, patch.thickness, patch.maxZ - patch.minZ, patch.color, {
+        p: [(patch.minX + patch.maxX) / 2, patch.top - patch.thickness / 2, (patch.minZ + patch.maxZ) / 2]
+      });
+    }
     for (const [rx, rz] of [[L.TRACK.rx, L.TRACK.rz], [L.TRACK.rx + 0.9, L.TRACK.rz + 0.9]]) {
-      campus.add(new THREE.RingGeometry(rx - 0.06, rx + 0.06, 48), "#ffffff", { p: [L.TRACK.x, 0.045, L.TRACK.z], r: [-Math.PI / 2, 0, 0], s: [1, rz / rx, 1] });
+      campus.add(new THREE.RingGeometry(rx - 0.06, rx + 0.06, 48), "#ffffff", { p: [L.TRACK.x, L.GROUND_TOP.track, L.TRACK.z], r: [-Math.PI / 2, 0, 0], s: [1, rz / rx, 1] });
     }
     // The town's far edge: low hills, so the horizon is not a flat line.
     for (const [x, z, s] of [[-28, -22, 9], [-8, -26, 11], [14, -24, 10], [32, -18, 8]] as const) street.sphere(s, "#9ccf86", { p: [x, -s * 0.55, z] }, 14, 8);
@@ -779,7 +771,6 @@ export class TownArea {
     const b = L.BARS;
     for (const dx of [-0.8, 0, 0.8]) p.cyl(0.04, 0.04, 1.2, "#90a4ae", { p: [b.x + dx, 0.6, b.z] }, 6);
     p.cyl(0.025, 0.025, 1.6, "#cfd8dc", { p: [b.x, 1.05, b.z], r: [0, 0, Math.PI / 2] }, 6);
-    p.rbox(2.05, 0.02, 2.65, 0.009, "#8fb568", { p: [L.GOAL.x - 0.02, 0.033, L.GOAL.z] });
     addSchoolyardGoal(p, L.GOAL.x, L.GOAL.z);
     // Flag poles for sports day stand all year.
     for (const [a, c] of L.BUNTING) for (const e of [a, c]) p.cyl(0.05, 0.05, L.BUNTING_Y + 0.3, "#b0bec5", { p: [e.x, (L.BUNTING_Y + 0.3) / 2, e.z] }, 6);

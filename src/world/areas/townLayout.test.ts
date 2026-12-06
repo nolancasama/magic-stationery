@@ -70,6 +70,23 @@ function expectRouteClear(route: Rect, name: string): void {
 }
 
 describe("town layout", () => {
+  it("gives every overlapping ground patch a distinct top face", () => {
+    const patches = L.TOWN_GROUND_PATCHES;
+    expect(new Set(patches.map((patch) => patch.name)).size).toBe(patches.length);
+    for (const name of ["base grass", "main street", "north pavement", "south pavement", "bus waiting recess", "north lane", "zoo forecourt", "park path", "toy meadow", "meadow path", "schoolyard", "school frontage", "goal mat", "store entrance", "market entrance", "toys entrance", "graphics entrance", "bookstore entrance"]) {
+      expect(patches.some((patch) => patch.name === name), name).toBe(true);
+    }
+    for (let i = 0; i < patches.length; i++) {
+      const a = patches[i];
+      expect(a.maxX, a.name).toBeGreaterThan(a.minX);
+      expect(a.maxZ, a.name).toBeGreaterThan(a.minZ);
+      expect(a.thickness, a.name).toBeGreaterThan(0);
+      for (const b of patches.slice(i + 1)) if (overlaps(a, b)) {
+        expect(Math.abs(a.top - b.top), `${a.name} / ${b.name} overlapping top faces`).toBeGreaterThanOrEqual(0.01 - 1e-8);
+      }
+    }
+  });
+
   it("assigns exactly the intended scenery to the independent restoration spots", () => {
     const spots = L.SPOT_GEOMETRY;
     expect(Object.keys(spots)).toEqual(SPOT_IDS);

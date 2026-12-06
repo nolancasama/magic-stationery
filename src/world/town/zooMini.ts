@@ -10,6 +10,8 @@
 import { DOOR, ELEPHANT, FOUNTAIN, FRONT_FENCE_Z, GATE_GAP, GATE_PATH, GATE_POST, GATE_POST_X, GROUND, HABITATS, MONKEY, PANDA, PENGUIN, PROMENADE, BACK_PATH, EAST_PATH, WEST_PATH, CROSS_EW, CROSS_NS } from "../areas/zooLayout.ts";
 import type { Rect } from "../nav.ts";
 import type { Parts } from "../parts.ts";
+import type { RestoreUniforms } from "../materials.ts";
+import { buildZooEntrance } from "../zooEntrance.ts";
 
 /** Town x of the zoo's west and east edges (west reaches the Toy Store), and its front fence line. */
 export const ZOO_TOWN = { minX: -24.0, maxX: -3.65, frontZ: -9.2, backZ: -17.2 };
@@ -29,6 +31,13 @@ export const ZOO_TOWN_GATE = {
   postWidth: GATE_POST.width * SX
 };
 
+/** Same structure, proportions and +z-facing lettering as the playable entrance. */
+export function buildZooTownEntrance(ox: number, oz: number, uniforms: RestoreUniforms) {
+  const entrance = buildZooEntrance({ scale: SX, gap: GATE_GAP.maxX - GATE_GAP.minX, uniforms });
+  entrance.root.position.set(ZOO_TOWN_GATE.x - ox, 0, ZOO_TOWN_GATE.z - oz);
+  return entrance;
+}
+
 /** Playable zoo point → town point. */
 export function zooToTown(p: { x: number; z: number }) {
   return { x: tx(p.x), z: tz(p.z) };
@@ -38,6 +47,35 @@ export function zooRectToTown(r: Rect): Rect {
   const a = tx(r.minX), b = tx(r.maxX), c = tz(r.minZ), d = tz(r.maxZ);
   return { minX: Math.min(a, b), maxX: Math.max(a, b), minZ: Math.min(c, d), maxZ: Math.max(c, d) };
 }
+
+/** Subtract an existing path rectangle so the union has no coincident crossing faces. */
+function subtractRect(rect: Rect, cut: Rect): Rect[] {
+  const minX = Math.max(rect.minX, cut.minX), maxX = Math.min(rect.maxX, cut.maxX);
+  const minZ = Math.max(rect.minZ, cut.minZ), maxZ = Math.min(rect.maxZ, cut.maxZ);
+  if (minX >= maxX || minZ >= maxZ) return [rect];
+  const pieces: Rect[] = [];
+  if (rect.minX < minX) pieces.push({ ...rect, maxX: minX });
+  if (maxX < rect.maxX) pieces.push({ ...rect, minX: maxX });
+  if (rect.minZ < minZ) pieces.push({ minX, maxX, minZ: rect.minZ, maxZ: minZ });
+  if (maxZ < rect.maxZ) pieces.push({ minX, maxX, minZ: maxZ, maxZ: rect.maxZ });
+  return pieces;
+}
+
+const miniPaths: Rect[] = [];
+for (const path of [PROMENADE, BACK_PATH, EAST_PATH, WEST_PATH, CROSS_EW, CROSS_NS,
+  { ...GATE_PATH, minZ: PROMENADE.maxZ, maxZ: FRONT_FENCE_Z }]) {
+  let pieces = [path];
+  for (const laid of miniPaths) pieces = pieces.flatMap((piece) => subtractRect(piece, laid));
+  miniPaths.push(...pieces);
+}
+
+/** Explicit town-scale top heights: lawn, habitat and path are each 1.5 cm apart. */
+export const ZOO_MINI_GROUND_PATCHES = [
+  { rect: zooRectToTown({ ...GROUND, maxZ: FRONT_FENCE_Z }), top: 0.015, color: "#a5d17a" },
+  { rect: zooRectToTown(HABITATS.elephants.rect), top: 0.030, color: "#d2b98d" },
+  { rect: zooRectToTown(HABITATS.pandas.rect), top: 0.030, color: "#8fc26f" },
+  ...miniPaths.map((rect) => ({ rect: zooRectToTown(rect), top: 0.045, color: "#ead9b8" }))
+];
 
 /** The miniature's footprint in town (for clearance checks). */
 export const ZOO_TOWN_RECT: Rect = { minX: ZOO_TOWN.minX, maxX: ZOO_TOWN.maxX, minZ: ZOO_TOWN.backZ, maxZ: ZOO_TOWN.frontZ };
@@ -50,11 +88,6 @@ const FENCE = { z: ZOO_TOWN.frontZ, height: 0.62 };
  */
 export function buildZooMini(p: Parts, ox: number, oz: number) {
   const at = (x: number, z: number): [number, number] => [x - ox, z - oz];
-  const flat = (r: Rect, y: number, color: string) => {
-    const t = zooRectToTown(r);
-    const [x, z] = at((t.minX + t.maxX) / 2, (t.minZ + t.maxZ) / 2);
-    p.box(t.maxX - t.minX, 0.04, t.maxZ - t.minZ, color, { p: [x, y, z] });
-  };
   const oval = (o: { x: number; z: number; rx: number; rz: number }, y: number, h: number, color: string) => {
     const [x, z] = at(tx(o.x), tz(o.z));
     const rx = o.rx * SX, rz = Math.abs(o.rz * SZ);
@@ -67,11 +100,10 @@ export function buildZooMini(p: Parts, ox: number, oz: number) {
   };
 
   // Lawn, then the paths and the habitats' grounds.
-  flat({ ...GROUND, maxZ: FRONT_FENCE_Z }, 0.01, "#a5d17a");
-  for (const r of [PROMENADE, BACK_PATH, EAST_PATH, WEST_PATH, CROSS_EW, CROSS_NS]) flat(r, 0.035, "#ead9b8");
-  flat({ ...GATE_PATH, minZ: PROMENADE.maxZ, maxZ: FRONT_FENCE_Z }, 0.035, "#ead9b8");
-  flat(HABITATS.elephants.rect, 0.03, "#d2b98d");
-  flat(HABITATS.pandas.rect, 0.03, "#8fc26f");
+  for (const { rect, top, color } of ZOO_MINI_GROUND_PATCHES) {
+    const [x, z] = at((rect.minX + rect.maxX) / 2, (rect.minZ + rect.maxZ) / 2);
+    p.box(rect.maxX - rect.minX, 0.04, rect.maxZ - rect.minZ, color, { p: [x, top - 0.02, z] });
+  }
   // Elephants: pond, mud, two big grey elephants.
   oval(ELEPHANT.water, 0.045, 0.04, "#6fb7e0");
   oval(ELEPHANT.mud, 0.04, 0.03, "#9c7a55");
@@ -118,7 +150,9 @@ export function buildZooMini(p: Parts, ox: number, oz: number) {
   }
   // The front fence joins each arch post at the same opening as the playable zoo.
   const [westPost, eastPost] = ZOO_TOWN_GATE.postX;
-  for (const [start, end] of [[ZOO_TOWN.minX, westPost], [eastPost, ZOO_TOWN.maxX]]) {
+  // End the small fence posts against the entrance posts' outer sides, not inside them.
+  const postClearance = ZOO_TOWN_GATE.postWidth / 2 + 0.09 / 2;
+  for (const [start, end] of [[ZOO_TOWN.minX, westPost - postClearance], [eastPost + postClearance, ZOO_TOWN.maxX]]) {
     const a = start - ox, b = end - ox;
     const n = Math.max(1, Math.round((b - a) / 0.5));
     for (let i = 0; i <= n; i++) p.box(0.09, FENCE.height, 0.09, "#a1887f", { p: [a + (b - a) * i / n, FENCE.height / 2, FENCE.z - oz] });
