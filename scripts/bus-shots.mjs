@@ -140,9 +140,32 @@ try {
 
   async function completedPreview(drawing, name) {
     await submit(drawing);
+    await expect.poll(async () => {
+      const state = await readBus();
+      return state.designStage === "chassis" && !!state.draft && !!state.paper;
+    }, { timeout, message: precondition("the chassis guide has its fitted body and hubs") }).toBe(true);
+    await expect(canvas, precondition("the chassis drawing panel is open")).toBeVisible({ timeout });
+    await shot(`${name}-chassis-guide`);
+    await page.evaluate(() => {
+      const { draft, paper } = window.__ms.postgame.bus.state();
+      if (!draft || !paper) throw new Error("HARNESS_PRECONDITION_FAILED - the chassis guide is available");
+      const { fit, art } = draft;
+      const [front, rear] = fit.wheels.x;
+      const r = fit.wheels.r;
+      const point = (x, y) => [
+        paper.x + (x + fit.width / 2) / fit.scale * paper.scale,
+        paper.y + (art.h - (y - 0.3) / fit.scale) * paper.scale
+      ];
+      window.__ms.game.draw.inject({ strokes: [{
+        color: "#ef6c00", width: 4, points: [point(front, r), point(front, r - 0.06),
+          point(rear, r - 0.06), point(rear, Math.max(r, 0.46))]
+      }] });
+    });
+    await page.locator("[data-test=draw-finish]").click();
     await expect.poll(async () => (await readBus()).preview, {
       timeout, intervals: [30, 60], message: precondition("the fitted bus preview is visible")
     }).toBe(true);
+    expect(await readBus()).toMatchObject({ defaultPlatform: false, chassisCheck: { ok: true } });
     await shot(name);
   }
 
@@ -213,6 +236,8 @@ try {
   }).toBeNull();
   const savedArt = await page.evaluate(() => window.__ms.game.save.postgame.bus.art);
   expect(savedArt, precondition("the tall bus has been saved")).toBeTruthy();
+  const savedChassis = await page.evaluate(() => window.__ms.game.save.postgame.bus.chassis);
+  expect(savedChassis, precondition("the child's chassis has been saved")).toBeTruthy();
 
   await animationSpeed(1);
   await soon();
@@ -225,6 +250,8 @@ try {
   await page.reload();
   await startTown();
   await expect.poll(async () => (await readBus()).art, { timeout, message: precondition("the drawn bus is loaded from the save") }).toEqual(savedArt);
+  expect((await readBus()).chassis).toEqual(savedChassis);
+  expect((await readBus()).defaultPlatform).toBe(false);
   await soon();
   await exchangeFrame("drop", "door");
   await closeView();

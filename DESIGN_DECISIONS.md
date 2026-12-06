@@ -1201,6 +1201,20 @@ User plan (20 items, Parts A–I), reviewed by Claude and accepted with these ch
   "Connected to the body" = some chassis ink within a small tolerance of the body silhouette; clearance = lowest
   chassis ink clearly above the ground line under the wheels. Rigid chassis only. Redrawing the body clears the chassis
   (the hubs move) and asks for it again. *Rejected:* auto-completing a missing link (the plan forbids it).
+  - **2026-12-06 implementation:** Body Finish retains the existing body check, then opens a separate editable
+    chassis layer with the finished body, derived hubs, door and road on a locked guide. Chassis-only redesign
+    reopens the saved strokes; a new body starts a blank chassis. Both layers publish together through the bus
+    save path so cancelling never drops a previous bus. *Rejected:* independently cropping the chassis (would
+    move its mounts), and overwriting the saved body before the chassis succeeds.
+  - **Structural tolerances:** rasterised round ink joins across gaps up to 20% of wheel radius, reaches each
+    hub within 35% of radius (minimum 8 cm), and the connecting component touches the filled body within 15%
+    of radius. Actual ink, including pen width, must clear the road by 25% of radius and avoid the door rectangle.
+    These give children room for hand-drawn joins while preserving a visible gap under the bus. *Rejected:*
+    endpoint-only connectivity (misses crossings), a single straight beam requirement, and material physics.
+  - **Rendering:** merge the child's coloured round stroke strips into one chassis mesh once per design.
+    Wheels and axles retain their fitted hubs; the stock beam and supports are omitted only when chassis art
+    exists. Saves without it retain the previous rendering and restored state. *Rejected:* a dark platform
+    underneath the child's frame, and rebuilding geometry during movement.
 - **Seating anchor** is a shared town module used by Mr. Sato and by owners on benches; one sitter per seat.
 - **Owner routines:** at most two owners away from their stations at once, each outing short (≈20–40 s), never
   further than the shop row/park/shrine, interrupted by a click (they stop and turn, the normal talk follows); an
