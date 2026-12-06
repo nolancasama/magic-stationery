@@ -7,24 +7,29 @@ import { openPageEditor } from "../../ui/storyPageEditor.ts";
 import { BookBrowser } from "./browse.ts";
 import { STORY_PAGE_SIZE, renderEndPage, renderPage, renderTitlePage } from "./compose.ts";
 import { sampleBookstore } from "./debugArt.ts";
-import { lostBalloon } from "./lostBalloon.ts";
+import type { Story } from "./lostBalloon.ts";
+import { STORY_ID, STORY_IDS, type StoryId } from "../postgame.ts";
+import { storyById, storyCoverColor } from "./registry.ts";
 
 type SampleStore = ReturnType<typeof sampleBookstore>;
 const pageSize = { ...STORY_PAGE_SIZE, scale: 1 };
 
 export function showStoryDebug(app: HTMLElement, scene: "book" | "pageEditor", params: URLSearchParams) {
-  const sample = sampleBookstore();
-  if (scene === "book") return showBook(app, sample, params);
+  const requested = params.get("story");
+  const id = STORY_IDS.includes(requested as StoryId) ? requested as StoryId : STORY_ID;
+  const story = storyById(id);
+  const sample = sampleBookstore(id);
+  if (scene === "book") return showBook(app, sample, params, story);
   const initial = Number(params.get("page") ?? 3);
-  const index = Number.isInteger(initial) && initial >= 1 && initial <= lostBalloon.pages.length ? initial - 1 : 2;
+  const index = Number.isInteger(initial) && initial >= 1 && initial <= story.pages.length ? initial - 1 : 2;
   if (params.has("missing")) {
-    const required = lostBalloon.pages[index].draw;
+    const required = story.pages[index].draw;
     if (required) delete sample.art[required];
   }
-  return editPages(app, sample, index);
+  return editPages(app, sample, index, story);
 }
 
-async function editPages(app: HTMLElement, sample: SampleStore, initial: number) {
+async function editPages(app: HTMLElement, sample: SampleStore, initial: number, story: Story) {
   app.style.background = "#e7efe7";
   const draw = new DrawPanel(app, {
     guess: () => null, japanese: () => true, onTouchpadToggle: () => {}, confirmDiscard: async () => true
@@ -39,24 +44,24 @@ async function editPages(app: HTMLElement, sample: SampleStore, initial: number)
     return result.kind === "finish" && result.drawing.strokes.length ? artFromDrawing(result.drawing) : null;
   };
   let index = initial;
-  while (index >= 0 && index < lostBalloon.pages.length) {
-    const action = await openPageEditor(lostBalloon, index, sample, { container: app, drawDeco });
+  while (index >= 0 && index < story.pages.length) {
+    const action = await openPageEditor(story, index, sample, { container: app, drawDeco });
     if (action === "cancel") break;
     index += action === "next" ? 1 : -1;
   }
   draw.veil.remove();
-  app.append(h("a", { href: "?scene=pageEditor", style: { position: "absolute", left: "24px", top: "24px" } }, "Open page editor"));
+  app.append(h("a", { href: `?scene=pageEditor&story=${story.id}`, style: { position: "absolute", left: "24px", top: "24px" } }, "Open page editor"));
 }
 
-function textureFor(page: BookPage, sample: SampleStore, cover = false) {
+function textureFor(page: BookPage, sample: SampleStore, story: Story, cover = false) {
   const canvas = h("canvas", { width: pageSize.w, height: pageSize.h });
   const ctx = canvas.getContext("2d")!;
-  if (typeof page === "number") renderPage(ctx, lostBalloon, page, sample, pageSize);
+  if (typeof page === "number") renderPage(ctx, story, page, sample, pageSize);
   else if (page === "end") renderEndPage(ctx, pageSize);
   else if (page === "title") {
-    renderTitlePage(ctx, lostBalloon, sample, pageSize, "Sample drawings");
+    renderTitlePage(ctx, story, sample, pageSize, "Sample drawings");
     if (cover) {
-      ctx.strokeStyle = "#36766a";
+      ctx.strokeStyle = storyCoverColor(story.id);
       ctx.lineWidth = 15;
       ctx.strokeRect(7.5, 7.5, pageSize.w - 15, pageSize.h - 15);
       ctx.strokeStyle = "#d69a55";
@@ -83,13 +88,13 @@ function textureFor(page: BookPage, sample: SampleStore, cover = false) {
   return texture;
 }
 
-function showBook(app: HTMLElement, sample: SampleStore, params: URLSearchParams) {
+function showBook(app: HTMLElement, sample: SampleStore, params: URLSearchParams, story: Story) {
   const world = new THREE.Scene();
   world.background = new THREE.Color("#e8efdf");
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.domElement.className = "scene-canvas";
   renderer.domElement.dataset.test = "story-book-canvas";
-  renderer.domElement.setAttribute("aria-label", "The Lost Balloon, sample storybook");
+  renderer.domElement.setAttribute("aria-label", `${story.title}, sample storybook`);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -100,12 +105,12 @@ function showBook(app: HTMLElement, sample: SampleStore, params: URLSearchParams
   stage.rotation.x = 0.20;
   stage.position.y = 0.22;
   world.add(stage);
-  const { sheets } = storyBookMapping(lostBalloon.pages.length);
+  const { sheets } = storyBookMapping(story.pages.length);
   const book = buildStoryBook({
-    sheetCount: sheets.length, pageCount: lostBalloon.pages.length,
+    sheetCount: sheets.length, pageCount: story.pages.length,
     size: { w: 0.96, h: 0.96 * pageSize.h / pageSize.w },
-    coverColor: "#36766a", coverTexture: textureFor("title", sample, true),
-    pages: (page) => textureFor(page, sample)
+    coverColor: storyCoverColor(story.id), coverTexture: textureFor("title", sample, story, true),
+    pages: (page) => textureFor(page, sample, story)
   });
   stage.add(book.root);
 

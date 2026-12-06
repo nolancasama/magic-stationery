@@ -1,9 +1,42 @@
 import type { Art } from "../../draw/art.ts";
-import { postgameDefaults, type StoryArtId } from "../postgame.ts";
-import { defaultPage, lostBalloon } from "./lostBalloon.ts";
+import { STORY_ART_IDS_BY_STORY, STORY_ID, storyProgressDefaults, type StoryArtId, type StoryId } from "../postgame.ts";
+import { defaultPage } from "./lostBalloon.ts";
+import { storyById } from "./registry.ts";
 
 // Hand-plotted sample strokes for the debug scenes. The story and renderer never import these.
 const sampleArt: Record<StoryArtId, Art> = {
+  panda: { w: 160, h: 195, lw: 6, strokes: [
+    { c: "#383848", p: [35, 44, 21, 28, 24, 12, 39, 9, 54, 25] },
+    { c: "#383848", p: [106, 25, 119, 9, 137, 13, 141, 28, 126, 45] },
+    { c: "#383848", p: [80, 26, 112, 31, 133, 52, 137, 81, 125, 107, 103, 119, 58, 119, 34, 104, 23, 78, 28, 52, 49, 32, 80, 26] },
+    { c: "#383848", w: 16, p: [48, 63, 53, 76] }, { c: "#383848", w: 16, p: [108, 63, 103, 76] },
+    { c: "#383848", p: [69, 89, 80, 96, 89, 89, 69, 89] },
+    { c: "#383848", p: [51, 120, 32, 136, 29, 164, 44, 184, 116, 184, 133, 162, 126, 136, 105, 120] },
+    { c: "#383848", w: 12, p: [46, 134, 41, 161] }, { c: "#383848", w: 12, p: [115, 134, 122, 161] }
+  ] },
+  monkey: { w: 175, h: 205, lw: 6, strokes: [
+    { c: "#815433", p: [35, 56, 17, 46, 7, 58, 13, 77, 31, 76] },
+    { c: "#815433", p: [121, 55, 139, 45, 151, 57, 145, 77, 128, 78] },
+    { c: "#815433", p: [78, 20, 111, 29, 129, 55, 129, 85, 110, 108, 78, 116, 48, 106, 29, 83, 30, 53, 49, 28, 78, 20] },
+    { c: "#4c3e31", w: 8, p: [55, 66] }, { c: "#4c3e31", w: 8, p: [100, 66] },
+    { c: "#4c3e31", p: [57, 88, 77, 96, 98, 87] },
+    { c: "#815433", p: [62, 116, 42, 145, 48, 177, 70, 187, 101, 177, 111, 146, 93, 116] },
+    { c: "#815433", p: [45, 139, 23, 161, 12, 152] }, { c: "#815433", p: [108, 139, 132, 159, 144, 146] },
+    { c: "#815433", p: [100, 177, 130, 191, 156, 180, 167, 157, 158, 143, 144, 147, 146, 161] }
+  ] },
+  banana: { w: 160, h: 100, lw: 6, strokes: [
+    { c: "#b27b27", p: [15, 18, 30, 53, 57, 74, 88, 79, 118, 65, 142, 32, 136, 61, 120, 84, 87, 94, 51, 88, 24, 65, 10, 35, 15, 18] },
+    { c: "#b27b27", p: [14, 20, 13, 8, 23, 8, 24, 21] }
+  ], fills: [{ x: 73, y: 85, c: "#f5cf4e" }] },
+  cat: { w: 170, h: 205, lw: 6, strokes: [
+    { c: "#ab7046", p: [30, 67, 22, 13, 62, 36, 100, 36, 143, 14, 137, 67, 147, 91, 132, 114, 105, 129, 61, 129, 33, 114, 20, 90, 30, 67] },
+    { c: "#403a54", w: 8, p: [52, 78] }, { c: "#403a54", w: 8, p: [111, 78] },
+    { c: "#be6574", p: [72, 95, 89, 95, 81, 105, 72, 95] },
+    { c: "#ab7046", p: [60, 130, 43, 154, 43, 186, 64, 197, 104, 197, 124, 181, 118, 150, 102, 130] },
+    { c: "#ab7046", p: [123, 178, 147, 179, 160, 158, 155, 134] },
+    { c: "#ab7046", p: [42, 96, 7, 89] }, { c: "#ab7046", p: [43, 106, 8, 112] },
+    { c: "#ab7046", p: [122, 97, 161, 89] }, { c: "#ab7046", p: [122, 107, 162, 114] }
+  ] },
   rabbit: { w: 150, h: 198, lw: 6, strokes: [
     { c: "#725377", p: [44, 74, 28, 48, 25, 23, 31, 10, 45, 13, 56, 37, 62, 64] },
     { c: "#725377", p: [75, 64, 82, 31, 94, 9, 108, 7, 115, 18, 111, 41, 98, 72] },
@@ -35,10 +68,11 @@ const sampleArt: Record<StoryArtId, Art> = {
   ] }
 };
 
-export function sampleBookstore() {
-  const save = postgameDefaults().bookstore;
-  save.art = { ...sampleArt };
-  save.pages = lostBalloon.pages.map((_, i) => ({ ...defaultPage(i), done: true }));
+export function sampleBookstore(id: StoryId = STORY_ID) {
+  const story = storyById(id);
+  const save = storyProgressDefaults();
+  for (const ref of STORY_ART_IDS_BY_STORY[id]) save.art[ref] = structuredClone(sampleArt[ref]);
+  save.pages = story.pages.map((_, i) => ({ ...defaultPage(i, story), done: true }));
   save.finished = true;
   return save;
 }

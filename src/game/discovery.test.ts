@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
 import { discoveries } from "./discovery.ts";
+import { STORY_ID, storyProgressDefaults } from "./postgame.ts";
 import { defaults, PRODUCT_KINDS, TOY_KINDS, type SaveData } from "./save.ts";
 
 const art: Art = { w: 40, h: 45, lw: 9, strokes: [{ c: "#ff0044", p: [10, 10, 20, 20] }] };
@@ -30,7 +31,9 @@ describe("postgame discoveries", () => {
     const firstFlower = discoveries(save).find(({ id }) => id === "flowers")?.at;
     save.toys.steps.push("top");
     save.graphics.steps.push("sign", ...PRODUCT_KINDS);
-    save.postgame.bookstore.pages[0].deco = art;
+    const book = storyProgressDefaults();
+    book.pages[0].deco = art;
+    save.postgame.bookstore.stories["hungryPanda.v1"] = book;
     save.postgame.flowers = { beds: [0, null, null, null, null, null], designs: [art] };
     save.postgame.bus.art = art;
     save.postgame.cat = { restored: true, art };
@@ -52,8 +55,10 @@ describe("postgame discoveries", () => {
     pg.cat = { art, restored: true };
     const wheel = { art, hub: { x: 20, y: 20 } };
     pg.bike = { restored: true, design: { rear: wheel, front: wheel, frame: art, seat: wheel.hub, bars: wheel.hub } };
-    pg.bookstore.pages.forEach((page) => { page.done = true; });
-    pg.bookstore.finished = pg.bookstore.restored = true;
+    const book = storyProgressDefaults();
+    book.pages.forEach((page) => { page.done = true; });
+    book.finished = pg.bookstore.restored = true;
+    pg.bookstore.stories[STORY_ID] = book;
     expect(Object.values(states(save))).toEqual(Array(7).fill("done"));
   });
 });

@@ -118,6 +118,12 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
     await expect(next, precondition("the greeting is ready to advance")).not.toHaveClass(/ghost/);
     await next.click();
   }
+  const firstStory = page.locator('[data-test="book-story-lostBalloon.v1"]');
+  await expect(firstStory, precondition("the story chooser is ready")).toBeVisible();
+  for (const id of ["lostBalloon.v1", "hungryPanda.v1", "catAndBird.v1"]) {
+    await expect(page.locator(`[data-test="book-story-${id}"]`), precondition(`${id} is independently available`)).toBeVisible();
+  }
+  await firstStory.click();
   // The picture book starts; close its first drawing to walk freely (progress is kept for later).
   await expect.poll(async () => {
     if (await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen)) return true;

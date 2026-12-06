@@ -1,5 +1,5 @@
 import { renderArt, type Art } from "../../draw/art.ts";
-import type { Placement, PostgameSave, StoryArtId } from "../postgame.ts";
+import type { Placement, StoryProgress, StoryArtId } from "../postgame.ts";
 import type { Story } from "./lostBalloon.ts";
 
 export const STORY_PAGE_SIZE = { w: 512, h: 683 } as const;
@@ -8,7 +8,7 @@ const INK = "#2f365b";
 const FONT = '"Arial Rounded MT Bold", "Nunito", "Segoe UI", sans-serif';
 const FONT_JA = '"Hiragino Maru Gothic ProN", "Noto Sans CJK JP", Meiryo, sans-serif';
 
-type Bookstore = PostgameSave["bookstore"];
+type Bookstore = StoryProgress;
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface PageRenderSize { w: number; h: number; scale: number }
 
@@ -44,7 +44,10 @@ export function clampPlacement(item: Readonly<Placement>, aspect: number, area: 
   };
 }
 
-const guideAspects: Record<StoryArtId, number> = { rabbit: 0.8, balloon: 0.53, tree: 0.92, bird: 1.35 };
+const guideAspects: Record<StoryArtId, number> = {
+  rabbit: 0.8, balloon: 0.53, tree: 0.92, bird: 1.35,
+  panda: 0.9, monkey: 0.85, banana: 1.35, cat: 0.8
+};
 
 export function illustrationAspect(ref: StoryArtId, save: Bookstore): number {
   const art = save.art[ref];
@@ -124,7 +127,7 @@ function pictureBackground(ctx: CanvasRenderingContext2D, area: Rect, scene: Sto
 
 /** The live editor opts in to guides. Preview and printing use the same clean page. */
 export function renderPage(ctx: CanvasRenderingContext2D, story: Story, i: number, save: Bookstore,
-  size: PageRenderSize & { editor?: boolean }) {
+  size: PageRenderSize & { editor?: boolean; birdFlight?: number | null }) {
   const { w, h, editor } = size;
   const scene = story.pages[i];
   const area = pictureArea(w, h);
@@ -137,7 +140,18 @@ export function renderPage(ctx: CanvasRenderingContext2D, story: Story, i: numbe
   for (const item of pageItems(story, i, save)) {
     const rect = placementRect(item, illustrationAspect(item.ref, save), area);
     const art = save.art[item.ref];
-    if (art?.strokes.length) drawInk(ctx, art, rect);
+    if (art?.strokes.length) {
+      // Move the saved ink itself, within the page's picture clipping region.
+      const flight = item.ref === "bird" && size.birdFlight != null ? size.birdFlight : 0;
+      const lift = Math.sin(Math.PI * flight);
+      const dx = Math.sin(2 * Math.PI * flight) * area.w * 0.12;
+      const dy = -lift * Math.min(area.h * 0.24, rect.y - area.y);
+      ctx.save();
+      ctx.translate(rect.x + rect.w / 2 + dx, rect.y + rect.h / 2 + dy);
+      ctx.rotate(Math.sin(4 * Math.PI * flight) * 0.10);
+      drawInk(ctx, art, { x: -rect.w / 2, y: -rect.h / 2, w: rect.w, h: rect.h });
+      ctx.restore();
+    }
     else if (editor) {
       ctx.save();
       ctx.strokeStyle = "#454d7775";
@@ -170,11 +184,12 @@ export function renderTitlePage(ctx: CanvasRenderingContext2D, story: Story, sav
   ctx.beginPath();
   ctx.ellipse(w / 2, h * 0.59, w * 0.32, h * 0.20, 0, 0, Math.PI * 2);
   ctx.fill();
-  const rabbit = save.art.rabbit;
-  if (rabbit?.strokes.length) {
-    const rect = placementRect({ ref: "rabbit", x: 0.5, y: 0.5, s: 0.95 }, rabbit.w / rabbit.h,
+  const heroRef = story.pages[0].items[0]?.ref;
+  const hero = heroRef ? save.art[heroRef] : undefined;
+  if (heroRef && hero?.strokes.length) {
+    const rect = placementRect({ ref: heroRef, x: 0.5, y: 0.5, s: 0.95 }, hero.w / hero.h,
       { x: w * 0.22, y: h * 0.41, w: w * 0.56, h: h * 0.36 });
-    drawInk(ctx, rabbit, rect);
+    drawInk(ctx, hero, rect);
   }
   ctx.fillStyle = INK;
   centeredText(ctx, story.title, { x: w * 0.09, y: h * 0.08, w: w * 0.82, h: h * 0.20 }, w * 0.11);

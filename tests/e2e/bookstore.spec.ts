@@ -2,12 +2,20 @@ import { expect, test, type Page } from "@playwright/test";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
+import { defaultPage, lostBalloon } from "../../src/game/story/lostBalloon.ts";
 import { doorInside } from "../../src/world/areas/room.ts";
 
 type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; drawExample(w: string, c?: string): boolean; drawStrokes(d: unknown): void };
 const precondition = (m: string) => `HARNESS_PRECONDITION_FAILED - ${m}`;
-const WORDS = ["rabbit", "balloon", "tree", "bird"];
-const COLOURS: Record<string, string> = { rabbit: "#8d6e63", balloon: "#e53935", tree: "#43a047", bird: "#1e88e5" };
+type StoryId = "lostBalloon.v1" | "hungryPanda.v1" | "catAndBird.v1";
+type BookState = { selectedStory: StoryId | null; reading: boolean; shelf: boolean; shelfStories: StoryId[]; kids: number; browsing: { spread: number; busy: boolean } | null };
+const WORDS = ["rabbit", "balloon", "tree", "bird", "panda", "monkey", "banana", "cat"];
+const COLOURS: Record<string, string> = { rabbit: "#8d6e63", balloon: "#e53935", tree: "#43a047", bird: "#1e88e5", panda: "#333333", monkey: "#8d6e63", banana: "#fdd835", cat: "#fb8c00" };
+const STORIES = [
+  ["lostBalloon.v1", "The Lost Balloon", "なくした ふうせん"],
+  ["hungryPanda.v1", "The Hungry Panda", "はらぺこ パンダ"],
+  ["catAndBird.v1", "The Cat and the Bird", "ねこと とり"]
+] as const;
 
 async function start(page: Page, keep = false) {
   if (!keep) {
@@ -28,7 +36,29 @@ async function start(page: Page, keep = false) {
   await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("books");
 }
 
-const bs = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bookstore);
+const bookState = (page: Page) => page.evaluate(() => (window.__ms as unknown as { postgame: { book: { state(): BookState } } }).postgame.book.state());
+const bookstore = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bookstore);
+const bs = (page: Page, id: StoryId = "lostBalloon.v1") => page.evaluate((id) => {
+  const store = (window.__ms as unknown as Api).game.save.postgame.bookstore;
+  const story = store.stories[id];
+  if (!story) throw new Error(`HARNESS_PRECONDITION_FAILED - ${id} has been selected`);
+  return { ...story, restored: store.restored };
+}, id);
+
+async function chooseStory(page: Page, id: StoryId) {
+  const card = page.locator(`[data-test="book-story-${id}"]`);
+  await play(page, () => card.isVisible(), { timeout: 30_000 });
+  for (const [story, en, ja] of STORIES) {
+    const option = page.locator(`[data-test="book-story-${story}"]`);
+    await expect(option, precondition(`the chooser offers ${en}`)).toBeVisible();
+    await expect(option).toContainText(en);
+    await expect(option).toContainText(ja);
+    await expect(option.locator("canvas"), precondition(`${en} has a cover`)).toHaveCount(1);
+  }
+  await card.click();
+  await expect.poll(async () => (await bookState(page)).selectedStory,
+    { message: precondition(`${id} is selected`) }).toBe(id);
+}
 
 /** Play the Bookstore until `until`: lines, drawings (each story word), page editor Next, named buttons. */
 async function play(page: Page, until: () => Promise<boolean>, o: { buttons?: string[]; editor?: "next" | "cancel"; scribbleFirst?: boolean; timeout?: number } = {}) {
@@ -41,8 +71,10 @@ async function play(page: Page, until: () => Promise<boolean>, o: { buttons?: st
       const word = WORDS.find((w) => title.toLowerCase().includes(w));
       if (word && !scribbled) {
         scribbled = true;
+        const verdictCount = await page.evaluate(() => window.__ms.state().events.filter((e) => e.startsWith("verdict:")).length);
         await page.evaluate(() => (window.__ms as unknown as Api).drawStrokes({ strokes: [{ color: "#333333", points: Array.from({ length: 24 }, (_, i) => [i * 10, (i % 2) * 180]) }] }));
-        await page.waitForTimeout(1500);
+        await expect.poll(() => page.evaluate(() => window.__ms.state().events.filter((e) => e.startsWith("verdict:")).length),
+          { message: precondition("the scribble has been judged") }).toBeGreaterThan(verdictCount);
         expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen), "a scribble is refused").toBe(true);
         return false;
       }
@@ -57,7 +89,7 @@ async function play(page: Page, until: () => Promise<boolean>, o: { buttons?: st
     }
     if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
-  }, { timeout: o.timeout ?? 120_000, intervals: [200, 300] }).toBe(true);
+  }, { timeout: o.timeout ?? 120_000, intervals: [200, 300], message: precondition("the Bookstore reaches the requested interaction state") }).toBe(true);
 }
 
 /** Walk-out as a child does it: at the door, Space. */
@@ -82,6 +114,7 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   page.on("pageerror", (e) => errors.push(e.message));
   await start(page);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBeCloseTo(0.1);
+  await chooseStory(page, "lostBalloon.v1");
 
   // Pages 1 and 2 (the rabbit drawn once after a refused scribble, then the balloon).
   await play(page, async () => (await bs(page)).pages[1].done, { scribbleFirst: true });
@@ -91,6 +124,9 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   // Stop on page 3 and come back later.
   await play(page, async () => !(await page.evaluate(() => (window.__ms as unknown as Api).game.scripting)), { editor: "cancel" });
   await start(page, true);
+  await play(page, () => page.locator('[data-test="book-story-lostBalloon.v1"]').isVisible(), { timeout: 30_000 });
+  await expect(page.locator('[data-test="book-story-lostBalloon.v1"]')).toContainText(/in progress/i);
+  await chooseStory(page, "lostBalloon.v1");
   s = await bs(page);
   expect(s.pages.map((p) => p.done)).toEqual([true, true, false, false, false]);
 
@@ -118,7 +154,7 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   // WASD.
   let from = await at();
   await page.keyboard.down("s");
-  await page.waitForTimeout(700); // a key held for a moment
+  await page.waitForTimeout(700); // timed-mechanic: hold the movement key long enough to measure walking.
   await page.keyboard.up("s");
   await moved(from);
   // Clicking the ground.
@@ -138,13 +174,14 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   // The finished book was saved.
   expect(await page.evaluate(() => {
     const b = JSON.parse(localStorage.getItem("ms.save.v1")!).postgame.bookstore;
-    return { finished: b.finished, restored: b.restored, drawings: Object.keys(b.art).length };
+    return { finished: b.stories["lostBalloon.v1"].finished, restored: b.restored, drawings: Object.keys(b.stories["lostBalloon.v1"].art).length };
   })).toEqual({ finished: true, restored: true, drawings: 4 });
   expect(errors).toEqual([]);
 
   // Reload: the book is on the shelf; look through it forwards and back.
   await start(page, true);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
+  await chooseStory(page, "lostBalloon.v1");
   await play(page, () => page.locator("[data-test=book-look]").isVisible());
   await page.locator("[data-test=book-look]").click();
   const spread = () => page.evaluate(() => (window.__ms as unknown as { postgame: { book: { state(): { browsing: { spread: number; busy: boolean } | null } } } }).postgame.book.state().browsing);
@@ -165,4 +202,89 @@ test("illustrate, leave and resume, Reading Time restores once, browse and redra
   expect(s.restored).toBe(true);
   expect(s.pages[0].items.some((i) => i.ref === "rabbit") && s.pages[1].items.some((i) => i.ref === "rabbit")).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("choose either new story independently; two Reading Times leave two books and restore only once", async ({ page }) => {
+  test.setTimeout(420_000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const restoreCalls = () => page.evaluate(() => Number(localStorage.getItem("book-test-restore-calls") ?? 0));
+  const countRestorations = () => page.evaluate(() => {
+    const area = (window.__ms as unknown as Api).game.bookstore;
+    const restore = area.restore.bind(area);
+    area.restore = async () => {
+      localStorage.setItem("book-test-restore-calls", String(Number(localStorage.getItem("book-test-restore-calls") ?? 0) + 1));
+      await restore();
+    };
+  });
+  async function finish(id: StoryId) {
+    await chooseStory(page, id);
+    await play(page, async () => (await bookState(page)).reading, { buttons: ["book-finished"], timeout: 180_000 });
+    expect((await bs(page, id)).finished, precondition(`${id} is finished before Reading Time`)).toBe(true);
+    await play(page, async () => (await bookstore(page)).restored && !(await bookState(page)).reading,
+      { timeout: 180_000 });
+    await expect.poll(async () => (await bookState(page)).shelfStories,
+      { message: precondition(`${id} is displayed after Reading Time`) }).toContain(id);
+  }
+
+  await start(page);
+  expect((await bookstore(page)).restored, precondition("the Bookstore starts grey")).toBe(false);
+  await countRestorations();
+  await finish("hungryPanda.v1");
+  expect(Object.keys((await bs(page, "hungryPanda.v1")).art).sort()).toEqual(["banana", "monkey", "panda"]);
+  expect(await restoreCalls()).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
+
+  // Re-enter independently: the second story is available despite the first book being complete.
+  await start(page, true);
+  expect((await bookstore(page)).restored, precondition("the first Reading Time's restoration survived reload")).toBe(true);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
+  await countRestorations();
+  await play(page, () => page.locator('[data-test="book-story-hungryPanda.v1"]').isVisible(), { timeout: 30_000 });
+  await expect(page.locator('[data-test="book-story-hungryPanda.v1"]')).toContainText(/finished/i);
+  await finish("catAndBird.v1");
+  expect(Object.keys((await bs(page, "catAndBird.v1")).art).sort()).toEqual(["bird", "cat", "tree"]);
+  expect(await restoreCalls()).toBe(1);
+  expect((await bookState(page)).shelfStories.slice().sort()).toEqual(["catAndBird.v1", "hungryPanda.v1"]);
+  const saved = await bookstore(page);
+  expect(saved.stories["hungryPanda.v1"]?.finished).toBe(true);
+  expect(saved.stories["catAndBird.v1"]?.finished).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("a legacy finished Lost Balloon save migrates to one finished, readable shelf book", async ({ page }) => {
+  test.setTimeout(180_000);
+  const seed = defaults();
+  seed.started = true;
+  seed.settings.mic = false;
+  for (const p of ["store", "school", "zoo", "market", "gym"] as const) completePlace(seed, p);
+  if (!seed.gym.steps.includes("festival")) seed.gym.steps.push("festival");
+  // This is deliberately the pre-migration shape, not a new-schema debug preset.
+  const art = Object.fromEntries(["rabbit", "balloon", "tree", "bird"].map((id, n) => [id, {
+    w: 100, h: 100, lw: 6,
+    strokes: [{ c: ["#8d6e63", "#e53935", "#43a047", "#1e88e5"][n], p: [10, 80, 50, 10, 90, 80, 10, 80] }]
+  }]));
+  const legacy = { story: "lostBalloon.v1", art, pages: lostBalloon.pages.map((_, i) => ({ ...defaultPage(i), done: true })), finished: true, restored: true };
+  const raw = { ...seed, postgame: { ...seed.postgame, bookstore: legacy } };
+  await page.addInitScript((save) => {
+    if (!sessionStorage.getItem("legacy-book-seeded")) {
+      localStorage.setItem("ms.save.v1", JSON.stringify(save));
+      sessionStorage.setItem("legacy-book-seeded", "1");
+    }
+  }, raw);
+  await start(page, true);
+  const migrated = await bookstore(page);
+  expect(migrated.restored).toBe(true);
+  expect(Object.keys(migrated.stories)).toEqual(["lostBalloon.v1"]);
+  expect(migrated.stories["lostBalloon.v1"]?.finished).toBe(true);
+  expect(migrated.stories["lostBalloon.v1"]?.art).toEqual(art);
+  await chooseStory(page, "lostBalloon.v1");
+  await play(page, () => page.locator("[data-test=book-read]").isVisible(), { timeout: 30_000 });
+  expect((await bookState(page)).shelfStories, precondition("the migrated book is on the shelf")).toEqual(["lostBalloon.v1"]);
+  await page.locator("[data-test=book-read]").click();
+  await play(page, async () => (await bookState(page)).reading, { timeout: 30_000 });
+  await play(page, async () => !(await bookState(page)).reading, { timeout: 120_000 });
+  expect((await bookstore(page)).restored).toBe(true);
+  expect((await bookState(page)).shelfStories).toEqual(["lostBalloon.v1"]);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
 });

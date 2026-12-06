@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
-import { FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID } from "./postgame.ts";
+import { FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID, storyProgressDefaults } from "./postgame.ts";
 import { defaults, load, sanitize, saveFlowerBook } from "./save.ts";
 
 const art: Art = { w: 100, h: 100, lw: 9, strokes: [{ c: "#222222", p: [10, 10, 90, 90] }] };
@@ -89,14 +89,73 @@ describe("postgame save", () => {
     const pg = postgameDefaults();
     const wheel = { art, hub: { x: 50, y: 50 } };
     pg.bike = { design: { rear: wheel, front: wheel, frame: art, seat: { x: 40, y: 20 }, bars: { x: 80, y: 20 } }, restored: true };
-    pg.bookstore.art.rabbit = art;
-    pg.bookstore.pages[0] = { done: true, items: [{ ref: "rabbit", x: 0.5, y: 0.5, s: 0.6 }], deco: null };
-    pg.bookstore.pages[1] = { done: true, items: [{ ref: "rabbit", x: 0.3, y: 0.6, s: 0.5 }, { ref: "nope" as never, x: 0, y: 0, s: 1 }], deco: art };
+    const book = storyProgressDefaults();
+    pg.bookstore.stories[STORY_ID] = book;
+    book.art.rabbit = art;
+    book.pages[0] = { done: true, items: [{ ref: "rabbit", x: 0.5, y: 0.5, s: 0.6 }], deco: null };
+    book.pages[1] = { done: true, items: [{ ref: "rabbit", x: 0.3, y: 0.6, s: 0.5 }, { ref: "nope" as never, x: 0, y: 0, s: 1 }], deco: art };
     const back = sanitizePostgame(JSON.parse(JSON.stringify(pg)));
     expect(back.bike.restored).toBe(true);
-    expect(back.bookstore.pages[1].items.map((i) => i.ref)).toEqual(["rabbit"]);
-    expect(back.bookstore.finished).toBe(false);
-    expect(sanitizePostgame({ bookstore: { ...pg.bookstore, story: "other" } }).bookstore.story).toBe(STORY_ID);
+    expect(back.bookstore.stories[STORY_ID]!.pages[1].items.map((i) => i.ref)).toEqual(["rabbit"]);
+    expect(back.bookstore.stories[STORY_ID]!.finished).toBe(false);
+    expect(sanitizePostgame({ bookstore: { story: "other", art } }).bookstore.stories).toEqual({});
+  });
+});
+
+describe("Bookstore story saves", () => {
+  const finishedBook = () => {
+    const book = storyProgressDefaults();
+    book.art = { rabbit: art, bird: { ...art, w: 120 }, tree: { ...art, h: 140 } };
+    book.pages.forEach((page, i) => {
+      page.done = true;
+      page.items = [{ ref: "rabbit", x: 0.3 + i / 10, y: 0.6, s: 0.5 }];
+      page.deco = art;
+    });
+    book.finished = true;
+    return book;
+  };
+
+  it("migrates a legacy book without changing art, pages, completion or restoration", () => {
+    const oldBook = finishedBook();
+    const legacy = { story: STORY_ID, ...oldBook, restored: true };
+    const bookstore = sanitizePostgame({ bookstore: legacy }).bookstore;
+    expect(bookstore).toEqual({ stories: { [STORY_ID]: oldBook }, restored: true });
+    expect(Object.keys(bookstore.stories)).toEqual([STORY_ID]);
+    expect(sanitizePostgame({ bookstore }).bookstore).toEqual(bookstore);
+    expect(legacy.art).toEqual(oldBook.art);
+  });
+
+  it("keeps restoration independently of unfinished books and prefers an already migrated book", () => {
+    const book = storyProgressDefaults();
+    book.art.rabbit = art;
+    const bookstore = sanitizePostgame({ bookstore: {
+      story: STORY_ID, ...finishedBook(), stories: { [STORY_ID]: book }, restored: true
+    } }).bookstore;
+    expect(bookstore).toEqual({ stories: { [STORY_ID]: book }, restored: true });
+    expect(sanitizePostgame({ bookstore }).bookstore).toEqual(bookstore);
+  });
+
+  it("keeps each story's shared-name art isolated and validates placements against that story", () => {
+    const balloon = finishedBook();
+    const cat = storyProgressDefaults();
+    cat.art = { cat: art, bird: { ...art, w: 70 }, tree: { ...art, h: 80 }, rabbit: art };
+    cat.pages[0].items = [
+      { ref: "cat", x: 0.4, y: 0.5, s: 0.6 },
+      { ref: "rabbit", x: 0.5, y: 0.5, s: 0.6 }
+    ];
+    const bookstore = sanitizePostgame({ bookstore: {
+      stories: { [STORY_ID]: balloon, "catAndBird.v1": cat, unknown: finishedBook() }, restored: false
+    } }).bookstore;
+    expect(Object.keys(bookstore.stories)).toEqual([STORY_ID, "catAndBird.v1"]);
+    expect(bookstore.stories[STORY_ID]).toEqual(balloon);
+    const savedCat = bookstore.stories["catAndBird.v1"]!;
+    expect(savedCat.art).toEqual({ cat: art, bird: cat.art.bird, tree: cat.art.tree });
+    expect(savedCat.pages[0].items.map(({ ref }) => ref)).toEqual(["cat"]);
+    expect(savedCat.art.bird).not.toEqual(bookstore.stories[STORY_ID]!.art.bird);
+    savedCat.art.tree!.h = 123;
+    expect(bookstore.stories[STORY_ID]!.art.tree!.h).toBe(140);
+    expect(bookstore.stories[STORY_ID]!.finished).toBe(true);
+    expect(savedCat.finished).toBe(false);
   });
 });
 
