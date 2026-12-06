@@ -40,6 +40,7 @@ interface Harness {
     advance(seconds: number): void;
   };
   toyOrderObservations?: () => { drawingTitles: string[]; soccerBall: boolean; pictureMenu: boolean };
+  restoreToyRecognizer?: () => void;
 }
 
 const ORDERS: Record<ToyKind, { title: string; ja: string; colour: string }> = {
@@ -298,8 +299,44 @@ async function startOrder(page: Page, kind: ToyKind) {
   await watchOrder(page);
   await openBody(page, kind, true);
   const art = await injectDrawing(page, BODIES[kind], kind === "car" ? 1.3 : 0.95, kind === "car" ? -0.06 : 0);
+  if (kind === "plush") {
+    // Establish an ambiguous accepted animal, without relying on the fixture's current top class.
+    expect(await page.evaluate(() => !!(window as unknown as Harness).__ms.game.recognizer),
+      precondition("sketch model loaded for species confirmation")).toBe(true);
+    await page.evaluate(() => {
+      const harness = window as unknown as Harness;
+      const recognizer = harness.__ms.game.recognizer!;
+      const original = recognizer.recognize;
+      const scores: Record<string, number> = { rabbit: 0.36, cat: 0.32, "teddy-bear": 0.18, squiggle: 0.14 };
+      for (const label of Object.keys(scores)) {
+        if (!recognizer.labels.includes(label)) throw new Error(`HARNESS_PRECONDITION_FAILED - model lacks ${label}`);
+      }
+      recognizer.recognize = function (strokes) {
+        const rec = original.call(this, strokes);
+        const probs = Float32Array.from(rec.labels, (label) => scores[label] ?? 0);
+        return { ...rec, probs, ranked: rec.labels.map((label, i) => ({ label, p: probs[i] }))
+          .sort((a, b) => b.p - a.p).slice(0, 8) };
+      };
+      harness.restoreToyRecognizer = () => { recognizer.recognize = original; };
+    });
+  }
   if (kind === "kite" || kind === "top" || kind === "kendama") await screenshot(page, `${kind}-design-canvas`);
   await clickButton(page, "draw-finish");
+  if (kind === "plush") {
+    try {
+      await expect.poll(() => shop(page), { message: precondition("ambiguous animal opens tap confirmation") })
+        .toEqual({ kind, phase: "species-confirm" });
+      expect(await page.evaluate(() => (window as unknown as Harness).__ms.game.toys.scene.userData.plushSpeciesDecision))
+        .toMatchObject({ kind: "confirm", species: "rabbit", alternatives: expect.arrayContaining(["cat"]) });
+      await expect(page.locator(".toy-menu h2")).toContainText("I think it's a rabbit. Is that right?");
+      await showButton(page, "toy-species-cat");
+      await showButton(page, "toy-species-other");
+      await clickButton(page, "toy-species-yes");
+      await line(page, "A rabbit!");
+    } finally {
+      await page.evaluate(() => (window as unknown as Harness).restoreToyRecognizer?.());
+    }
+  }
   await expect.poll(() => shop(page), { message: "Body drawing goes straight to creation" })
     .toEqual({ kind, phase: expect.stringMatching(/^creation-(flight|demo)$/) });
   await expect(button(page, "toy-add-picture")).toHaveCount(0);
@@ -312,10 +349,10 @@ async function startOrder(page: Page, kind: ToyKind) {
     await screenshot(page, "02-creation-animation");
   }
   await playOrder(page, kind);
-  return { art };
+  return { art, ...(kind === "plush" ? { species: "rabbit" } : {}) };
 }
 
-async function finishOrder(page: Page, kind: ToyKind, { art }: { art: Art }, last = false) {
+async function finishOrder(page: Page, kind: ToyKind, { art, species }: { art: Art; species?: string }, last = false) {
   await answer(page, "Here you are.");
   await answer(page, "You're welcome!");
   if (last) {
@@ -327,7 +364,8 @@ async function finishOrder(page: Page, kind: ToyKind, { art }: { art: Art }, las
   const colour = CRAYONS.find((c) => c.id === ORDERS[kind].colour)?.hex ?? null;
   expect(save.steps).toContain(kind);
   expect(save.designs[kind]).toHaveLength(1);
-  expect(save.designs[kind]![0]).toEqual({ creation: "body", art, color: colour });
+  expect(save.designs[kind]![0]).toEqual({ creation: "body", art, color: colour, ...(species ? { species } : {}) });
+  expect((await persisted(page)).designs[kind]![0]).toEqual(save.designs[kind]![0]);
   expect(await shelf(page, kind, ART_COLOUR)).toEqual({ mainVisible: true, visible: 1, painted: true, opacity: 1 });
   const observations = await observedOrder(page);
   expect(observations.pictureMenu, "No extra-picture menu or drawing phase appeared during the order").toBe(false);
@@ -410,7 +448,9 @@ async function race(page: Page, capture = false) {
     return api.stage();
   });
   expect(["won", "finished"]).toContain(end?.phase);
-  expect(end!.seconds).toBeGreaterThan(25);
+  // 2026-12-06: a good race is about 15-20 s (it was 30-60 s); still a real race, not instant.
+  expect(end!.seconds).toBeGreaterThan(10);
+  expect(end!.seconds).toBeLessThan(30);
   await clickButton(page, "toy-done");
 }
 
@@ -466,7 +506,7 @@ async function spin(page: Page, capture = true) {
   for (let i = 1; i <= 48; i++) {
     const a = (i / 16) * Math.PI * 2;
     await page.mouse.move(cx + r * Math.cos(a), cy + r * Math.sin(a));
-    await page.waitForTimeout(25); // a steady ~1.5 turns per second, like a child's finger
+    await page.waitForTimeout(25); // timed-mechanic: a steady ~1.5 turns per second, like a child's finger
   }
   if (capture) await screenshot(page, "top-spinning");
   await page.mouse.up();
@@ -647,15 +687,21 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
     return game.cast.tomo.root.parent === game.toys.scene;
   })).toBe(true);
   for (const kind of TOY_KINDS) expect(await shelf(page, kind, ART_COLOUR), kind).toMatchObject({ mainVisible: true, painted: true });
-  // The car and the stuffed animal stand as 2.5D solids cut from the child's picture; the others stay pictures.
-  for (const kind of ["car", "plush"] as const) {
+  // The car stays 2.5D; plush displays the child's flat, forward-facing picture.
+  for (const kind of ["car"] as const) {
     const s = await solid(page, kind);
     expect(s, kind).toMatchObject({ layered: false, pictureShown: false, inScene: true });
     expect(s!.depth / s!.height, `${kind} has visible depth`).toBeGreaterThan(0.15);
     expect(s!.depth / s!.height, `${kind} stays shallow`).toBeLessThan(0.6);
   }
   if (await solid(page, "car")) expect((await solid(page, "car"))!.parts).toEqual(["toy-car-body", "toy-car-tyres", "toy-car-wheel-faces"]);
-  for (const kind of ["kite", "top", "kendama"] as const) expect(await solid(page, kind), kind).toBeNull();
+  for (const kind of ["kite", "top", "kendama", "plush"] as const) expect(await solid(page, kind), kind).toBeNull();
+  expect(await page.evaluate(() => {
+    const mesh = (window as unknown as Harness).__ms.game.toys.toyMesh("plush");
+    const material = mesh.material as MeshLambertMaterial;
+    return { shown: material.visible, flat: mesh.geometry.type === "PlaneGeometry", positiveScale: mesh.scale.x > 0 && mesh.scale.y > 0,
+      facingFront: Math.abs(mesh.rotation.y) < Math.PI / 2, unmirroredTexture: material.map?.repeat.x === 1 };
+  })).toEqual({ shown: true, flat: true, positiveScale: true, facingFront: true, unmirroredTexture: true });
   expect((await saved(page)).kendama, "big cup alone restores the shop").toBe(1);
   await expect(button(page, "objective")).toContainText(/Free Toy.Making/i);
   await expect.poll(() => page.evaluate(() => {

@@ -22,14 +22,14 @@ describe("toy car", () => {
     expect(released.speed).toBeLessThan(lower.speed);
   });
 
-  it("can finish in 30–60 seconds and also completes after the rival", () => {
+  it("finishes a held-throttle race in about 15-20 seconds (2026-12-06) and also completes after the rival", () => {
     let race = newRace();
     while (race.seconds < 60 && race.distance < RACE_LENGTH) race = stepRace(race, dt, true, 0);
     expect(race.distance).toBe(RACE_LENGTH);
-    expect(race.seconds).toBeGreaterThanOrEqual(30);
-    expect(race.seconds).toBeLessThan(60);
+    expect(race.seconds).toBeGreaterThanOrEqual(12);
+    expect(race.seconds).toBeLessThan(22);
     let slow = stepRace(newRace(), dt, true);
-    while (slow.seconds < 60 && slow.distance < RACE_LENGTH) slow = stepRace(slow, dt, slow.seconds >= 20);
+    while (slow.seconds < 60 && slow.distance < RACE_LENGTH) slow = stepRace(slow, dt, slow.seconds >= 10);
     expect(slow.phase).toBe("finished");
     expect(slow.seconds * RIVAL_SPEED).toBeGreaterThan(RACE_LENGTH);
   });

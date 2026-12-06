@@ -1,8 +1,8 @@
 /**
- * The shop's 2.5D toys (2026-12-05): on their shelves the toy car and the stuffed animal stand as
- * shallow solids cut from the child's own picture. The outline is traced from the picture's alpha
+ * The shop's 2.5D car (2026-12-05): on its shelf the toy car stands as a
+ * shallow solid cut from the child's own picture. The outline is traced from the picture's alpha
  * and extruded; the picture lies on the front and back, the edges take the toy's colour. The car's
- * wheels stay separate short cylinders; the plush gets a soft rounded edge. A picture too broken up
+ * wheels stay separate short cylinders. A picture too broken up
  * to extrude becomes a few stacked cards instead. The 2D minigames never see any of this.
  * Built once per display sync; nothing here runs per frame.
  */
@@ -109,9 +109,6 @@ export function wheelGeometries(o: WheelOptions): { tyres: THREE.BufferGeometry;
 
 /** Thickness of a car body, from the height of its outline. */
 export const carDepth = (outlineHeight: number) => outlineHeight * 0.42;
-/** Thickness of a plush and its soft edge, from its outline height. */
-export const plushDepth = (outlineHeight: number) => ({ depth: outlineHeight * 0.3, bevel: outlineHeight * 0.085 });
-
 export function outlineHeight(outlines: Point[][]): number {
   let min = Infinity, max = -Infinity;
   for (const l of outlines) for (const [, y] of l) { min = Math.min(min, y); max = Math.max(max, y); }
@@ -213,23 +210,3 @@ export function carModel(d: Design, picture: HTMLCanvasElement): ToyModel {
   return { root, layered: false, dispose: () => owner.dispose() };
 }
 
-/** The stuffed animal on its shelf: the child's silhouette, thick and softly rounded, the picture on both faces. */
-export function plushModel(d: Design, picture: HTMLCanvasElement): ToyModel {
-  const owner = new Owner();
-  const root = new THREE.Group();
-  root.name = "toy-plush-25d";
-  const felt = d.color ?? "#fff3e6";
-  const outlines = alphaOutlines(pixels(picture));
-  const { depth, bevel } = plushDepth(outlineHeight(outlines));
-  const geometry = depth > 0 ? bodyGeometry({ width: picture.width, height: picture.height, outlines, depth, bevel }) : null;
-  if (!geometry) {
-    root.add(layered(picture, picture.height * 0.16, owner));
-    return { root, layered: true, dispose: () => owner.dispose() };
-  }
-  const face = owner.own(new THREE.MeshLambertMaterial({ map: owner.own(solidFace(picture, felt)) }));
-  const edge = owner.own(new THREE.MeshLambertMaterial({ color: tone(felt, 0.92) }));
-  const mesh = new THREE.Mesh(owner.own(geometry), [face, edge]);
-  mesh.name = "toy-plush-body";
-  root.add(mesh);
-  return { root, layered: false, dispose: () => owner.dispose() };
-}

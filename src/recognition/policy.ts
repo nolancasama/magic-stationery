@@ -10,6 +10,7 @@
 import type { Recognition } from "./recognizer.ts";
 import { longThinScore, ovalScore, roundScore } from "./shapeRules.ts";
 import { SHAPE_LABELS, WORDS, type TargetId } from "./vocab.ts";
+import { decideSpecies, speciesName, speciesPredictions } from "./species.ts";
 
 export type Verdict =
   | { kind: "accept"; how: "model" | "rule" | "help"; score: number }
@@ -88,6 +89,11 @@ export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions): V
 /** A live guess worth showing while the child draws (null = say nothing yet). */
 export function liveGuess(rec: Recognition, target: TargetId | null): { label: string; isTarget: boolean } | null {
   if (rec.ink < POLICY.minInk * 0.8) return null;
+  if (target === "animal") {
+    const decision = decideSpecies(speciesPredictions(rec));
+    // An uncertain name waits for the child's tap after the animal gate accepts.
+    return decision.kind === "clear" ? { label: speciesName(decision.species)!.en, isTarget: false } : null;
+  }
   if (target) {
     const score = targetScore(rec, target);
     if (score >= 0.35 || ruleScore(rec, target) >= POLICY.ruleAccept) return { label: target, isTarget: true };

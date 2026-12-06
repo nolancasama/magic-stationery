@@ -1,6 +1,8 @@
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
-import { CRAYONS, type Crayon } from "../../draw/drawing.ts";
+import { CRAYONS, strokesOf, type Crayon } from "../../draw/drawing.ts";
+import { decideSpecies, SPECIES, speciesName, speciesPredictions, type SpeciesId } from "../../recognition/species.ts";
+import { withArticle } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { drawToyGuide, toyPicture } from "../../toys/toyArt.ts";
 import type { PaperSpec } from "../../ui/drawPanel.ts";
@@ -200,6 +202,7 @@ function stopControl(g: Game, kind: ToyKind, phase: string, customer?: NpcId) {
 }
 
 async function drawPlush(g: Game, spot: Spot, paper: PaperSpec, confirmCancel: () => Promise<boolean>) {
+  g.toys.scene.userData.plushSpeciesDecision = null;
   const close = g.ui.querySelector<HTMLButtonElement>("[data-test=draw-close]")!;
   const lifetime = new AbortController();
   const drawing = g.drawFor("animal", spot, { strict: true, paper, allowCancel: true });
@@ -211,10 +214,54 @@ async function drawPlush(g: Game, spot: Spot, paper: PaperSpec, confirmCancel: (
     if (await confirmCancel() && !lifetime.signal.aborted) g.draw.cancel();
   }, { capture: true, signal: lifetime.signal });
   try {
-    return await drawing;
+    const result = await drawing;
+    if (!result) return null;
+    // Keep drawFor's strict animal gate and its help ladder. Species naming never rejects art.
+    const recognition = g.recognizer?.recognize(strokesOf(result.drawing));
+    const decision = decideSpecies(recognition ? speciesPredictions(recognition) : []);
+    // Read-only diagnostic value on the existing __ms.game.toys.scene surface.
+    g.toys.scene.userData.plushSpeciesDecision = Object.freeze({
+      ...decision, alternatives: Object.freeze([...decision.alternatives])
+    });
+    let species = decision.kind === "clear" ? decision.species : null;
+    if (decision.kind === "confirm" && decision.species) {
+      const name = speciesName(decision.species)!;
+      shopState("species-confirm", "plush");
+      const choice = await shopMenu<SpeciesId | "other">(g.ui,
+        [`I think it's ${withArticle(name.en)}. Is that right?`, `${name.ja}かな？ あっている？`], [
+          { value: decision.species, test: "toy-species-yes", label: ["Yes", "うん"] },
+          ...decision.alternatives.map((id) => speciesOption(id)),
+          { value: "other", test: "toy-species-other", label: ["Other", "ほかの どうぶつ"] }
+        ], { cancel: CANCEL, confirmCancel });
+      if (!choice) return null;
+      if (choice !== "other") species = choice;
+      else species = await chooseSpecies(g, confirmCancel);
+      if (!species) return null;
+    } else if (decision.kind === "none") {
+      // An accepted animal can have diffuse scores (or no model). Let the child name it.
+      species = await chooseSpecies(g, confirmCancel);
+      if (!species) return null;
+    }
+    if (species) {
+      const name = speciesName(species)!;
+      shopState("species-celebration", "plush");
+      await g.say("pen", `${/^[aeiou]/i.test(name.en) ? "An" : "A"} ${name.en}!`, `${name.ja}だね！`);
+    }
+    return { drawing: result, species };
   } finally {
     lifetime.abort();
   }
+}
+
+function speciesOption(id: SpeciesId): ShopOption<SpeciesId> {
+  const name = speciesName(id)!;
+  return { value: id, test: `toy-species-${id}`, label: [name.en, name.ja] };
+}
+
+async function chooseSpecies(g: Game, confirmCancel: () => Promise<boolean>) {
+  shopState("species-choose", "plush");
+  return shopMenu(g.ui, ["Which animal did you draw?", "どの どうぶつを かいた？"],
+    SPECIES.map(({ id }) => speciesOption(id)), { cancel: CANCEL, confirmCancel });
 }
 
 async function makeDesign(g: Game, kind: ToyKind, order?: Order): Promise<{ drawing: DrawOutcome; design: CreatedToyDesign } | null> {
@@ -225,15 +272,17 @@ async function makeDesign(g: Game, kind: ToyKind, order?: Order): Promise<{ draw
   const paper = paperFor(kind, colour);
   const confirmCancel = stopControl(g, kind, "drawing", order?.who);
   shopState("drawing", kind);
-  const drawing = kind === "plush"
+  const plush = kind === "plush"
     ? await drawPlush(g, spot, paper, confirmCancel)
-    : await g.drawFree(spot, {
+    : null;
+  const drawing = kind === "plush" ? plush?.drawing : await g.drawFree(spot, {
       title: BODY_TITLES[kind][0], ja: BODY_TITLES[kind][1], say: BODY_TITLES[kind][0],
       guide: (ctx, W, H) => drawToyGuide(kind, ctx, W, H),
       confirmCancel
     }, { paper });
   if (!drawing) return null;
   const design: CreatedToyDesign = { creation: "body", art: artFromDrawing(drawing.drawing), color: colour.hex };
+  if (plush?.species) design.species = plush.species;
   return { drawing, design };
 }
 
@@ -300,7 +349,9 @@ async function serve(g: Game, kind: ToyKind) {
     if (kind === "kendama") await g.say("player", "I did it!", "できた！");
     await sayAnswer(g, who, "hereYouAre", ["Give the toy to the customer.", "おもちゃを わたそう。"], "わたすときは「Here you are.」");
     g.player.emote("give", 1);
-    await g.say(who, "Thank you!", "ありがとう！");
+    const animal = kind === "plush" ? speciesName(design.species) : undefined;
+    await g.say(who, animal ? `Thank you! I love my ${animal.en}!` : "Thank you!",
+      animal ? `ありがとう！ この ${animal.ja}、だいすき！` : "ありがとう！");
     await sayAnswer(g, who, "youreWelcome", ["Thank you!", "ありがとう！"], "「You're welcome!」と こたえよう");
     const before = toyUnits(g.save);
     const toys = g.save.toys;

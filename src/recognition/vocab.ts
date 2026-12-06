@@ -6,6 +6,7 @@
  * dataset at all (a geometric rule recognises it). `accepts` weights say how
  * much each model label counts towards the word (1 = it is that thing).
  */
+import { SPECIES } from "./species.ts";
 
 /** Words that fill a display slot (each has a 3D model and a display fit). */
 export type WordId =
@@ -103,7 +104,7 @@ export const WORDS: Record<TargetId, Word> = {
   tree: { id: "tree", en: "tree", plural: "trees", article: "a", ja: "き", accepts: { tree: 1, "palm tree": 0.7, bush: 0.6, broccoli: 0.5, mushroom: 0.3, leaf: 0.25, cactus: 0.2 } },
   bird: { id: "bird", en: "bird", plural: "birds", article: "a", ja: "とり", accepts: { bird: 1, duck: 0.7, owl: 0.6, parrot: 0.6, swan: 0.6, flamingo: 0.5, penguin: 0.4, airplane: 0.2 } },
   // The stuffed animal: any animal the model knows counts in full.
-  animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: { lion: 1, elephant: 1, giraffe: 1, zebra: 1, monkey: 1, penguin: 1, panda: 1, duck: 1, fish: 1, tiger: 1, bear: 1, kangaroo: 1, camel: 1, crocodile: 1, flamingo: 1, owl: 1, parrot: 1, snake: 1, frog: 1, rabbit: 1, swan: 1, rhinoceros: 1, octopus: 1, whale: 1, dolphin: 1, shark: 1, "sea turtle": 1, crab: 1, snail: 1, butterfly: 1, bee: 1, spider: 1, bird: 1, horse: 1, cow: 1, pig: 1, sheep: 1, cat: 1, dog: 1, mouse: 1, "teddy-bear": 1, dragon: 1 } }
+  animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: Object.fromEntries(SPECIES.flatMap((s) => s.labels.map((label) => [label, 1]))) }
 };
 
 /** Model labels that mean "not a real thing yet": plain shapes and scribbles. */

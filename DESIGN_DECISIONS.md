@@ -1216,3 +1216,33 @@ User plan (20 items, Parts A–I), reviewed by Claude and accepted with these ch
   existing strict check → the existing drawing help. The "Walk!" speech path is out of scope and untouched.
 - **Race:** target 15–20 s for a good run, obstacles re-spaced with the distance, not just a speed multiplier.
 - **Plush display:** flat pictures again (the 2.5D car stays); the 2.5D plush code path is removed, not hidden.
+
+### Toy Store implementation details
+
+- **Plush stand:** the three carpeted treads and their risers/sides form one surface shell. Adjacent
+  tiers share edges, with no buried box faces coinciding with another visible face. Wooden feet rest
+  on the 0.30 / 0.60 / 0.90 m treads, and the flat pictures start at the feet's tops. Pictures face
+  forward with positive scale; the car's extrusion and layered fallback are unchanged.
+- **Short race:** 1,800 units at the existing 110 u/s cap, a 55 u/s launch and 110 u/s² acceleration.
+  An obstacle retains 45% speed with 140 u/s² recovery for 0.45 s. Seven hazards span 180–1,550 units,
+  roughly two seconds apart, and alternate safe lanes; the rival runs at 102 u/s. The existing pure
+  `stepRace` drives gameplay and unit simulations of a clean run and exactly one hit (15–20 s each).
+- **Species naming follows acceptance:** the strict animal gate and drawing-help ladder remain as
+  before. The naming module aggregates all class probabilities, joining bear and teddy-bear, and
+  supplies only species present in the sketch model. A clear name needs at least 0.60 probability
+  and a 0.25 lead over both the next species and any non-animal class. The shipped calibrated model
+  (temperature 0.7) gives its rabbit parity fixture 0.658 versus cat 0.219, duck 0.903 and elephant
+  0.899; these conservative cutoffs allow those clear examples without treating the forgiving
+  animal-acceptance score as a reliable species name.
+- **Uncertain species are the child's choice:** candidates from 0.05 (the existing gate's top-three
+  floor) are proposed only for confirmation, with a non-animal-dominance/animal-mass guard. Yes,
+  up to three alternatives, and Other use tap menus; Other opens the bilingual supported-species
+  grid. Diffuse accepted predictions and no-model mode go straight to that grid without asserting
+  a species. No new naming threshold can reject the drawing. The species celebration and customer
+  thanks use the selected name; only newly named plush designs save `species`. Legacy designs
+  stay unnamed. Jump / Walk / Turn / Stop speech and the 2D plush game are untouched.
+- **Acceptance diagnostics:** the last immutable decision is available at
+  `__ms.game.toys.scene.userData.plushSpeciesDecision`; `__ms_toys.state().phase` exposes
+  `species-confirm`, `species-choose`, and `species-celebration`. Race state remains available
+  through `__ms_toys.stage()`. The screenshot script prepares empty/full stand views and car angles;
+  browser acceptance and aesthetic review belong to the controller.

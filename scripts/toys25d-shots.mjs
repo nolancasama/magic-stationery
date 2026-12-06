@@ -1,5 +1,5 @@
 // node tests/support/test-lock.mjs -- "npm run build && node scripts/toys25d-shots.mjs [outDir]"
-// The 2.5D shelf car and stuffed animal (2026-12-05), seen at an angle in the Toy Store. Output: .ai/r-shots/toys/.
+// The 2.5D shelf car and flat stuffed-animal pictures, plus empty/full stepped stand. Output: .ai/r-shots/toys/.
 import { chromium } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
@@ -33,7 +33,7 @@ const rabbit = { w: 300, h: 300, lw: 8, strokes: [
 ] };
 const designs = {
   car: [{ creation: "body", art: rocketCar, color: "#90caf9" }, { creation: "body", art: roundCar, color: "#ffcc80" }],
-  plush: [{ creation: "body", art: rabbit, color: "#f3e5f5" }]
+  plush: ["#f3e5f5", "#fff9c4", "#e1f5fe", "#ffe0b2"].map((color) => ({ creation: "body", art: rabbit, color }))
 };
 
 await mkdir(out, { recursive: true });
@@ -55,16 +55,8 @@ try {
   await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
   await page.waitForFunction(() => window.__ms?.state().waiting === "place");
   await page.evaluate(() => window.__ms.game.travelTo("toys"));
-  await page.waitForFunction(() => window.__ms.game.area === "toys", null, { timeout: 30_000 });
-  await page.waitForTimeout(1500);
-  const stats = await page.evaluate((designs) => {
-    const { game } = window.__ms;
-    Object.assign(game.save.toys.designs, designs);
-    game.save.toys.shown = { ...game.save.toys.shown, car: 0, plush: 0 };
-    game.syncShops();
-    return ["car", "plush"].map((kind) => ({ kind, layered: game.toys.displays[kind].models.map((m) => m?.layered ?? null) }));
-  }, designs);
-  console.log(JSON.stringify(stats));
+  await page.waitForFunction(() => window.__ms.game.area === "toys" && window.__ms.state().waiting.startsWith("slot:"), null, { timeout: 30_000 })
+    .catch((error) => { throw new Error(`HARNESS_PRECONDITION_FAILED: Toy Store idle display was not reached: ${error.message}`); });
   const shot = async (name, pos, look) => {
     await page.evaluate(({ pos, look }) => {
       const { game } = window.__ms;
@@ -72,9 +64,30 @@ try {
       const p = ([x, y, z]) => ({ x, y, z });
       game.engine.focus(p(pos), p(look), true);
     }, { pos, look });
-    await page.waitForTimeout(400);
+    await page.waitForFunction((pos) => {
+      const { camera } = window.__ms.game.engine;
+      return Math.hypot(camera.position.x - pos[0], camera.position.y - pos[1], camera.position.z - pos[2]) < 0.001;
+    }, pos).catch((error) => { throw new Error(`HARNESS_PRECONDITION_FAILED: ${name} camera did not settle: ${error.message}`); });
     await page.screenshot({ path: join(out, `${name}.png`) });
   };
+  await page.evaluate(() => {
+    const { game } = window.__ms;
+    game.save.toys.designs.plush = [];
+    game.syncShops();
+  });
+  await shot("00-plush-stand-empty", [2.75, 1.55, -1.05], [3.75, 0.65, -2.4]);
+  const stats = await page.evaluate((designs) => {
+    const { game } = window.__ms;
+    Object.assign(game.save.toys.designs, designs);
+    game.save.toys.shown = { ...game.save.toys.shown, car: 0, plush: 0 };
+    game.syncShops();
+    return ["car", "plush"].map((kind) => ({
+      kind,
+      layered: game.toys.displays[kind].models.map((m) => m?.layered ?? null),
+      pictures: game.toys.displays[kind].meshes.map((m) => ({ visible: m.visible && m.material.visible, scaleX: m.scale.x, yaw: m.rotation.y }))
+    }));
+  }, designs);
+  console.log(JSON.stringify(stats));
   await shot("01-cars-angled", [3.1, 1.3, 2.3], [2.1, 0.75, 0.9]);
   await shot("02-cars-low-side", [1.0, 0.95, 1.9], [2.2, 0.75, 0.95]);
   await shot("03-plush-angled", [2.75, 1.55, -1.05], [3.75, 1.05, -2.55]);

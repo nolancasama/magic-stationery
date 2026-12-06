@@ -5,16 +5,24 @@ import { carSprite, drawCar } from "../../toys/toyArt.ts";
 
 type Lane = 0 | 1;
 interface Obstacle { at: number; lane: Lane; kind: "cone" | "puddle" }
-export const RACE_LENGTH = 3000;
-export const RIVAL_SPEED = 87;
-const COAST_SPEED = 30;
-const OBSTACLES: readonly Obstacle[] = [
-  { at: 295, lane: 0, kind: "cone" }, { at: 570, lane: 1, kind: "puddle" },
-  { at: 850, lane: 0, kind: "puddle" }, { at: 1110, lane: 1, kind: "cone" },
-  { at: 1380, lane: 1, kind: "puddle" }, { at: 1610, lane: 0, kind: "cone" },
-  { at: 1860, lane: 1, kind: "cone" }, { at: 2110, lane: 0, kind: "puddle" },
-  { at: 2320, lane: 0, kind: "cone" }, { at: 2560, lane: 1, kind: "puddle" },
-  { at: 2770, lane: 0, kind: "cone" }
+// About 16.5 s clean, leaving room for mistakes within a short 15–20 s race.
+export const RACE_LENGTH = 1800;
+export const RIVAL_SPEED = 102;
+export const MAX_SPEED = 110;
+export const LAUNCH_SPEED = 55;
+export const ACCELERATION = 110;
+export const COAST_SPEED = 45;
+export const BRAKING = 57;
+export const HIT_SPEED_FRACTION = 0.45;
+export const HIT_RECOVERY_SECONDS = 0.45;
+export const RECOVERY_ACCELERATION = 140;
+const LANE_RESPONSE = 9;
+// Roughly two seconds between hazards: enough time to see and change lanes.
+export const OBSTACLES: readonly Obstacle[] = [
+  { at: 180, lane: 0, kind: "cone" }, { at: 390, lane: 1, kind: "puddle" },
+  { at: 620, lane: 0, kind: "puddle" }, { at: 850, lane: 1, kind: "cone" },
+  { at: 1080, lane: 1, kind: "puddle" }, { at: 1310, lane: 0, kind: "cone" },
+  { at: 1550, lane: 1, kind: "cone" }
 ];
 
 export interface CarState {
@@ -34,11 +42,13 @@ export function newRace(): CarState {
 
 export function stepRace(s: CarState, dt: number, accelerate: boolean, lane = s.lane): CarState {
   if (s.phase === "won" || s.phase === "finished") return s;
-  const lanePosition = s.lanePosition + (lane - s.lanePosition) * Math.min(1, 9 * dt);
+  const lanePosition = s.lanePosition + (lane - s.lanePosition) * Math.min(1, LANE_RESPONSE * dt);
   if (s.phase === "ready" && !accelerate) return { ...s, lane, lanePosition };
+  const acceleration = s.bump > 0 ? RECOVERY_ACCELERATION : ACCELERATION;
+  const startingSpeed = s.phase === "ready" ? LAUNCH_SPEED : s.speed;
   let speed = accelerate
-    ? Math.min(110, Math.max(COAST_SPEED, s.speed + dt * 38))
-    : Math.max(Math.min(COAST_SPEED, s.speed), s.speed - dt * 57);
+    ? Math.min(MAX_SPEED, Math.max(COAST_SPEED, startingSpeed + dt * acceleration))
+    : Math.max(Math.min(COAST_SPEED, s.speed), s.speed - dt * BRAKING);
   let bump = Math.max(0, s.bump - dt);
   const distance = Math.min(RACE_LENGTH, s.distance + speed * dt);
   let nextObstacle = s.nextObstacle;
@@ -46,8 +56,8 @@ export function stepRace(s: CarState, dt: number, accelerate: boolean, lane = s.
   if (obstacle && distance >= obstacle.at) {
     nextObstacle++;
     if (Math.abs(lanePosition - obstacle.lane) < 0.5) {
-      speed *= 0.42;
-      bump = 0.43;
+      speed *= HIT_SPEED_FRACTION;
+      bump = HIT_RECOVERY_SECONDS;
     }
   }
   const seconds = s.seconds + dt;
@@ -179,7 +189,7 @@ export function playCar(game: Game, design: Design, confirmStop?: () => Promise<
       g.globalAlpha = 0.55;
       drawCar(g, rival, rivalX, laneY(0) - 30, 118, rivalDistance / 12);
       g.globalAlpha = 1;
-      const bounce = s.bump ? -24 * Math.sin(Math.PI * s.bump / 0.43) : 0;
+      const bounce = s.bump ? -24 * Math.sin(Math.PI * s.bump / HIT_RECOVERY_SECONDS) : 0;
       drawCar(g, player, PLAYER_X - 72, laneY(s.lanePosition) + bounce, 176, s.distance / 10);
       drawProgress(g, s.distance / RACE_LENGTH, rivalDistance / RACE_LENGTH);
     }
