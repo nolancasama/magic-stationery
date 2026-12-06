@@ -1,13 +1,13 @@
 import "./storyPageEditor.css";
 import type { Art } from "../draw/art.ts";
-import type { Placement, PostgameSave } from "../game/postgame.ts";
+import type { Placement, StoryProgress } from "../game/postgame.ts";
 import {
   STORY_PAGE_SIZE, clampPlacement, illustrationAspect, pageItems, pictureArea, placementRect, renderPage
 } from "../game/story/compose.ts";
 import type { Story } from "../game/story/lostBalloon.ts";
 import { h } from "./dom.ts";
 
-type Bookstore = PostgameSave["bookstore"];
+type Bookstore = StoryProgress;
 export type PageEditorResult = "next" | "back" | "cancel";
 
 export interface PageEditorHooks {
@@ -21,6 +21,7 @@ interface Point { x: number; y: number }
 interface Gesture { item: Placement; centre: Point; distance: number }
 
 const LABELS = {
+  panda: "パンダ", monkey: "さる", banana: "バナナ", cat: "ねこ",
   rabbit: "うさぎ", balloon: "ふうせん", tree: "き", bird: "とり"
 };
 

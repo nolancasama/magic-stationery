@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { postgameDefaults, type Placement } from "../postgame.ts";
+import { storyProgressDefaults, type Placement } from "../postgame.ts";
 import { STORY_PAGE_SIZE, clampPlacement, pageHasArt, pageItems, pictureArea, placementRect, textBand } from "./compose.ts";
 import { defaultPage, lostBalloon } from "./lostBalloon.ts";
 
@@ -58,7 +58,7 @@ describe("The Lost Balloon", () => {
   });
 
   it("keeps saved placements, fills missing ones, and checks reused art", () => {
-    const save = postgameDefaults().bookstore;
+    const save = storyProgressDefaults();
     const art = { w: 8, h: 8, lw: 3, strokes: [{ c: "#f00000", p: [4, 4] }] };
     save.art.tree = art;
     const placedTree: Placement = { ref: "tree", x: 0.51, y: 0.5, s: 0.72 };

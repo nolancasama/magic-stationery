@@ -29,9 +29,17 @@ export interface BikeDesign {
   bars: P;
 }
 
-export type StoryArtId = "rabbit" | "balloon" | "tree" | "bird";
-export const STORY_ART_IDS: StoryArtId[] = ["rabbit", "balloon", "tree", "bird"];
+export type StoryArtId = "rabbit" | "balloon" | "tree" | "bird" | "panda" | "monkey" | "banana" | "cat";
+export const STORY_ART_IDS: StoryArtId[] = ["rabbit", "balloon", "tree", "bird", "panda", "monkey", "banana", "cat"];
 export const STORY_ID = "lostBalloon.v1";
+export const STORY_IDS = [STORY_ID, "hungryPanda.v1", "catAndBird.v1"] as const;
+export type StoryId = typeof STORY_IDS[number];
+/** Save validation shares only these identifiers with the story registry, not rendering data. */
+export const STORY_ART_IDS_BY_STORY: Record<StoryId, readonly StoryArtId[]> = {
+  "lostBalloon.v1": ["rabbit", "balloon", "tree", "bird"],
+  "hungryPanda.v1": ["panda", "monkey", "banana"],
+  "catAndBird.v1": ["cat", "bird", "tree"]
+};
 export const STORY_PAGES = 5;
 
 /** A placed illustration on a page: x, y = centre, s = height, all as fractions of the picture area. */
@@ -42,6 +50,20 @@ export interface StoryPage {
   items: Placement[];
   /** Optional free decorations, drawn over the whole picture area (not recognised). */
   deco: Art | null;
+}
+
+export interface StoryProgress {
+  art: Partial<Record<StoryArtId, Art>>;
+  pages: StoryPage[];
+  finished: boolean;
+}
+
+export function storyProgressDefaults(): StoryProgress {
+  return {
+    art: {},
+    pages: Array.from({ length: STORY_PAGES }, () => ({ done: false, items: [], deco: null })),
+    finished: false
+  };
 }
 
 export interface PostgameSave {
@@ -58,10 +80,7 @@ export interface PostgameSave {
   cat: { art: Art | null; restored: boolean };
   bike: { design: BikeDesign | null; restored: boolean };
   bookstore: {
-    story: typeof STORY_ID;
-    art: Partial<Record<StoryArtId, Art>>;
-    pages: StoryPage[];
-    finished: boolean;
+    stories: Partial<Record<StoryId, StoryProgress>>;
     restored: boolean;
   };
 }
@@ -84,10 +103,7 @@ export function postgameDefaults(): PostgameSave {
     cat: { art: null, restored: false },
     bike: { design: null, restored: false },
     bookstore: {
-      story: STORY_ID,
-      art: {},
-      pages: Array.from({ length: STORY_PAGES }, () => ({ done: false, items: [], deco: null })),
-      finished: false,
+      stories: {},
       restored: false
     }
   };
@@ -115,7 +131,7 @@ function sanitizeBike(raw: unknown): BikeDesign | null {
   return rear && front && frame && seat && bars ? { rear, front, frame, seat, bars } : null;
 }
 
-function sanitizePage(raw: unknown): StoryPage {
+function sanitizePage(raw: unknown, artIds: readonly StoryArtId[]): StoryPage {
   const o = obj(raw);
   const page: StoryPage = { done: false, items: [], deco: null };
   if (!o) return page;
@@ -123,13 +139,31 @@ function sanitizePage(raw: unknown): StoryPage {
   if (Array.isArray(o.items)) {
     for (const it of o.items) {
       const p = obj(it);
-      if (p && STORY_ART_IDS.includes(p.ref as StoryArtId) && num(p.x) && num(p.y) && num(p.s) && p.s > 0) {
+      if (p && artIds.includes(p.ref as StoryArtId) && num(p.x) && num(p.y) && num(p.s) && p.s > 0) {
         page.items.push({ ref: p.ref as StoryArtId, x: p.x, y: p.y, s: p.s });
       }
     }
   }
   page.deco = o.deco ? sanitizeArt(o.deco) : null;
   return page;
+}
+
+function sanitizeStory(raw: unknown, storyId: StoryId): StoryProgress | null {
+  const source = obj(raw);
+  if (!source) return null;
+  const progress = storyProgressDefaults();
+  const artIds = STORY_ART_IDS_BY_STORY[storyId];
+  const art = obj(source.art);
+  if (art) for (const id of artIds) {
+    const a = sanitizeArt(art[id]);
+    if (a) progress.art[id] = a;
+  }
+  if (Array.isArray(source.pages)) {
+    const pages = source.pages;
+    progress.pages = Array.from({ length: STORY_PAGES }, (_, i) => sanitizePage(pages[i], artIds));
+  }
+  progress.finished = source.finished === true && progress.pages.every((p) => p.done);
+  return progress;
 }
 
 /** Missing or broken sections fall back to "not done yet"; nothing else in the save is touched. */
@@ -174,15 +208,19 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
     out.bike.restored = bike.restored === true && !!out.bike.design;
   }
   const bs = obj(r.bookstore);
-  if (bs && bs.story === STORY_ID) {
-    const art = obj(bs.art);
-    if (art) for (const id of STORY_ART_IDS) {
-      const a = sanitizeArt(art[id]);
-      if (a) out.bookstore.art[id] = a;
+  if (bs) {
+    const stories = obj(bs.stories);
+    if (stories) for (const id of STORY_IDS) {
+      const progress = sanitizeStory(stories[id], id);
+      if (progress) out.bookstore.stories[id] = progress;
     }
-    if (Array.isArray(bs.pages)) out.bookstore.pages = Array.from({ length: STORY_PAGES }, (_, i) => sanitizePage(bs.pages ? (bs.pages as unknown[])[i] : null));
-    out.bookstore.finished = bs.finished === true && out.bookstore.pages.every((p) => p.done);
-    out.bookstore.restored = bs.restored === true && out.bookstore.finished;
+    // Prefer an already migrated story if both shapes occur in an imported save.
+    if (bs.story === STORY_ID && !out.bookstore.stories[STORY_ID]) {
+      const progress = sanitizeStory(bs, STORY_ID);
+      if (progress) out.bookstore.stories[STORY_ID] = progress;
+    }
+    // Restoration is historical: redesigning or starting another book never undoes it.
+    out.bookstore.restored = bs.restored === true;
   }
   return out;
 }

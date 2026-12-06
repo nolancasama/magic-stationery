@@ -1216,3 +1216,23 @@ User plan (20 items, Parts A–I), reviewed by Claude and accepted with these ch
   existing strict check → the existing drawing help. The "Walk!" speech path is out of scope and untouched.
 - **Race:** target 15–20 s for a good run, obstacles re-spaced with the distance, not just a speed multiplier.
 - **Plush display:** flat pictures again (the 2.5D car stays); the 2.5D plush code path is removed, not hidden.
+
+Bookstore implementation decisions for this plan:
+- **Three independent story records:** `bookstore.stories` is keyed by `lostBalloon.v1`, `hungryPanda.v1` and
+  `catAndBird.v1`; each owns its artwork and five page arrangements. The legacy single-story record migrates
+  into Lost Balloon once. An existing migrated record wins if both forms are present. The Bookstore's shared
+  `restored` flag survives migration and is set only after the first successful Reading Time.
+- **The Hungry Panda drawing schedule:** panda on page 1, monkey on page 2 (explicitly introduced as the picture
+  for the next page), banana on page 3. Monkey first appears on page 3; no page shows art before it is drawn.
+- **Choosing and revisiting:** every visit offers all three EN/JA cover cards, with Start / In progress / Finished
+  state. Finished cards open Read again / Browse pages / Change an illustration / Rearrange decorations. This
+  retains the existing touch-friendly menu approach to selecting the shelf books. Every finished book also
+  stands on the physical display shelf, with its own title, hero illustration and cover colour.
+- **One book implementation and bounded textures:** editor, covers, reading and browsing use the shared page
+  renderer and physical two-sided sheet turns. Closed shelf books allocate covers only; inner page textures
+  are generated for the selected spread and disposed as before. The chooser uses small canvas thumbnails.
+- **The Cat and the Bird flight:** during the final spoken line, the saved bird ink moves and tilts inside the
+  page's picture area for 2.5 seconds, then returns to its saved placement. It repaints the existing page texture
+  at roughly 24 updates per second without allocating textures per frame or introducing a stock bird model.
+- **Harness state:** `window.__ms.postgame.book.state()` exposes the selected story, activity phase, per-story
+  progress summaries, shelf story ids, Reading Time page and bird-flight progress as detached read-only snapshots.

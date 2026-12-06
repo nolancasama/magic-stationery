@@ -4,24 +4,24 @@
  */
 import * as THREE from "three";
 import { buildStoryBook, storyBookMapping, type BookPage, type StoryBook } from "../../objects/storyBook.ts";
-import type { PostgameSave } from "../postgame.ts";
+import type { StoryProgress } from "../postgame.ts";
 import { STORY_PAGE_SIZE, renderEndPage, renderPage, renderTitlePage } from "./compose.ts";
-import { lostBalloon } from "./lostBalloon.ts";
+import { lostBalloon, type Story } from "./lostBalloon.ts";
 
-type Bookstore = PostgameSave["bookstore"];
+type Bookstore = StoryProgress;
 const size = { ...STORY_PAGE_SIZE, scale: 1 };
 
-export function pageTexture(page: BookPage, store: Bookstore, cover = false): THREE.CanvasTexture {
+export function pageTexture(page: BookPage, store: Bookstore, cover = false, story: Story = lostBalloon): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = size.w;
   canvas.height = size.h;
   const ctx = canvas.getContext("2d")!;
-  if (typeof page === "number") renderPage(ctx, lostBalloon, page, store, size);
+  if (typeof page === "number") renderPage(ctx, story, page, store, size);
   else if (page === "end") renderEndPage(ctx, size);
   else if (page === "title") {
-    renderTitlePage(ctx, lostBalloon, store, size);
+    renderTitlePage(ctx, story, store, size);
     if (cover) {
-      ctx.strokeStyle = "#36766a";
+      ctx.strokeStyle = story.coverColor ?? "#36766a";
       ctx.lineWidth = 15;
       ctx.strokeRect(7.5, 7.5, size.w - 15, size.h - 15);
     }
@@ -38,19 +38,49 @@ export function pageTexture(page: BookPage, store: Bookstore, cover = false): TH
   return texture;
 }
 
-/** The child's book, `width` metres per page. */
-export function childStoryBook(store: Bookstore, width: number): StoryBook {
-  const { sheets } = storyBookMapping(lostBalloon.pages.length);
-  return buildStoryBook({
-    sheetCount: sheets.length, pageCount: lostBalloon.pages.length,
+export interface ChildStoryBook extends StoryBook {
+  /** Brief page-space flight of the child's saved bird. Null restores the still page. */
+  setBirdFlight(progress: number | null): void;
+}
+
+/** The child's book, `width` metres per page. Closed shelf books allocate only their cover. */
+export function childStoryBook(store: Bookstore, width: number, story: Story = lostBalloon): ChildStoryBook {
+  const { sheets } = storyBookMapping(story.pages.length);
+  let finalTexture: THREE.CanvasTexture | null = null;
+  let birdFlight: number | null = null;
+  function paintFlight(texture: THREE.CanvasTexture) {
+    const canvas = texture.image as HTMLCanvasElement;
+    renderPage(canvas.getContext("2d")!, story, story.pages.length - 1, store, { ...size, birdFlight });
+    texture.needsUpdate = true;
+  }
+  const book = buildStoryBook({
+    sheetCount: sheets.length, pageCount: story.pages.length,
     size: { w: width, h: width * size.h / size.w },
-    coverColor: "#36766a", coverTexture: pageTexture("title", store, true),
-    pages: (page) => pageTexture(page, store)
+    coverColor: story.coverColor ?? "#36766a", coverTexture: pageTexture("title", store, true, story),
+    pages: (page) => {
+      const texture = pageTexture(page, store, false, story);
+      if (story.id === "catAndBird.v1" && page === story.pages.length - 1) {
+        finalTexture = texture;
+        texture.addEventListener("dispose", () => { if (finalTexture === texture) finalTexture = null; });
+        if (birdFlight !== null) paintFlight(texture);
+      }
+      return texture;
+    }
+  });
+  return Object.assign(book, {
+    setBirdFlight(progress: number | null) {
+      if (story.id !== "catAndBird.v1") return;
+      // 60 positions over the 2.5-second scene: update one existing texture at ~24 fps.
+      const next = progress === null ? null : Math.round(THREE.MathUtils.clamp(progress, 0, 1) * 60) / 60;
+      if (birdFlight === next) return;
+      birdFlight = next;
+      if (finalTexture) paintFlight(finalTexture);
+    }
   });
 }
 
 /** Which sheet to turn to reach the spread showing story page i (0-based), and that spread. */
-export function spreadOf(i: number) {
-  const { spreads } = storyBookMapping(lostBalloon.pages.length);
+export function spreadOf(i: number, story: Story = lostBalloon) {
+  const { spreads } = storyBookMapping(story.pages.length);
   return spreads.findIndex((s) => s.left === i || s.right === i);
 }

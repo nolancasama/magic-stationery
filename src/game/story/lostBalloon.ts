@@ -1,4 +1,4 @@
-import { STORY_ID, type Placement, type StoryArtId, type StoryPage } from "../postgame.ts";
+import { STORY_ID, type Placement, type StoryArtId, type StoryPage, type StoryId } from "../postgame.ts";
 
 export interface StoryScene {
   readonly sentence: string;
@@ -10,7 +10,8 @@ export interface StoryScene {
 }
 
 export interface Story {
-  readonly id: typeof STORY_ID;
+  readonly id: StoryId;
+  readonly coverColor?: string;
   readonly title: string;
   readonly titleJa: string;
   readonly pages: readonly StoryScene[];

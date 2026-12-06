@@ -4,6 +4,7 @@
  */
 import { artFromDrawing, type Art } from "../draw/art.ts";
 import { glyphExample } from "../recognition/glyphs.ts";
+import { STORY_ID, storyProgressDefaults } from "./postgame.ts";
 import {
   defaults,
   GLYPH_CHARS,
@@ -46,8 +47,10 @@ export function completePlace(s: SaveData, place: PlaceId) {
   else if (place === "graphics") completeGraphics(s);
   else if (place === "books") {
     const book = s.postgame.bookstore;
-    for (const page of book.pages) page.done = true;
-    book.finished = book.restored = true;
+    const story = book.stories[STORY_ID] ?? storyProgressDefaults();
+    for (const page of story.pages) page.done = true;
+    story.finished = book.restored = true;
+    book.stories[STORY_ID] = story;
   }
   else s.gym = { steps: [...GYM_STEPS], slots: fill(GYM_SLOT_KEYS) };
 }

@@ -31,8 +31,8 @@ export function discoveries(save: SaveData): Discovery[] {
       return { id, en, ja, state: status(!unfinishedShops.some((s) => s.id === id), started), at: PLACES[id].door };
     }),
     { id: "books", en: "Bookstore", ja: "ほんや", at: PLACES.books.door,
-      state: status(spotRestored(pg, "bookstore"), pg.bookstore.finished || Object.keys(pg.bookstore.art).length > 0 ||
-        pg.bookstore.pages.some((page) => page.done || page.items.length > 0 || !!page.deco)) },
+      state: status(spotRestored(pg, "bookstore"), Object.values(pg.bookstore.stories).some((story) =>
+        story.finished || Object.keys(story.art).length > 0 || story.pages.some((page) => page.done || page.items.length > 0 || !!page.deco))) },
     { id: "flowers", en: "Flowerbeds", ja: "かだん", at: { x: flowerX, z: flowerZ },
       state: status(!unfinishedBed, pg.flowers.designs.length > 0 || pg.flowers.beds.some((bed) => bed !== null)) },
     { id: "bus", en: "Bus Stop", ja: "バスてい", at: SPOT_GEOMETRY.busStop.bench,

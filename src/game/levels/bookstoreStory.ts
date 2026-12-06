@@ -1,6 +1,6 @@
 /**
- * The Bookstore's picture book (2026-12-04 postgame). The child illustrates the fixed story
- * "The Lost Balloon": each character is drawn once (recognised, strict) and reused on every
+ * The Bookstore's picture books. Each story keeps its own drawings and page arrangements;
+ * each character is drawn once (recognised, strict) and reused on every
  * page it appears on; pages are arranged in the page editor. When the child says the book is
  * finished, Ms. Shiori gathers four children for Reading Time and reads the child's own 3D
  * book, turning each sheet by hand. Reading Time restores the Bookstore (once). The book
@@ -17,10 +17,12 @@ import { Character } from "../../world/characters.ts";
 import { animate, ease, wait } from "../../world/tween.ts";
 import { CAST } from "../cast.ts";
 import type { Game } from "../game.ts";
-import { STORY_PAGES, type StoryArtId } from "../postgame.ts";
+import { storyProgressDefaults, type StoryArtId, type StoryId } from "../postgame.ts";
 import { BookBrowser } from "../story/browse.ts";
 import { childStoryBook, spreadOf } from "../story/bookTextures.ts";
-import { defaultPage, lostBalloon } from "../story/lostBalloon.ts";
+import { renderTitlePage, STORY_PAGE_SIZE } from "../story/compose.ts";
+import { defaultPage, type Story } from "../story/lostBalloon.ts";
+import { STORIES, storyById } from "../story/registry.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -28,15 +30,20 @@ const L = bookstoreLayout;
 const STAND = { x: L.readerStool.x, y: 0.8, z: L.readerStool.z + 0.58 };
 const READ_VIEW = { pos: v(STAND.x + 0.1, 1.75, STAND.z + 1.6), look: v(STAND.x, 0.86, STAND.z - 0.25) };
 const CIRCLE_VIEW = { pos: v(STAND.x - 0.2, 2.9, STAND.z + 4.4), look: v(STAND.x, 0.7, STAND.z + 0.6) };
-const NAMES: Record<StoryArtId, string> = { rabbit: "rabbit", balloon: "balloon", tree: "tree", bird: "bird" };
-
-let shelfBook: StoryBook | null = null;
+const shelfBooks = new Map<StoryId, StoryBook>();
 let kids: Character[] | null = null;
 let readingNow = false;
 let browsing: BookBrowser | null = null;
 let readingBook: StoryBook | null = null;
+let readingPage: number | null = null;
+let birdFlight: number | null = null;
+let selectedStory: StoryId | null = null;
+let phase: "idle" | "chooser" | "illustrating" | "shelf" | "reading" | "browsing" = "idle";
+let debugGame: Game | null = null;
 
-function store(g: Game) { return g.save.postgame.bookstore; }
+function store(g: Game, story: Story) {
+  return g.save.postgame.bookstore.stories[story.id] ??= storyProgressDefaults();
+}
 function save(g: Game) {
   if (g.persist()) g.markDrawingSaved();
   else g.hud.say("We couldn't save. You can keep going!", "ほぞん できなかったよ。");
@@ -65,28 +72,29 @@ async function drawDeco(g: Game, area: BookstoreArea, current: Art | null): Prom
 }
 
 /** Draw a story character once (recognised): it then appears on every page that shows it. */
-async function drawCharacter(g: Game, area: BookstoreArea, id: StoryArtId): Promise<boolean> {
+async function drawCharacter(g: Game, area: BookstoreArea, story: Story, id: StoryArtId): Promise<boolean> {
   const out = await g.drawFor(id, workSpot(area), { strict: true, allowCancel: true });
   if (!out) return false;
-  store(g).art[id] = artFromDrawing(out.drawing);
-  for (let i = 0; i < STORY_PAGES; i++) if (lostBalloon.pages[i].items.some((it) => it.ref === id)) shelfBook?.setPageVersion(i, Date.now());
+  store(g, story).art[id] = artFromDrawing(out.drawing);
+  for (let i = 0; i < story.pages.length; i++) if (story.pages[i].items.some((it) => it.ref === id)) shelfBooks.get(story.id)?.setPageVersion(i, Date.now());
   save(g);
   return true;
 }
 
 /** Illustrate pages from `from`; returns true when the child says the book is finished. */
-async function illustrate(g: Game, area: BookstoreArea, from: number): Promise<boolean> {
-  const bs = store(g);
+async function illustrate(g: Game, area: BookstoreArea, story: Story, from: number): Promise<boolean> {
+  const bs = store(g, story);
+  phase = "illustrating";
   let i = from;
   g.focus(area.views.work);
-  while (i < STORY_PAGES) {
-    const scene = lostBalloon.pages[i];
+  while (i < story.pages.length) {
+    const scene = story.pages[i];
     await g.say("shiori", scene.sentence, scene.guidance);
     if (scene.draw && !bs.art[scene.draw]) {
-      if (!await drawCharacter(g, area, scene.draw)) return false;
+      if (!await drawCharacter(g, area, story, scene.draw)) return false;
     }
-    if (!bs.pages[i].items.length) bs.pages[i] = { ...defaultPage(i), deco: bs.pages[i].deco };
-    const result = await openPageEditor(lostBalloon, i, bs, { container: g.ui, drawDeco: ({ deco }) => drawDeco(g, area, deco) });
+    if (!bs.pages[i].items.length) bs.pages[i] = { ...defaultPage(i, story), deco: bs.pages[i].deco };
+    const result = await openPageEditor(story, i, bs, { container: g.ui, drawDeco: ({ deco }) => drawDeco(g, area, deco) });
     if (result === "cancel") { save(g); return false; }
     if (result === "back") { i = Math.max(0, i - 1); continue; }
     bs.pages[i].done = true;
@@ -101,28 +109,29 @@ async function illustrate(g: Game, area: BookstoreArea, from: number): Promise<b
     ], { cancel: ["Later", "あとで"] });
     if (!choice) return false;
     if (choice === "done") return true;
-    if (!await changePage(g, area)) return false;
+    if (!await changePage(g, area, story)) return false;
   }
 }
 
 /** Pick a page; redraw its picture (every page using it follows) or rearrange it. */
-async function changePage(g: Game, area: BookstoreArea): Promise<boolean> {
-  const bs = store(g);
+async function changePage(g: Game, area: BookstoreArea, story: Story, mode?: "redraw" | "arrange"): Promise<boolean> {
+  const bs = store(g, story);
   const page = await shopMenu<number>(g.ui, ["Which page?", "どの ページ？"],
-    lostBalloon.pages.map((p, n) => ({ value: n, test: `book-page-${n + 1}`, label: [`${n + 1}: ${p.sentence}`, `${n + 1}ページ`] })),
+    story.pages.map((p, n) => ({ value: n, test: `book-page-${n + 1}`, label: [`${n + 1}: ${p.sentence}`, `${n + 1}ページ`] })),
     { cancel: ["Back", "もどる"] });
   if (page === null) return true;
-  const id = lostBalloon.pages[page].draw;
-  if (id) {
-    const how = await shopMenu<"redraw" | "arrange">(g.ui, [`Page ${page + 1}`, `${page + 1}ページ`], [
-      { value: "redraw", test: "book-redraw", label: [`Draw the ${NAMES[id]} again`, "えを かきなおす"] },
+  const id = story.pages[page].draw;
+  if (id && mode !== "arrange") {
+    const how = mode ?? await shopMenu<"redraw" | "arrange">(g.ui, [`Page ${page + 1}`, `${page + 1}ページ`], [
+      { value: "redraw", test: "book-redraw", label: [`Draw the ${id} again`, "えを かきなおす"] },
       { value: "arrange", test: "book-arrange", label: ["Move and decorate", "うごかす・かざる"] }
     ], { cancel: ["Back", "もどる"] });
     if (!how) return true;
-    if (how === "redraw") await drawCharacter(g, area, id);
+    if (how === "redraw" && !await drawCharacter(g, area, story, id)) return true;
   }
-  await openPageEditor(lostBalloon, page, bs, { container: g.ui, drawDeco: ({ deco }) => drawDeco(g, area, deco) });
-  shelfBook?.setPageVersion(page, Date.now());
+  await openPageEditor(story, page, bs, { container: g.ui, drawDeco: ({ deco }) => drawDeco(g, area, deco) });
+  shelfBooks.get(story.id)?.setPageVersion(page, Date.now());
+  showShelfBook(g, area);
   save(g);
   return true;
 }
@@ -134,15 +143,20 @@ function ensureKids(): Character[] {
 }
 
 function showShelfBook(g: Game, area: BookstoreArea) {
-  if (!store(g).finished) return;
-  shelfBook?.dispose();
-  shelfBook = childStoryBook(store(g), 0.2);
-  const root = shelfBook.root;
-  root.name = "finished-book";
-  // Standing on the display shelf, cover towards the room.
-  root.position.copy(area.finishedBookSlot.position).add(v(0, 0.14, 0.05));
-  root.rotation.set(Math.PI / 2 - 0.18, 0, 0);
-  area.scene.add(root);
+  for (const book of shelfBooks.values()) { book.root.removeFromParent(); book.dispose(); }
+  shelfBooks.clear();
+  for (const [index, story] of STORIES.entries()) {
+    const progress = g.save.postgame.bookstore.stories[story.id];
+    if (!progress?.finished) continue;
+    const book = childStoryBook(progress, 0.2, story);
+    shelfBooks.set(story.id, book);
+    const root = book.root;
+    root.name = `finished-book-${story.id}`;
+    // Standing side by side on the display shelf, covers towards the room.
+    root.position.copy(area.finishedBookSlot.position).add(v((index - 1) * 0.30 - 0.10, 0.14, 0.05));
+    root.rotation.set(Math.PI / 2 - 0.18, 0, 0);
+    area.scene.add(root);
+  }
 }
 
 async function turn(book: StoryBook, reader: Character, sheet: number, forward = true, seconds = 1.15) {
@@ -164,12 +178,13 @@ async function turn(book: StoryBook, reader: Character, sheet: number, forward =
 }
 
 /** Reading Time: the children gather, Ms. Shiori reads the child's own book aloud. */
-async function readingTime(g: Game, area: BookstoreArea) {
+async function readingTime(g: Game, area: BookstoreArea, story: Story) {
   if (readingNow) return;
   readingNow = true;
+  phase = "reading";
   const reader = g.cast.shiori;
   const children = ensureKids();
-  const book = childStoryBook(store(g), 0.36);
+  const book = childStoryBook(store(g, story), 0.36, story);
   readingBook = book;
   try {
     await g.say("shiori", "It's reading time!", "よみきかせの じかんだよ！");
@@ -208,14 +223,19 @@ async function readingTime(g: Game, area: BookstoreArea) {
     area.scene.add(book.root);
     g.focus(READ_VIEW);
     await animate(0.9, (k) => book.openCover(ease.inOut(k)));
-    await g.say("shiori", lostBalloon.title, lostBalloon.titleJa);
+    await g.say("shiori", story.title, story.titleJa);
     let shown = 0;
-    for (let i = 0; i < STORY_PAGES; i++) {
-      const spread = spreadOf(i);
+    for (let i = 0; i < story.pages.length; i++) {
+      const spread = spreadOf(i, story);
       while (shown < spread) { await turn(book, reader, shown); shown++; }
-      const scene = lostBalloon.pages[i];
-      await g.say("shiori", scene.sentence, scene.guidance);
-      const react = i === 2 ? ["Oh no!", "あっ！"] : i === 3 ? ["Look!", "みて！"] : null;
+      readingPage = i + 1;
+      const scene = story.pages[i];
+      if (story.id === "catAndBird.v1" && i === story.pages.length - 1) {
+        try {
+          await Promise.all([g.say("shiori", scene.sentence, scene.guidance), animate(2.5, (t) => { birdFlight = t; book.setBirdFlight(t); })]);
+        } finally { birdFlight = null; book.setBirdFlight(null); }
+      } else await g.say("shiori", scene.sentence, scene.guidance);
+      const react = story.id === "lostBalloon.v1" && i === 2 ? ["Oh no!", "あっ！"] : i === 3 ? ["Look!", "みて！"] : null;
       if (react) {
         const c = children[i % children.length];
         c.emote(i === 2 ? "surprised" : "point", 1.4);
@@ -233,8 +253,8 @@ async function readingTime(g: Game, area: BookstoreArea) {
     g.hud.say("We love your story!", "おはなし だいすき！", 1800);
     await wait(1.2);
     await g.say("shiori", "Thank you!", "ありがとう！");
-    if (!store(g).restored) {
-      store(g).restored = true;
+    if (!g.save.postgame.bookstore.restored) {
+      g.save.postgame.bookstore.restored = true;
       save(g);
       g.dialogue.hide();
       g.updateRoomHud();
@@ -255,6 +275,7 @@ async function readingTime(g: Game, area: BookstoreArea) {
     book.root.removeFromParent();
     book.dispose();
     readingBook = null;
+    readingPage = null;
     readingNow = false;
     showShelfBook(g, area);
     // An open line would keep the door shortcut off.
@@ -265,8 +286,9 @@ async function readingTime(g: Game, area: BookstoreArea) {
 }
 
 /** Look through the book: the same 3D book, turned by the child. */
-async function browse(g: Game, area: BookstoreArea) {
-  const book = childStoryBook(store(g), 0.36);
+async function browse(g: Game, area: BookstoreArea, story: Story) {
+  phase = "browsing";
+  const book = childStoryBook(store(g, story), 0.36, story);
   book.root.position.set(STAND.x, STAND.y, STAND.z);
   book.root.rotation.set(0.62, 0, 0);
   area.scene.add(book.root);
@@ -286,40 +308,72 @@ async function browse(g: Game, area: BookstoreArea) {
 }
 
 export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<void> {
-  const bs = store(g);
+  debugGame = g;
   showShelfBook(g, area);
-  if (!bs.finished) {
-    const from = bs.pages.findIndex((p) => !p.done);
-    if (from <= 0 && !Object.keys(bs.art).length) await g.say("shiori", "This is our new picture book. Can you draw the pictures?", "えほんの えを かいてくれる？");
-    else await g.say("shiori", "Let's finish your picture book!", "えほんの つづきを かこう！");
-    if (!await illustrate(g, area, from < 0 ? STORY_PAGES : from)) {
-      // Stopped for now: back to the whole room so the child can walk about or leave.
+  try {
+    for (;;) {
       g.dialogue.hide();
-      g.focus(area.views.overview);
-      return;
+      g.focus(area.views.display);
+      selectedStory = null;
+      phase = "chooser";
+      const id = await shopMenu<StoryId>(g.ui, ["Choose a story", "おはなしを えらぼう"], STORIES.map((story) => {
+        const progress = g.save.postgame.bookstore.stories[story.id];
+        const started = !!progress && (Object.keys(progress.art).length > 0 || progress.pages.some((p) => p.done));
+        const status = progress?.finished ? ["Finished", "できた！"] : started ? ["In progress", "つづきから"] : ["Start", "はじめる"];
+        // Small cover canvases are menu artwork, never full-resolution page textures.
+        const cover = document.createElement("canvas");
+        cover.width = 116;
+        cover.height = 155;
+        renderTitlePage(cover.getContext("2d")!, story, progress ?? storyProgressDefaults(),
+          { ...STORY_PAGE_SIZE, scale: cover.width / STORY_PAGE_SIZE.w });
+        return { value: story.id, test: `book-story-${story.id}`, picture: cover, swatch: story.coverColor ?? "#36766a",
+          label: [`${story.title} — ${status[0]}`, `${story.titleJa}　${status[1]}`] as const };
+      }), { cancel: ["Back to the room", "へやに もどる"] });
+      if (!id) return;
+      selectedStory = id;
+      const story = storyById(id);
+      const bs = store(g, story);
+      if (!bs.finished) {
+        const from = bs.pages.findIndex((p) => !p.done);
+        if (from <= 0 && !Object.keys(bs.art).length) await g.say("shiori", "This is our new picture book. Can you draw the pictures?", "えほんの えを かいてくれる？");
+        else await g.say("shiori", "Let's finish your picture book!", "えほんの つづきを かこう！");
+        if (!await illustrate(g, area, story, from < 0 ? story.pages.length : from)) return;
+        bs.finished = true;
+        save(g);
+        await readingTime(g, area, story);
+        return;
+      }
+      for (;;) {
+        phase = "shelf";
+        g.dialogue.hide();
+        g.focus(area.views.display);
+        const pick = await shopMenu<"read" | "look" | "change" | "arrange">(g.ui, [story.title, story.titleJa], [
+          { value: "read", test: "book-read", label: ["Read again", "もういちど よんで！"] },
+          { value: "look", test: "book-look", label: ["Browse pages", "ページを みる"] },
+          { value: "change", test: "book-change-page", label: ["Change an illustration", "えを かきなおす"] },
+          { value: "arrange", test: "book-arrange", label: ["Rearrange decorations", "うごかす・かざる"] }
+        ], { cancel: ["Choose another story", "べつの おはなし"] });
+        if (!pick) break;
+        if (pick === "read") await readingTime(g, area, story);
+        else if (pick === "look") await browse(g, area, story);
+        else { g.focus(area.views.work); await changePage(g, area, story, pick === "arrange" ? "arrange" : undefined); }
+      }
     }
-    bs.finished = true;
-    save(g);
-    await readingTime(g, area);
-    return;
-  }
-  for (;;) {
+  } finally {
+    phase = "idle";
+    selectedStory = null;
     g.dialogue.hide();
-    g.focus(area.views.display);
-    const pick = await shopMenu<"read" | "look" | "change">(g.ui, ["Your book is on the shelf!", "えほんは たなに あるよ！"], [
-      { value: "read", test: "book-read", label: ["Read My Book", "よんで！"] },
-      { value: "look", test: "book-look", label: ["Look at My Book", "えほんを みる"] },
-      { value: "change", test: "book-change-page", label: ["Change a Page", "ページを なおす"] }
-    ], { cancel: ["Not now", "またね"] });
-    if (!pick) { g.focus(area.views.overview); return; }
-    if (pick === "read") await readingTime(g, area);
-    else if (pick === "look") await browse(g, area);
-    else { g.focus(area.views.work); await changePage(g, area); }
+    g.focus(area.views.overview);
   }
 }
 
 /** Debug/test surface. */
 export const bookDebug = {
-  state: () => ({ reading: readingNow, shelf: !!shelfBook?.root.parent, kids: kids?.filter((k) => k.root.parent).length ?? 0, browsing: browsing?.state ?? null,
+  state: () => ({ selectedStory, phase,
+    stories: Object.fromEntries(Object.entries(debugGame?.save.postgame.bookstore.stories ?? {}).map(([id, progress]) =>
+      [id, { finished: progress.finished, art: Object.keys(progress.art), pages: progress.pages.map((p) => ({ done: p.done })) }])),
+    restored: debugGame?.save.postgame.bookstore.restored ?? false,
+    shelfStories: [...shelfBooks].filter(([, book]) => !!book.root.parent).map(([id]) => id),
+    reading: readingNow, readingPage, birdFlight, shelf: [...shelfBooks.values()].some((book) => !!book.root.parent), kids: kids?.filter((k) => k.root.parent).length ?? 0, browsing: browsing?.state ?? null,
     turn: readingBook ? { sheet: readingBook.turning, t: readingBook.turnProgress, spread: readingBook.spreadIndex, cover: readingBook.coverProgress } : null })
 };
