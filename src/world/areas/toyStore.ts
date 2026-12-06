@@ -7,8 +7,8 @@
  *   middle:     the round SPINNING-TOP TABLE (also the indoor testing table)
  *   right:      STUFFED-ANIMAL STEPS in the back corner · TOY-CAR TABLE at the front
  *
- * Every toy is the child's own 2D drawing (toys/toyArt.ts) on a flat cut-out standing on a little
- * wooden foot or hung on the wall: never a 3D model. A display starts with one faded outline (the
+ * Every toy shows the child's own drawing (toys/toyArt.ts), on a flat cut-out standing on a little
+ * wooden foot or hung on the wall; the car alone has a shallow 2.5D body. A display starts with one faded outline (the
  * erased shop); each finished toy takes the next place, so the shop fills up as orders are done.
  */
 import * as THREE from "three";
@@ -37,6 +37,13 @@ export const WORKBENCH_TOP = v(-3.4, 1.0, 1.55);
 export const TABLE_TOP = v(-0.3, 0.62, -0.5);
 
 const TABLE_R = 0.62;
+/** Shared furniture / picture anchors: adjacent treads meet at edges, never overlapping faces. */
+const PLUSH_TIERS = [
+  { top: 0.3, front: -1.89, back: -2.19, z: -2.07, colour: "#f48fb1" },
+  { top: 0.6, front: -2.19, back: -2.49, z: -2.37, colour: "#f8bbd0" },
+  { top: 0.9, front: -2.49, back: -2.85, z: -2.67, colour: "#f48fb1" }
+] as const;
+const PLUSH_FOOT_HEIGHT = 0.035;
 
 const OBSTACLES: Rect[] = [
   { minX: -4.45, maxX: -2.25, minZ: -1.05, maxZ: -0.35 }, // counter
@@ -75,12 +82,12 @@ export interface ToyDisplay {
   places: ToyPlace[];
   meshes: THREE.Mesh[];
   feet: THREE.Mesh[];
-  /** 2.5D toys (car, plush) standing in place of the flat picture, which stays as the toy's cut-out. */
+  /** The 2.5D car standing in place of its flat picture, which stays as the play-stage cut-out. */
   models: (ToyModel | null)[];
 }
 
 /** Toys shown as solids turn a little, so their depth reads from the shop's cameras. */
-const MODEL_YAW: Partial<Record<ToyKind, number>> = { car: -0.38, plush: 0.28 };
+const MODEL_YAW: Partial<Record<ToyKind, number>> = { car: -0.38 };
 
 const KIND_SIGNS: Record<ToyKind, [string, string]> = {
   kite: ["KITES", "#e53935"], car: ["TOY CARS", "#1e88e5"], top: ["TOPS", "#f9a825"], kendama: ["KENDAMA", "#8d6e63"], plush: ["PLUSH", "#ec407a"]
@@ -236,12 +243,25 @@ export class ToyStoreArea implements RoomArea {
     for (const x of [1.4, 2.9]) for (const z of [0.62, 1.18]) p.box(0.06, 0.6, 0.06, "#8a5a36", { p: [x, 0.3, z] });
     p.box(1.6, 0.012, 0.42, "#616161", { p: [2.15, 0.656, 0.92] });
     for (let i = 0; i < 6; i++) p.box(0.14, 0.013, 0.03, "#ffffff", { p: [1.5 + i * 0.27, 0.663, 0.92] });
-    // Plush steps: three carpeted tiers in the corner.
-    for (let i = 0; i < 3; i++) {
-      const h = 0.3 + i * 0.3;
-      p.box(1.4, h, 0.36, i % 2 ? "#f8bbd0" : "#f48fb1", { p: [3.75, h / 2, -2.07 - i * 0.3] });
-    }
     this.solid(p.mesh(worldMat));
+    // One carpeted stepped shell: each tread, riser and side strip appears exactly once. There
+    // are no internal box faces extending through the adjacent tier's top or sides.
+    const steps = new Parts();
+    const x = 3.75, width = 1.4, bottom = 0; // bottom is inside the floorboards, away from their top.
+    for (const [i, tier] of PLUSH_TIERS.entries()) {
+      const depth = tier.front - tier.back, z = (tier.front + tier.back) / 2;
+      const previousTop = i ? PLUSH_TIERS[i - 1].top : bottom;
+      steps.plane(width, depth, tier.colour, { p: [x, tier.top, z], r: [-Math.PI / 2, 0, 0] });
+      steps.plane(width, tier.top - previousTop, tier.colour, { p: [x, (tier.top + previousTop) / 2, tier.front] });
+      for (const side of [-1, 1]) {
+        steps.plane(depth, tier.top - bottom, tier.colour, { p: [x + side * width / 2, (tier.top + bottom) / 2, z], r: [0, side * Math.PI / 2, 0] });
+      }
+    }
+    const back = PLUSH_TIERS[2];
+    steps.plane(width, back.top - bottom, back.colour, { p: [x, (back.top + bottom) / 2, back.back], r: [0, Math.PI, 0] });
+    const stand = steps.mesh(worldMat);
+    stand.name = "toy-plush-stand";
+    this.solid(stand);
   }
 
   private buildDoor(): THREE.Group {
@@ -330,6 +350,7 @@ export class ToyStoreArea implements RoomArea {
       this.scene.add(hotspot);
       const meshes = places.map((pl) => {
         const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ transparent: true, alphaTest: 0.04, side: THREE.DoubleSide }));
+        m.name = `toy-${kind}-picture`;
         m.position.copy(pl.p);
         m.rotation.y = pl.ry;
         m.visible = false;
@@ -340,7 +361,8 @@ export class ToyStoreArea implements RoomArea {
         const f = new Parts();
         f.box(0.16, 0.035, 0.1, "#8a5a36", { p: [0, 0.0175, 0] });
         const m = f.mesh(worldMat);
-        m.position.set(pl.p.x, pl.p.y - pl.h / 2 - 0.01, pl.p.z);
+        // Plush picture bottoms meet their foot tops; foot bottoms sit exactly on the tread.
+        m.position.set(pl.p.x, pl.p.y - pl.h / 2 - (kind === "plush" ? PLUSH_FOOT_HEIGHT : 0.01), pl.p.z);
         m.rotation.y = pl.ry;
         m.visible = false;
         this.scene.add(m);
@@ -350,6 +372,7 @@ export class ToyStoreArea implements RoomArea {
     };
     const hang = (x: number, y: number, h: number): ToyPlace => ({ p: v(x, y, wall + 0.02), h, ry: 0, foot: false });
     const standOn = (x: number, top: number, z: number, h: number, ry = 0): ToyPlace => ({ p: v(x, top + h / 2 + 0.035, z), h, ry, foot: true });
+    const plushOn = (x: number, tier: number, h: number) => standOn(x, PLUSH_TIERS[tier].top, PLUSH_TIERS[tier].z, h);
     return {
       kite: make("kite", [hang(-0.9, 2.15, 1.25), hang(-1.75, 2.4, 0.8), hang(-0.05, 2.4, 0.8), hang(-1.35, 1.7, 0.6)],
         { x: -0.9, z: -2.0 }, v(-0.9, 2.0, -2.9), VIEWS.kite, [v(-2.15, 1.2, -3.0), v(0.35, 3.05, -2.6)], v(-0.9, 3.4, -2.7)),
@@ -359,7 +382,7 @@ export class ToyStoreArea implements RoomArea {
         { x: t.x, z: 0.55 }, t.clone(), VIEWS.top, [v(t.x - TABLE_R, 0, t.z - TABLE_R), v(t.x + TABLE_R, 1.15, t.z + TABLE_R)], v(t.x, 1.45, t.z)),
       car: make("car", [standOn(2.15, 0.66, 1.0, 0.3), standOn(1.72, 0.66, 0.68, 0.22), standOn(2.6, 0.66, 0.68, 0.22), standOn(1.6, 0.66, 1.08, 0.2)],
         { x: 2.15, z: 1.8 }, v(2.15, 0.7, 0.9), VIEWS.car, [v(1.3, 0.3, 0.55), v(3.0, 1.15, 1.25)], v(2.15, 1.5, 0.9)),
-      plush: make("plush", [standOn(3.75, 0.9, -2.67, 0.62), standOn(3.45, 0.6, -2.37, 0.48), standOn(4.05, 0.6, -2.37, 0.48), standOn(3.75, 0.3, -2.07, 0.44)],
+      plush: make("plush", [plushOn(3.75, 2, 0.62), plushOn(3.45, 1, 0.48), plushOn(4.05, 1, 0.48), plushOn(3.75, 0, 0.44)],
         { x: 2.55, z: -1.35 }, v(3.75, 0.8, -2.4), VIEWS.plush, [v(3.0, 0, -2.95), v(4.45, 1.6, -1.85)], v(3.75, 1.95, -2.4))
     };
   }

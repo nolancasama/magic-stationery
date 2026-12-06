@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { alphaOutlines, bodyGeometry, carDepth, MAX_POINTS, outlineHeight, plushDepth, wheelGeometries, type Pixels } from "./toy3d.ts";
+import { alphaOutlines, bodyGeometry, carDepth, MAX_POINTS, outlineHeight, wheelGeometries, type Pixels } from "./toy3d.ts";
 
 /** An RGBA picture, opaque wherever `inside` says. */
 function picture(width: number, height: number, inside: (x: number, y: number) => boolean): Pixels {
@@ -11,10 +11,6 @@ function picture(width: number, height: number, inside: (x: number, y: number) =
 
 /** A long low car body with a cabin bump: an unusual, not-a-box silhouette. */
 const car = picture(340, 180, (x, y) => (x >= 20 && x < 320 && y >= 90 && y < 150) || (x >= 110 && x < 230 && y >= 40 && y < 90));
-/** An animal: round body, two tall ears and a tail sticking out. */
-const animal = picture(256, 256, (x, y) =>
-  (x - 128) ** 2 + (y - 150) ** 2 < 70 ** 2 || (x >= 80 && x < 100 && y >= 40 && y < 100) || (x >= 156 && x < 176 && y >= 40 && y < 100) ||
-  (x >= 190 && x < 240 && y >= 170 && y < 182));
 
 function bounds(points: [number, number][][]) {
   const xs = points.flat().map((p) => p[0]), ys = points.flat().map((p) => p[1]);
@@ -26,7 +22,7 @@ function box(g: THREE.BufferGeometry) {
   return g.boundingBox!;
 }
 
-describe("2.5D toy outlines", () => {
+describe("2.5D car outlines", () => {
   it("trace the drawn silhouette, not a stock shape", () => {
     const cell = 340 / 96;
     const b = bounds(alphaOutlines(car));
@@ -40,19 +36,12 @@ describe("2.5D toy outlines", () => {
     expect(Math.max(...top)).toBeLessThan(245);
   });
 
-  it("keep ears and tails", () => {
-    const loop = alphaOutlines(animal)[0];
-    const b = bounds([loop]);
-    expect(b.minY).toBeLessThan(48);
-    expect(b.maxX).toBeGreaterThan(232);
-  });
-
   it("are empty for an empty picture", () => {
     expect(alphaOutlines(picture(64, 64, () => false))).toEqual([]);
   });
 });
 
-describe("2.5D toy bodies", () => {
+describe("2.5D car bodies", () => {
   it("a car has depth and keeps the picture's outline", () => {
     const outlines = alphaOutlines(car);
     const depth = carDepth(outlineHeight(outlines));
@@ -77,27 +66,6 @@ describe("2.5D toy bodies", () => {
       expect(uv.getX(i)).toBeCloseTo(pos.getX(i) / 340 + 0.5, 5);
       expect(uv.getY(i)).toBeCloseTo(pos.getY(i) / 180 + 0.5, 5);
     }
-  });
-
-  it("a plush is soft-edged and never bigger than its silhouette", () => {
-    const outlines = alphaOutlines(animal);
-    const { depth, bevel } = plushDepth(outlineHeight(outlines));
-    expect(bevel).toBeGreaterThan(0);
-    const g = bodyGeometry({ width: 256, height: 256, outlines, depth, bevel })!;
-    const b = box(g), o = bounds(outlines);
-    expect(b.max.z - b.min.z).toBeCloseTo(depth, 3);
-    expect(b.min.x).toBeGreaterThanOrEqual(o.minX - 128 - 0.01);
-    expect(b.max.x).toBeLessThanOrEqual(o.maxX - 128 + 0.01);
-    expect(b.max.y).toBeLessThanOrEqual(128 - o.minY + 0.01);
-    // Front and back faces both exist (the rounded edge is the side group).
-    const front = new Set<number>(), back = new Set<number>();
-    const pos = g.getAttribute("position");
-    for (let i = 0; i < pos.count; i++) {
-      if (Math.abs(pos.getZ(i) - depth / 2) < 1e-4) front.add(i);
-      if (Math.abs(pos.getZ(i) + depth / 2) < 1e-4) back.add(i);
-    }
-    expect(front.size).toBeGreaterThan(10);
-    expect(back.size).toBe(front.size);
   });
 
   it("falls back (null) when there is nothing or too much to extrude", () => {
