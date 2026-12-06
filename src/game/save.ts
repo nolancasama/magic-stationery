@@ -87,7 +87,15 @@ export interface CreatedToyDesign {
   decoration?: Art;
   free?: boolean;
   body?: never;
+  /**
+   * Plush only (2026-12-06): the animal the child confirmed ("rabbit", "teddy-bear"...).
+   * Absent on older designs: never invent one for them.
+   */
+  species?: string;
 }
+
+/** Species ids are short lower-case words with hyphens ("teddy-bear"). */
+export const isSpeciesId = (x: unknown): x is string => typeof x === "string" && /^[a-z][a-z-]{0,23}$/.test(x);
 
 export type Design = LegacyDesign | CreatedToyDesign;
 
@@ -391,6 +399,7 @@ function sanitizeToyDesign(raw: unknown, kind: ToyKind): Design | null {
     const decoration = sanitizeArt(d.decoration);
     if (decoration) out.decoration = decoration;
   }
+  if (kind === "plush" && isSpeciesId(d.species)) out.species = d.species;
   return out;
 }
 

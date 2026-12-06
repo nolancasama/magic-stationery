@@ -99,3 +99,20 @@ describe("postgame save", () => {
     expect(sanitizePostgame({ bookstore: { ...pg.bookstore, story: "other" } }).bookstore.story).toBe(STORY_ID);
   });
 });
+
+describe("schema freeze 2026-12-06", () => {
+  it("keeps a bus chassis with its body and drops it without one; legacy buses have none", () => {
+    const withChassis = sanitizePostgame({ bus: { art, restored: true, passenger: "bench", chassis: art } }).bus;
+    expect(withChassis.chassis).toEqual(art);
+    expect(sanitizePostgame({ bus: { art: null, chassis: art } }).bus.chassis).toBeUndefined();
+    const legacy = sanitizePostgame({ bus: { art, restored: true, passenger: "away" } }).bus;
+    expect(legacy).toEqual({ art, restored: true, passenger: "away" });
+  });
+
+  it("keeps a confirmed plush species and never invents one", () => {
+    const plush = (extra: object) => sanitize({ ...defaults(), toys: { ...defaults().toys, designs: { plush: [{ creation: "body", art, color: "#ff8800", ...extra }] } } }).toys.designs.plush?.[0];
+    expect(plush({ species: "rabbit" })).toMatchObject({ species: "rabbit" });
+    expect(plush({})).not.toHaveProperty("species");
+    expect(plush({ species: "<b>" })).not.toHaveProperty("species");
+  });
+});

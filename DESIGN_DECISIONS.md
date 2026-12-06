@@ -1186,3 +1186,33 @@ Accepted with changes. Five slices routed through the worker router (bike; zoo g
   its texture but is hidden (the play stage and tests still read it); a sibling rather than a child, because the
   picture plane is scaled non-uniformly and a turned child would shear. Too intricate to extrude (over 700 outline
   points or no outline): three stacked cards. *Rejected:* replacing the picture planes (more churn in the play stage).
+
+## 2026-12-06 — Plan review: town life, zoo, bicycle, bus chassis, Toy Store, Bookstore stories
+
+User plan (20 items, Parts A–I), reviewed by Claude and accepted with these changes and clarifications:
+- **Schema frozen first by Claude** so parallel slices never share a save file: `postgame.bus.chassis?: Art | null`
+  (same canvas frame as the body; absent = legacy fit) and `CreatedToyDesign.species?` (plush only, `isSpeciesId`;
+  never invented for old designs). The Bookstore's multi-story schema is owned by the Bookstore slice alone.
+- **Zoo entrance:** gate leaves go from *both* the playable zoo and the town miniature (the plan named only the
+  playable one, but item 4 asks the two to read as the same structure). One shared entrance spec/builder
+  (`world/zooEntrance.ts`) scaled for each. Posts, arch, ZOO sign and the 4.2-unit opening stay.
+- **Bus chassis:** hubs stay game-chosen (derived from the body by `busFit`), so only the chassis art is saved.
+  Added a fourth message the plan implied but did not give: "Keep the door clear!" 「ドアの まえを あけよう！」.
+  "Connected to the body" = some chassis ink within a small tolerance of the body silhouette; clearance = lowest
+  chassis ink clearly above the ground line under the wheels. Rigid chassis only. Redrawing the body clears the chassis
+  (the hubs move) and asks for it again. *Rejected:* auto-completing a missing link (the plan forbids it).
+- **Seating anchor** is a shared town module used by Mr. Sato and by owners on benches; one sitter per seat.
+- **Owner routines:** at most two owners away from their stations at once, each outing short (≈20–40 s), never
+  further than the shop row/park/shrine, interrupted by a click (they stop and turn, the normal talk follows); an
+  owner whose shop the player is walking up to heads back. Route choice uses the existing nav once per leg, never
+  per frame. *Rejected:* recalling owners by teleport.
+- **Postgame sparkles** use one shared sprite material and a pool, derived from `discovery.ts` states; only while
+  the main story is done and the activity is unfinished.
+- **Bookstore:** three stories with per-story art records (the Cat and the Bird's tree/bird never share the Lost
+  Balloon's). Restoration happens once, on the first Reading Time of any story. The bird's flight on the last page
+  animates the child's own bird texture on the page.
+- **Plush species:** confirmation is by tapping (Yes / one of the top guesses / other animals), not speech. Clear
+  top species → "A rabbit!"; plausible but uncertain → "I think it's a rabbit. Is that right?"; not an animal by the
+  existing strict check → the existing drawing help. The "Walk!" speech path is out of scope and untouched.
+- **Race:** target 15–20 s for a good run, obstacles re-spaced with the distance, not just a speed multiplier.
+- **Plush display:** flat pictures again (the 2.5D car stays); the 2.5D plush code path is removed, not hidden.

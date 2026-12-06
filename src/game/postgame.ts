@@ -50,7 +50,11 @@ export interface PostgameSave {
     beds: (number | null)[];
     designs: Art[];
   };
-  bus: { art: Art | null; restored: boolean; passenger: "bench" | "away" };
+  /**
+   * `chassis` (2026-12-06): the child's chassis drawing, in the same canvas frame as `art`.
+   * Absent/null = a legacy bus (or one not redesigned yet): it keeps the old functional fit.
+   */
+  bus: { art: Art | null; restored: boolean; passenger: "bench" | "away"; chassis?: Art | null };
   cat: { art: Art | null; restored: boolean };
   bike: { design: BikeDesign | null; restored: boolean };
   bookstore: {
@@ -156,6 +160,8 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
     out.bus.art = bus.art ? sanitizeArt(bus.art) : null;
     out.bus.restored = bus.restored === true && !!out.bus.art;
     out.bus.passenger = bus.passenger === "away" ? "away" : "bench";
+    const chassis = out.bus.art && bus.chassis ? sanitizeArt(bus.chassis) : null;
+    if (chassis) out.bus.chassis = chassis;
   }
   const cat = obj(r.cat);
   if (cat) {
