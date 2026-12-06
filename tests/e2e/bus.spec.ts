@@ -5,6 +5,7 @@ import type { Drawing } from "../../src/draw/drawing.ts";
 import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
+import { BODY_Y } from "../../src/game/town/busFit.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
@@ -62,6 +63,33 @@ async function submit(page: Page, drawing: Drawing) {
   return ink;
 }
 
+async function chassisDrawing(page: Page, disconnected = false): Promise<Drawing> {
+  await expect.poll(async () => {
+    const s = await state(page);
+    return s.designStage === "chassis" && !!s.draft && !!s.paper;
+  }, ready("the chassis stage has a body, fitted hubs and its canvas transform")).toBe(true);
+  await expect(canvas(page), ready("the chassis drawing canvas is open").message).toBeVisible();
+  const { draft, paper } = await state(page);
+  if (!draft || !paper) throw new Error(ready("the chassis guide remains available").message);
+  const { fit, art } = draft;
+  const [front, rear] = fit.wheels.x;
+  const r = fit.wheels.r;
+  const point = (x: number, y: number): [number, number] => [
+    paper.x + (x + fit.width / 2) / fit.scale * paper.scale,
+    paper.y + (art.h - (y - BODY_Y) / fit.scale) * paper.scale
+  ];
+  const stroke = (points: [number, number][]): Drawing["strokes"][number] => ({ color: "#ef6c00", width: 4, points });
+  // A low rail clears the doorway. The rear rise touches the body beside the rear hub.
+  const rail = r - 0.06;
+  if (disconnected) return { strokes: [
+    stroke([point(front, r), point(front, rail), point(front + (rear - front) * 0.3, rail)]),
+    stroke([point(rear - (rear - front) * 0.3, rail), point(rear, rail), point(rear, Math.max(r, BODY_Y + 0.16))])
+  ] };
+  return { strokes: [stroke([
+    point(front, r), point(front, rail), point(rear, rail), point(rear, Math.max(r, BODY_Y + 0.16))
+  ])] };
+}
+
 async function crossing(page: Page, purpose: "drop" | "pick") {
   const sample = await page.waitForFunction((purpose) => {
     const { postgame, game } = window.__ms as unknown as Api;
@@ -96,7 +124,25 @@ test("short bus keeps its drawing, and an engineered bus previews, exchanges pas
   await page.locator("[data-test=draw-undo]").click();
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing.strokes)).toEqual([]);
   await submit(page, tall);
-  await expect.poll(async () => (await state(page)).preview, { timeout: 12_000, intervals: [30, 60] }).toBe(true);
+  const disconnected = await chassisDrawing(page, true);
+  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("Draw a chassis to connect the wheels!");
+  await expect(page.locator(".draw-veil:not(.hidden) .draw-head .ja")).toContainText("タイヤを つなぐ フレームを かこう！");
+  await expect(page.locator("[data-test=draw-eraser]"), ready("the chassis eraser is available").message).toBeVisible();
+  const disconnectedInk = await submit(page, disconnected);
+  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("Connect the two wheels!");
+  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("ふたつの タイヤを つなげよう！");
+  await expect(page.locator(".draw-veil:not(.hidden) .stencil[data-problem]")).toBeVisible();
+  expect(await state(page)).toMatchObject({ designStage: "chassis", chassisCheck: { ok: false } });
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing)).toEqual(disconnectedInk);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.art)).toBeNull();
+  await page.locator("[data-test=draw-clear]").click();
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing.strokes)).toEqual([]);
+  await submit(page, await chassisDrawing(page));
+  await expect.poll(async () => (await state(page)).preview, {
+    ...ready("the valid body and chassis reach the bus preview"), intervals: [30, 60]
+  }).toBe(true);
+  expect(await state(page)).toMatchObject({ defaultPlatform: false, chassisCheck: { ok: true } });
+  expect((await state(page)).meshes).toContain("bus-drawn-chassis");
   const geometry = await page.evaluate(() => {
     const { game, postgame } = window.__ms as unknown as Api;
     const root = game.town.scene.getObjectByName("drawn-bus");
@@ -132,21 +178,41 @@ test("short bus keeps its drawing, and an engineered bus previews, exchanges pas
   })).toEqual({ restored: 1, passenger: "bench", seated: true });
   const before = await state(page);
   expect(before.art).toBeTruthy();
+  expect(before.chassis?.strokes.length).toBeGreaterThan(0);
   await page.reload();
   await continueTown(page);
-  expect(await state(page)).toMatchObject({ art: before.art, fit: before.fit, legacy: false });
+  expect(await state(page)).toMatchObject({ art: before.art, chassis: before.chassis, fit: before.fit, legacy: false, defaultPlatform: false });
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.chassis)).toEqual(before.chassis);
 
   await standAtStop(page);
   await page.evaluate(() => (window.__ms as unknown as Api).postgame.bus.soon());
   await crossing(page, "pick");
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.passenger)).toBe("away");
+  await expect.poll(async () => (await state(page)).phase, ready("the return visit finishes before editing the chassis")).toBe("gone");
+  await standAtStop(page);
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-test=bus-chassis]"), ready("the saved bus offers chassis redesign").message).toBeVisible();
+  await page.locator("[data-test=bus-chassis]").click();
+  await chassisDrawing(page);
+  const reopened = await page.evaluate(() => {
+    const { draw, save } = (window.__ms as unknown as Api).game;
+    return { body: save.postgame.bus.art, drawing: draw.drawing };
+  });
+  expect(reopened.body).toEqual(before.art);
+  expect(reopened.drawing.strokes.length).toBe(before.chassis!.strokes.length);
+  expect(reopened.drawing.strokes.map((stroke) => stroke.color)).toEqual(before.chassis!.strokes.map((stroke) => stroke.c));
+  await page.locator("[data-test=draw-close]").click();
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
+    ready("the chassis editor closes")).toBeNull();
+  expect((await state(page)).chassis).toEqual(before.chassis);
 });
 
 test("the restored stop keeps a legacy drawing and offers an optional redesign", async ({ page }) => {
   const art = artFromDrawing(short);
   await seed(page, art);
   await continueTown(page);
-  expect(await state(page)).toMatchObject({ legacy: true, art });
+  expect(await state(page)).toMatchObject({ legacy: true, art, defaultPlatform: true });
+  expect((await state(page)).chassis).toBeFalsy();
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels.busStop)).toBe(1);
   await standAtStop(page);
   await page.evaluate(() => (window.__ms as unknown as Api).postgame.bus.soon());
@@ -167,4 +233,18 @@ test("the restored stop keeps a legacy drawing and offers an optional redesign",
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
     ready("the redesign has closed")).toBeNull();
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus)).toMatchObject({ art, restored: true });
+
+  // An old body remains intact when a replacement reaches, then cancels, the new stage.
+  await standAtStop(page);
+  await page.keyboard.press("Space");
+  await expect(page.locator("[data-test=bus-new]"), ready("legacy redesign is offered again").message).toBeVisible();
+  await page.locator("[data-test=bus-new]").click();
+  await submit(page, tall);
+  await chassisDrawing(page);
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus)).toMatchObject({ art, restored: true });
+  await page.locator("[data-test=draw-close]").click();
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
+    ready("the legacy chassis redesign has closed")).toBeNull();
+  expect(await state(page)).toMatchObject({ legacy: true, art, defaultPlatform: true });
+  expect((await state(page)).chassis).toBeFalsy();
 });

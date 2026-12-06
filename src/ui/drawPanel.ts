@@ -12,6 +12,8 @@ import { floodRegion, growIntoLines } from "../draw/fill.ts";
 import { bounds, type Point } from "../recognition/strokes.ts";
 import { tts } from "../speech/tts.ts";
 import { PEN_VOICE } from "../game/cast.ts";
+import { eraseArt } from "../game/bike/erase.ts";
+import { artToDrawing } from "../draw/art.ts";
 import { h } from "./dom.ts";
 
 export interface DrawSpec {
@@ -67,6 +69,10 @@ export interface FreeDrawing {
   fitBase?: { x: number; y: number; w: number; h: number };
   /** Faint guide lines under the drawing (a toy's outline, where its wheels go); never part of it. */
   guide?: (g: CanvasRenderingContext2D, W: number, H: number) => void;
+  /** Exact canvas-space editable seed; unlike a decorative base it is not fitted or locked. */
+  initial?: (W: number, H: number) => Drawing;
+  /** Stroke-only engineering layer: offer an eraser instead of the paint bucket. */
+  eraser?: boolean;
   /** Reject Finish in place with a message and a marker in canvas pixels. */
   validate?: (drawing: Drawing) => DrawingProblem | null;
   confirmCancel?: () => Promise<boolean>;
@@ -121,7 +127,11 @@ export class DrawPanel {
   private strokes: DrawnStroke[] = [];
   /** Paint-bucket fills (colouring in), and the order of strokes/fills for Undo. */
   private fills: DrawnFill[] = [];
-  private actions: ("s" | "f")[] = [];
+  private actions: ("s" | "f" | { strokes: DrawnStroke[]; fills: DrawnFill[] })[] = [];
+  private eraserBtn!: HTMLButtonElement;
+  private erasing = false;
+  private eraseLast: Point | null = null;
+  private eraseSaved = false;
   private fillMode = false;
   private fillBtn!: HTMLButtonElement;
   /** Hidden in free drawing: there is no target picture to hint at. */
@@ -194,6 +204,14 @@ export class DrawPanel {
       h("div", { class: "tool-row" }, tool("↶", "Undo", "もどす", "draw-undo", () => this.undo()), tool("🗑️", "Clear", "けす", "draw-clear", () => this.clear())),
       h("div", { class: "tool-row" }, (this.hintBtn = tool("💡", "Hint", "ヒント", "draw-hint", () => this.hint())), (this.fillBtn = tool("🎨", "Fill", "ぬる", "draw-fill", () => this.setFillMode(!this.fillMode), "toggle"))),
       this.padBtn,
+      (this.eraserBtn = tool("⌫", "Eraser", "けしゴム", "draw-eraser", () => {
+        this.current = null;
+        this.eraseLast = null;
+        this.penDown = false;
+        this.erasing = !this.erasing;
+        this.eraserBtn.classList.toggle("on", this.erasing);
+        this.updatePadHint();
+      }, "toggle")),
       this.example,
       this.finishBtn
     );
@@ -269,6 +287,12 @@ export class DrawPanel {
     this.fills = base?.fills ? base.fills.map((f) => ({ ...f })) : [];
     this.locked = { strokes: this.strokes.length, fills: this.fills.length };
     this.actions = [];
+    this.erasing = false;
+    this.eraseLast = null;
+    this.eraseSaved = false;
+    this.eraserBtn.classList.remove("on");
+    this.eraserBtn.style.display = spec.free?.eraser ? "" : "none";
+    this.fillBtn.style.display = spec.free?.eraser ? "none" : "";
     this.setFillMode(false);
     this.current = null;
     this.penDown = false;
@@ -295,6 +319,14 @@ export class DrawPanel {
       this.paperTag.innerHTML = `${paper.en}${this.deps.japanese() ? `<span class="ja">${paper.ja}</span>` : ""}`;
     }
     this.fit();
+    if (fr?.initial) {
+      const { width, height } = this.canvasRect;
+      const seed = fr.initial(width, height);
+      this.strokes = seed.strokes.map((s) => ({ ...s, points: s.points.slice() }));
+      this.fills = (seed.fills ?? []).map((f) => ({ ...f }));
+      this.locked = { strokes: 0, fills: 0 };
+      this.actions = [...this.strokes.map(() => "s" as const), ...this.fills.map(() => "f" as const)];
+    }
     const fitTo = fr?.fitBase && this.strokes.length ? bounds(this.strokes.map((s) => s.points)) : null;
     if (fitTo && fr?.fitBase) {
       // The recognised picture, scaled into its place on the toy (it stays locked).
@@ -399,6 +431,12 @@ export class DrawPanel {
 
   private bindPointer() {
     const start = (p: Point) => {
+      if (this.erasing) {
+        this.eraseSaved = false;
+        this.eraseLast = p;
+        this.eraseTo(p);
+        return;
+      }
       this.current = { color: this.color.hex, points: [p], width: this.width };
       this.strokes.push(this.current);
       this.actions.push("s");
@@ -406,6 +444,10 @@ export class DrawPanel {
       this.lastMove = { x: p[0], y: p[1], t: performance.now() };
     };
     const end = () => {
+      if (this.eraseLast) {
+        this.eraseLast = null;
+        this.eraseSaved = false;
+      }
       if (!this.current) return;
       this.current = null;
       audio.scratchStop();
@@ -416,7 +458,7 @@ export class DrawPanel {
       e.preventDefault();
       audio.unlock();
       // A second finger (or a resting palm) never hijacks the line being drawn.
-      if (this.current && !this.padMode && e.pointerId !== this.pointerId) return;
+      if ((this.current || this.eraseLast) && !this.padMode && e.pointerId !== this.pointerId) return;
       this.pointerId = e.pointerId;
       const p = this.pos(e);
       if (this.fillMode) {
@@ -434,6 +476,10 @@ export class DrawPanel {
       start(p);
     });
     this.ink.addEventListener("pointermove", (e) => {
+      if (this.eraseLast && e.pointerId === this.pointerId) {
+        this.eraseTo(this.pos(e));
+        return;
+      }
       if (!this.current || e.pointerId !== this.pointerId) return;
       const p = this.pos(e);
       const pts = this.current.points;
@@ -460,6 +506,7 @@ export class DrawPanel {
     if (!on && this.penDown) {
       this.penDown = false;
       this.current = null;
+      this.eraseLast = null;
     }
     this.padBtn.classList.toggle("on", on);
     this.updatePadHint();
@@ -468,12 +515,35 @@ export class DrawPanel {
 
   private updatePadHint() {
     const ja = this.deps.japanese();
-    if (!this.padMode) this.padHint.innerHTML = "";
+    if (this.padMode && this.erasing) this.padHint.textContent = this.penDown ? "Click to stop erasing" : "Click to start erasing";
+    else if (!this.padMode) this.padHint.innerHTML = "";
     else if (this.penDown) this.padHint.innerHTML = `✏️ Pen down — click to lift${ja ? ' <span class="ja">クリックで ペンを はなす</span>' : ""}`;
     else this.padHint.innerHTML = `Click to start drawing${ja ? ' <span class="ja">クリックで かきはじめる</span>' : ""}`;
   }
 
   // ------------------------------------------------------------ painting
+  /** Reuse the geometric eraser; one Undo restores the entire drag, including partial cuts. */
+  private eraseTo(p: Point) {
+    const last = this.eraseLast;
+    if (!last) return;
+    const { W, H } = this.canvasSize();
+    const strokes = this.strokes.slice(this.locked.strokes);
+    const art = {
+      w: W, h: H, lw: LINE,
+      strokes: strokes.map((s) => ({ c: s.color, p: s.points.flat(), w: s.width }))
+    };
+    const erased = eraseArt(art, [last, p].map(([x, y]) => ({ x, y })), Math.max(10, this.width));
+    if (erased !== art) {
+      if (!this.eraseSaved) {
+        this.actions.push({ strokes: this.strokes, fills: this.fills });
+        this.eraseSaved = true;
+      }
+      this.strokes = [...this.strokes.slice(0, this.locked.strokes), ...artToDrawing(erased).strokes];
+      this.redraw();
+    }
+    this.eraseLast = p;
+  }
+
   private ctx(): CanvasRenderingContext2D {
     const g = this.ink.getContext("2d") as CanvasRenderingContext2D;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -641,9 +711,13 @@ export class DrawPanel {
   private undo() {
     if (!this.actions.length) return;
     const last = this.actions.pop();
-    if (last === "f") this.fills.pop();
+    if (last && typeof last === "object") {
+      this.strokes = last.strokes;
+      this.fills = last.fills;
+    } else if (last === "f") this.fills.pop();
     else this.strokes.pop();
     this.current = null;
+    this.eraseLast = null;
     this.penDown = false;
     this.updatePadHint();
     this.redraw();
@@ -655,6 +729,7 @@ export class DrawPanel {
     this.fills = this.fills.slice(0, this.locked.fills);
     this.actions = [];
     this.current = null;
+    this.eraseLast = null;
     this.penDown = false;
     this.updatePadHint();
     this.redraw();
