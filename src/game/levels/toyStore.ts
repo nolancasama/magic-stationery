@@ -1,6 +1,6 @@
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
-import { CRAYONS, strokesOf, type Crayon } from "../../draw/drawing.ts";
+import { CRAYONS, strokesOf, type Crayon, type Drawing } from "../../draw/drawing.ts";
 import { decideSpecies, SPECIES, speciesName, speciesPredictions, type SpeciesId } from "../../recognition/species.ts";
 import { withArticle } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
@@ -205,7 +205,13 @@ async function drawPlush(g: Game, spot: Spot, paper: PaperSpec, confirmCancel: (
   g.toys.scene.userData.plushSpeciesDecision = null;
   const close = g.ui.querySelector<HTMLButtonElement>("[data-test=draw-close]")!;
   const lifetime = new AbortController();
-  const drawing = g.drawFor("animal", spot, { strict: true, paper, allowCancel: true });
+  // Celebrate a clearly recognised species by name; an uncertain one waits for the child's tap.
+  const celebrateAs = (d: Drawing) => {
+    const rec = g.recognizer?.recognize(strokesOf(d));
+    const decision = rec ? decideSpecies(speciesPredictions(rec)) : null;
+    return decision?.kind === "clear" ? capitalName(speciesName(decision.species)!.en) : null;
+  };
+  const drawing = g.drawFor("animal", spot, { strict: true, paper, allowCancel: true, celebrateAs });
   // Keep the order's confirmation in charge of this panel's close button.
   close.setAttribute("aria-label", "Cancel");
   close.addEventListener("click", async (event) => {
@@ -245,13 +251,15 @@ async function drawPlush(g: Game, spot: Spot, paper: PaperSpec, confirmCancel: (
     if (species) {
       const name = speciesName(species)!;
       shopState("species-celebration", "plush");
-      await g.say("pen", `${/^[aeiou]/i.test(name.en) ? "An" : "A"} ${name.en}!`, `${name.ja}だね！`);
+      await g.say("pen", `It's ${/^[aeiou]/i.test(name.en) ? "an" : "a"} ${name.en}!`, `${name.ja}だね！`);
     }
     return { drawing: result, species };
   } finally {
     lifetime.abort();
   }
 }
+
+const capitalName = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function speciesOption(id: SpeciesId): ShopOption<SpeciesId> {
   const name = speciesName(id)!;

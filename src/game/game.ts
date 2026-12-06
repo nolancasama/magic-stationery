@@ -145,6 +145,11 @@ export interface DrawOptions {
   strict?: boolean;
   /** Let the caller end the drawing instead of waiting at the slot again. */
   allowCancel?: true;
+  /**
+   * What the accepted drawing is celebrated as, instead of the target word (2026-12-06: the
+   * plush says "Rabbit!" rather than "Animal!"). Return null for a neutral "Great".
+   */
+  celebrateAs?: (drawing: Drawing) => string | null;
 }
 
 /** Copy colours used when the magic fills a display. */
@@ -2293,7 +2298,7 @@ export class Game {
       this.log(`verdict:${word}:${verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         this.unsaved.add("drawing");
-        await this.draw.celebrate(w.en);
+        await this.draw.celebrate(opts.celebrateAs ? opts.celebrateAs(ev.drawing) ?? "Great" : w.en);
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;

@@ -332,7 +332,7 @@ async function startOrder(page: Page, kind: ToyKind) {
       await showButton(page, "toy-species-cat");
       await showButton(page, "toy-species-other");
       await clickButton(page, "toy-species-yes");
-      await line(page, "A rabbit!");
+      await line(page, "It's a rabbit!");
     } finally {
       await page.evaluate(() => (window as unknown as Harness).restoreToyRecognizer?.());
     }
