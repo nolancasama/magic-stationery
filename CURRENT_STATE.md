@@ -5,9 +5,30 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
-**Live (`main`, 2026-12-07 fix pass pushed 2026-12-07):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-08 fix pass pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Fix pass 2026-12-08: bus front, three Bookstore stories in one visit (DESIGN_DECISIONS "Plan review: bus front clipping…")
+User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
+- Bus front cause: the door was cut 2.5 cm behind the nose (`checkBus` searched from the nose), removing the
+  child's front outline and windscreen. Now `DOOR_FRONT_PILLAR` 0.3 m of body ahead of the door over its height,
+  door preferred at the paper guide's place, front wheel behind the door when possible; `savedBusFit` keeps the
+  old placement for saved buses that fail the new rule; detached details near the body are bridged on
+  (`busSilhouette` = `silhouette(art, { attach: 0.05 })`); `busBodyShapes` exported for the geometry test.
+  Stop camera re-aimed (whole bus in frame, the corner house no longer hides the rear).
+- Bookstore: after a new book's Reading Time, "Make another book!" (chooser) / "Back to the room"; stopping a story
+  part-way returns to the chooser. `bookDebug.state().shelfBoxes` (visible-mesh bounds) and phase `"next"`.
+- Tests: `src/world/town/busFront.test.ts` (8 shapes: ink in silhouette, front pillar, triangulated front cap
+  area/coverage/winding/nose; shown failing on the old door rule); bookstore.spec new uninterrupted three-story
+  test (back out + resume, restore once, shelf without overlap, browse, Back to the room, walk, leave, reload).
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11, one worker): typecheck; 800 unit tests; Tier 1 61/65 (31.6 min). The
+  four: postgame.spec Bookstore walk (expected: stopping now returns to the chooser; test updated, passes),
+  postgameTown bus (its milk-carton "bus" is 1.65 m long, now rightly refused; test draws a bus, passes),
+  afterTalk Taro bubble (known intermittent, passed on rerun), afterTalk "Penny stays…" (fails the same way on
+  the unchanged eddd1b9: pre-existing, Known Issues). Full tier not repeated after the two test edits.
+- Evidence (local): `.ai/z-shots/bus-before/` and `bus-after/` (`scripts/bus-front-shots.mjs`, with `report.json`),
+  `.ai/z-shots/book/` (next menu, chooser, three books on the shelf).
 
 ## Fix pass 2026-12-07 (DESIGN_DECISIONS "Plan review: one-click start, one-drawing bus, Bookstore 0/3…")
 User plan, accepted with changes. Bus by Codex via the router (worktree `../ms-y-bus`, branch `y-bus`, merged);
@@ -445,6 +466,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- afterTalk.spec "Penny stays through the store finale…" fails at the `ken` talk (npc null after 5 s) on 2026-12-08, also on the unchanged eddd1b9; not investigated.
 - afterTalk.spec "a click on someone far away": the Taro half fails about 1 in 3 on the MacBook. The strolling Taro
   has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
   works; the dialogue is up). Test race, not a game fault; fix by re-measuring the distance just before the click.

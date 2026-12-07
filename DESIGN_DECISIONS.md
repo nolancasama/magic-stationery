@@ -1383,3 +1383,35 @@ User plan (9 parts), reviewed by Claude and accepted with these changes:
 with the saved strokes. The preview is a canvas in the existing menu dialog. Revising from it restores the exact
 paper strokes and fills, while “Change My Bus” fits the saved art into the body guide. If an old visit is still
 running when a redesign is accepted, it completes the passenger exchange before the new bus takes over.
+
+## 2026-12-08 — Plan review: bus front clipping, three Bookstore stories in one visit (user plan; Claude directly, no Codex)
+
+**Bus: cause found by staged repro** (`scripts/bus-front-shots.mjs`: paper, preview card, arriving, stopped from the
+game camera, side and front close-ups, with the fitted numbers in `report.json`). The saved art, silhouette,
+triangulation, winding, UVs and culling were all correct; the front was cut by the **doorway**. `checkBus` searched
+door positions from the nose forwards with only a 2.5 cm margin, so on rectangular, asymmetric and most child-like
+fronts the door hole started 5 cm behind the nose: it removed the child's front outline line, the windscreen and
+the headlight area in 3D, and the preview card's door frame lay on the same spot. Second, smaller cause: the stop
+camera aimed at the door, so the rear ran off the right edge and the corner house hid the rear wheel.
+- **Door rule:** body must remain ahead of the doorway over its whole height (`DOOR_FRONT_PILLAR` 0.3 m, tested as
+  part of the door's clear strip, so sloping and rounded noses count only where there is body). The door prefers
+  the paper guide's place (16% of the body length behind the nose, at most 0.9 m) and the front wheel goes behind
+  the door when the wheelbase allows (as on the guide), so a wheel does not cover a headlight at the nose. A body
+  that only has room for a door against the nose is now refused while drawing with "Make more room for the door!".
+  *Rejected:* shrinking the door; moving the door to the rear; enlarging or boxing the body.
+- **Saved buses** (`savedBusFit`): the new rule first; a body accepted under the old rule that fails it keeps the
+  old door placement rather than dropping to the legacy platform. Saved chassis art keeps the old rule exactly.
+- **Detached details:** a piece drawn within 5% of the drawing's size of the body (a headlight, a bumper) is joined
+  to the body by a small bridge in the silhouette (`silhouette(art, { attach })`, bus only), so it is part of the
+  solid body, the preview and the lights' placement instead of floating as its own solid. Farther pieces stay
+  separate pieces as before. *Rejected:* dropping detached pieces; one convex hull (loses the drawn shape).
+- **Stop camera:** aimed at the middle of the stopped bus from the left and above (whole bus, both wheels, bench
+  and sign in frame at 1366x768, nothing in front of it).
+
+**Bookstore:** confirmed cause (`return` after Reading Time). After each new book's Reading Time a menu over the
+shelf view offers "Make another book!" (back to the chooser) or "Back to the room"; when all three are finished
+the first button reads "Look at my books". *Added to the plan:* stopping a story part-way (page editor Cancel, a
+cancelled drawing, "Later") now returns to the chooser instead of ending the visit, so the child can switch
+stories without leaving; the chooser's own "Back to the room" still closes the activity. Restoration stays tied
+to the first Reading Time. *Not done (noted):* after "Back to the room" the chooser opens again only on the next
+visit (no in-room "talk to Ms. Shiori" entry); the plan did not ask for one.

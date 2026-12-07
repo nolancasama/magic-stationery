@@ -25,7 +25,13 @@ const CLOSED_SHARE = 0.45;
 /** Detached bits smaller than this share of the biggest piece are not worth their own body. */
 const MIN_PIECE = 0.004;
 
-export function silhouette(art: Art): Silhouette | null {
+export interface SilhouetteOptions {
+  /** Join a detached piece lying within this share of the drawing's longer side to the main body with a
+   * small bridge, so a separately drawn headlight or bumper stays on the body (the bus, 2026-12-08). */
+  attach?: number;
+}
+
+export function silhouette(art: Art, opts: SilhouetteOptions = {}): Silhouette | null {
   const cell = Math.max(art.w, art.h) / GRID;
   const pad = GAP + 2;
   const W = Math.ceil(art.w / cell) + pad * 2, H = Math.ceil(art.h / cell) + pad * 2;
@@ -59,6 +65,7 @@ export function silhouette(art: Art): Silhouette | null {
   const around = hull(ink);
   const closed = area >= polygonArea(around) * CLOSED_SHARE;
   if (!closed) mask = fillPolygon(around, W, H);
+  else if (opts.attach) attachPieces(mask, W, H, Math.round(opts.attach * GRID));
   const traced = trace(mask, W, H).map((loop) => ({ loop, area: polygonArea(loop) })).sort((a, b) => b.area - a.area);
   if (!traced.length) return null;
   const outlines = traced.filter((t) => t.area >= traced[0].area * MIN_PIECE && t.area > 4)
@@ -71,6 +78,59 @@ export function silhouette(art: Art): Silhouette | null {
       return gx >= 0 && gy >= 0 && gx < W && gy < H && mask[gy * W + gx] === 1;
     }
   };
+}
+
+/** Bridge every piece within `reach` cells to the largest piece along a shortest path (cells, 8-connected). */
+function attachPieces(mask: Uint8Array, W: number, H: number, reach: number) {
+  const label = new Int32Array(W * H).fill(-1);
+  const sizes: number[] = [];
+  const queue = new Int32Array(W * H);
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || label[start] >= 0) continue;
+    const id = sizes.length;
+    let head = 0, tail = 0;
+    queue[tail++] = start;
+    label[start] = id;
+    while (head < tail) {
+      const c = queue[head++], x = c % W, y = (c - x) / W;
+      for (const n of [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, y > 0 ? c - W : -1, y < H - 1 ? c + W : -1]) {
+        if (n >= 0 && mask[n] && label[n] < 0) { label[n] = id; queue[tail++] = n; }
+      }
+    }
+    sizes.push(tail);
+  }
+  if (sizes.length < 2) return;
+  const main = sizes.indexOf(Math.max(...sizes));
+  const dist = new Int16Array(W * H).fill(-1), parent = new Int32Array(W * H).fill(-1);
+  let head = 0, tail = 0;
+  for (let c = 0; c < label.length; c++) if (label[c] === main) { dist[c] = 0; queue[tail++] = c; }
+  while (head < tail) {
+    const c = queue[head++];
+    if (dist[c] >= reach) continue;
+    const x = c % W, y = (c - x) / W;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy, n = ny * W + nx;
+      if ((dx || dy) && nx >= 0 && ny >= 0 && nx < W && ny < H && dist[n] < 0) { dist[n] = dist[c] + 1; parent[n] = c; queue[tail++] = n; }
+    }
+  }
+  const nearest = new Map<number, number>();
+  for (let c = 0; c < label.length; c++) {
+    const id = label[c];
+    if (id < 0 || id === main || dist[c] < 0 || sizes[id] < 3) continue;
+    const best = nearest.get(id);
+    if (best === undefined || dist[c] < dist[best]) nearest.set(id, c);
+  }
+  for (const [id, from] of nearest) {
+    // A bridge about as wide as a pen line, a little wider for a bigger piece.
+    const r = Math.min(4, Math.max(1.2, Math.sqrt(sizes[id]) * 0.35));
+    for (let c = from; c >= 0 && dist[c] > 0; c = parent[c]) {
+      const cx = c % W, cy = (c - cx) / W;
+      for (let y = Math.max(0, Math.ceil(cy - r)); y <= Math.min(H - 1, cy + r); y++) {
+        const half = Math.sqrt(Math.max(0, r * r - (y - cy) ** 2));
+        for (let x = Math.max(0, Math.ceil(cx - half)); x <= Math.min(W - 1, cx + half); x++) mask[y * W + x] = 1;
+      }
+    }
+  }
 }
 
 export function polygonArea(p: Point[]): number {

@@ -8,7 +8,6 @@
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing, type Art } from "../../draw/art.ts";
-import { silhouette } from "../../draw/silhouette.ts";
 import type { FreeDrawing } from "../../ui/drawPanel.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
 import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide } from "../../world/town/bus.ts";
@@ -17,7 +16,7 @@ import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
 import { BUS_END_X, BUS_START_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
-import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, legacyBusFit, savedChassisBusFit, type BusFit } from "./busFit.ts";
+import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, busSilhouette, legacyBusFit, savedBusFit, savedChassisBusFit, type BusFit } from "./busFit.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
 import { BUS_KERB_Z, townTraffic } from "./traffic.ts";
 
@@ -40,16 +39,18 @@ let idleIn = 4;
 let token = 0;
 let designStage: "body" | "preview" | null = null;
 
-const stopView = () => townView({ x: BUS_STOP.x + 1.2, z: 9.6 }, { back: 7.5, up: 4.4, lookUp: 1.0, dx: 1.5 });
+// Aimed at the middle of the stopped bus from the left and above, so its nose, tail and both wheels stay in
+// frame at 1366x768 and the house on the near corner no longer hides the rear (2026-12-08).
+const stopView = () => townView({ x: BUS_STOP.x + 2.6, z: 9.6 }, { back: 8.4, up: 6.0, lookUp: 1.0, dx: -3.0 });
 const reserveTraffic = () => townTraffic.request("bus", { minX: BUS_END_X - 4, maxX: BUS_START_X + 4 }, performance.now());
 
 function ensureBus(g: Game) {
   const { art, chassis } = g.save.postgame.bus;
   if (!art) return null;
   if (bus?.art !== art || (bus?.chassis ?? null) !== (chassis ?? null)) {
-    const shape = silhouette(art);
+    const shape = busSilhouette(art);
     if (!shape) return null;
-    const result = chassis ? savedChassisBusFit(art, shape) : checkBus(art, shape);
+    const result = chassis ? savedChassisBusFit(art, shape) : savedBusFit(art, shape);
     bus?.dispose();
     const fit = result.fit ?? legacyBusFit(art, shape);
     bus = new DrawnBus(art, shape, fit, !result.ok, chassis);
@@ -211,7 +212,7 @@ async function design(g: Game, saved: Art | null): Promise<boolean> {
   let initial: FreeDrawing["initial"] = saved ? (width, height) => busDrawingOnGuide(saved, width, height) : undefined;
   try {
     while (my === token) {
-      let accepted: { art: Art; shape: NonNullable<ReturnType<typeof silhouette>>; fit: BusFit } | undefined;
+      let accepted: { art: Art; shape: NonNullable<ReturnType<typeof busSilhouette>>; fit: BusFit } | undefined;
       designStage = "body";
       const out = await g.drawFree(spot, {
         title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
@@ -219,7 +220,7 @@ async function design(g: Game, saved: Art | null): Promise<boolean> {
         initial,
         validate: (drawing) => {
           const art = artFromDrawing(drawing);
-          const shape = silhouette(art);
+          const shape = busSilhouette(art);
           const result = checkBus(art, shape);
           if (result.ok && shape) {
             accepted = { art, shape, fit: result.fit };

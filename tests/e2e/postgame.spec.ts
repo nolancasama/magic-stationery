@@ -132,6 +132,10 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
     return false;
   }, { message: precondition("the first story drawing opens"), timeout: 20_000 }).toBe(true);
   await page.locator("[data-test=draw-close]").click();
+  // Stopping a story goes back to the chooser (2026-12-08); its "Back to the room" closes the activity.
+  await expect(firstStory, precondition("stopping returns to the story chooser")).toBeVisible({ timeout: 20_000 });
+  await expect(firstStory).toContainText(/in progress|start/i);
+  await page.locator("[data-test=toy-menu-done]").click();
   await expect.poll(() => page.evaluate(() => !(window.__ms as unknown as Api).game.scripting),
     { message: precondition("the Bookstore has returned to free walking") }).toBe(true);
   const inside = await page.evaluate(() => (window.__ms as unknown as Api).game.room.door);
