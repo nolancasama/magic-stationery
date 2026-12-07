@@ -17,7 +17,7 @@ const STORIES = [
   ["catAndBird.v1", "The Cat and the Bird", "ねこと とり"]
 ] as const;
 
-async function start(page: Page, keep = false) {
+async function start(page: Page, keep = false, townCount?: string) {
   if (!keep) {
     const save = defaults();
     save.started = true;
@@ -32,6 +32,8 @@ async function start(page: Page, keep = false) {
     const a = window.__ms as unknown as Api | undefined;
     return a?.state().area === "town" && a.state().waiting === "place" && !a.game.scripting;
   }), { timeout: 30_000, message: precondition("town ready") }).toBe(true);
+  // The town label over the Bookstore counts finished stories too (2026-12-07).
+  if (townCount) await expect(page.locator(".place-label", { hasText: "Bookstore" }).locator(".prog")).toHaveText(`★ ${townCount}`);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).clickPlace("books"))).toBe(true);
   await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("books");
 }
@@ -231,7 +233,7 @@ test("choose either new story independently; two Reading Times leave two books a
       { message: precondition(`${id} is displayed after Reading Time`) }).toContain(id);
   }
 
-  await start(page);
+  await start(page, false, "0 / 3");
   expect((await bookstore(page)).restored, precondition("the Bookstore starts grey")).toBe(false);
   await expect(hudCount(page)).toHaveText("0 / 3");
   await countRestorations();
@@ -242,7 +244,7 @@ test("choose either new story independently; two Reading Times leave two books a
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
 
   // Re-enter independently: the second story is available despite the first book being complete.
-  await start(page, true);
+  await start(page, true, "1 / 3");
   expect((await bookstore(page)).restored, precondition("the first Reading Time's restoration survived reload")).toBe(true);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
   await expect(hudCount(page), "1 / 3 straight after reload").toHaveText("1 / 3");
@@ -281,7 +283,7 @@ test("a legacy finished Lost Balloon save migrates to one finished, readable she
       sessionStorage.setItem("legacy-book-seeded", "1");
     }
   }, raw);
-  await start(page, true);
+  await start(page, true, "1 / 3");
   const migrated = await bookstore(page);
   expect(migrated.restored).toBe(true);
   expect(Object.keys(migrated.stories)).toEqual(["lostBalloon.v1"]);

@@ -5,11 +5,29 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
-**Live (`main`, 2026-12-06 expansion pushed 2026-12-06):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-07 fix pass pushed 2026-12-07):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
-## One-drawing bus (2026-12-07)
+## Fix pass 2026-12-07 (DESIGN_DECISIONS "Plan review: one-click start, one-drawing bus, Bookstore 0/3…")
+User plan, accepted with changes. Bus by Codex via the router (worktree `../ms-y-bus`, branch `y-bus`, merged);
+start, Bookstore counter, bike text, acceptance and the town-label fix by Claude. No save-schema change.
+- Start: New Game sets a one-time `sessionStorage` flag (`AUTO_START_KEY`) and reloads straight into the new game
+  (`Game.resetProgress(true)`, `takeAutoStart` in main.ts); Continue shows for any `started` save; double clicks
+  are ignored. Teacher settings' reset still reloads to the title. New `tests/e2e/title.spec.ts`.
+- Bookstore: `postgame.bookstoreStories` (finished stories / 3) on the room HUD, the town label (`Game.unitsOf`)
+  and the map's Secrets list (`Discovery.count`); `placeProgress("books")` is still restoration.
+- Bike: stage 2/3 text ("Draw only the frame…") and an example frame drawing in the stage 2 header.
+- Verified (MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck; 789 unit tests; Tier 1 61/64 (27.8 min).
+  The three are intermittent and also seen on the pre-change commit f5313fd or explained (Known Issues):
+  townLife sparkles (1 in 2 there too), town.spec Taro click (1 in 6 there), afterTalk Taro bubble (test race).
+  bookstore.spec 3/3 after the town-label fix. Rendered views judged in `.ai/y-shots/` (local): bus preview card,
+  struts without a platform, Mr. Sato exiting, attachment feedback, bike stage 2 header, and earlier fixes
+  (`scripts/regress-shots.mjs`: zoo entrance, slide/grass, ground edges, Toy Store window and plush stand, map):
+  no z-fighting, paired frames of static views identical.
+- "Walk!" speech: no file under `src/speech/` or `src/ui/ask.ts` changed.
+
+### One-drawing bus (2026-12-07)
 
 - Draw one bus body. `checkBus` places the axles where the silhouette reaches the wheels and fits a front kerb-side door at least 1.5 m high and 0.82 m wide. New buses use short struts just inboard of the tyres, merged with the axles and lights in `bus-hardware`.
 - Finish opens a 2D preview with “Drive it!” and “Change it”. “Drive it!” saves the design and starts a visit from the road entry. At a restored stop, “Make a New Bus” starts blank and “Change My Bus” loads the saved drawing. Redesigned buses arrive for an ordinary pick-up or drop-off once the previous visit has ended.
@@ -427,6 +445,10 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- afterTalk.spec "a click on someone far away": the Taro half fails about 1 in 3 on the MacBook. The strolling Taro
+  has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
+  works; the dialogue is up). Test race, not a game fault; fix by re-measuring the distance just before the click.
+- townLife.spec sparkles: "no stars while an activity runs" fails about 1 in 2 on the MacBook, also on f5313fd.
 - town.spec "Taro is available before the store": the player sometimes stands 6 m from Taro (limit 4.5) before the
   click; seen in the 2026-12-05 Tier 1 and 1 in 15 on the pre-merge baseline. A walking Taro, not a regression.
 - Bike test ride: the ergonomics close-up crops the rider's head (posed evidence camera only; bike.spec checks framing).

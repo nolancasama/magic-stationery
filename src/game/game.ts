@@ -1927,7 +1927,8 @@ export class Game {
     if (place === "zoo") return zooUnits(this.save);
     if (place === "toys") return toyUnits(this.save);
     if (place === "graphics") return graphicsUnits(this.save);
-    if (place === "books") return { done: placeProgress(this.save, place), total: 1 };
+    // Finished stories out of three (2026-12-07); restoration itself is placeProgress("books").
+    if (place === "books") return bookstoreStories(this.save.postgame);
     return place === "market" ? marketUnits(this.save) : gymUnits(this.save);
   }
 
