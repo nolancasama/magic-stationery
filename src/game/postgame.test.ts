@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
-import { FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID, storyProgressDefaults } from "./postgame.ts";
+import { bookstoreStories, FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID, storyProgressDefaults } from "./postgame.ts";
 import { defaults, load, sanitize, saveFlowerBook } from "./save.ts";
 
 const art: Art = { w: 100, h: 100, lw: 9, strokes: [{ c: "#222222", p: [10, 10, 90, 90] }] };
@@ -173,5 +173,38 @@ describe("schema freeze 2026-12-06", () => {
     expect(plush({ species: "rabbit" })).toMatchObject({ species: "rabbit" });
     expect(plush({})).not.toHaveProperty("species");
     expect(plush({ species: "<b>" })).not.toHaveProperty("species");
+  });
+});
+
+describe("Bookstore story counter (2026-12-07)", () => {
+  const finish = (pg: ReturnType<typeof postgameDefaults>, id: keyof typeof pg.bookstore.stories) => {
+    pg.bookstore.stories[id] = { ...storyProgressDefaults(), finished: true };
+  };
+  it("counts finished stories out of three, in any order, each once", () => {
+    const pg = postgameDefaults();
+    expect(bookstoreStories(pg)).toEqual({ done: 0, total: 3 });
+    finish(pg, "catAndBird.v1");
+    expect(bookstoreStories(pg).done).toBe(1);
+    pg.bookstore.stories["hungryPanda.v1"] = storyProgressDefaults(); // started, not finished
+    expect(bookstoreStories(pg).done).toBe(1);
+    finish(pg, "hungryPanda.v1");
+    finish(pg, "hungryPanda.v1"); // re-reading / redrawing never counts twice
+    expect(bookstoreStories(pg).done).toBe(2);
+    finish(pg, STORY_ID);
+    expect(bookstoreStories(pg)).toEqual({ done: 3, total: 3 });
+  });
+  it("is separate from restoration, which one finished story is enough for", () => {
+    const pg = postgameDefaults();
+    finish(pg, STORY_ID);
+    pg.bookstore.restored = true;
+    expect(spotRestored(pg, "bookstore")).toBe(true);
+    expect(bookstoreStories(pg)).toEqual({ done: 1, total: 3 });
+  });
+  it("a legacy single-book save shows 1 / 3 after loading", () => {
+    const book = storyProgressDefaults();
+    book.pages.forEach((page) => { page.done = true; });
+    const legacy = { story: STORY_ID, ...book, finished: true, restored: true };
+    const pg = sanitizePostgame({ bookstore: legacy });
+    expect(bookstoreStories(pg)).toEqual({ done: 1, total: 3 });
   });
 });

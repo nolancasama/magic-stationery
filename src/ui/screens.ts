@@ -6,7 +6,11 @@ import { h } from "./dom.ts";
 
 export function titleScreen(parent: HTMLElement, hasSave: boolean): Promise<"start" | "continue"> {
   return new Promise((resolve) => {
+    let chosen = false;
     const go = (what: "start" | "continue") => {
+      // One choice only: a double click never starts (or resets) twice.
+      if (chosen) return;
+      chosen = true;
       audio.unlock();
       audio.click();
       el.remove();

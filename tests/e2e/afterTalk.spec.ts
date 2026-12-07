@@ -307,15 +307,17 @@ test("Penny stays through the store finale, moves outside after leaving, and giv
 
   // New Game: everything from the old save goes, settings stay.
   await page.goto("/?e2e=1&speed=3");
-  await page.click("[data-test=start]");
-  await page.waitForSelector("[data-test=start]");
+  // One click: the page reloads straight into the new game (no title, no second Start).
+  await Promise.all([page.waitForEvent("domcontentloaded"), page.dblclick("[data-test=start]")]);
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { __ms?: Api }).__ms?.game.save.started), { timeout: 30_000 }).toBe(true);
+  await expect(page.locator("[data-test=start]")).toHaveCount(0);
+  await expect(page.locator("[data-test=continue]")).toHaveCount(0);
   const fresh = await page.evaluate(() => {
     const g = (window as unknown as { __ms: Api }).__ms.game;
     return { rewards: g.save.rewards, gym: g.save.gym.steps, store: g.save.store.steps, started: g.save.started, mic: g.save.settings.mic,
-      window: g.town.windowBroken, onlooker: g.town.windowOnlookerVisible };
+      window: g.town.windowBroken, onlooker: g.town.windowOnlookerVisible, autoStart: sessionStorage.getItem("ms-auto-start") };
   });
-  expect(fresh).toMatchObject({ rewards: { earned: [], worn: [] }, gym: [], store: [], started: false, mic: false, window: false, onlooker: false });
-  await page.click("[data-test=start]");
+  expect(fresh).toMatchObject({ rewards: { earned: [], worn: [] }, gym: [], store: [], started: true, mic: false, window: false, onlooker: false, autoStart: null });
   await expect.poll(async () => {
     if (await next.isVisible()) await next.click().catch(() => {});
     return (await api(page))?.waiting === "place";

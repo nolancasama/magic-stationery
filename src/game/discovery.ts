@@ -1,5 +1,5 @@
 import { BED_SPOTS, SPOT_GEOMETRY, PLACES, type P2 } from "../world/areas/townLayout.ts";
-import { spotRestored } from "./postgame.ts";
+import { bookstoreStories, spotRestored } from "./postgame.ts";
 import { newShops, POSTGAME_SHOPS, postGameOpen, type SaveData } from "./save.ts";
 
 export type DiscoveryState = "not-started" | "started" | "done";
@@ -10,6 +10,8 @@ export interface Discovery {
   ja: string;
   state: DiscoveryState;
   at: P2;
+  /** A short progress count shown beside the name (the Bookstore's finished stories). */
+  count?: string;
 }
 
 const status = (done: boolean, started: boolean): DiscoveryState => done ? "done" : started ? "started" : "not-started";
@@ -31,6 +33,7 @@ export function discoveries(save: SaveData): Discovery[] {
       return { id, en, ja, state: status(!unfinishedShops.some((s) => s.id === id), started), at: PLACES[id].door };
     }),
     { id: "books", en: "Bookstore", ja: "ほんや", at: PLACES.books.door,
+      count: `${bookstoreStories(pg).done}/${bookstoreStories(pg).total}`,
       state: status(spotRestored(pg, "bookstore"), Object.values(pg.bookstore.stories).some((story) =>
         story.finished || Object.keys(story.art).length > 0 || story.pages.some((page) => page.done || page.items.length > 0 || !!page.deco))) },
     { id: "flowers", en: "Flowerbeds", ja: "かだん", at: { x: flowerX, z: flowerZ },

@@ -340,6 +340,7 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
         if (!await illustrate(g, area, story, from < 0 ? story.pages.length : from)) return;
         bs.finished = true;
         save(g);
+        g.updateRoomHud();
         await readingTime(g, area, story);
         return;
       }

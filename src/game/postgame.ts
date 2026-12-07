@@ -229,6 +229,12 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
 export type SpotId = `bed${0 | 1 | 2 | 3 | 4 | 5}` | "busStop" | "catHouse" | "bike" | "bookstore";
 export const SPOT_IDS: SpotId[] = ["bed0", "bed1", "bed2", "bed3", "bed4", "bed5", "busStop", "catHouse", "bike", "bookstore"];
 
+/** The Bookstore counter (2026-12-07): finished stories out of all of them. Restoration is separate
+ * (`bookstore.restored`, set by the first Reading Time). Each story counts once, whatever is re-read or redrawn. */
+export function bookstoreStories(pg: PostgameSave): { done: number; total: number } {
+  return { done: STORY_IDS.filter((id) => pg.bookstore.stories[id]?.finished).length, total: STORY_IDS.length };
+}
+
 export function spotRestored(pg: PostgameSave, id: SpotId): boolean {
   if (id === "busStop") return pg.bus.restored;
   if (id === "catHouse") return pg.cat.restored;

@@ -11,7 +11,7 @@ import { flowerState } from "./game/town/flowers.ts";
 import { discoveries } from "./game/discovery.ts";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
-import { Game, ROOM_PLACES } from "./game/game.ts";
+import { Game, ROOM_PLACES, takeAutoStart } from "./game/game.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
 import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress, postGameOpen } from "./game/save.ts";
@@ -92,13 +92,21 @@ async function boot() {
     return;
   }
 
-  // The debug panel reloads straight into the town (`&go=1`).
-  const choice = DEBUG && params.has("go") ? "continue" : await titleScreen(game.ui, game.save.started && game.save.store.steps.length > 0);
+  // The debug panel reloads straight into the town (`&go=1`); New Game reloads straight into a new game.
+  const autoStart = takeAutoStart();
+  const choice = (DEBUG && params.has("go")) || autoStart ? "continue" : await titleScreen(game.ui, game.save.started);
   audio.unlock();
+  if (autoStart) {
+    // Chrome carries the New Game click across this same-origin reload for audio and speech; where a
+    // browser does not, the first tap or key press unlocks sound.
+    const unlock = () => audio.unlock();
+    window.addEventListener("pointerdown", unlock, { once: true, capture: true });
+    window.addEventListener("keydown", unlock, { once: true, capture: true });
+  }
   if (choice === "start") {
     // The town, cast, displays and wardrobe were already built from the old save: a played save is
-    // reset and the page reloads into a clean title (one more tap, which also re-allows audio).
-    if (game.save.started) return game.resetProgress();
+    // reset and the page reloads straight into the new game (no second title tap).
+    if (game.save.started) return game.resetProgress(true);
     const settings = game.save.settings;
     game.save = defaults();
     game.save.settings = settings;

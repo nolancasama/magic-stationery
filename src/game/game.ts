@@ -56,7 +56,7 @@ import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_AP
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { discoveries } from "./discovery.ts";
-import { SPOT_IDS, spotRestored, type FlowerBook } from "./postgame.ts";
+import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
 import { CAT_OWNER_STATION, createTownSpots, type TownSpot } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
@@ -104,6 +104,19 @@ export type NpcId = Exclude<CastId, "player" | "pen">;
 /** Rooms with an optional after-talk challenge. */
 export type RoomPlace = Exclude<PlaceId, "books">;
 export const ROOM_PLACES: PlaceId[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics", "books"];
+/** sessionStorage flag: the page was reloaded by New Game and starts without the title (once). */
+export const AUTO_START_KEY = "ms-auto-start";
+
+/** Read and clear the New Game auto-start flag. */
+export function takeAutoStart(): boolean {
+  try {
+    const on = window.sessionStorage.getItem(AUTO_START_KEY) === "1";
+    window.sessionStorage.removeItem(AUTO_START_KEY);
+    return on;
+  } catch {
+    return false;
+  }
+}
 export const HOSTS: Record<PlaceId, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro", books: "shiori" };
 const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
   store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS, toys: TOY_STEPS, graphics: GRAPHICS_STEPS
@@ -445,12 +458,16 @@ export class Game {
     c.root.removeFromParent();
   }
 
-  /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save. */
-  resetProgress() {
+  /** Fresh progress (settings kept), then a clean reload: the world in memory was built from the old save.
+   * `autoStart` (New Game on the title) makes the reloaded page skip the title once (main.ts). */
+  resetProgress(autoStart = false) {
     const settings = this.save.settings;
     this.save = load(null);
     this.save.settings = settings;
     this.persist();
+    if (autoStart) {
+      try { window.sessionStorage.setItem(AUTO_START_KEY, "1"); } catch { /* the title shows once more */ }
+    }
     window.location.reload();
   }
 
@@ -1973,7 +1990,9 @@ export class Game {
       const u = graphicsUnits(this.save);
       this.hud.setPlace("Graphics Shop", "グラフィックショップ", u.done, u.total);
     } else if (this.place === "books") {
-      this.hud.setPlace("Bookstore", "ほんや", placeProgress(this.save, "books"), 1);
+      // Finished stories (0 / 3 .. 3 / 3); the room's colour still follows restoration (placeProgress).
+      const u = bookstoreStories(this.save.postgame);
+      this.hud.setPlace("Bookstore", "ほんや", u.done, u.total);
     } else {
       const u = gymUnits(this.save);
       this.hud.setPlace("The Gym", "たいいくかん", u.done, u.total);

@@ -23,6 +23,9 @@
 .bike-header h2 .ja { margin-left: 12px; font-size: 0.54em; }
 .bike-header p { margin: 6px 0 0; font-size: 15px; }
 .bike-header p .ja { display: block; margin-top: 2px; font-size: 12px; }
+.bike-frame-example { flex: 0 0 auto; margin: 0; text-align: center; color: var(--ink-soft); font-size: 11px; line-height: 1.2; }
+.bike-frame-example svg { display: block; width: 96px; height: 58px; margin: 0 auto 2px; }
+.bike-frame-example .ja { display: block; font-size: 10px; }
 
 .bike-button {
   min-width: 62px;
@@ -204,4 +207,5 @@
   .bike-header { align-items: flex-start; flex-wrap: wrap; }
   .bike-header h2 { font-size: 24px; }
   .bike-header h2 .ja { display: block; margin: 4px 0 0; }
+  .bike-frame-example { order: 3; }
 }

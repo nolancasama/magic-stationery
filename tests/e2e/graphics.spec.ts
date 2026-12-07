@@ -666,8 +666,9 @@ test("Graphics Shop restores all five displays, then saves, edits, replaces and 
   await page.goto("/?e2e=1&speed=4");
   await visible(ui(page, "start"), "New Game can reset the existing save");
   await Promise.all([page.waitForEvent("domcontentloaded"), ui(page, "start").click()]);
-  await reached(() => page.evaluate(() => !!(window as unknown as TestWindow).__ms && !(window as unknown as TestWindow).__ms.game.save.started),
-    Boolean, "New Game reloads the title with a fresh save");
+  await reached(() => page.evaluate(() => !!(window as unknown as TestWindow).__ms?.game.save.started),
+    Boolean, "New Game reloads straight into a new game with a fresh save");
+  await expect(ui(page, "start")).toHaveCount(0);
   expect(await graphics(page)).toEqual(defaults().graphics);
   expect(errors).toEqual([]);
 });

@@ -170,8 +170,20 @@ test("an incomplete saved bicycle cannot be test-ridden and shows what to fix", 
   await page.keyboard.press("Space");
   const designer = page.locator("[data-test=bike-designer]");
   await playUntil(page, () => designer.isVisible(), [], 90_000, precondition("designer opened with the saved bicycle"));
-  for (let i = 0; i < 2; i++) await page.locator("[data-test=bike-next]").click();
+  await expect(page.locator("[data-test=bike-frame-example]")).toHaveCount(0);
+  await page.locator("[data-test=bike-next]").click();
+  // Stage 2 says to draw only the frame: the seat and handlebars are premade (2026-12-07).
+  await expect(designer).toHaveAttribute("data-stage", "2");
+  const tip = page.locator("[data-test=bike-tip]");
+  await expect(tip).toContainText("Draw only the frame. Don't draw the seat or handlebars. You'll add them next!");
+  await expect(tip).toContainText("サドルと ハンドルは かかないでね");
+  await expect(page.locator("[data-test=bike-frame-example]")).toBeVisible();
+  await expect(page.locator("[data-test=bike-frame-example]")).toContainText("Example");
+  if (process.env.MS_SHOTS) await designer.screenshot({ path: `${process.env.MS_SHOTS}/bike-frame-stage.png` });
+  await page.locator("[data-test=bike-next]").click();
   await expect(designer, precondition("designer entered the fittings stage")).toHaveAttribute("data-stage", "3");
+  await expect(tip).toContainText("Drag the seat and handlebars onto your frame!");
+  await expect(page.locator("[data-test=bike-frame-example]")).toHaveCount(0);
   await expect(page.locator("[data-test=bike-test-ride]")).toBeDisabled();
   const problems = page.locator("[data-test=bike-problems]");
   await expect(problems).toContainText("front wheel");

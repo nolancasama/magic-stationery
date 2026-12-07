@@ -150,10 +150,10 @@ export class Hud {
     this.discoveryMarkers = [];
     this.secrets.hidden = entries.length === 0;
     this.secretList.replaceChildren();
-    for (const { id, en, ja, state, at } of entries) {
+    for (const { id, en, ja, state, at, count } of entries) {
       this.secretList.append(h("li", { "data-test": `secret-${id}`, "data-state": state },
         h("span", { class: "map-secret-icon", role: "img", "aria-label": JOURNAL_STATUS[state] }, JOURNAL_ICONS[state]),
-        h("span", {}, en, h("span", { class: "ja" }, ja))));
+        h("span", {}, en, count ? h("span", { class: "map-secret-count", "data-test": `secret-${id}-count` }, ` ${count}`) : null, h("span", { class: "ja" }, ja))));
       if (state === "done") continue;
       const element = h("span", { class: "map-secret-icon map-secret-marker passthrough", "data-test": "map-secret-marker",
         "data-discovery": id, "aria-hidden": "true", hidden: true }, state === "started" ? "✦" : "?");

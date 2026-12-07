@@ -849,8 +849,10 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
 
   await page.reload();
   await expect(button(page, "start")).toContainText("New game");
-  await clickButton(page, "start");
-  await expect(button(page, "start"), precondition("New Game reloaded clean progress")).toContainText("Start!");
+  await Promise.all([page.waitForEvent("domcontentloaded"), clickButton(page, "start")]);
+  await expect.poll(() => page.evaluate(() => !!(window as unknown as { __ms?: { game: { save: { started: boolean } } } }).__ms?.game.save.started),
+    { message: precondition("New Game started a new game in one click") }).toBe(true);
+  await expect(button(page, "start")).toHaveCount(0);
   expect(await saved(page)).toEqual({ steps: [], slots: {}, designs: {}, shown: {}, kendama: 0, records: {} });
   expect(errors).toEqual([]);
 });

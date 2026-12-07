@@ -40,9 +40,15 @@ interface DesignerOptions {
 
 const STEPS = {
   1: ["Draw the wheels!", "タイヤを かこう！", "Draw a closed outline on each side. Drag the dots to move the hubs.", "りょうがわに つながった わを かこう。 てんを うごかすと タイヤの ちゅうしんを えらべるよ。"],
-  2: ["Draw the frame!", "フレームを かこう！", "Draw one connected frame. Use Help to see where it needs to reach.", "ひとつに つながった フレームを かこう。 ヒントで つなぐ ばしょを みられるよ。"],
-  3: ["Seat and handlebars", "サドルと ハンドル", "Drag the seat and handlebars onto the frame.", "サドルと ハンドルを フレームの うえに うごかそう。"]
+  2: ["Draw the frame!", "フレームを かこう！", "Draw only the frame. Don't draw the seat or handlebars. You'll add them next!", "フレームだけ かこう！サドルと ハンドルは かかないでね。つぎに うごかして つけるよ！"],
+  3: ["Seat and handlebars", "サドルと ハンドル", "Drag the seat and handlebars onto your frame!", "サドルと ハンドルを フレームの うえに うごかそう！"]
 };
+/** Stage 2 example (2026-12-07): two wheels and a frame, no seat or handlebars. A guide, not a template. */
+const FRAME_EXAMPLE = `<svg viewBox="0 0 100 60" aria-hidden="true">
+  <g fill="none" stroke="#8a94a6" stroke-width="3"><circle cx="20" cy="40" r="16"/><circle cx="80" cy="40" r="16"/></g>
+  <g fill="none" stroke="#e5533d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 40 L46 42 L40 18 L70 18 L80 40 M46 42 L70 18 M20 40 L40 18"/></g>
+  <g fill="#3c4a5c"><circle cx="20" cy="40" r="2.5"/><circle cx="80" cy="40" r="2.5"/></g></svg>`;
 const HANDLES: Record<Handle, [string, string]> = {
   rear: ["Rear hub", "うしろの タイヤの ちゅうしん"], front: ["Front hub", "まえの タイヤの ちゅうしん"],
   seat: ["Seat", "サドル"], bars: ["Handlebars", "ハンドル"]
@@ -235,7 +241,9 @@ class BikeDesigner {
       : this.endButton;
     this.dialog.replaceChildren(
       h("header", { class: "bike-header" },
-        h("div", {}, h("h2", { id: "bike-heading", tabindex: "-1" }, title, ja(translation)), h("p", {}, tip, ja(tipJa))),
+        h("div", {}, h("h2", { id: "bike-heading", tabindex: "-1" }, title, ja(translation)), h("p", { "data-test": "bike-tip" }, tip, ja(tipJa))),
+        stage === 2 ? h("figure", { class: "bike-frame-example", "data-test": "bike-frame-example" },
+          h("div", { html: FRAME_EXAMPLE }), h("figcaption", {}, "Example: any frame shape is OK", ja("れい：どんな かたちでも いいよ"))) : null,
         h("div", { class: "bike-header-actions" }, stage !== 3 ? help : null, this.button("Cancel", "やめる", "cancel", () => this.close(null)))
       ),
       h("div", { class: "bike-workbench" }, panel, sidebar),
