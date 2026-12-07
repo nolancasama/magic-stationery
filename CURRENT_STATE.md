@@ -5,9 +5,24 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
-**Live (`main`, 2026-12-08 fix pass pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, tappable stars pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Tappable stars 2026-12-08 (DESIGN_DECISIONS "Plan review: tappable floating stars")
+User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
+- `TownSparkles.pick` / `hitStar` (`game/town/sparkles.ts`): a 56 px screen-space square around each visible
+  star, projected at tap time; checked first in `Game.clickTown`; pointer cursor on hover. A tap runs the
+  existing `runTownActivity(spot, undefined, true)`: pulse, bilingual toast when a walk is needed, the tapped
+  star stays shown while walking (`townApproach`), "can't get there" toast if the walk ends out of reach.
+  Test hook `Game.townStarState` (`approach`, `starts`).
+- Found in testing and fixed: the faded-out dialogue panel caught taps over the bottom-centre strip of every
+  screen (`#ui > *` outranked `.dialogue.hidden`); `styles.css` now has `#ui > .hidden { pointer-events: none }`.
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11, one worker): typecheck; unit 804 (Bookstore shelf-plane test timed
+  out once under another session's load, passed alone); Tier 1 64/67 (31.1 min): postgame.spec x2 compared
+  `townSpotState` exactly (new fields moved to `townStarState`), town.spec Taro click (known intermittent); then
+  postgame + townLife + town 13/13. New star tests failed against the dialogue dead zone before its fix.
+- Not verified: real touchscreen and Chromebook; the pulse was not judged visually (functional tests only).
 
 ## Fix pass 2026-12-08: bus front, three Bookstore stories in one visit (DESIGN_DECISIONS "Plan review: bus front clipping…")
 User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
@@ -470,7 +485,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - afterTalk.spec "a click on someone far away": the Taro half fails about 1 in 3 on the MacBook. The strolling Taro
   has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
   works; the dialogue is up). Test race, not a game fault; fix by re-measuring the distance just before the click.
-- townLife.spec sparkles: "no stars while an activity runs" fails about 1 in 2 on the MacBook, also on f5313fd.
+- townLife.spec sparkles: "no stars while an activity runs" failed about 1 in 2 on the MacBook (also on f5313fd).
+  The check now waits for arrival (the tapped star stays while walking, 2026-12-08); watch whether it still flakes.
 - town.spec "Taro is available before the store": the player sometimes stands 6 m from Taro (limit 4.5) before the
   click; seen in the 2026-12-05 Tier 1 and 1 in 15 on the pre-merge baseline. A walking Taro, not a regression.
 - Bike test ride: the ergonomics close-up crops the rider's head (posed evidence camera only; bike.spec checks framing).

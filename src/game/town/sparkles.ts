@@ -5,6 +5,9 @@
  * the existing town prompt gives the label ("Make a Bicycle!") when the child is near and still.
  * Finished activities have no star; they still open by tapping as before.
  *
+ * Stars are tappable (2026-12-08): a screen-space square around each star's projected position
+ * (`pick`) starts the same activity as tapping its spot, walking the player there first.
+ *
  * One canvas texture and one material for all; one sprite per spot, made once and reused.
  */
 import * as THREE from "three";
@@ -32,6 +35,30 @@ export function sparkleSpots(save: SaveData, ids: readonly TownSpotId[]): TownSp
 }
 
 const NEAR = 4, FAR = 14;
+
+/**
+ * Half the side of a star's invisible touch target in CSS px (2026-12-08): a 56 px square around the
+ * star's projected centre, above the 48 px touch minimum, or the drawn star's own size if larger.
+ */
+export const STAR_HIT_HALF = 28;
+/** How long a tapped star pulses (s). */
+const PULSE = 0.45;
+
+/**
+ * The star under a screen point: the one whose target square holds the point, nearest centre
+ * first (so two close stars split the overlap). Pure, for unit tests.
+ */
+export function hitStar(stars: readonly { id: TownSpotId; x: number; y: number; half: number }[], px: number, py: number): TownSpotId | null {
+  let best: TownSpotId | null = null;
+  let bestD = Infinity;
+  for (const s of stars) {
+    const half = Math.max(STAR_HIT_HALF, s.half);
+    if (Math.abs(px - s.x) > half || Math.abs(py - s.y) > half) continue;
+    const d = Math.hypot(px - s.x, py - s.y);
+    if (d < bestD) { best = s.id; bestD = d; }
+  }
+  return best;
+}
 
 let texture: THREE.CanvasTexture | null = null;
 function starTexture(): THREE.CanvasTexture {
@@ -67,6 +94,9 @@ export class TownSparkles {
   private readonly material: THREE.SpriteMaterial;
   private readonly sprites = new Map<TownSpotId, THREE.Sprite>();
   private time = 0;
+  private pulseId: TownSpotId | null = null;
+  private pulseAt = -Infinity;
+  private readonly edge = new THREE.Vector3();
 
   constructor() {
     this.group.name = "postgame-sparkles";
@@ -102,10 +132,36 @@ export class TownSparkles {
       const twinkle = 0.85 + 0.15 * Math.sin(this.time * 5.3 + i * 2.3);
       sprite.visible = true;
       sprite.position.set(s.x, s.height + 0.35 + bob, s.z);
-      const scale = (0.26 + 0.16 * near) * twinkle;
+      // A tapped star swells and brightens briefly.
+      const pulse = s.id === this.pulseId ? Math.max(0, 1 - (this.time - this.pulseAt) / PULSE) : 0;
+      const scale = (0.26 + 0.16 * near) * twinkle * (1 + 0.7 * Math.sin(pulse * Math.PI));
       sprite.scale.set(scale, scale, 1);
-      (sprite.material as THREE.SpriteMaterial).opacity = 0.45 + 0.5 * near;
+      (sprite.material as THREE.SpriteMaterial).opacity = Math.max(0.45 + 0.5 * near, pulse > 0 ? 1 : 0);
     }
+  }
+
+  /** Acknowledge a tap on a star (a short swell; the star stays shown while the player walks there). */
+  pulse(id: TownSpotId) {
+    this.pulseId = id;
+    this.pulseAt = this.time;
+  }
+
+  /**
+   * The visible star under a screen point (CSS px), using each star's projected position now, so the
+   * target follows the star as the camera moves. `project` is the engine's toScreen; `up` the
+   * camera's world up, used to measure the drawn star's size on screen.
+   */
+  pick(px: number, py: number, project: (p: THREE.Vector3) => { x: number; y: number } | null, up: THREE.Vector3): TownSpotId | null {
+    if (!this.group.parent) return null;
+    const stars: { id: TownSpotId; x: number; y: number; half: number }[] = [];
+    for (const [id, sprite] of this.sprites) {
+      if (!sprite.visible) continue;
+      const c = project(sprite.position);
+      if (!c || c.x < 0 || c.y < 0 || c.x > window.innerWidth || c.y > window.innerHeight) continue;
+      const e = project(this.edge.copy(up).multiplyScalar(sprite.scale.y / 2).add(sprite.position));
+      stars.push({ id, x: c.x, y: c.y, half: e ? Math.hypot(e.x - c.x, e.y - c.y) : 0 });
+    }
+    return hitStar(stars, px, py);
   }
 
   hideAll() {

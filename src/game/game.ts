@@ -57,7 +57,7 @@ import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { discoveries } from "./discovery.ts";
 import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
-import { CAT_OWNER_STATION, createTownSpots, type TownSpot } from "./townSpots.ts";
+import { CAT_OWNER_STATION, createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
 import { followSignals, Visit } from "./visit.ts";
@@ -725,11 +725,13 @@ export class Game {
   readonly sparkles = new TownSparkles();
   private updateSparkles(dt: number) {
     if (this.sparkles.group.parent !== this.town.scene) this.town.scene.add(this.sparkles.group);
-    if (this.townActivity || this.scripting) {
+    // While the player walks to a spot, only that spot's star stays (the tap's target); none once it opens.
+    const approach = this.townApproach;
+    if ((this.townActivity || this.scripting) && !approach) {
       this.sparkles.hideAll();
       return;
     }
-    const ids = sparkleSpots(this.save, this.townSpots.map((s) => s.id));
+    const ids = sparkleSpots(this.save, this.townSpots.map((s) => s.id)).filter((id) => !approach || id === approach);
     this.sparkles.update(dt, ids.map((id) => {
       const spot = this.townSpots.find((s) => s.id === id)!;
       const { x, z } = spot.anchor();
@@ -931,7 +933,7 @@ export class Game {
         this.taroHover = { x: e.clientX, y: e.clientY, at: performance.now() };
       } else if (this.taroHover && (performance.now() - this.taroHover.at >= 300 ||
         Math.hypot(e.clientX - this.taroHover.x, e.clientY - this.taroHover.y) >= 8)) this.taroHover = null;
-      canvas.style.cursor = hit ? "pointer" : "default";
+      canvas.style.cursor = hit || (this.area === "town" && this.pickStar(e.clientX, e.clientY)) ? "pointer" : "default";
     });
     canvas.addEventListener("pointerleave", () => { this.taroHover = null; });
   }
@@ -1001,6 +1003,12 @@ export class Game {
 
   private clickTown(x: number, y: number) {
     if (this.taroTalk || this.afterTalk || this.townActivity) return;
+    // A floating star wins over whatever is behind it (ground, buildings, people).
+    const star = this.pickStar(x, y);
+    if (star) {
+      void this.runTownActivity(star, undefined, true);
+      return;
+    }
     // Things a postgame activity left in town (the roof cat, the bus passenger) answer clicks.
     if (this.townInteractionReady) {
       for (const [n, m] of TOWN_ACTIVITY_MODULES.entries()) {
@@ -1101,6 +1109,26 @@ export class Game {
     return { prompt: this.townSpotPrompt?.id ?? null, active: this.townActivity?.id ?? null };
   }
 
+  /** Tappable-star state for tests: the spot being walked to and how many activities have started. */
+  get townStarState() {
+    return { active: this.townActivity?.id ?? null, approach: this.townApproach, starts: this.townActivityStarts };
+  }
+
+  /** The spot whose star the player is walking to after a tap (its star stays shown). */
+  private townApproach: TownSpotId | null = null;
+  /** Town activities started this session (tests: one tap, one start). */
+  private townActivityStarts = 0;
+  private readonly starUp = new THREE.Vector3();
+
+  /** The town spot whose floating star is under a screen point, when stars can be tapped. */
+  private pickStar(x: number, y: number): TownSpot | null {
+    if (!this.townInteractionReady || this.townMap) return null;
+    this.starUp.set(0, 1, 0).applyQuaternion(this.engine.camera.quaternion);
+    const id = this.sparkles.pick(x, y, (p) => this.engine.toScreen(p), this.starUp);
+    const spot = id ? this.townSpots.find((s) => s.id === id) : undefined;
+    return spot && spot.available(this.save) ? spot : null;
+  }
+
   private townSpotDistance(spot: TownSpot): number {
     const { x, z } = spot.anchor();
     return Math.hypot(this.player.position.x - x, this.player.position.z - z);
@@ -1135,9 +1163,11 @@ export class Game {
     if (hit) return this.townSpots.find((spot) => spot.hotspot === hit.object);
   }
 
-  private async runTownActivity(spot: TownSpot, play?: () => Promise<void>) {
+  private async runTownActivity(spot: TownSpot, play?: () => Promise<void>, fromStar = false) {
     if (!this.townInteractionReady || !spot.available(this.save)) return;
     this.townActivity = spot;
+    this.townActivityStarts++;
+    if (fromStar) this.sparkles.pulse(spot.id);
     this.scripting = true;
     this.keys.clear();
     this.player.drive.set(0, 0);
@@ -1156,8 +1186,18 @@ export class Game {
       }
       const { x, z } = spot.anchor();
       if (this.townSpotDistance(spot) > spot.radius) {
-        await this.player.go(x, z);
-        if (this.townSpotDistance(spot) > spot.radius) return;
+        // A tap from afar: say where we're going, keep its star shown, walk there.
+        if (fromStar) this.hud.say(spot.prompt.en, spot.prompt.ja, 1800);
+        this.townApproach = spot.id;
+        try {
+          await this.player.go(x, z);
+        } finally {
+          this.townApproach = null;
+        }
+        if (this.townSpotDistance(spot) > spot.radius) {
+          this.hud.say("Hmm, I can't get there. Try again!", "そこへ いけないよ。もう いちど！", 2200);
+          return;
+        }
       }
       this.player.faceTo(x, z);
       await TOWN_ACTIVITIES[spot.activity](this, spot.index);

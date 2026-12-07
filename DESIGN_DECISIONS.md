@@ -1415,3 +1415,31 @@ cancelled drawing, "Later") now returns to the chooser instead of ending the vis
 stories without leaving; the chooser's own "Back to the room" still closes the activity. Restoration stays tied
 to the first Reading Time. *Not done (noted):* after "Back to the room" the chooser opens again only on the next
 visit (no in-room "talk to Ms. Shiori" entry); the plan did not ask for one.
+
+## 2026-12-08 — Plan review: tappable floating stars (user plan; Claude directly, no Codex)
+
+Children tapped the postgame stars and nothing happened (only the spot's invisible hotspot below answered).
+Accepted with changes. Most of the asked-for flow already existed in `runTownActivity` (walk there with the
+town's router, open the activity, `townActivity` ignores further taps, stars hidden while one runs, controls
+restored in `finally`); the missing piece was a hit test on the star itself.
+- **Hit test:** screen space, not a raycast. At tap time each visible star's position is projected
+  (`TownSparkles.pick`), and the target is a square of 56 CSS px (`STAR_HIT_HALF` 28) around it, or the drawn
+  star's projected size if larger; with two overlapping targets the nearer centre wins (`hitStar`, unit tested).
+  Projected per tap, so it cannot drift from the star as the camera moves; nothing runs per frame and no DOM is
+  added. *Rejected:* DOM buttons over the canvas (per-frame layout updates, would block taps around them);
+  enlarging the sprite or adding a big invisible raycast mesh (a 3D box grows and shrinks with distance).
+- **Priority:** a star is checked first in `clickTown`, ahead of left-behind activity objects, spot hotspots,
+  people, Taro, buildings and the ground; only when town interaction is ready and not in the map view. Hover
+  shows the pointer cursor over a star. Occlusion is ignored (stars float above their spot).
+- **Feedback:** the existing click sound; the tapped star swells and brightens for 0.45 s. *Changed from the plan:*
+  while the player walks there, the tapped star stays shown (the others hide) so the child sees where they are
+  going; all stars hide once the activity opens. The bilingual activity name (the spot's existing prompt) shows
+  as a toast only when a walk is needed (nearby, the activity opens at once and needs no label).
+- **Navigation failure:** if the walk ends out of reach, "Hmm, I can't get there. Try again!" / 「そこへ いけないよ。
+  もう いちど！」 and normal play resumes (was silent).
+- Test hook: `townStarState` (`approach`: the spot being walked to; `starts`: activities started).
+- **Found while testing: a tap dead zone at the bottom of every screen.** `#ui > * { pointer-events: auto }` (an
+  id selector) outranked `.dialogue.hidden { pointer-events: none }`, so the faded-out dialogue panel (1000 x 132 px,
+  bottom centre) caught every tap meant for the scene behind it, here the bus stop's star, and in general any
+  ground, object or person in that strip. Fixed in the shell: `#ui > .hidden { pointer-events: none }` (only the
+  dialogue and the objective pill fade out by opacity; the other hidden panels use `display: none`).

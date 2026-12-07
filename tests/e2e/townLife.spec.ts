@@ -4,7 +4,8 @@ import type { Game } from "../../src/game/game.ts";
 import { sampleBikeDesign } from "../../src/game/bike/samples.ts";
 import { defaults } from "../../src/game/save.ts";
 import { meetPoint } from "../../src/game/town/ownerLife.ts";
-import { BIKES, OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
+import { BEDS, BIKES, BUS_STOP, OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
+import { CAT_OWNER_STATION } from "../../src/game/townSpots.ts";
 
 type Api = typeof window.__ms & { game: Game };
 type Life = { states: Record<string, string>; chatting: string[]; seated: string[]; log: string[] };
@@ -165,7 +166,9 @@ test("sparkles mark unfinished outdoor activities; tapping the sparkled bike ope
   if (!bike) throw new Error(precondition("the bike is on screen"));
   await page.mouse.click(bike.x, bike.y);
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active), { timeout: 20_000, message: "tapping the bike opens it" }).toBe("bike");
-  // While an activity runs, no stars.
+  // The tapped spot's star stays while the player walks there; once the activity runs, no stars.
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townStarState.approach), { timeout: 20_000, message: "arrived" }).toBeNull();
+  expect((await page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active))).toBe("bike");
   expect(await shown()).toEqual([]);
   // A finished bike has no star.
   await page.reload();
@@ -177,4 +180,118 @@ test("sparkles mark unfinished outdoor activities; tapping the sparkled bike ope
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).state().area === "town"), { timeout: 30_000 }).toBe(true);
   await expect.poll(shown, { timeout: 10_000 }).toEqual(expect.arrayContaining(["bus"]));
   expect(await shown()).not.toContain("bike");
+});
+
+// ------------------------------------------------------------ tappable stars (2026-12-08)
+type SpotState = { active: string | null; approach: string | null; starts: number };
+const spotState = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.townStarState as SpotState);
+/** A star's projected screen position now (null when hidden or off screen). */
+const starAt = (page: Page, id: string) => page.evaluate((id) => {
+  const g = (window.__ms as unknown as Api).game;
+  const s = g.sparkles.group.getObjectByName(`sparkle-${id}`);
+  if (!s || !s.visible) return null;
+  const p = g.engine.toScreen(s.position.clone());
+  return p && p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight ? p : null;
+}, id);
+const placePlayer = async (page: Page, x: number, z: number) => {
+  await page.evaluate(([x, z]) => { const p = (window.__ms as unknown as Api).game.player; p.stop(); p.place(x, z); }, [x, z]);
+  await page.waitForTimeout(700); // timed: the follow camera settles
+};
+const distanceTo = (page: Page, x: number, z: number) => page.evaluate(([x, z]) => {
+  const p = (window.__ms as unknown as Api).game.player.position;
+  return Math.hypot(p.x - x, p.z - z);
+}, [x, z]);
+const backToTown = async (page: Page) => {
+  await page.reload();
+  await page.locator("[data-test=continue]").click();
+  await expect.poll(() => page.evaluate(() => {
+    const a = window.__ms as unknown as Api;
+    return a?.state().area === "town" && a.state().waiting === "place" && !a.game.scripting;
+  }), { timeout: 30_000, message: precondition("town ready again") }).toBe(true);
+  await page.evaluate(() => { const g = (window.__ms as unknown as Api).game; g.ownerLifeScale = 0.12; g.ownerOutingsFree = false; });
+};
+
+test.describe("tappable stars", () => {
+  test.use({ hasTouch: true });
+
+  // From the south pavement, 5-6 m away: the star is on screen, the spot out of reach.
+  const STARS = [
+    { id: "bike", at: { x: BIKES[0][0], z: BIKES[0][1] }, radius: 1.55, from: [BIKES[0][0], 9.5], input: "mouse" },
+    { id: "bus", at: BUS_STOP, radius: 2.0, from: [BUS_STOP.x - 5, 9.5], input: "touch" },
+    { id: "flowers0", at: { x: BEDS[0][0], z: BEDS[0][1] }, radius: 1.65, from: [BEDS[0][0] + 3, 9.5], input: "mouse" },
+    { id: "cat", at: CAT_OWNER_STATION, radius: 1.65, from: [CAT_OWNER_STATION.x + 4, 9.5], input: "touch" }
+  ] as const;
+
+  test("one tap on a far star walks there and opens its activity, once", async ({ page }) => {
+    test.setTimeout(300_000);
+    await start(page);
+    for (const [n, s] of STARS.entries()) {
+      if (n) await backToTown(page);
+      await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown), { timeout: 10_000 })
+        .toContain(s.id);
+      await placePlayer(page, s.from[0], s.from[1]);
+      expect(await distanceTo(page, s.at.x, s.at.z), precondition(`${s.id}: out of reach`)).toBeGreaterThan(s.radius + 1);
+      const star = await starAt(page, s.id);
+      if (!star) throw new Error(precondition(`${s.id} star on screen`));
+      // Another star's spot, to tap while this one runs.
+      const other = (await page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown)).find((id) => id !== s.id);
+      const otherAt = other ? await starAt(page, other) : null;
+      const before = (await spotState(page)).starts;
+      const tap = (x: number, y: number) => s.input === "touch" ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+      // Several quick taps on the star (a child taps again), then one on another star.
+      for (let i = 0; i < 4; i++) await tap(star.x, star.y);
+      if (otherAt) await tap(otherAt.x, otherAt.y);
+      const walking = await spotState(page);
+      expect(walking.active, `${s.id}: the tap starts its activity`).toBe(s.id);
+      expect(walking.approach, `${s.id}: the player walks there`).toBe(s.id);
+      // While walking, only the tapped star is shown.
+      expect(await page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown)).toEqual([s.id]);
+      // Arrival: the approach ends within reach and the activity runs (no second tap).
+      let arrived = Infinity;
+      await expect.poll(async () => {
+        const st = await spotState(page);
+        if (st.approach !== null) return false;
+        arrived = await distanceTo(page, s.at.x, s.at.z);
+        return st.active;
+      }, { timeout: 30_000, intervals: [50], message: `${s.id}: arrives` }).toBe(s.id);
+      expect(arrived, `${s.id}: within reach on arrival`).toBeLessThanOrEqual(s.radius + 0.05);
+      expect((await spotState(page)).starts, `${s.id}: one start for all the taps`).toBe(before + 1);
+      await page.waitForTimeout(400); // timed: the activity has opened
+      expect((await spotState(page)).active).toBe(s.id);
+      expect(await page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown), "no stars while it runs").toEqual([]);
+      expect((await spotState(page)).starts).toBe(before + 1);
+    }
+  });
+
+  test("the star's target follows the camera; elsewhere, taps reach the ground", async ({ page }) => {
+    test.setTimeout(120_000);
+    await start(page);
+    await placePlayer(page, BIKES[0][0], 9.5);
+    const a = await starAt(page, "bike");
+    if (!a) throw new Error(precondition("bike star on screen"));
+    // The camera follows the player 3 m east: the star moves on screen.
+    await placePlayer(page, BIKES[0][0] + 3, 9.5);
+    const b = await starAt(page, "bike");
+    if (!b) throw new Error(precondition("bike star still on screen"));
+    expect(Math.hypot(a.x - b.x, a.y - b.y), precondition("the camera moved")).toBeGreaterThan(80);
+    // A tap on the ground beside the star walks there, starting nothing.
+    const before = (await spotState(page)).starts;
+    const ground = await page.evaluate(([x, z]) => {
+      const g = (window.__ms as unknown as Api).game;
+      return g.engine.toScreen(g.player.position.clone().set(x, 0, z));
+    }, [BIKES[0][0] + 4.5, 9.5]);
+    if (!ground) throw new Error(precondition("the pavement is on screen"));
+    await page.touchscreen.tap(ground.x, ground.y);
+    await expect.poll(() => distanceTo(page, BIKES[0][0] + 4.5, 9.5), { timeout: 10_000, message: "a ground tap walks there" }).toBeLessThan(0.4);
+    expect((await spotState(page)).starts).toBe(before);
+    // The target is where the star is now (projected at tap time), with the pointer cursor over it.
+    await placePlayer(page, BIKES[0][0] + 3, 9.5);
+    const now = await starAt(page, "bike");
+    if (!now) throw new Error(precondition("bike star on screen"));
+    await page.mouse.move(now.x, now.y);
+    expect(await page.evaluate(() => (window.__ms as unknown as Api).game.engine.canvas.style.cursor), "pointer over a star").toBe("pointer");
+    await page.touchscreen.tap(now.x, now.y);
+    await expect.poll(async () => (await spotState(page)).active, { timeout: 5_000 }).toBe("bike");
+    expect(Math.hypot(a.x - now.x, a.y - now.y)).toBeGreaterThan(80);
+  });
 });

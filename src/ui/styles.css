@@ -26,6 +26,8 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .scene-canvas { position: absolute; inset: 0; display: block; touch-action: none; }
 #ui { position: absolute; inset: 0; pointer-events: none; }
 #ui > * { pointer-events: auto; }
+/* A faded-out panel (the dialogue, the objective) must not catch taps meant for the scene behind it. */
+#ui > .hidden { pointer-events: none; }
 #ui .passthrough, #ui .place-label, #ui .toast, #ui .marker { pointer-events: none; }
 
 /* ---------------------------------------------------------------- HUD */

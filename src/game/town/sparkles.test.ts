@@ -3,7 +3,7 @@ import type { Art } from "../../draw/art.ts";
 import { completePlace } from "../debug.ts";
 import { defaults } from "../save.ts";
 import type { TownSpotId } from "../townSpots.ts";
-import { sparkleSpots, spotTarget } from "./sparkles.ts";
+import { hitStar, sparkleSpots, spotTarget, STAR_HIT_HALF } from "./sparkles.ts";
 
 const art: Art = { w: 10, h: 10, lw: 9, strokes: [{ c: "#222222", p: [0, 0, 9, 9] }] };
 const IDS: TownSpotId[] = ["flowers0", "flowers1", "flowers2", "flowers3", "flowers4", "flowers5", "bus", "cat", "bike"];
@@ -39,5 +39,32 @@ describe("postgame sparkles", () => {
     save.postgame.flowers.beds = [0, 0, 0, 0, 0, 0];
     save.postgame.cat = { art, restored: true };
     expect(sparkleSpots(save, IDS)).toEqual(["bike"]);
+  });
+});
+
+describe("star touch targets", () => {
+  const stars = [
+    { id: "bike" as TownSpotId, x: 400, y: 300, half: 6 },
+    { id: "bus" as TownSpotId, x: 440, y: 300, half: 6 }
+  ];
+
+  it("gives a small star at least a 48 px square target", () => {
+    expect(STAR_HIT_HALF * 2).toBeGreaterThanOrEqual(48);
+    expect(hitStar(stars.slice(0, 1), 400 - 24, 300 + 24)).toBe("bike");
+    expect(hitStar(stars.slice(0, 1), 400, 300 - STAR_HIT_HALF - 1)).toBeNull();
+  });
+
+  it("does not reach beyond the target square", () => {
+    expect(hitStar(stars, 200, 300)).toBeNull();
+    expect(hitStar(stars, 400, 360)).toBeNull();
+  });
+
+  it("splits an overlap between two close stars by the nearer centre", () => {
+    expect(hitStar(stars, 415, 300)).toBe("bike");
+    expect(hitStar(stars, 425, 300)).toBe("bus");
+  });
+
+  it("uses the drawn star's size when it is larger than the minimum", () => {
+    expect(hitStar([{ id: "cat", x: 100, y: 100, half: 50 }], 145, 100)).toBe("cat");
   });
 });
