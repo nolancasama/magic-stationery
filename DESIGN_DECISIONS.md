@@ -1443,3 +1443,28 @@ restored in `finally`); the missing piece was a hit test on the star itself.
   bottom centre) caught every tap meant for the scene behind it, here the bus stop's star, and in general any
   ground, object or person in that strip. Fixed in the shell: `#ui > .hidden { pointer-events: none }` (only the
   dialogue and the objective pill fade out by opacity; the other hidden panels use `display: none`).
+
+## 2026-12-08 — Plan review: microphone spam exploit (user plan; Claude directly)
+
+Report: children reached the answer cards by pressing the mic repeatedly without speaking. Finding: true
+silence, stops, cancels, no-speech timeouts and speech events without words already never counted (rule since
+2026-11-23), and each press already counted at most one miss. The open path was **noise transcripts**: Chrome
+writes breath, desk bumps, hesitation and stray sounds as "uh", "hmm", "a", "Oh." and any non-empty transcript
+counted as a wrong answer, so three noisy presses unlocked the cards. Accepted with changes:
+- **A miss needs a credible spoken attempt** (`isCredibleSpeech` in `speech/match.ts`): at least one number or
+  one real word of two letters or more; filler sounds (uh, um, hmm, oh, ah, ha…) and single letters are not an
+  attempt. Short real answers ("Hi", "No", "OK", "8") stay credible. Everything else is the silence path: no
+  miss, no wrong-answer sound or hint, status 「マイクに向かって英語を話してみよう！」 / "Speak English into the
+  mic!" (after two such presses the sentence is still modelled once, as before). Used only for counting;
+  acceptance, matching tolerance, the three-miss card threshold, briefRetry, mic-off and permission fallbacks
+  are unchanged.
+- *Changed from the plan:* "credible speech detected but not recognised" (speechstart with no words) does
+  **not** count. In Chrome that event is what noise produces, so counting it would reopen the exploit.
+- *Rejected:* a parallel getUserMedia level meter with an adaptive noise floor. A second capture stream next to
+  SpeechRecognition is an untested Chromebook risk on the core speaking path (monster-island lesson; the
+  aquarium-tycoon meter is unverified on Chromebooks). The recogniser's own activity events (Chrome's
+  noise-adapted voice detection) remain the activity signal. Known limit: a classmate's clear English picked up
+  by the mic is still a credible transcript and can count; only a real Chromebook in a classroom can say how often.
+- Already in place and kept: overlapping sessions are impossible (one session per prompt, a press while
+  listening means "I'm done", presses during "Checking…" are ignored, 350 ms double-click guard); browser
+  errors other than permission go to "The microphone couldn't connect" with no miss; the next press works.

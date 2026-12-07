@@ -5,9 +5,17 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
-**Live (`main`, tappable stars pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, mic-spam fix pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Mic-spam fix 2026-12-08 (DESIGN_DECISIONS "Plan review: microphone spam exploit")
+User plan, accepted with changes; Claude directly. Silence already never counted; filler/noise transcripts
+("uh", "hmm", "a") did. `isCredibleSpeech` (`speech/match.ts`) now gates the miss counter in `AskPrompt.endSession`
+(`ui/ask.ts`), so every `g.ask` prompt (levels, orders, postgame, after-talks) is covered. Non-credible presses take the
+silence path with 「マイクに向かって英語を話してみよう！」. No change to matching, thresholds, fallbacks or saves.
+Unit: `ask.test.ts` "mic presses without speaking…" (20 empty presses = 0 misses; three genuine misses still unlock;
+short answers count; filler before an answer; network error then a normal press) failed 3/10 on the old `ask.ts`.
 
 ## Tappable stars 2026-12-08 (DESIGN_DECISIONS "Plan review: tappable floating stars")
 User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
@@ -481,6 +489,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- Mic spam: a classmate's clear English caught by the mic is still a credible transcript and can count as a miss
+  (no level meter by decision, 2026-12-08). Unmeasured on a real Chromebook in a classroom.
 - afterTalk.spec "Penny stays through the store finale…" fails at the `ken` talk (npc null after 5 s) on 2026-12-08, also on the unchanged eddd1b9; not investigated.
 - afterTalk.spec "a click on someone far away": the Taro half fails about 1 in 3 on the MacBook. The strolling Taro
   has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
@@ -530,6 +540,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-08) On a Chromebook in a noisy classroom: press the mic 10 times without speaking (cards must not
+  appear; read the outcomes in `?debug=1`), whisper a short answer, say a wrong answer three times (cards appear).
 - (2026-12-07) On a Chromebook touchscreen: draw a bus body, revise it from the preview, and watch the bus drive in.
 - (2026-12-06) On a Chromebook: watch the town with owners out and sparkles for frame rate; choose each Bookstore
   story; confirm a plush species by tapping.
