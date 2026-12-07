@@ -7,17 +7,17 @@
  */
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
-import { artFromDrawing, artToDrawing, CANVAS_LINE, type Art } from "../../draw/art.ts";
-import type { Drawing } from "../../draw/drawing.ts";
+import { artFromDrawing, type Art } from "../../draw/art.ts";
 import { silhouette } from "../../draw/silhouette.ts";
+import type { FreeDrawing } from "../../ui/drawPanel.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
+import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide } from "../../world/town/bus.ts";
 import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/seats.ts";
-import { DrawnBus, drawBusGuide, drawChassisGuide, chassisPaper } from "../../world/town/bus.ts";
 import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
-import { BUS_END_X, BUS_START_X, BUS_STOP_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
-import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, checkChassis, legacyBusFit, type BusFit, type ChassisCheck } from "./busFit.ts";
+import { BUS_END_X, BUS_START_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
+import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, legacyBusFit, savedChassisBusFit, type BusFit } from "./busFit.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
 import { BUS_KERB_Z, townTraffic } from "./traffic.ts";
 
@@ -30,7 +30,6 @@ const NEAR_STOP = 12;
 const RETURN_MIN = 70, RETURN_SPAN = 80;
 
 let bus: DrawnBus | null = null;
-let preview = false;
 let crossing = false;
 const cycle: BusCycle = newBusCycle();
 /** The passenger's part of a visit: idle, walking, or done. */
@@ -39,10 +38,7 @@ let returnIn = RETURN_MIN;
 let visitDone: (() => void) | null = null;
 let idleIn = 4;
 let token = 0;
-let designStage: "body" | "chassis" | null = null;
-let draft: { art: Art; fit: BusFit } | null = null;
-let paper: ({ scale: number; x: number; y: number; width: number; height: number }) | null = null;
-let chassisCheck: ChassisCheck | null = null;
+let designStage: "body" | "preview" | null = null;
 
 const stopView = () => townView({ x: BUS_STOP.x + 1.2, z: 9.6 }, { back: 7.5, up: 4.4, lookUp: 1.0, dx: 1.5 });
 const reserveTraffic = () => townTraffic.request("bus", { minX: BUS_END_X - 4, maxX: BUS_START_X + 4 }, performance.now());
@@ -53,14 +49,13 @@ function ensureBus(g: Game) {
   if (bus?.art !== art || (bus?.chassis ?? null) !== (chassis ?? null)) {
     const shape = silhouette(art);
     if (!shape) return null;
-    const result = checkBus(art, shape);
+    const result = chassis ? savedChassisBusFit(art, shape) : checkBus(art, shape);
     bus?.dispose();
     const fit = result.fit ?? legacyBusFit(art, shape);
-    chassisCheck = chassis ? checkChassis(art, chassis, fit) : null;
     bus = new DrawnBus(art, shape, fit, !result.ok, chassis);
   }
+  bus.root.visible = cycle.phase !== "gone";
   if (bus.root.parent !== g.town.scene) g.town.scene.add(bus.root);
-  bus.root.visible = preview || cycle.phase !== "gone";
   return bus;
 }
 
@@ -176,12 +171,13 @@ function setPassengerHeight(g: Game) {
 }
 
 function startVisit(g: Game, purpose: "drop" | "pick"): boolean {
-  if (!ensureBus(g) || cycle.phase !== "gone") return false;
-  if (!reserveTraffic()) return false;
+  if (cycle.phase !== "gone") return false;
+  const visiting = ensureBus(g);
+  if (!visiting || !reserveTraffic()) return false;
   startBus(cycle, purpose);
   exchange = "idle";
-  bus!.root.visible = true;
-  bus!.pose(cycle.x, BUS_Z, 0, 0);
+  visiting.pose(cycle.x, BUS_Z, 0, 0);
+  visiting.root.visible = true;
   audio.whoosh(0.8);
   return true;
 }
@@ -189,7 +185,6 @@ function startVisit(g: Game, purpose: "drop" | "pick"): boolean {
 function endVisit() {
   townTraffic.release("bus");
   if (bus) bus.root.visible = false;
-  preview = false;
   crossing = false;
   returnIn = RETURN_MIN + Math.random() * RETURN_SPAN;
   exchange = "idle";
@@ -203,7 +198,6 @@ function snap(g: Game) {
   if (cycle.phase !== "gone") Object.assign(cycle, newBusCycle());
   townTraffic.release("bus");
   if (bus) bus.root.visible = false;
-  preview = false;
   crossing = false;
   exchange = "idle";
   visitDone?.();
@@ -211,158 +205,92 @@ function snap(g: Game) {
   hidePassenger(g);
 }
 
-/** Map only this layer into the body's frame; never crop the two layers independently. */
-function chassisArt(drawing: Drawing, art: Art, frame: NonNullable<typeof paper>): Art {
-  return {
-    w: art.w, h: art.h, lw: CANVAS_LINE / frame.scale,
-    strokes: drawing.strokes.map((s) => ({
-      c: s.color, w: (s.width ?? CANVAS_LINE) / frame.scale,
-      p: s.points.flatMap(([x, y]) => [(x - frame.x) / frame.scale, (y - frame.y) / frame.scale])
-    }))
-  };
-}
-
-async function design(g: Game, chassisOnly = false): Promise<boolean> {
+async function design(g: Game, saved: Art | null): Promise<boolean> {
+  const my = token;
+  const spot = townDrawSpot("bus", BUS_STOP, stopView());
+  let initial: FreeDrawing["initial"] = saved ? (width, height) => busDrawingOnGuide(saved, width, height) : undefined;
   try {
-    return await designLayers(g, chassisOnly);
+    while (my === token) {
+      let accepted: { art: Art; shape: NonNullable<ReturnType<typeof silhouette>>; fit: BusFit } | undefined;
+      designStage = "body";
+      const out = await g.drawFree(spot, {
+        title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
+        guide: drawBusGuide,
+        initial,
+        validate: (drawing) => {
+          const art = artFromDrawing(drawing);
+          const shape = silhouette(art);
+          const result = checkBus(art, shape);
+          if (result.ok && shape) {
+            accepted = { art, shape, fit: result.fit };
+            return null;
+          }
+          const problem = result.problems[0]!;
+          // Translate the cropped Art coordinate back to the child's paper.
+          const [x, y] = drawing.strokes[0].points[0];
+          const [cropX, cropY] = art.strokes[0].p;
+          return { ...problem, at: [problem.at[0] + x - cropX, problem.at[1] + y - cropY] };
+        },
+        confirmCancel: async () => true
+      }, { celebrate: false });
+      if (!out || !accepted || my !== token) return false;
+
+      const { art, shape, fit } = accepted;
+      designStage = "preview";
+      const choice = await shopMenu(g.ui, ["Your bus!", "きみの バス！"], [
+        { value: "drive", test: "bus-drive", label: ["Drive it!", "しゅっぱつ！"] },
+        { value: "revise", test: "bus-revise", label: ["Change it", "かきなおす"] }
+      ], { preview: busPreview(art, shape, fit), cancel: false });
+      if (!choice || my !== token) return false;
+      if (choice === "drive") {
+        g.save.postgame.bus.art = art;
+        g.save.postgame.bus.chassis = null;
+        saveTown(g);
+        return true;
+      }
+      initial = () => out.drawing;
+    }
+    return false;
   } finally {
     designStage = null;
-    draft = null;
-    paper = null;
-  }
-}
-
-async function designLayers(g: Game, chassisOnly: boolean): Promise<boolean> {
-  // A Finish submission can populate this only after the physical checks pass.
-  let accepted: { art: ReturnType<typeof artFromDrawing>; shape: NonNullable<ReturnType<typeof silhouette>>; fit: DrawnBus["fit"] } | undefined;
-  const old = g.save.postgame.bus;
-  if (chassisOnly && old.art) {
-    const shape = silhouette(old.art);
-    const result = checkBus(old.art, shape);
-    if (result.ok && shape) accepted = { art: old.art, shape, fit: result.fit };
-  }
-  if (!accepted) {
-    designStage = "body";
-    const out = await g.drawFree(townDrawSpot("bus", BUS_STOP, stopView()), {
-      title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
-      guide: drawBusGuide,
-      validate: (drawing) => {
-        const art = artFromDrawing(drawing);
-        const shape = silhouette(art);
-        const result = checkBus(art, shape);
-        if (result.ok && shape) {
-          accepted = { art, shape, fit: result.fit };
-          return null;
-        }
-        const problem = result.problems[0]!;
-        // Translate the cropped Art coordinate back to the child's paper.
-        const [x, y] = drawing.strokes[0].points[0];
-        const [cropX, cropY] = art.strokes[0].p;
-        return { ...problem, at: [problem.at[0] + x - cropX, problem.at[1] + y - cropY] };
-      },
-      confirmCancel: async () => true
-    });
-    if (!out || !accepted) return false;
-  }
-  const { art, shape, fit } = accepted;
-  designStage = "chassis";
-  draft = { art, fit };
-  chassisCheck = null;
-  let chassis: Art | undefined;
-  const updatePaper = (width: number, height: number) => {
-    paper = { ...chassisPaper(art, fit, width, height), width, height };
-    return paper;
-  };
-  const layer = await g.drawFree(townDrawSpot("bus", BUS_STOP, stopView()), {
-    title: "Draw a chassis to connect the wheels!", ja: "タイヤを つなぐ フレームを かこう！",
-    say: "Draw a chassis to connect the wheels!",
-    eraser: true,
-    guide: (ctx, width, height) => {
-      updatePaper(width, height);
-      drawChassisGuide(ctx, width, height, art, shape, fit);
-    },
-    initial: chassisOnly && old.chassis ? (width, height) => {
-      const frame = updatePaper(width, height);
-      const drawing = artToDrawing(old.chassis!);
-      return { strokes: drawing.strokes.map((s) => ({
-        ...s, width: (s.width ?? old.chassis!.lw) * frame.scale,
-        points: s.points.map(([x, y]) => [frame.x + x * frame.scale, frame.y + y * frame.scale])
-      })) };
-    } : undefined,
-    validate: (drawing) => {
-      const { width, height } = g.draw.canvasRect;
-      const frame = updatePaper(width, height);
-      const candidate = chassisArt(drawing, art, frame);
-      chassisCheck = checkChassis(art, candidate, fit);
-      if (chassisCheck.ok) { chassis = candidate; return null; }
-      const problem = chassisCheck.problems[0];
-      return { ...problem, at: [frame.x + problem.at[0] * frame.scale, frame.y + problem.at[1] * frame.scale] };
-    },
-    confirmCancel: async () => true
-  });
-  if (!layer || !chassis) {
-    // Stage one has finished, but this transaction kept the previous saved bus intact.
     g.markDrawingSaved();
-    return false;
   }
-  designStage = null;
-  const my = token;
-  while (my === token && (cycle.phase !== "gone" || !reserveTraffic())) await wait(0.25);
-  if (my !== token) return false;
-
-  bus?.dispose();
-  bus = new DrawnBus(art, shape, fit, false, chassis);
-  g.town.scene.add(bus.root);
-  bus.pose(BUS_STOP_X, BUS_Z, 0, 0);
-  preview = true;
-  const x = bus.root.position.x;
-  g.townView = townView({ x, z: BUS_Z }, { back: 6.2, up: 2.8, lookUp: fit.height * 0.52, dx: -0.55 });
-  await wait(2);
-  if (my !== token) return false;
-  preview = false;
-  bus.root.visible = false;
-  townTraffic.release("bus");
-  g.townView = stopView();
-  g.save.postgame.bus.art = art;
-  g.save.postgame.bus.chassis = chassis;
-  saveTown(g);
-  g.markDrawingSaved();
-  return true;
 }
 
 export async function run(g: Game, _index: number): Promise<void> {
+  const my = token;
   const pg = g.save.postgame.bus;
+  const redesign = pg.restored;
+  let saved: Art | null = null;
   g.townView = stopView();
-  if (pg.restored) {
+  if (redesign) {
     const title: [string, string] = bus?.legacy
       ? ["Let's make your bus even better!", "バスを もっと すてきに しよう！"]
       : ["Make a new bus?", "あたらしい バスを つくる？"];
-    const canEditChassis = !!pg.art && checkBus(pg.art, silhouette(pg.art)).ok;
-    const pick = await shopMenu<"new" | "chassis">(g.ui, title, [
+    const pick = await shopMenu(g.ui, title, [
       { value: "new", test: "bus-new", label: ["Make a New Bus", "あたらしい バスを つくる"] },
-      ...(canEditChassis ? [{ value: "chassis" as const, test: "bus-chassis", label: ["Redesign the Chassis", "フレームを かきなおす"] as [string, string] }] : [])
+      { value: "change", test: "bus-change", label: ["Change My Bus", "バスを かきなおす"] }
     ], { cancel: ["Not now", "またね"] });
-    if (pick && await design(g, pick === "chassis")) {
-      ensureBus(g);
-      g.hud.say("Your new bus!", "あたらしい バス！", 1800);
-    }
-    return;
+    if (!pick || my !== token) return;
+    if (pick === "change") saved = pg.art;
   }
-  if (!await design(g)) return;
-  // Clear the kerb for the passenger, then the first arrival.
+  if (!await design(g, saved) || my !== token) return;
+
+  g.townView = stopView();
+  // Clear the kerb for Mr. Sato on either visit.
   void g.player.go(BUS_STOP.x - 2.4, 9.55);
-  g.effects.burst(new THREE.Vector3(BUS_STOP.x + 3, 1.2, 8), 40, { life: 1.1, speed: 1.4, colors: ["#fff59d", "#b3e5fc", "#ffffff"] });
-  audio.magic();
-  await wait(0.6);
-  snap(g);
-  const my = token;
-  while (!startVisit(g, "drop")) {
-    await wait(0.25);
-    if (my !== token) return;
+  if (!redesign) {
+    g.effects.burst(new THREE.Vector3(BUS_STOP.x + 3, 1.2, 8), 40, { life: 1.1, speed: 1.4, colors: ["#fff59d", "#b3e5fc", "#ffffff"] });
+    audio.magic();
   }
-  const done = new Promise<void>((resolve) => { visitDone = resolve; });
-  await done;
+  // An active visit finishes with the old bus. The passenger's location after it
+  // leaves determines the replacement bus's visit.
+  while (my === token && !startVisit(g, redesign && pg.passenger === "bench" ? "pick" : "drop")) {
+    await wait(0.25);
+  }
   if (my !== token) return;
+  await new Promise<void>((resolve) => { visitDone = resolve; });
+  if (my !== token || redesign) return;
   await g.town.restoreSpot("busStop");
   pg.restored = true;
   pg.passenger = "bench";
@@ -450,11 +378,9 @@ export const busDebug = {
   state: () => ({
     phase: cycle.phase, purpose: cycle.purpose, x: cycle.x, door: cycle.door, exchange, returnIn,
     visible: !!bus?.root.visible, doorX: doorX(cycle), closed: bus?.closed,
-    preview, crossing, legacy: bus?.legacy,
+    crossing, legacy: bus?.legacy,
     designStage,
-    draft: draft ? structuredClone(draft) : null,
-    paper: paper ? { ...paper } : null,
-    chassisCheck: chassisCheck ? structuredClone(chassisCheck) : null,
+    previewOpen: designStage === "preview",
     chassis: bus?.chassis ? structuredClone(bus.chassis) : null,
     defaultPlatform: !!bus?.root.getObjectByName("bus-default-platform"),
     meshes: bus ? (() => { const names: string[] = []; bus!.root.traverse((o) => { if (o.name) names.push(o.name); }); return names; })() : [],

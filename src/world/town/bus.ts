@@ -1,22 +1,26 @@
 /**
  * The child's bus (2026-12-04). The drawing is the bus: its own outline is cut out and given
  * some depth, and both faces carry the child's lines and colours, so nothing but the drawing
- * gives the body its shape. The child's chassis strokes support the wheels; old saves retain
- * their low chassis. The game adds a
- * working front door cut into the drawing on the kerb (south) side, small lights. Legacy
+ * gives the body its shape. Short struts connect the wheels to the silhouette; old saves can
+ * retain their drawn chassis or legacy platform. The game adds small lights and a working
+ * front door cut into the drawing on the kerb (south) side. Legacy
  * open sketches still ride as thin paper cut-outs. The front is the -x end.
  */
 import * as THREE from "three";
-import { mainColour, renderArt, type Art } from "../../draw/art.ts";
+import { artToDrawing, mainColour, renderArt, type Art } from "../../draw/art.ts";
+import type { Drawing } from "../../draw/drawing.ts";
 import { softTint } from "../../draw/fill.ts";
 import type { Silhouette } from "../../draw/silhouette.ts";
 import { BUS_WIDTH, busRootX } from "../../game/town/busCycle.ts";
-import { BODY_Y, DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, busScale, wheelRadius, type BusFit } from "../../game/town/busFit.ts";
+import { BODY_Y, DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, busHubs, busScale, wheelRadius, type BusFit } from "../../game/town/busFit.ts";
 import { Parts } from "../parts.ts";
 
 /** The kerb-side face stays where the kerb and the stop expect it. */
 const SOUTH = BUS_WIDTH / 2;
 const PAPER = "#fffaf0";
+const STRUT_WIDTH = 0.07;
+const STRUT_OFFSETS = [-0.035, 0.035];
+const STRUT_COLOUR = "#37474f";
 
 /** The drawing on the body's own colour: opaque, so the faces need no blending. */
 function skin(art: Art, paper: string): THREE.CanvasTexture {
@@ -96,21 +100,27 @@ export class DrawnBus {
     mesh.position.z = north;
     this.root.add(mesh);
 
-    // Chassis and lights.
+    // Axles, supports and lights share one mesh.
     const p = new Parts();
     const [front, back] = fit.wheels.x;
     const { r } = fit.wheels;
     const chassis = fit.chassis;
     const midZ = SOUTH - depth / 2;
-    if (!this.chassis) {
+    if (this.legacy && !this.chassis) {
       p.box(chassis.width, chassis.top - chassis.bottom, chassis.depth, "#37474f", { p: [(front + back) / 2, (chassis.top + chassis.bottom) / 2, midZ] });
+      for (const support of fit.supports) {
+        const bottom = chassis.top - 0.035;
+        p.box(support.width, support.top - bottom, chassis.depth, "#546e7a", { p: [support.x, (support.top + bottom) / 2, midZ] });
+      }
     }
-    for (const x of fit.wheels.x) {
+    for (const [i, x] of fit.wheels.x.entries()) {
       p.cyl(0.06, 0.06, depth - 0.07, "#90a4ae", { p: [x, r, midZ], r: [Math.PI / 2, 0, 0] }, 10);
-    }
-    if (!this.chassis) for (const support of fit.supports) {
-      const bottom = chassis.top - 0.035;
-      p.box(support.width, support.top - bottom, chassis.depth, "#546e7a", { p: [support.x, (support.top + bottom) / 2, midZ] });
+      if (!this.legacy && !this.chassis) {
+        const mount = fit.wheels.mounts[i];
+        for (const z of [north + 0.19, SOUTH - 0.19]) for (const offset of STRUT_OFFSETS) {
+          p.box(STRUT_WIDTH, Math.abs(mount - r), 0.06, STRUT_COLOUR, { p: [x + offset, (mount + r) / 2, z] });
+        }
+      }
     }
     for (const [s, lamp] of [[-1, "#fff59d"], [1, "#e57373"]] as const) {
       const y = BODY_Y + Math.min(0.5, height * 0.25);
@@ -119,7 +129,7 @@ export class DrawnBus {
       for (const z of [north + depth * 0.2, SOUTH - depth * 0.2]) p.box(0.08, 0.13, depth * 0.2, lamp, { p: [x, y, z] });
     }
     const metal = p.mesh(this.own(new THREE.MeshLambertMaterial({ vertexColors: true })));
-    metal.name = this.chassis ? "bus-hardware" : "bus-default-platform";
+    metal.name = this.legacy && !this.chassis ? "bus-default-platform" : "bus-hardware";
     this.own(metal.geometry);
     this.root.add(metal);
     if (this.chassis) this.buildChassis(this.chassis, metal.material as THREE.Material, midZ);
@@ -256,78 +266,104 @@ export class DrawnBus {
   }
 }
 
-/** Body art units to chassis paper pixels, including the wheels and road below its crop. */
-export function chassisPaper(body: Art, fit: BusFit, W: number, H: number) {
-  const radius = fit.wheels.r / fit.scale;
-  const hubs = fit.wheels.x.map((x) => (x + fit.width / 2) / fit.scale);
-  const minX = Math.min(0, ...hubs.map((x) => x - radius));
-  const maxX = Math.max(body.w, ...hubs.map((x) => x + radius));
-  const road = body.h + BODY_Y / fit.scale;
-  const minY = Math.min(0, road - 2 * radius);
-  const scale = Math.min(W * 0.84 / (maxX - minX), H * 0.78 / (road - minY));
-  return { scale, x: (W - (maxX - minX) * scale) / 2 - minX * scale, y: H * 0.08 - minY * scale };
+/** The body guide rectangle, shared by the stencil and the editable saved drawing. */
+function busGuideArea(width: number, height: number) {
+  return { x: width * 0.08, y: height * 0.22, w: width * 0.84, h: height * 0.54 };
 }
 
-/** Locked guide only: actual finished body, derived hubs, clear door, and ground line. */
-export function drawChassisGuide(g: CanvasRenderingContext2D, W: number, H: number, body: Art, shape: Silhouette, fit: BusFit) {
-  const paper = chassisPaper(body, fit, W, H);
-  const { scale, x, y } = paper;
-  const road = body.h + BODY_Y / fit.scale;
-  const artX = (wx: number) => (wx + fit.width / 2) / fit.scale;
-  const artY = (wy: number) => body.h - (wy - BODY_Y) / fit.scale;
-  const radius = fit.wheels.r / fit.scale;
-  g.save();
-  g.translate(x, y);
-  g.scale(scale, scale);
+export function busDrawingOnGuide(art: Art, width: number, height: number): Drawing {
+  const box = busGuideArea(width, height);
+  const scale = Math.min(box.w / art.w, box.h / art.h);
+  const x0 = box.x + (box.w - art.w * scale) / 2;
+  const y0 = box.y + (box.h - art.h * scale) / 2;
+  const drawing = artToDrawing(art);
+  return {
+    strokes: drawing.strokes.map((s) => ({
+      color: s.color,
+      width: (s.width ?? art.lw) * scale,
+      points: s.points.map(([x, y]) => [x0 + x * scale, y0 + y * scale])
+    })),
+    fills: drawing.fills?.map((f) => ({ ...f, x: x0 + f.x * scale, y: y0 + f.y * scale }))
+  };
+}
+
+/** Static side view using the same door, mounting points and tyres as the arriving bus. */
+export function busPreview(art: Art, shape: Silhouette, fit: BusFit): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.dataset.test = "bus-preview";
+  canvas.width = 432;
+  canvas.height = 224;
+  const g = canvas.getContext("2d")!;
+  const artY = (y: number) => art.h - (y - BODY_Y) / fit.scale;
+  const road = artY(0);
+  const scale = Math.min((canvas.width - 54) / art.w, (canvas.height - 24) / road);
+  const x0 = (canvas.width - art.w * scale) / 2;
+  const y0 = (canvas.height - road * scale) / 2;
+
+  g.strokeStyle = "#a49a89";
+  g.lineWidth = 2;
   g.lineCap = "round";
-  g.lineJoin = "round";
-  g.lineWidth = 2 / scale;
-  g.strokeStyle = "rgba(70, 95, 115, 0.25)";
-  g.fillStyle = "rgba(170, 190, 200, 0.07)";
-  for (const outline of shape.outlines) {
-    g.beginPath();
-    outline.forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py));
-    g.closePath();
-    g.fill();
-    g.stroke();
-  }
-  // The child's details stay faint, so they are clearly separate from editable chassis ink.
-  g.globalAlpha = 0.2;
-  for (const stroke of body.strokes) {
-    g.strokeStyle = stroke.c;
-    g.lineWidth = stroke.w ?? body.lw;
-    g.beginPath();
-    for (let i = 0; i + 1 < stroke.p.length; i += 2) {
-      if (i) g.lineTo(stroke.p[i], stroke.p[i + 1]);
-      else g.moveTo(stroke.p[i], stroke.p[i + 1]);
+  g.beginPath();
+  g.moveTo(12, y0 + road * scale);
+  g.lineTo(canvas.width - 12, y0 + road * scale);
+  g.stroke();
+  g.translate(x0, y0);
+  g.scale(scale, scale);
+
+  const hubs = busHubs(art, fit);
+  g.fillStyle = STRUT_COLOUR;
+  for (const [i, [x, y]] of hubs.entries()) {
+    const mount = artY(fit.wheels.mounts[i]);
+    for (const offset of STRUT_OFFSETS) {
+      g.fillRect(x + (offset - STRUT_WIDTH / 2) / fit.scale, Math.min(y, mount),
+        STRUT_WIDTH / fit.scale, Math.abs(y - mount));
     }
-    g.stroke();
   }
-  g.globalAlpha = 1;
-  for (const wx of fit.wheels.x) {
-    const hx = artX(wx), hy = artY(fit.wheels.r);
-    g.fillStyle = "rgba(55, 71, 79, 0.14)";
-    g.strokeStyle = "rgba(55, 71, 79, 0.4)";
-    g.lineWidth = 2 / scale;
-    g.beginPath(); g.arc(hx, hy, radius, 0, Math.PI * 2); g.fill(); g.stroke();
-    g.fillStyle = "rgba(50, 112, 105, 0.8)";
-    g.beginPath(); g.arc(hx, hy, Math.max(radius * 0.12, 4 / scale), 0, Math.PI * 2); g.fill();
+
+  g.save();
+  g.beginPath();
+  for (const outline of shape.outlines) {
+    const [[x, y], ...rest] = outline;
+    g.moveTo(x, y);
+    for (const [px, py] of rest) g.lineTo(px, py);
+    g.closePath();
   }
-  g.strokeStyle = "rgba(50, 112, 105, 0.45)";
-  g.lineWidth = 2 / scale;
-  g.setLineDash([6 / scale, 5 / scale]);
-  const door = fit.door;
-  g.strokeRect(artX(door.x - door.w / 2), artY(door.bottom + door.h), door.w / fit.scale, door.h / fit.scale);
-  g.setLineDash([]);
-  g.strokeStyle = "rgba(110, 100, 75, 0.55)";
-  g.beginPath(); g.moveTo(-x / scale + W * 0.04 / scale, road); g.lineTo((W * 0.96 - x) / scale, road); g.stroke();
+  g.clip();
+  g.fillStyle = softTint(mainColour(art));
+  g.fillRect(0, 0, art.w, art.h);
+  g.drawImage(renderArt(art, canvas.width).canvas, 0, 0, art.w, art.h);
   g.restore();
+
+  const radius = fit.wheels.r / fit.scale;
+  for (const [x, y] of hubs) {
+    for (const [r, colour] of [[radius, "#263238"], [radius * 0.5, "#cfd8dc"], [radius * 0.19, "#78909c"]] as const) {
+      g.fillStyle = colour;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // The frame and the seam between the closed leaves sit on top of the same art.
+  const { door } = fit;
+  const centre = (door.x + fit.width / 2) / fit.scale;
+  const width = door.w / fit.scale;
+  const top = artY(door.bottom + door.h);
+  const bottom = artY(door.bottom);
+  g.strokeStyle = "#455a64";
+  g.lineWidth = 1.75 / scale;
+  g.strokeRect(centre - width / 2, top, width, bottom - top);
+  g.beginPath();
+  g.moveTo(centre, top);
+  g.lineTo(centre, bottom);
+  g.stroke();
+
+  return canvas;
 }
 
 /** The design paper: a faint body outline, the wheels the game adds, and which end is the front. */
 export function drawBusGuide(g: CanvasRenderingContext2D, Wd: number, Hd: number) {
-  const x0 = Wd * 0.08, x1 = Wd * 0.92, y0 = Hd * 0.22, y1 = Hd * 0.76;
-  const w = x1 - x0, scale = busScale(w, y1 - y0);
+  const { x: x0, y: y0, w, h } = busGuideArea(Wd, Hd);
+  const x1 = x0 + w, y1 = y0 + h, scale = busScale(w, h);
   const radius = wheelRadius(w * scale) / scale, road = y1 + BODY_Y / scale;
   const sill = road - DOOR_MAX_SILL / scale;
   const lintel = sill - DOOR_MIN_HEIGHT / scale;

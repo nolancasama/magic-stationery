@@ -2,20 +2,34 @@ import { describe, expect, it } from "vitest";
 import type { Art } from "../../draw/art.ts";
 import { silhouette } from "../../draw/silhouette.ts";
 import { BUS_STOP_X, busRootX, doorX, newBusCycle } from "./busCycle.ts";
-import { BODY_Y, DOOR_MAX_SILL, SUPPORT_MAX, busHubs, checkBus, checkChassis, legacyBusFit, type BusFit } from "./busFit.ts";
-import type { Point } from "../../recognition/strokes.ts";
+import {
+  BODY_Y, DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH,
+  busHubs, checkBus, legacyBusFit, savedChassisBusFit, type BusFit
+} from "./busFit.ts";
 
 function outline(w: number, h: number, p = [8, 8, w - 8, 8, w - 8, h - 8, 8, h - 8, 8, 8]): Art {
   return { w, h, lw: 9, strokes: [{ c: "#20659e", p }] };
 }
 
 const rectangle = outline(420, 250);
+const flat = outline(520, 160);
 const rounded = outline(510, 235, [
   8, 196, 12, 123, 33, 61, 74, 23, 145, 10, 328, 8, 416, 23, 470, 48,
   498, 111, 502, 185, 478, 222, 450, 227, 54, 227, 20, 215, 8, 196
 ]);
 const wedge = outline(500, 240, [8, 230, 35, 83, 180, 26, 460, 8, 492, 220, 395, 232, 8, 230]);
+const curved = outline(520, 240, [
+  8, 8, 512, 8, 512, 227, 457, 232, 372, 230, 332, 202, 305, 183, 267, 178,
+  220, 188, 182, 216, 164, 228, 110, 232, 8, 226, 8, 8
+]);
+const asymmetric = outline(530, 235, [
+  8, 18, 158, 8, 348, 27, 505, 57, 522, 125, 464, 180, 450, 219, 392, 227,
+  247, 201, 174, 219, 104, 227, 8, 224, 8, 18
+]);
 const short = outline(440, 95);
+const doorSkirt = outline(380, 260, [
+  8, 8, 372, 8, 372, 212, 180, 212, 180, 252, 50, 252, 50, 212, 8, 212, 8, 8
+]);
 
 function expectContained(art: Art, fit: BusFit) {
   // The extrusion uses the traced outer polygon. The raster mask can have
@@ -34,35 +48,56 @@ function expectContained(art: Art, fit: BusFit) {
 }
 
 describe("bus engineering", () => {
-  it.each([["tall rectangle", rectangle], ["rounded body", rounded], ["asymmetric wedge", wedge]] as const)(
+  it.each([
+    ["flat body", flat], ["tall rectangle", rectangle], ["rounded body", rounded],
+    ["wedge", wedge], ["curved underside", curved], ["asymmetric body", asymmetric]
+  ] as const)(
     "fits supported axles and an entire front doorway in a %s",
     (_, art) => {
       const checked = checkBus(art, silhouette(art));
       expect(checked.ok, JSON.stringify(checked.problems)).toBe(true);
       const fit = checked.fit!;
-      const { door, wheels, chassis, supports } = fit;
-      expect(door.w).toBeGreaterThanOrEqual(0.7);
-      expect(door.h).toBeGreaterThanOrEqual(1.5);
+      const { door, wheels } = fit;
+      expect(door.w).toBeGreaterThanOrEqual(DOOR_MIN_WIDTH);
+      expect(door.h).toBeGreaterThanOrEqual(DOOR_MIN_HEIGHT);
       expect(door.x).toBeLessThan(0);
       expect(door.bottom).toBeGreaterThan(0);
       expect(door.bottom).toBeLessThanOrEqual(DOOR_MAX_SILL);
       expect(wheels.x[1] - wheels.x[0]).toBeGreaterThan(2 * wheels.r);
-      expect(chassis.width).toBeGreaterThan(wheels.x[1] - wheels.x[0]);
-      expect(chassis.bottom).toBeGreaterThan(0);
-      expect(chassis.top).toBeLessThan(door.bottom);
-      for (const support of supports) expect(support.top - chassis.top).toBeLessThanOrEqual(SUPPORT_MAX);
-      for (const x of wheels.x) {
+      for (const [i, x] of wheels.x.entries()) {
+        expect(wheels.mounts[i]).toBeLessThanOrEqual(2 * wheels.r + 0.1);
         expect(Math.abs(x - door.x) - wheels.r >= door.w / 2 || 2 * wheels.r < door.bottom).toBe(true);
       }
       expectContained(art, fit);
     }
   );
 
+  it("moves the axles with the underside even when the artwork has the same dimensions", () => {
+    const straight = outline(asymmetric.w, asymmetric.h);
+    const straightFit = checkBus(straight, silhouette(straight)).fit!;
+    const asymmetricFit = checkBus(asymmetric, silhouette(asymmetric)).fit!;
+    expect(asymmetricFit.wheels.x[1]).toBeLessThan(straightFit.wheels.x[1] - 0.1);
+  });
+
+  it("projects the fitted wheel centres into the body art for the preview", () => {
+    const fit = checkBus(rectangle, silhouette(rectangle)).fit!;
+    const hubs = busHubs(rectangle, fit);
+    expect(hubs[0][0]).toBeLessThan(hubs[1][0]);
+    for (const [i, hub] of hubs.entries()) {
+      expect(hub[0] * fit.scale - fit.width / 2).toBeCloseTo(fit.wheels.x[i]);
+      expect(BODY_Y + (rectangle.h - hub[1]) * fit.scale).toBeCloseTo(fit.wheels.r);
+    }
+  });
+
   it("prefers 1.7 m of headroom and keeps the fitted door at the stop", () => {
     const fit = checkBus(rectangle, silhouette(rectangle)).fit!;
     expect(fit.door.h).toBe(1.7);
     const c = { ...newBusCycle(), x: BUS_STOP_X };
     expect(busRootX(c.x, fit.door.x) + fit.door.x).toBeCloseTo(doorX(c), 12);
+  });
+
+  it("uses the minimum door height when the flat body cannot provide preferred headroom", () => {
+    expect(checkBus(flat, silhouette(flat)).fit?.door.h).toBe(DOOR_MIN_HEIGHT);
   });
 
   it("reports a short body and can still clip a legacy door inside it", () => {
@@ -89,123 +124,44 @@ describe("bus engineering", () => {
 
   it("rejects a tall body too narrow for separated wheels", () => {
     const art = outline(90, 270);
-    expect(checkBus(art, silhouette(art)).problems[0]?.code).toBe("wheelbase");
+    expect(checkBus(art, silhouette(art)).problems[0]).toMatchObject({
+      code: "wheelbase", en: "Make the bottom longer!", ja: "バスの したを もっと ながく してね！"
+    });
   });
 
   it("rejects a body too high above the axles", () => {
     const art = outline(500, 245, [8, 8, 492, 8, 492, 170, 8, 170, 8, 8]);
-    expect(checkBus(art, silhouette(art)).problems[0]?.code).toBe("attachment");
+    expect(checkBus(art, silhouette(art)).problems[0]).toMatchObject({
+      code: "attachment", en: "Connect your bus to both wheels!", ja: "バスを ふたつの タイヤに つなげよう！"
+    });
+  });
+
+  it("circles the lower edge of a door when no attached axle pair clears it", () => {
+    const shape = silhouette(doorSkirt)!;
+    const { problems } = checkBus(doorSkirt, shape);
+    expect(problems[0]).toMatchObject({ code: "wheels", en: "Make room for the wheels!", ja: "タイヤの ばしょを あけてね！" });
+    const [x, y] = problems[0]!.at;
+    const oldFit = savedChassisBusFit(doorSkirt, shape).fit!;
+    expect(x).toBeGreaterThan(50);
+    expect(x).toBeLessThan(180);
+    const sill = BODY_Y + (doorSkirt.h - y) * oldFit.scale;
+    expect(sill).toBeGreaterThanOrEqual(BODY_Y);
+    expect(sill).toBeLessThanOrEqual(DOOR_MAX_SILL);
+  });
+
+  it("keeps the previous mount tolerance for saved chassis artwork", () => {
+    const checked = savedChassisBusFit(doorSkirt, silhouette(doorSkirt)!);
+    expect(checked.ok, JSON.stringify(checked.problems)).toBe(true);
+    const { wheels } = checked.fit!;
+    expect(wheels.mounts[1]).toBeGreaterThan(2 * wheels.r + 0.1);
   });
 
   it("cannot put a tall door through a concave roof notch across the front half", () => {
     const notched = outline(500, 250, [
       8, 8, 38, 8, 38, 155, 216, 155, 216, 8, 492, 8, 492, 242, 8, 242, 8, 8
     ]);
-    expect(checkBus(notched, silhouette(notched)).problems[0]?.code).toBe("door");
-  });
-});
-
-describe("student-drawn bus chassis", () => {
-  const fit = checkBus(rectangle, silhouette(rectangle)).fit!;
-  const [front, rear] = fit.wheels.x;
-  const r = fit.wheels.r, middle = (front + rear) / 2;
-  const art = (paths: Point[][], body = rectangle, fitting = fit, widths?: number[]): Art => ({
-    w: body.w, h: body.h, lw: 4,
-    strokes: paths.map((points, i) => ({
-      c: i % 2 ? "#ca4678" : "#20a569",
-      p: points.flatMap(([x, y]) => [(x + fitting.width / 2) / fitting.scale, body.h - (y - BODY_Y) / fitting.scale]),
-      ...(widths?.[i] !== undefined ? { w: widths[i] } : {})
-    }))
-  });
-  const straight: Point[] = [[front, r], [rear, r]];
-
-  it("derives hub guides in the unchanged body canvas frame", () => {
-    const hubs = busHubs(rectangle, fit);
-    expect(hubs[0][0]).toBeLessThan(hubs[1][0]);
-    for (const [i, hub] of hubs.entries()) {
-      expect(hub[0] * fit.scale - fit.width / 2).toBeCloseTo(fit.wheels.x[i]);
-      expect(BODY_Y + (rectangle.h - hub[1]) * fit.scale).toBeCloseTo(r);
-    }
-  });
-
-  it.each([
-    ["straight", straight],
-    ["curved", [[front, r], [front + 0.25, r - 0.05], [middle - 0.3, r - 0.12], [middle, r - 0.13], [middle + 0.3, r - 0.12], [rear - 0.25, r - 0.05], [rear, r]]],
-    ["zigzag", [[front, r], [front + 0.3, r - 0.1], [middle - 0.5, r], [middle, r - 0.1], [middle + 0.5, r], [rear - 0.3, r - 0.1], [rear, r]]],
-    ["asymmetric", [[front, r], [middle, r - 0.07], [rear - 0.35, r + 0.35], [rear, r]]]
-  ] as [string, Point[]][])("accepts a connected %s chassis without straightening it", (_, path) => {
-    expect(checkChassis(rectangle, art([path]), fit)).toEqual({ ok: true, problems: [] });
-  });
-
-  it("joins multiple strokes across a child-sized gap and preserves varying pen widths", () => {
-    const chassis = art([
-      [[front, r], [middle - r * 0.06, r]],
-      [[middle + r * 0.06, r], [rear, r]]
-    ], rectangle, fit, [2, 5]);
-    const before = JSON.stringify(chassis);
-    expect(checkChassis(rectangle, chassis, fit).ok).toBe(true);
-    expect(JSON.stringify(chassis)).toBe(before);
-  });
-
-  it("rejects disconnected wheel links, including a separate decorative body attachment", () => {
-    const checked = checkChassis(rectangle, art([
-      [[front, r], [middle - 0.22, r]],
-      [[middle + 0.22, r], [rear, r]],
-      [[middle, r + 0.35], [middle, r + 0.6]]
-    ]), fit);
-    expect(checked.problems[0]).toMatchObject({ code: "connect", en: "Connect the two wheels!", ja: "ふたつの タイヤを つなげよう！" });
-    expect(checked.problems[0]!.at.every(Number.isFinite)).toBe(true);
-  });
-
-  it("requires the same component to reach both hubs", () => {
-    expect(checkChassis(rectangle, art([[[front + 0.5, r], [rear, r]]]), fit).problems[0]?.code).toBe("connect");
-    expect(checkChassis(rectangle, art([]), fit).problems[0]?.code).toBe("connect");
-  });
-
-  it("rejects a hub-to-hub chassis floating below the body", () => {
-    const body = outline(260, 290);
-    const fitting = checkBus(body, silhouette(body)).fit!;
-    expect(fitting).not.toBeNull();
-    const [a, b] = fitting.wheels.x;
-    const chassis = art([[[a, fitting.wheels.r], [b, fitting.wheels.r]]], body, fitting);
-    expect(checkChassis(body, chassis, fitting).problems[0]).toMatchObject({
-      code: "attachment", en: "Connect the chassis to the bus!", ja: "フレームを バスに つなげよう！"
+    expect(checkBus(notched, silhouette(notched)).problems[0]).toMatchObject({
+      code: "door", en: "Make more room for the door!", ja: "ドアの ばしょを もっと ひろく してね！"
     });
-    const separateAttachment = art([
-      [[a, fitting.wheels.r], [b, fitting.wheels.r]],
-      [[b, 0.7], [b, 0.9]]
-    ], body, fitting);
-    expect(checkChassis(body, separateAttachment, fitting).problems[0]?.code).toBe("attachment");
-  });
-
-  it("rejects ground-scraping ink, even when the wheel link itself is valid", () => {
-    const chassis = art([straight, [[middle, r], [middle, r * 0.15]]]);
-    expect(checkChassis(rectangle, chassis, fit).problems[0]).toMatchObject({
-      code: "clearance", en: "Make some room under the bus!", ja: "バスの したに すきまを つくろう！"
-    });
-  });
-
-  it("uses each stroke's actual width for ground clearance", () => {
-    const low: Point[] = [[front, r], [middle, r * 0.35], [rear, r]];
-    expect(checkChassis(rectangle, art([low], rectangle, fit, [1]), fit).ok).toBe(true);
-    expect(checkChassis(rectangle, art([low], rectangle, fit, [10]), fit).problems[0]?.code).toBe("clearance");
-  });
-
-  it("rejects actual ink inside the door and circles it in body coordinates", () => {
-    const { door } = fit;
-    const chassis = art([straight, [[door.x, r], [door.x, door.bottom + 0.5]]]);
-    const checked = checkChassis(rectangle, chassis, fit);
-    expect(checked.problems[0]).toMatchObject({ code: "door", en: "Keep the door clear!", ja: "ドアの まえを あけよう！" });
-    const [x, y] = checked.problems[0]!.at;
-    expect(x * fit.scale - fit.width / 2).toBeCloseTo(door.x);
-    expect(BODY_Y + (rectangle.h - y) * fit.scale).toBeGreaterThan(door.bottom);
-  });
-
-  it("catches a wide stroke whose centre line stays outside the doorway", () => {
-    const y = fit.door.bottom - 0.03;
-    const chassis = art([straight, [[fit.door.x - 0.2, y], [fit.door.x + 0.2, y]]], rectangle, fit, [4, 8]);
-    expect(y).toBeLessThan(fit.door.bottom);
-    expect(y + 8 * fit.scale / 2).toBeGreaterThan(fit.door.bottom);
-    expect(checkChassis(rectangle, chassis, fit).problems[0]?.code).toBe("door");
   });
 });

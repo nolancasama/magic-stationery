@@ -3,11 +3,17 @@
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
-§8 (Level 4), §9 (Level 5); decisions in `DESIGN_DECISIONS.md` (latest: 2026-12-06 town life / zoo / bus chassis / Toy Store / Bookstore stories). All five places built.
+§8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
 **Live (`main`, 2026-12-06 expansion pushed 2026-12-06):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## One-drawing bus (2026-12-07)
+
+- Draw one bus body. `checkBus` places the axles where the silhouette reaches the wheels and fits a front kerb-side door at least 1.5 m high and 0.82 m wide. New buses use short struts just inboard of the tyres, merged with the axles and lights in `bus-hardware`.
+- Finish opens a 2D preview with “Drive it!” and “Change it”. “Drive it!” saves the design and starts a visit from the road entry. At a restored stop, “Make a New Bus” starts blank and “Change My Bus” loads the saved drawing. Redesigned buses arrive for an ordinary pick-up or drop-off once the previous visit has ended.
+- Saved chassis art keeps its original fit and rendering until a redesign is accepted. Legacy failing bodies without chassis art keep the platform and their optional improvement prompt.
 
 ## Town life, zoo, bicycle, bus chassis, Toy Store and Bookstore expansion (2026-12-06; DESIGN_DECISIONS "Plan review: town life…" + its implementation subsections)
 User plan (Parts A–I), accepted with changes. Save fields frozen first by Claude (`postgame.bus.chassis`,
@@ -17,8 +23,7 @@ Codex usage ran out (back 2026-12-07 02:40).
 - Zoo/town: follow camera restored after every zoo beat (`Game.resumeZooFollow`); gate leaves removed; one shared
   entrance builder `world/zooEntrance.ts` for the playable zoo and the town miniature; ground layer tiers in
   `townLayout.ts`; Toy Store window toys in a recess behind the glass.
-- Bus: chassis drawing stage after the body (`busFit.checkChassis`: reaches both hubs, joins the body, clearance,
-  door clear; EN/JA messages); the chassis mesh is built from the child's strokes; legacy buses unchanged.
+- Bus: this release added a separate chassis drawing and mesh. The 2026-12-07 flow keeps the mesh for buses with saved chassis art.
 - Bookstore: three stories (`game/story/registry.ts`; Lost Balloon content unchanged), per-story progress in
   `postgame.bookstore.stories` (legacy saves migrate), chooser, shelf books, restoration once, the bird flies.
 - Toy Store: flat plush again (2.5D car kept), one stepped plush stand, race ~16.8 s, plush species
@@ -465,8 +470,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
-- (2026-12-06) On a Chromebook: watch the town with owners out and sparkles for frame rate; draw a bus chassis with a
-  finger; choose each Bookstore story; confirm a plush species by tapping.
+- (2026-12-07) On a Chromebook touchscreen: draw a bus body, revise it from the preview, and watch the bus drive in.
+- (2026-12-06) On a Chromebook: watch the town with owners out and sparkles for frame rate; choose each Bookstore
+  story; confirm a plush species by tapping.
 - (2026-12-05) On a Chromebook: draw a bus that fails and fix it; drag the bike seat/bars with a finger; watch the Toy
   Store shelves and the bus door for frame rate.
 - (2026-12-04) On a real Chromebook touchscreen: spin the top with a finger, pinch a picture in the page editor,

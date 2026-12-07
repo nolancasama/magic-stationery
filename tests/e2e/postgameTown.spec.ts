@@ -3,7 +3,7 @@ import type { Drawing } from "../../src/draw/drawing.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
-import { BODY_Y as BUS_BODY_Y } from "../../src/game/town/busFit.ts";
+import type { busDebug } from "../../src/game/town/bus.ts";
 import { BEDS, BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
 const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
@@ -37,12 +37,9 @@ async function standAt(page: Page, x: number, z: number) {
 }
 
 /** Play the running activity: advance lines, tap the answer, draw when asked, pick menu items. */
-async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void>; draws?: (() => Promise<void>)[]; menu?: string; timeout?: number } = {}) {
+async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void>; menu?: string; timeout?: number } = {}) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-  // Each drawing step runs once, in order (the bus asks for a body, then a chassis).
-  const draws = o.draws ?? (o.draw ? [o.draw] : []);
-  let drawn = 0;
-  let busy = false;
+  let drawn = false;
   await expect.poll(async () => {
     const s = await page.evaluate(() => {
       const g = (window.__ms as unknown as Api).game;
@@ -52,9 +49,9 @@ async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void
     });
     if (!s.active) return true;
     if (o.menu && await page.locator(`[data-test=${o.menu}]`).isVisible()) { await page.locator(`[data-test=${o.menu}]`).click(); return false; }
-    if (s.waiting === "draw" && drawn < draws.length && !busy) {
-      busy = true;
-      try { await draws[drawn++](); } finally { busy = false; }
+    if (s.waiting === "draw" && o.draw && !drawn) {
+      drawn = true;
+      await o.draw();
       // Wait for the submitted panel to close or move on before the next step is judged.
       await page.waitForTimeout(400); // timed: the panel's finish animation
       return false;
@@ -68,27 +65,6 @@ async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void
     if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
   }, { timeout: o.timeout ?? 60_000, intervals: [200, 300] }).toBe(true);
-}
-
-/** A connected chassis on the stage's own guide (a low rail between the hubs rising to the body), then Finish. */
-async function drawChassis(page: Page) {
-  type Stage = { designStage?: string; draft?: { art: { h: number }; fit: { width: number; scale: number; wheels: { x: number[]; r: number } } }; paper?: { x: number; y: number; scale: number } };
-  const stage = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { state(): Stage } } }).postgame.bus.state());
-  await expect.poll(async () => { const s = await stage(); return s.designStage === "chassis" && !!s.draft && !!s.paper; },
-    { timeout: 30_000, message: precondition("the chassis stage is open with its guide") }).toBe(true);
-  const { draft, paper } = await stage();
-  const { fit, art } = draft!;
-  const [front, rear] = fit.wheels.x, r = fit.wheels.r;
-  const point = (x: number, y: number): [number, number] => [
-    paper!.x + (x + fit.width / 2) / fit.scale * paper!.scale,
-    paper!.y + (art.h - (y - BUS_BODY_Y) / fit.scale) * paper!.scale
-  ];
-  const rail = r - 0.06;
-  await page.evaluate((drawing) => (window.__ms as unknown as Api).game.draw.inject(drawing), { strokes: [{
-    color: "#ef6c00", width: 4,
-    points: [point(front, r), point(front, rail), point(rear, rail), point(rear, Math.max(r, BUS_BODY_Y + 0.16))]
-  }] });
-  await page.locator("[data-test=draw-finish]").click();
 }
 
 type Bed = { bed: number; heads: number; visible: boolean; size: [number, number][] };
@@ -258,14 +234,21 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   await standAt(page, BUS_STOP.x, 9.55);
   await expect(page.locator("[data-test=town-spot]")).toContainText("Make a Bus!");
   await page.keyboard.press("Space");
-  await drive(page, { draws: [
-    async () => { expect(await drawExample(page, "milk", "#1e88e5")).toBe(true); },
-    () => drawChassis(page)
-  ], timeout: 120_000 });
+  const bus = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: typeof busDebug } }).postgame.bus.state());
+  const body = page.locator("[data-test=draw-canvas]");
+  await expect(body, precondition("the bus drawing is open")).toBeVisible();
+  expect(await drawExample(page, "milk", "#1e88e5")).toBe(true);
+  const driveBus = page.locator("[data-test=bus-drive]");
+  await expect(driveBus, precondition("one body drawing reaches the preview")).toBeVisible();
+  await expect(body).toBeHidden();
+  expect(await bus()).toMatchObject({ designStage: "preview", previewOpen: true, visible: false });
+  await driveBus.click();
+  await drive(page, { timeout: 120_000 });
   expect((await levels(page)).busStop).toBe(1);
-  const bus = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { state(): { phase: string; exchange: string; visible: boolean; art: unknown; fit: { width: number; height: number; wheels: { x: number[] } } } } } }).postgame.bus.state());
   const savedArt = () => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.art);
-  expect((await bus()).phase).toBe("gone");
+  const firstVisit = await bus();
+  expect(firstVisit).toMatchObject({ phase: "gone", chassis: null, defaultPlatform: false });
+  expect(firstVisit.meshes).not.toContain("bus-default-platform");
   expect(await page.evaluate(() => {
     const g = (window.__ms as unknown as Api).game;
     return { passenger: g.save.postgame.bus.passenger, seated: g.cast.sato.seated, inTown: g.cast.sato.root.parent === g.town.scene };
@@ -277,8 +260,8 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   }), { timeout: 5_000 }).toEqual({ bench: 0.46, contact: 0.47, facesRoad: true });
 
   // The bus on the road is this drawing, cut to its own proportions on two wheels.
-  expect((await bus()).art).toEqual(await savedArt());
-  expect((await bus()).fit.wheels.x).toHaveLength(2);
+  expect(firstVisit.art).toEqual(await savedArt());
+  expect(firstVisit.fit?.wheels.x).toHaveLength(2);
 
   // A return visit: Mr. Sato boards.
   await page.evaluate(() => (window.__ms as unknown as { postgame: { bus: { soon(): void } } }).postgame.bus.soon());

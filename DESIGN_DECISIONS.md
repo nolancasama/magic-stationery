@@ -1378,3 +1378,8 @@ User plan (9 parts), reviewed by Claude and accepted with these changes:
   Time). The map's Secrets list shows the same count.
 - **Bicycle stage 2/3 text** as in the plan, plus a small example drawing (wheels + frame, no seat or bars)
   labelled as an example. No validation change.
+
+**Bus implementation:** Saved chassis art uses the original fit tolerance on load so its hubs and door stay aligned
+with the saved strokes. The preview is a canvas in the existing menu dialog. Revising from it restores the exact
+paper strokes and fills, while “Change My Bus” fits the saved art into the body guide. If an old visit is still
+running when a redesign is accepted, it completes the passenger exchange before the new bus takes over.
