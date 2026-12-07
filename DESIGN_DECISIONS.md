@@ -1346,3 +1346,35 @@ Bookstore implementation decisions for this plan:
 - **Plush celebration says the species.** `DrawOptions.celebrateAs` lets a level choose the celebration word.
   The plush passes the clear species, so the line is "Rabbit!" then "It's a rabbit!". An uncertain species
   says "Great!" and leaves naming to the confirmation menu.
+## 2026-12-07 — Plan review: one-click start, one-drawing bus, Bookstore 0/3, bicycle frame text
+
+User plan (9 parts), reviewed by Claude and accepted with these changes:
+- **Start / New Game:** the reload stays (the town, cast and displays are built from the save behind the title,
+  so an in-place rebuild is the riskier path). New Game writes the fresh save, sets a one-time
+  `sessionStorage` auto-start flag and reloads; the next boot consumes the flag and skips the title. Audio and
+  speech are also unlocked on the first pointer/key event after an auto-start (the reload loses user activation).
+  A save counts as existing once `started` is true (the old `store.steps.length > 0` hid Continue for a started
+  save with no finished steps, and its "Start!" then reloaded into the title). *Rejected:* rebuilding the world
+  without a reload; showing the title only after a choice (loses the live town behind the title).
+- **Bus = one drawing.** The chassis stage (12-06) is removed. The body's own silhouette carries the wheels:
+  `checkBus` already chooses axle positions where the body's underside comes down to the wheels. The allowed gap
+  is tightened so the strut between hub and body stays mostly hidden behind the tyre (body underside at most
+  ~0.1 m above the tyre top at the axle). New buses render the body, wheels, a hub axle and short struts behind
+  the tyres: no platform. Legacy *failing* buses keep their old platform rendering; saves with 12-06 chassis art
+  keep rendering it until the child redesigns (art never deleted); a redesign saves `chassis: null`.
+  Messages: "Connect your bus to both wheels!", "Make the bottom longer!", "Make room for the wheels!" (a door fits
+  but no wheel pair clears it), "Make more room for the door!", plus the existing height message.
+  Restored-bus menu: "Make a New Bus" and "Change My Bus" (opens the saved drawing); "Redesign the Chassis" goes.
+  *Rejected:* auto-extending the body down to the wheels; wheels at fixed positions.
+- **Preview then drive-in.** After a passing drawing, a preview card in the drawing UI shows the child's drawing
+  with the fitted wheels, axle hardware and door (2D, cheap), with "Drive it!" and "Change it" (back to the same
+  lines). The bus is never parked at the stop for a preview: on "Drive it!" the panel closes, the stop camera
+  shows the bus driving in from the road entry. A redesigned bus replaces the old one while no visit is running
+  and drives in on an ordinary visit (pick-up or drop-off); no second restoration.
+- **Bookstore counter** shows finished stories out of three (`postgame.bookstore.stories[*].finished`, set when
+  the child presses "Finished!", immediately before Reading Time). *Changed from the plan:* the plan counted a
+  story after its first completed Reading Time, which needs a new save field and cannot be recovered for old
+  saves; `finished` is already saved per story. `placeProgress("books")` still means restoration (first Reading
+  Time). The map's Secrets list shows the same count.
+- **Bicycle stage 2/3 text** as in the plan, plus a small example drawing (wheels + frame, no seat or bars)
+  labelled as an example. No validation change.
