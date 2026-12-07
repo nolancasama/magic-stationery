@@ -11,6 +11,7 @@
 }
 .toy-menu::backdrop { background: rgba(44, 32, 42, .48); }
 .toy-menu h2 { margin: 0 0 18px; font-size: clamp(21px, 4vw, 30px); }
+.toy-menu > canvas { display: block; max-width: 100%; height: auto; margin: 0 auto 18px; }
 .toy-menu .ja, .toy-free-button .ja { display: block; font-size: .75em; margin-top: 3px; }
 .toy-menu-options { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .toy-menu button, .toy-free-button {

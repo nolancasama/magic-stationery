@@ -1,11 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Mesh, BufferGeometry } from "three";
-import { artFromDrawing, type Art } from "../../src/draw/art.ts";
+import { artFromDrawing, CANVAS_LINE, type Art } from "../../src/draw/art.ts";
 import type { Drawing } from "../../src/draw/drawing.ts";
+import { silhouette } from "../../src/draw/silhouette.ts";
 import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
-import { BODY_Y } from "../../src/game/town/busFit.ts";
+import { BUS_START_X, BUS_STOP_X, CRUISE } from "../../src/game/town/busCycle.ts";
+import { BODY_Y, busHubs, savedChassisBusFit } from "../../src/game/town/busFit.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
@@ -13,16 +15,18 @@ type Api = typeof window.__ms & { game: Game; postgame: { bus: typeof busDebug }
 const ready = (message: string) => ({ timeout: 60_000, message: `HARNESS_PRECONDITION_FAILED - ${message}` });
 const canvas = (page: Page) => page.locator("[data-test=draw-canvas]");
 const state = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).postgame.bus.state());
+const savedBus = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus);
+const drawing = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing);
 
-function rectangle(top: number, bottom: number): Drawing {
-  return { strokes: [{ color: "#1565c0", points: [[52, top], [460, top], [460, bottom], [52, bottom], [52, top]] }] };
+function rectangle(top: number, bottom: number, color = "#1565c0", width = 9): Drawing {
+  return { strokes: [{ color, width, points: [[52, top], [460, top], [460, bottom], [52, bottom], [52, top]] }] };
 }
 const short = rectangle(160, 224);
 const tall = rectangle(55, 282);
 
-async function seed(page: Page, art?: Art) {
+async function seed(page: Page, art?: Art, chassis?: Art) {
   const save = presetSave("done", { ...defaults().settings, mic: false, music: false, sfx: false });
-  if (art) save.postgame.bus = { art, restored: true, passenger: "away" };
+  if (art) save.postgame.bus = { art, chassis, restored: true, passenger: chassis ? "bench" : "away" };
   await page.addInitScript((save) => {
     if (sessionStorage.getItem("bus-seeded")) return;
     localStorage.setItem("ms.save.v1", JSON.stringify(save));
@@ -63,31 +67,63 @@ async function submit(page: Page, drawing: Drawing) {
   return ink;
 }
 
-async function chassisDrawing(page: Page, disconnected = false): Promise<Drawing> {
-  await expect.poll(async () => {
-    const s = await state(page);
-    return s.designStage === "chassis" && !!s.draft && !!s.paper;
-  }, ready("the chassis stage has a body, fitted hubs and its canvas transform")).toBe(true);
-  await expect(canvas(page), ready("the chassis drawing canvas is open").message).toBeVisible();
-  const { draft, paper } = await state(page);
-  if (!draft || !paper) throw new Error(ready("the chassis guide remains available").message);
-  const { fit, art } = draft;
-  const [front, rear] = fit.wheels.x;
-  const r = fit.wheels.r;
-  const point = (x: number, y: number): [number, number] => [
-    paper.x + (x + fit.width / 2) / fit.scale * paper.scale,
-    paper.y + (art.h - (y - BODY_Y) / fit.scale) * paper.scale
-  ];
-  const stroke = (points: [number, number][]): Drawing["strokes"][number] => ({ color: "#ef6c00", width: 4, points });
-  // A low rail clears the doorway. The rear rise touches the body beside the rear hub.
-  const rail = r - 0.06;
-  if (disconnected) return { strokes: [
-    stroke([point(front, r), point(front, rail), point(front + (rear - front) * 0.3, rail)]),
-    stroke([point(rear - (rear - front) * 0.3, rail), point(rear, rail), point(rear, Math.max(r, BODY_Y + 0.16))])
-  ] };
-  return { strokes: [stroke([
-    point(front, r), point(front, rail), point(rear, rail), point(rear, Math.max(r, BODY_Y + 0.16))
-  ])] };
+async function preview(page: Page) {
+  await expect(page.getByRole("heading", { name: /^Your bus!/ })).toContainText("きみの バス！");
+  await expect(page.locator("[data-test=bus-preview]")).toBeVisible();
+  await expect(page.locator("[data-test=bus-drive]")).toContainText("しゅっぱつ！");
+  await expect(page.locator("[data-test=bus-revise]")).toContainText("かきなおす");
+  await expect(canvas(page)).toBeHidden();
+  expect(await state(page)).toMatchObject({ designStage: "preview", previewOpen: true, phase: "gone", visible: false });
+}
+
+type VisitFrame = Pick<Awaited<ReturnType<typeof state>>, "x" | "phase" | "visible" | "purpose" | "crossing"> & {
+  buses: number; visibleBuses: number; seated: boolean; satoInTown: boolean;
+};
+type TraceWindow = Window & { busTestTrace: { frames: VisitFrame[]; stop: boolean } };
+
+/** Sample the actual scene from before the preview until the visit has ended. */
+async function recordVisit(page: Page) {
+  await page.evaluate(() => {
+    const { game, postgame } = window.__ms as unknown as Api;
+    const trace: TraceWindow["busTestTrace"] = { frames: [], stop: false };
+    (window as unknown as TraceWindow).busTestTrace = trace;
+    const sample = () => {
+      if (trace.stop) return;
+      const { x, phase, visible, purpose, crossing } = postgame.bus.state();
+      const buses = game.town.scene.children.filter((o) => o.name === "drawn-bus");
+      trace.frames.push({ x, phase, visible, purpose, crossing, buses: buses.length,
+        visibleBuses: buses.filter((o) => o.visible).length, seated: game.cast.sato.seated,
+        satoInTown: game.cast.sato.root.parent === game.town.scene });
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+}
+
+async function checkVisit(page: Page, purpose: "drop" | "pick") {
+  await page.waitForFunction(() => {
+    const { frames } = (window as unknown as TraceWindow).busTestTrace;
+    return frames.at(-1)?.phase === "gone" && frames.some((frame) => frame.visible);
+  }, undefined, { timeout: 60_000 });
+  const frames = await page.evaluate(() => {
+    const trace = (window as unknown as TraceWindow).busTestTrace;
+    trace.stop = true;
+    return trace.frames;
+  });
+  const arriving = frames.filter((frame) => frame.phase === "arriving");
+  expect(frames[0]).toMatchObject({ phase: "gone", visible: false, x: BUS_START_X });
+  expect(frames.filter((frame, i) => frame.visible && !frames[i - 1]?.visible)).toHaveLength(1);
+  expect(frames.find((frame) => frame.visible)?.phase).toBe("arriving");
+  expect(frames.every((frame) => frame.buses <= 1 && frame.visible === (frame.phase !== "gone") &&
+    frame.visibleBuses === Number(frame.visible))).toBe(true);
+  expect(arriving.length).toBeGreaterThan(1);
+  // The first sampled frame may be one game tick after the road-entry pose.
+  expect(arriving[0].x).toBeGreaterThanOrEqual(BUS_START_X - CRUISE * 0.15);
+  expect(arriving[0].x).toBeLessThanOrEqual(BUS_START_X);
+  expect(arriving.every((frame, i) => frame.x <= (arriving[i - 1]?.x ?? BUS_START_X) && frame.purpose === purpose)).toBe(true);
+  expect(frames.find((frame) => frame.phase === "doorOpening")?.x).toBe(BUS_STOP_X);
+  expect(frames.some((frame) => frame.crossing && frame.satoInTown)).toBe(true);
+  if (purpose === "pick") expect(arriving.every((frame) => frame.seated && frame.satoInTown)).toBe(true);
 }
 
 async function crossing(page: Page, purpose: "drop" | "pick") {
@@ -107,7 +143,7 @@ async function crossing(page: Page, purpose: "drop" | "pick") {
   expect(observed!.y).toBeCloseTo(observed!.threshold.y, 4);
 }
 
-test("short bus keeps its drawing, and an engineered bus previews, exchanges passengers and reloads", async ({ page }) => {
+test("short bus keeps its drawing, and one body drawing previews, drives in, exchanges passengers and reloads", async ({ page }) => {
   await seed(page);
   await continueTown(page);
   await standAtStop(page);
@@ -122,27 +158,25 @@ test("short bus keeps its drawing, and an engineered bus previews, exchanges pas
   })).toEqual({ drawing: ink, art: null });
 
   await page.locator("[data-test=draw-undo]").click();
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing.strokes)).toEqual([]);
-  await submit(page, tall);
-  const disconnected = await chassisDrawing(page, true);
-  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("Draw a chassis to connect the wheels!");
-  await expect(page.locator(".draw-veil:not(.hidden) .draw-head .ja")).toContainText("タイヤを つなぐ フレームを かこう！");
-  await expect(page.locator("[data-test=draw-eraser]"), ready("the chassis eraser is available").message).toBeVisible();
-  const disconnectedInk = await submit(page, disconnected);
-  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("Connect the two wheels!");
-  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("ふたつの タイヤを つなげよう！");
-  await expect(page.locator(".draw-veil:not(.hidden) .stencil[data-problem]")).toBeVisible();
-  expect(await state(page)).toMatchObject({ designStage: "chassis", chassisCheck: { ok: false } });
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing)).toEqual(disconnectedInk);
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.art)).toBeNull();
-  await page.locator("[data-test=draw-clear]").click();
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.drawing.strokes)).toEqual([]);
-  await submit(page, await chassisDrawing(page));
-  await expect.poll(async () => (await state(page)).preview, {
-    ...ready("the valid body and chassis reach the bus preview"), intervals: [30, 60]
-  }).toBe(true);
-  expect(await state(page)).toMatchObject({ defaultPlatform: false, chassisCheck: { ok: true } });
-  expect((await state(page)).meshes).toContain("bus-drawn-chassis");
+  expect((await drawing(page)).strokes).toEqual([]);
+  await recordVisit(page);
+  const bodyInk = await submit(page, tall);
+  await preview(page);
+  expect((await savedBus(page)).art).toBeNull();
+  await page.locator("[data-test=bus-revise]").click();
+  await expect(canvas(page)).toBeVisible();
+  expect(await state(page)).toMatchObject({ designStage: "body", previewOpen: false, visible: false });
+  expect(await drawing(page)).toEqual(bodyInk);
+  await page.locator("[data-test=draw-finish]").click();
+  await preview(page);
+  await page.locator("[data-test=bus-drive]").click();
+  await expect.poll(async () => (await state(page)).phase, ready("the body drives in after Drive it")).toBe("arriving");
+  const driving = await state(page);
+  expect(driving).toMatchObject({ defaultPlatform: false, previewOpen: false, designStage: null, chassis: null });
+  expect(driving.meshes).toContain("bus-hardware");
+  expect(driving.meshes).not.toContain("bus-default-platform");
+  expect(driving.meshes).not.toContain("bus-drawn-chassis");
+  expect((await savedBus(page)).chassis).toBeNull();
   const geometry = await page.evaluate(() => {
     const { game, postgame } = window.__ms as unknown as Api;
     const root = game.town.scene.getObjectByName("drawn-bus");
@@ -176,35 +210,18 @@ test("short bus keeps its drawing, and an engineered bus previews, exchanges pas
     const { save, cast, town } = (window.__ms as unknown as Api).game;
     return { restored: town.spotLevels.busStop, passenger: save.postgame.bus.passenger, seated: cast.sato.seated };
   })).toEqual({ restored: 1, passenger: "bench", seated: true });
+  await checkVisit(page, "drop");
   const before = await state(page);
   expect(before.art).toBeTruthy();
-  expect(before.chassis?.strokes.length).toBeGreaterThan(0);
   await page.reload();
   await continueTown(page);
-  expect(await state(page)).toMatchObject({ art: before.art, chassis: before.chassis, fit: before.fit, legacy: false, defaultPlatform: false });
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.chassis)).toEqual(before.chassis);
+  expect(await state(page)).toMatchObject({ art: before.art, chassis: null, fit: before.fit, legacy: false, defaultPlatform: false });
 
   await standAtStop(page);
   await page.evaluate(() => (window.__ms as unknown as Api).postgame.bus.soon());
   await crossing(page, "pick");
-  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus.passenger)).toBe("away");
-  await expect.poll(async () => (await state(page)).phase, ready("the return visit finishes before editing the chassis")).toBe("gone");
-  await standAtStop(page);
-  await page.keyboard.press("Space");
-  await expect(page.locator("[data-test=bus-chassis]"), ready("the saved bus offers chassis redesign").message).toBeVisible();
-  await page.locator("[data-test=bus-chassis]").click();
-  await chassisDrawing(page);
-  const reopened = await page.evaluate(() => {
-    const { draw, save } = (window.__ms as unknown as Api).game;
-    return { body: save.postgame.bus.art, drawing: draw.drawing };
-  });
-  expect(reopened.body).toEqual(before.art);
-  expect(reopened.drawing.strokes.length).toBe(before.chassis!.strokes.length);
-  expect(reopened.drawing.strokes.map((stroke) => stroke.color)).toEqual(before.chassis!.strokes.map((stroke) => stroke.c));
-  await page.locator("[data-test=draw-close]").click();
-  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
-    ready("the chassis editor closes")).toBeNull();
-  expect((await state(page)).chassis).toEqual(before.chassis);
+  await expect.poll(async () => (await savedBus(page)).passenger).toBe("away");
+  await expect.poll(async () => (await state(page)).phase, ready("the return visit finishes")).toBe("gone");
 });
 
 test("the restored stop keeps a legacy drawing and offers an optional redesign", async ({ page }) => {
@@ -227,6 +244,8 @@ test("the restored stop keeps a legacy drawing and offers an optional redesign",
   // The menu heading carries the Japanese line too.
   await expect(page.getByRole("heading", { name: /^Let's make your bus even better!/ })).toBeVisible();
   await page.locator("[data-test=bus-new]").click();
+  await expect(canvas(page)).toBeVisible();
+  expect((await drawing(page)).strokes).toEqual([]);
   await submit(page, short);
   await expect(page.locator(".draw-veil:not(.hidden) .stencil[data-problem]")).toBeVisible();
   await page.locator("[data-test=draw-close]").click();
@@ -234,17 +253,85 @@ test("the restored stop keeps a legacy drawing and offers an optional redesign",
     ready("the redesign has closed")).toBeNull();
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus)).toMatchObject({ art, restored: true });
 
-  // An old body remains intact when a replacement reaches, then cancels, the new stage.
+  // An old body remains intact when the child goes back from the preview and cancels.
   await standAtStop(page);
   await page.keyboard.press("Space");
   await expect(page.locator("[data-test=bus-new]"), ready("legacy redesign is offered again").message).toBeVisible();
   await page.locator("[data-test=bus-new]").click();
   await submit(page, tall);
-  await chassisDrawing(page);
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.bus)).toMatchObject({ art, restored: true });
+  await preview(page);
+  expect(await savedBus(page)).toMatchObject({ art, restored: true });
+  await page.locator("[data-test=bus-revise]").click();
+  await expect(canvas(page)).toBeVisible();
   await page.locator("[data-test=draw-close]").click();
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
-    ready("the legacy chassis redesign has closed")).toBeNull();
+    ready("the legacy redesign has closed")).toBeNull();
+  expect(await savedBus(page)).toMatchObject({ art, restored: true });
   expect(await state(page)).toMatchObject({ legacy: true, art, defaultPlatform: true });
   expect((await state(page)).chassis).toBeFalsy();
+});
+
+test("a saved chassis survives reload and Change My Bus replaces it on one ordinary visit", async ({ page }) => {
+  // This body has a low skirt at the door and a high rear mount from the older chassis fit.
+  const art: Art = { w: 380, h: 260, lw: 9, strokes: [{ c: "#20659e", p: [8, 8, 372, 8, 372, 212, 180, 212, 180, 252, 50, 252, 50, 212, 8, 212, 8, 8] }] };
+  const previous = savedChassisBusFit(art, silhouette(art)!);
+  if (!previous.ok) throw new Error("The chassis fixture must fit the original bus design rules");
+  const { fit } = previous;
+  const [front, rear] = busHubs(art, fit);
+  const rail = front[1] + 0.06 / fit.scale;
+  const rearMount = art.h - (fit.wheels.mounts[1] + 0.025 - BODY_Y) / fit.scale;
+  const chassis: Art = { ...art, strokes: [{ c: "#ef6c00", w: 4,
+    p: [...front, front[0], rail, rear[0], rail, ...rear, rear[0], rearMount] }] };
+  await seed(page, art, chassis);
+  await continueTown(page);
+  expect(await state(page)).toMatchObject({ art, chassis, fit, legacy: false, defaultPlatform: false });
+  expect((await state(page)).meshes).toContain("bus-drawn-chassis");
+  await page.reload();
+  await continueTown(page);
+  expect(await savedBus(page)).toEqual({ art, chassis, restored: true, passenger: "bench" });
+  expect(await state(page)).toMatchObject({ art, chassis, fit });
+  expect((await state(page)).meshes).toContain("bus-drawn-chassis");
+
+  await standAtStop(page);
+  await page.keyboard.press("Space");
+  const change = page.locator("[data-test=bus-change]");
+  await expect(change).toContainText("Change My Bus");
+  await expect(change).toContainText("バスを かきなおす");
+  await expect(page.locator("[data-test=bus-chassis]")).toHaveCount(0);
+  await change.click();
+  await expect(canvas(page)).toBeVisible();
+  const { strokes: [reopened] } = await drawing(page);
+  expect(reopened.color).toBe(art.strokes[0].c);
+  expect(reopened.points).toHaveLength(art.strokes[0].p.length / 2);
+  const [x0, y0] = reopened.points[0];
+  const scale = (reopened.points[1][0] - x0) / (372 - 8);
+  expect(reopened.width ?? CANVAS_LINE).toBeCloseTo(art.lw * scale, 4);
+  const bounds = (await canvas(page).boundingBox())!;
+  const xs = reopened.points.map(([x]) => x), ys = reopened.points.map(([, y]) => y);
+  expect(Math.min(...xs)).toBeGreaterThanOrEqual(bounds.width * 0.08);
+  expect(Math.max(...xs)).toBeLessThanOrEqual(bounds.width * 0.92);
+  expect(Math.min(...ys)).toBeGreaterThanOrEqual(bounds.height * 0.22);
+  expect(Math.max(...ys)).toBeLessThanOrEqual(bounds.height * 0.76);
+  reopened.points.forEach(([x, y], i) => {
+    expect(x).toBeCloseTo(x0 + (art.strokes[0].p[i * 2] - 8) * scale, 4);
+    expect(y).toBeCloseTo(y0 + (art.strokes[0].p[i * 2 + 1] - 8) * scale, 4);
+  });
+
+  const newColour = "#7b1fa2";
+  await recordVisit(page);
+  await submit(page, rectangle(55, 282, newColour, 13));
+  await preview(page);
+  expect(await savedBus(page)).toMatchObject({ art, chassis, passenger: "bench" });
+  await page.locator("[data-test=bus-drive]").click();
+  await crossing(page, "pick");
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.active),
+    ready("the redesign finishes without a second restoration scene")).toBeNull();
+  await checkVisit(page, "pick");
+  const replacement = await savedBus(page);
+  expect(replacement).toMatchObject({ chassis: null, restored: true, passenger: "away" });
+  expect(replacement.art?.strokes[0].c).toBe(newColour);
+  expect((await state(page)).meshes).not.toContain("bus-drawn-chassis");
+  await page.reload();
+  await continueTown(page);
+  expect(await state(page)).toMatchObject({ art: replacement.art, chassis: null, defaultPlatform: false });
 });

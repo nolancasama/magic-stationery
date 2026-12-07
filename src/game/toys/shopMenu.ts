@@ -27,13 +27,13 @@ export function shopMenu<T>(
   parent: HTMLElement,
   [en, ja]: Line,
   options: readonly ShopOption<T>[],
-  config: { cancel?: Line | false; confirmCancel?: () => Promise<boolean>; wrong?: (value: T) => Line | null } = {}
+  config: { cancel?: Line | false; confirmCancel?: () => Promise<boolean>; wrong?: (value: T) => Line | null; preview?: HTMLCanvasElement } = {}
 ): Promise<T | null> {
   const details = h("div", { class: "toy-menu-options" });
   const feedback = h("div", { class: "toy-menu-feedback", role: "status", hidden: true });
   const titleId = `toy-menu-title-${++nextMenuId}`;
   const dialog = h("dialog", { class: "toy-menu", "aria-labelledby": titleId },
-    h("h2", { id: titleId }, en, translation(ja)), details, feedback);
+    h("h2", { id: titleId }, en, translation(ja)), config.preview, details, feedback);
 
   return new Promise((resolve) => {
     function finish(value: T | null) {
