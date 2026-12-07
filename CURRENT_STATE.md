@@ -16,6 +16,8 @@ User plan, accepted with changes; Claude directly. Silence already never counted
 silence path with 「マイクに向かって英語を話してみよう！」. No change to matching, thresholds, fallbacks or saves.
 Unit: `ask.test.ts` "mic presses without speaking…" (20 empty presses = 0 misses; three genuine misses still unlock;
 short answers count; filler before an answer; network error then a normal press) failed 3/10 on the old `ask.ts`.
+Verified (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 833/833; Tier 1 66/67 (31.6 min; market.spec
+`enter:fallback:penny`, Known Issues), then market.spec alone 1/1. Pushed before Tier 1 ended (user's request).
 
 ## Tappable stars 2026-12-08 (DESIGN_DECISIONS "Plan review: tappable floating stars")
 User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
