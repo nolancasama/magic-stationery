@@ -24,6 +24,8 @@ export interface DrawSpec {
   ja: string;
   /** Help level to start at: 0 none, 1 example, 2 stencil. */
   help: number;
+  /** Report the help level reached by a voluntary Hint press. */
+  onHint?: (level: number) => void;
   example: Drawing | null;
   /** Star the crayon the customer asked for (after a wrong colour). */
   starColor?: string | null;
@@ -89,7 +91,7 @@ export interface Guess {
   isTarget: boolean;
 }
 
-export type DrawEvent = { kind: "finish"; drawing: Drawing; rect: DOMRect } | { kind: "cancel" };
+export type DrawEvent = { kind: "finish" | "assist"; drawing: Drawing; rect: DOMRect } | { kind: "cancel" };
 
 export interface DrawDeps {
   guess(d: Drawing): Guess | null;
@@ -120,6 +122,7 @@ export class DrawPanel {
   private example: HTMLDivElement;
   private exampleCanvas: HTMLCanvasElement;
   private finishBtn: HTMLButtonElement;
+  private assistBtn: HTMLButtonElement;
   private padBtn: HTMLButtonElement;
   private palette: HTMLDivElement;
   private colorName: HTMLDivElement;
@@ -197,6 +200,7 @@ export class DrawPanel {
     this.exampleCanvas = h("canvas", { width: "300", height: "300" });
     this.example = h("div", { class: "example hidden" }, this.exampleCanvas, h("div", { class: "cap" }, "Like this! ", h("span", { class: "ja" }, "こんなふうに")));
     this.finishBtn = tool("✨", "Finish", "できた！", "draw-finish", () => this.finish(), "finish");
+    this.assistBtn = tool("✏️", "Finish with Help", "おてつだいで かんせい", "draw-assist", () => this.finish("assist"), "assist hidden");
     this.padBtn = tool("🖱️", "Click pen", "クリックで かく", "draw-pad", () => this.setTouchpad(!this.padMode, true), "toggle");
     const side = h(
       "div",
@@ -213,6 +217,7 @@ export class DrawPanel {
         this.updatePadHint();
       }, "toggle")),
       this.example,
+      this.assistBtn,
       this.finishBtn
     );
     this.palette = h("div", { class: "palette" });
@@ -298,6 +303,8 @@ export class DrawPanel {
     this.penDown = false;
     this.lastGuessText = "";
     this.panel.classList.remove("celebrate", "leaving");
+    this.setAssist(false);
+    this.hintBtn.classList.remove("hint-nudge");
     this.pop.classList.remove("show");
     const cw = spec.colorWord;
     const wr = spec.writing;
@@ -760,9 +767,18 @@ export class DrawPanel {
     this.drawStencil();
   }
 
+  /** Explicit assistance is available only in recognised drawing/writing tasks. */
+  setAssist(on: boolean) {
+    const show = on && !!this.spec && !this.spec.free;
+    this.assistBtn.classList.toggle("hidden", !show);
+    this.panel.classList.toggle("has-assist", show);
+  }
+
   private hint() {
     if (!this.spec) return;
+    this.hintBtn.classList.remove("hint-nudge");
     this.setHelp(this.help + 1);
+    this.spec.onHint?.(this.help);
     void tts.speak(this.spec.writing ? this.spec.writing.say : `${this.spec.wordWithArticle}!`, PEN_VOICE);
     if (this.help >= 2) this.setBubble("Trace the dotted lines!", "うすい せんを なぞってね！");
     else this.setBubble(`Like this! ${this.spec.word}!`, `${this.spec.ja}`);
@@ -781,6 +797,15 @@ export class DrawPanel {
     audio.hmm();
     this.setBubble(en, ja);
     this.panel.animate([{ transform: "translateX(0)" }, { transform: "translateX(-8px)" }, { transform: "translateX(8px)" }, { transform: "translateX(0)" }], { duration: 320 });
+  }
+
+  /** An unchanged submission needs a calm next step, without failure sounds or shaking. */
+  nudge(en: string, ja: string) {
+    window.clearTimeout(this.guessTimer);
+    this.setBubble(en, ja);
+    this.hintBtn.classList.remove("hint-nudge");
+    void this.hintBtn.offsetWidth;
+    this.hintBtn.classList.add("hint-nudge");
   }
 
   private scheduleGuess(delay: number, pause: boolean) {
@@ -804,8 +829,9 @@ export class DrawPanel {
     }
   }
 
-  private finish() {
+  private finish(kind: "finish" | "assist" = "finish") {
     if (!this.resolve) return;
+    if (kind === "assist" && (this.spec?.free || this.assistBtn.classList.contains("hidden"))) return;
     if (!this.strokes.length) {
       this.feedback("Draw something first!", "まず なにか かいてね！");
       return;
@@ -821,11 +847,16 @@ export class DrawPanel {
       }
     }
     window.clearTimeout(this.guessTimer);
-    this.emit({ kind: "finish", drawing, rect: this.canvasRect });
+    if (kind === "assist") this.finishBtn.classList.remove("ready");
+    this.emit({ kind, drawing, rect: this.canvasRect });
   }
 
   /** Accepted: the lines glow and the word pops. */
-  async celebrate(word: string): Promise<void> {
+  async celebrate(word: string, assisted = false): Promise<void> {
+    if (assisted) {
+      window.clearTimeout(this.guessTimer);
+      this.finishBtn.classList.remove("ready");
+    }
     this.panel.classList.add("celebrate");
     this.pop.textContent = `${word}!`;
     this.pop.classList.add("show");

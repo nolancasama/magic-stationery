@@ -55,10 +55,10 @@ describe("plush species naming", () => {
 
   it("keeps low-confidence animal acceptance separate from optional naming", () => {
     const rec = recognition({ circle: .94, rabbit: .06 });
-    expect(judge(rec, "animal", { misses: 0, strict: true }).kind).toBe("accept");
+    expect(judge(rec, "animal", { strict: true }).kind).toBe("accept");
     expect(decideSpecies(speciesPredictions(rec)).kind).toBe("none");
     const diffuse = recognition(Object.fromEntries(SPECIES.map((s) => [s.labels[0], 1 / SPECIES.length])));
-    expect(judge(diffuse, "animal", { misses: 0, strict: true }).kind).toBe("accept");
+    expect(judge(diffuse, "animal", { strict: true }).kind).toBe("accept");
     expect(decideSpecies(speciesPredictions(diffuse)).kind).toBe("none");
   });
 
@@ -69,7 +69,7 @@ describe("plush species naming", () => {
       "spider", "bird", "horse", "cow", "pig", "sheep", "cat", "dog", "mouse", "teddy-bear", "dragon"];
     expect(WORDS.animal.accepts).toEqual(Object.fromEntries(original.map((label) => [label, 1])));
     for (const label of original) {
-      expect(judge(recognition({ [label]: .7, circle: .3 }), "animal", { misses: 0, strict: true }).kind).toBe("accept");
+      expect(judge(recognition({ [label]: .7, circle: .3 }), "animal", { strict: true }).kind).toBe("accept");
     }
   });
 

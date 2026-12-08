@@ -127,3 +127,9 @@ export function inkLength(strokes: readonly Stroke[]): number {
   }
   return total;
 }
+
+/** The same raw-geometry minimum used by recognition, even when its model is unavailable. */
+export function hasMinimumInk(strokes: readonly Stroke[], policy: { minInk: number; minSize: number }): boolean {
+  const b = bounds(strokes);
+  return !!b && Math.max(b.maxX - b.minX, b.maxY - b.minY) >= policy.minSize && inkLength(strokes) >= policy.minInk;
+}

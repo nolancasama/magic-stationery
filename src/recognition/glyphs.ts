@@ -20,8 +20,7 @@ export const GLYPH_POLICY = {
   acceptScore: 0.25,
   top3Score: 0.08,
   /** A different character this confident is named ("That looks like a b!"). */
-  otherP: 0.45,
-  helpAfter: 3
+  otherP: 0.45
 };
 
 /** Model labels that count as the target, with weights. */
@@ -55,11 +54,11 @@ export function glyphScore(rec: Recognition, target: string): number {
 }
 
 export type GlyphVerdict =
-  | { kind: "accept"; how: "model" | "help"; score: number }
+  | { kind: "accept"; how: "model"; score: number }
   | { kind: "other"; label: string; p: number }
   | { kind: "unclear"; reason: "tooLittle" | "scribble" | "unsure"; countsAsMiss: boolean };
 
-export function judgeGlyph(rec: Recognition, target: string, misses: number): GlyphVerdict {
+export function judgeGlyph(rec: Recognition, target: string): GlyphVerdict {
   if (rec.ink < GLYPH_POLICY.minInk || rec.size < GLYPH_POLICY.minSize) return { kind: "unclear", reason: "tooLittle", countsAsMiss: false };
   const acc = glyphAccepts(target);
   const score = glyphScore(rec, target);
@@ -67,7 +66,6 @@ export function judgeGlyph(rec: Recognition, target: string, misses: number): Gl
   const topIsTarget = !!best && (acc[best.label] ?? 0) >= 0.7;
   const inTop3 = rec.ranked.slice(0, 3).some((r) => (acc[r.label] ?? 0) >= 0.7);
   if (topIsTarget || score >= GLYPH_POLICY.acceptScore || (inTop3 && score >= GLYPH_POLICY.top3Score)) return { kind: "accept", how: "model", score };
-  if (misses + 1 >= GLYPH_POLICY.helpAfter) return { kind: "accept", how: "help", score };
   if (best && best.label !== SCRIBBLE && best.p >= GLYPH_POLICY.otherP) return { kind: "other", label: best.label, p: best.p };
   if (best && best.label === SCRIBBLE) return { kind: "unclear", reason: "scribble", countsAsMiss: true };
   return { kind: "unclear", reason: "unsure", countsAsMiss: true };

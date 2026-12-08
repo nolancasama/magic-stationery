@@ -1468,3 +1468,30 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
 - Already in place and kept: overlapping sessions are impossible (one session per prompt, a press while
   listening means "I'm done", presses during "Checking…" are ignored, 350 ms double-click guard); browser
   errors other than permission go to "The microphone couldn't connect" with no miss; the next press works.
+
+## Plan review: drawing Finish spam (2026-12-09)
+
+- Removed counter-based auto-acceptance from object and glyph recognition and the unsplit multi-character
+  writing path. Recognition remains a pure decision about the target and drawing; thresholds, aliases,
+  look-alikes, shape rules and surprise decisions are unchanged.
+- A shared task-local `AttemptTracker` counts only meaningful geometry changes at Finish, relative to the last
+  genuine submission. Strokes shorter than max(12 canvas px, 6% of the drawing's larger side) are dropped.
+  Both signatures are rasterised on a 28 x 28 union-bbox grid with one-cell Manhattan dilation. Added plus
+  removed cells must reach max(6, ceil(10% of previous occupancy)). Tuned from 20 x 20 / 15%: that setting
+  hid a closed loop and a moved crossbar in a two-character drawing; the finer grid and narrower dilation
+  preserve those corrections while the jitter test stays below threshold. This scales with small drawings, ignores recolouring,
+  widths, dots, identical redraws and hand jitter, and allows corrections and smaller complete redraws.
+  No comparison runs during pointer movement. Unchanged rejected submissions get a quiet bilingual nudge and
+  a Hint pulse, without another surprise scene, failure sound, shake or spoken feedback.
+- Hint stays voluntary from the start and reports its reached level. Help level is max(extraHelp ? 2 : 0,
+  min(2, genuine misses), highest Hint level). Explicit **Finish with Help** unlocks for non-strict tasks at
+  three genuine misses, or two with level-two help, or extraHelp plus one genuine miss. Under this formula the
+  automatic stencil also reaches level two on the second genuine miss. Hints, waiting and repeated unchanged
+  Finish presses alone never unlock assistance. Tracker state survives panel closure within the task loop.
+- Assistance keeps the child's actual art, uses the existing celebration and rewards, logs `assist`, and says
+  the magic pen helped. It makes no recognition claim. The button is hidden in free drawing and strict tasks;
+  strict tasks keep their outline hints. No save-schema changes.
+- Missing models keep immediate acceptance once the existing raw ink/size minimum is met, with an explanatory
+  bilingual bubble. Spam gives no advantage on this path. Too-small drawings still ask for a bigger mark.
+- Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
+  image diffs on every pen move (canvas work and memory cost on school Chromebooks).

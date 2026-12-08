@@ -5,9 +5,30 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
 
-**Live (`main`, mic-spam fix pushed 2026-12-08):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, drawing Finish-spam fix pushed 2026-12-09):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Drawing Finish-spam fix 2026-12-09 (DESIGN_DECISIONS "Plan review: drawing Finish spam")
+Object drawing, whole-drawing letter/number tasks and Graphics Shop order pictures now count meaningful
+geometry changes against the last genuine submission. Unchanged Finish presses quietly point to Hint;
+recognition no longer accepts because a retry counter was reached. An explicit bilingual "Finish with Help"
+button unlocks after genuine effort (including the extra-help path), preserves the child's drawing and logs
+`assist`. Strict outline checks and free drawing stay unchanged. Missing models require the existing ink/size
+minimum before immediate acceptance. No save-schema change. Implemented by Codex via the router (Sol);
+reviewed, verified and pushed by Claude.
+- Help unlocks after 3 genuine misses, or 2 with the stencil, or 1 under extra help. The stencil turns on
+  by itself at the second genuine miss, so in practice the button appears after 2 genuine attempts.
+- Detector (`src/recognition/attempts.ts`): 28 x 28 union-bbox grid, Manhattan dilation, change >= max(6, 10%
+  of previous cells); dots/short strokes, colour, width and jitter ignored. Runs only on Finish.
+- The help button icon is ✏️: the first choice, 🪄, rendered as an empty box on Windows Chromium and may on
+  older Chromebooks.
+- Verified by Claude (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 848/848; full Tier 1
+  70/70 (32.8 min); the two school.spec assist tests again after the icon change (2/2). The panel at
+  1366 x 768 was judged from the tests' screenshots (desk and "12"): help above Finish, no overlap.
+- Not verified: real touchscreen/touchpad on a Chromebook; how often children's genuine corrections fall below
+  the change threshold in class (watch `?debug=1` for repeated "Try changing your picture" on visibly new
+  drawings).
 
 ## Mic-spam fix 2026-12-08 (DESIGN_DECISIONS "Plan review: microphone spam exploit")
 User plan, accepted with changes; Claude directly. Silence already never counted; filler/noise transcripts
@@ -542,6 +563,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-09) On a Chromebook: on an unrecognised drawing, press Finish 10 times (no help button, calm bubble).
+  Then genuinely change the drawing twice (help button appears), and use "Finish with Help". Repeat with
+  a two-character number and with a finger on the touchscreen.
 - (2026-12-08) On a Chromebook in a noisy classroom: press the mic 10 times without speaking (cards must not
   appear; read the outcomes in `?debug=1`), whisper a short answer, say a wrong answer three times (cards appear).
 - (2026-12-07) On a Chromebook touchscreen: draw a bus body, revise it from the preview, and watch the bus drive in.

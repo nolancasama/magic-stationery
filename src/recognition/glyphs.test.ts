@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { GLYPH_POLICY, GLYPH_TARGETS, glyphAccepts, glyphExample, judgeGlyph, splitGlyphs } from "./glyphs.ts";
+import { GLYPH_TARGETS, glyphAccepts, glyphExample, judgeGlyph, splitGlyphs } from "./glyphs.ts";
 import { logits, parseModel } from "./model.ts";
 import { Recognizer } from "./recognizer.ts";
 import type { Stroke } from "./strokes.ts";
@@ -43,7 +43,7 @@ describe.skipIf(!present)("glyph model", () => {
 
   it("accepts real handwriting of every target on the first try", () => {
     for (const t of GLYPH_TARGETS) {
-      const v = judgeGlyph((r as Recognizer).recognize(fixtures[t]), t, 0);
+      const v = judgeGlyph((r as Recognizer).recognize(fixtures[t]), t);
       expect(v.kind, t).toBe("accept");
     }
   });
@@ -52,38 +52,43 @@ describe.skipIf(!present)("glyph model", () => {
     for (const t of GLYPH_TARGETS) {
       const ex = glyphExample(t);
       expect(ex, t).not.toBeNull();
-      const v = judgeGlyph((r as Recognizer).recognize((ex as NonNullable<typeof ex>).strokes.map((s) => s.points)), t, 0);
+      const v = judgeGlyph((r as Recognizer).recognize((ex as NonNullable<typeof ex>).strokes.map((s) => s.points)), t);
       expect(v.kind, t).toBe("accept");
     }
   });
 
-  it.each(letters)("can write %s using its example and the help ladder", (target) => {
+  it.each(letters)("judges the %s example consistently without automatic assistance", (target) => {
     const example = glyphExample(target);
     expect(example).not.toBeNull();
     const result = (r as Recognizer).recognize(example!.strokes.map((s) => s.points));
-    for (let misses = 0; misses < GLYPH_POLICY.helpAfter; misses++) {
-      const verdict = judgeGlyph(result, target, misses);
-      if (verdict.kind === "accept") return;
-      expect(verdict.kind === "other" || verdict.countsAsMiss).toBe(true);
+    const first = judgeGlyph(result, target);
+    if (first.kind === "accept") expect(first.how).toBe("model");
+    else expect(first.kind === "other" || first.countsAsMiss).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      expect(judgeGlyph(result, target)).toEqual(first);
     }
-    throw new Error(`The example for ${target} never reached acceptance`);
   });
 
   it("still asks for a bigger intentional mark after the trace stencil", () => {
     const result = (r as Recognizer).recognize([[[100, 100], [103, 104]]]);
-    expect(judgeGlyph(result, "A", GLYPH_POLICY.helpAfter - 1)).toMatchObject({ kind: "unclear", reason: "tooLittle", countsAsMiss: false });
+    expect(judgeGlyph(result, "A")).toMatchObject({ kind: "unclear", reason: "tooLittle", countsAsMiss: false });
   });
 
   it("names a different letter, and never accepts a scribble at first", () => {
-    const wrong = judgeGlyph((r as Recognizer).recognize(fixtures.b), "d", 0);
+    const wrong = judgeGlyph((r as Recognizer).recognize(fixtures.b), "d");
     expect(wrong.kind).not.toBe("accept");
-    const scr = judgeGlyph((r as Recognizer).recognize(fixtures.scribble), "m", 0);
+    const scr = judgeGlyph((r as Recognizer).recognize(fixtures.scribble), "m");
     expect(scr.kind).not.toBe("accept");
   });
 
-  it("the third attempt is always accepted (the pen helps)", () => {
-    const v = judgeGlyph((r as Recognizer).recognize(fixtures.scribble), "d", 2);
-    expect(v).toMatchObject({ kind: "accept", how: "help" });
+  it("never accepts an unrecognised glyph just because it is judged repeatedly", () => {
+    const result = (r as Recognizer).recognize(fixtures.scribble);
+    for (let i = 0; i < 10; i++) {
+      // The writing loop judges each character of a multi-character target.
+      for (const target of ["d", "2", "12"]) {
+        expect([...target].every((character) => judgeGlyph(result, character).kind === "accept")).toBe(false);
+      }
+    }
   });
 });
 

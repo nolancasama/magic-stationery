@@ -15,11 +15,12 @@ import { copyFrom, flySketch, materialize, poof } from "../objects/transform.ts"
 import { ENTRANCES, behaviourOf, bringToLife, buildLiving, fitFor, play as playLiving, type Fit, type Living } from "../objects/living.ts";
 import { artFromDrawing, uprightArt, type Art } from "../draw/art.ts";
 import { artMode } from "./config.ts";
-import { judge, liveGuess, type Verdict } from "../recognition/policy.ts";
+import { judge, liveGuess, POLICY, type Verdict } from "../recognition/policy.ts";
+import { AttemptTracker } from "../recognition/attempts.ts";
 import type { Recognizer } from "../recognition/recognizer.ts";
 import { exampleFor } from "../recognition/examples.ts";
 import { WORDS, withArticle, wordWithArticle, type TargetId, type WordId } from "../recognition/vocab.ts";
-import { simplifyLikeQuickDraw } from "../recognition/strokes.ts";
+import { hasMinimumInk, simplifyLikeQuickDraw } from "../recognition/strokes.ts";
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import { tts } from "../speech/tts.ts";
 import { AskPrompt, type AskSpec } from "../ui/ask.ts";
@@ -139,14 +140,14 @@ export interface WriteOutcome {
   /** One drawing per character written (two for "12"). */
   drawings: Drawing[];
   rect: DOMRect;
-  how: "model" | "help" | "nomodel";
+  how: "model" | "assist" | "nomodel";
 }
 
 export interface DrawOutcome {
   drawing: Drawing;
   rect: DOMRect;
   crayon: Crayon | null;
-  how: "model" | "rule" | "help" | "nomodel";
+  how: "model" | "rule" | "assist" | "nomodel";
 }
 
 export interface DrawOptions {
@@ -2546,8 +2547,8 @@ export class Game {
   async drawFor(word: TargetId, near: Spot, opts?: DrawOptions & { allowCancel?: undefined }): Promise<DrawOutcome>;
   async drawFor(word: TargetId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome | null> {
     const w = WORDS[word];
-    let misses = 0;
-    const startHelp = Math.max(opts.help ?? 0, this.save.settings.help === "extra" ? 2 : 0);
+    const attempts = new AttemptTracker({ extraHelp: this.save.settings.help === "extra", strict: !!opts.strict });
+    attempts.useHint(opts.help ?? 0);
     this.drawingWord = word;
     this.focus(near.view);
     const openPanel = () => {
@@ -2558,15 +2559,17 @@ export class Game {
         word: w.en,
         wordWithArticle: wordWithArticle(word),
         ja: w.ja,
-        help: Math.max(startHelp, misses >= 2 ? 2 : misses),
+        help: attempts.helpLevel,
+        onHint: (level) => { attempts.useHint(level); this.draw.setAssist(attempts.assistUnlocked); },
         example: exampleFor(word),
         starColor: opts.starColor,
         color: opts.color,
         colorWord: opts.colorWord ?? null,
         touchpadPen: this.save.settings.touchpadPen,
-        firstTime: opts.firstTime && misses === 0,
+        firstTime: opts.firstTime && attempts.misses === 0,
         paper: opts.paper
       });
+      this.draw.setAssist(attempts.assistUnlocked);
       this.engine.renderEvery = 2;
       this.objective(goal, goalJa);
     };
@@ -2590,29 +2593,38 @@ export class Game {
         openPanel();
         continue;
       }
-      const verdict: Verdict = this.recognizer
-        ? judge(this.recognizer.recognize(strokesOf(ev.drawing)), word, { misses, strict: opts.strict })
-        : { kind: "accept", how: "help", score: 0 };
-      this.log(`verdict:${word}:${verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
+      const strokes = strokesOf(ev.drawing);
+      const assisted = ev.kind === "assist" && attempts.assistUnlocked;
+      const verdict: Verdict = assisted
+        ? { kind: "accept", how: "model", score: 0 }
+        : this.recognizer ? judge(this.recognizer.recognize(strokes), word, { strict: opts.strict })
+        : hasMinimumInk(strokes, POLICY) ? { kind: "accept", how: "model", score: 0 }
+        : { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
+      const { genuine } = attempts.submit(strokes, verdict.kind === "surprise" || (verdict.kind === "unclear" && verdict.countsAsMiss));
+      this.log(`verdict:${word}:${assisted ? "assist" : verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         this.unsaved.add("drawing");
-        await this.draw.celebrate(opts.celebrateAs ? opts.celebrateAs(ev.drawing) ?? "Great" : w.en);
+        await this.draw.celebrate(opts.celebrateAs ? opts.celebrateAs(ev.drawing) ?? "Great" : w.en, assisted);
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
         this.drawingWord = null;
         this.objective(null);
-        if (verdict.how === "help" && this.recognizer) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
-        return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: this.recognizer ? verdict.how : "nomodel" };
+        if (assisted) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
+        else if (!this.recognizer) this.hud.say("The magic pen can't check pictures right now. Great drawing!", "いまは まほうのペンが えを みられないよ。じょうずに かけたね！");
+        return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: assisted ? "assist" : this.recognizer ? verdict.how : "nomodel" };
       }
+      if (!genuine) {
+        this.draw.nudge("Try changing your picture, or use Hint!", "えを なおしてみよう！ヒントも つかえるよ！");
+        continue;
+      }
+      this.draw.setHelp(attempts.helpLevel);
+      this.draw.setAssist(attempts.assistUnlocked);
       if (verdict.kind === "surprise" && opts.strict) {
-        misses++;
-        this.draw.setHelp(misses >= 2 ? 2 : misses);
         this.draw.feedback(`That looks like ${withArticle(verdict.label)}! Let's draw ${wordWithArticle(word)}.`, `${WORDS[word].ja}を かいてみよう！`);
         continue;
       }
       if (verdict.kind === "surprise") {
-        misses++;
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
@@ -2620,8 +2632,6 @@ export class Game {
         openPanel();
         continue;
       }
-      if (verdict.countsAsMiss) misses++;
-      this.draw.setHelp(misses >= 2 ? 2 : misses);
       if (verdict.reason === "tooLittle") this.draw.feedback("Draw it bigger!", "もっと おおきく かいてね！");
       else if (verdict.reason === "shape") this.draw.feedback(`Hmm… ${withArticle(verdict.best ?? "shape")}? Add more lines!`, "もうすこし かきたしてみよう！");
       else this.draw.feedback(`Hmm… I can't tell. Look at the hint!`, "うーん、わからないなあ。ヒントを みてね！");
@@ -2689,14 +2699,13 @@ export class Game {
 
   /**
    * Write a character (or two side by side, "12") at a spot: the same help
-   * ladder as drawing (example, then a stencil to trace, then the pen helps).
+   * ladder as drawing (example, then a stencil to trace, then voluntary help).
    */
   async writeGlyph(target: string, near: Spot, opts: { firstTime?: boolean; cancellable: true }): Promise<WriteOutcome | null>;
   async writeGlyph(target: string, near: Spot, opts?: { firstTime?: boolean }): Promise<WriteOutcome>;
   async writeGlyph(target: string, near: Spot, opts: { firstTime?: boolean; cancellable?: boolean } = {}): Promise<WriteOutcome | null> {
     const chars = [...target];
-    let misses = 0;
-    const startHelp = this.save.settings.help === "extra" ? 2 : 0;
+    const attempts = new AttemptTracker({ extraHelp: this.save.settings.help === "extra", strict: false });
     const name = glyphName(target);
     const goal = `Write ${name}!`;
     const goalJa = `${glyphNameJa(target)}を かこう！`;
@@ -2710,12 +2719,14 @@ export class Game {
         word: target,
         wordWithArticle: name,
         ja: target,
-        help: Math.max(startHelp, misses >= 2 ? 2 : misses),
+        help: attempts.helpLevel,
+        onHint: (level) => { attempts.useHint(level); this.draw.setAssist(attempts.assistUnlocked); },
         example: glyphExample(target),
         touchpadPen: this.save.settings.touchpadPen,
-        firstTime: opts.firstTime && misses === 0,
+        firstTime: opts.firstTime && attempts.misses === 0,
         writing: { title: `Write ${name}!`, ja: goalJa, say: `Write ${name}!` }
       });
+      this.draw.setAssist(attempts.assistUnlocked);
       this.engine.renderEvery = 2;
       this.objective(goal, goalJa);
     };
@@ -2739,35 +2750,48 @@ export class Game {
       const strokes = strokesOf(ev.drawing);
       const parts = splitGlyphs(strokes, chars.length);
       const toDrawing = (ps: typeof strokes): Drawing => ({ strokes: ev.drawing.strokes.filter((s) => ps.includes(s.points)) });
+      const assisted = ev.kind === "assist" && attempts.assistUnlocked;
+      let fixChar: string | null = null;
       let verdict: GlyphVerdict;
-      if (!this.glyphs) verdict = { kind: "accept", how: "help", score: 0 };
-      else if (!parts) verdict = misses + 1 >= GLYPH_POLICY.helpAfter ? { kind: "accept", how: "help", score: 0 } : { kind: "unclear", reason: "unsure", countsAsMiss: true };
+      if (assisted) verdict = { kind: "accept", how: "model", score: 0 };
+      else if (!this.glyphs) verdict = hasMinimumInk(strokes, GLYPH_POLICY)
+        ? { kind: "accept", how: "model", score: 0 }
+        : { kind: "unclear", reason: "tooLittle", countsAsMiss: false };
+      else if (!parts) verdict = { kind: "unclear", reason: "unsure", countsAsMiss: true };
       else {
-        const vs = parts.map((p, i) => judgeGlyph((this.glyphs as Recognizer).recognize(p), chars[i], misses));
+        const vs = parts.map((p, i) => judgeGlyph((this.glyphs as Recognizer).recognize(p), chars[i]));
         verdict = vs.find((v) => v.kind !== "accept") ?? vs[0];
-        if (vs.every((v) => v.kind === "accept")) verdict = vs.some((v) => v.kind === "accept" && v.how === "help") ? { kind: "accept", how: "help", score: 0 } : vs[0];
+        if (vs.some((v) => v.kind === "accept") && vs.some((v) => v.kind !== "accept")) fixChar = chars[vs.findIndex((v) => v.kind !== "accept")];
       }
-      this.log(`write:${target}:${verdict.kind}${verdict.kind === "other" ? ":" + verdict.label : ""}`);
+      const { genuine } = attempts.submit(strokes, verdict.kind === "other" || (verdict.kind === "unclear" && verdict.countsAsMiss));
+      this.log(`write:${target}:${assisted ? "assist" : verdict.kind}${verdict.kind === "other" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         this.unsaved.add("drawing");
-        await this.draw.celebrate(target);
+        await this.draw.celebrate(target, assisted);
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
         this.writingTarget = null;
         this.objective(null);
-        if (verdict.how === "help" && this.glyphs) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
+        if (assisted) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
+        else if (!this.glyphs) this.hud.say("The magic pen can't check pictures right now. Great drawing!", "いまは まほうのペンが えを みられないよ。じょうずに かけたね！");
         const drawings = parts && parts.length === chars.length ? parts.map(toDrawing) : [ev.drawing];
-        return { drawings, rect: ev.rect, how: this.glyphs ? verdict.how : "nomodel" };
+        return { drawings, rect: ev.rect, how: assisted ? "assist" : this.glyphs ? verdict.how : "nomodel" };
+      }
+      if (!genuine) {
+        this.draw.nudge("Try changing your letter, or use Hint!", "もじを なおしてみよう！ヒントも つかえるよ！");
+        continue;
+      }
+      this.draw.setHelp(attempts.helpLevel);
+      this.draw.setAssist(attempts.assistUnlocked);
+      if (fixChar) {
+        this.draw.feedback(`Check the "${fixChar}"!`, `「${fixChar}」を なおしてみよう！`);
+        continue;
       }
       if (verdict.kind === "other") {
-        misses++;
-        this.draw.setHelp(misses >= 2 ? 2 : misses);
         this.draw.feedback(`That looks like "${verdict.label}"! Write "${target}".`, `それは「${verdict.label}」みたい。「${target}」を かいてね！`);
         continue;
       }
-      if (verdict.countsAsMiss) misses++;
-      this.draw.setHelp(misses >= 2 ? 2 : misses);
       if (verdict.reason === "tooLittle") this.draw.feedback("Write it bigger!", "もっと おおきく かいてね！");
       else if (!parts) this.draw.feedback(`Write ${chars.join(" and ")}, side by side!`, `${chars.join(" と ")}を ならべて かいてね！`);
       else if (verdict.reason === "scribble") this.draw.feedback(`Hmm… a scribble? Look at the hint!`, "うーん、ぐるぐる？ ヒントを みてね！");

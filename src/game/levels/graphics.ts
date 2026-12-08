@@ -12,7 +12,9 @@ import { exchanges, type Line, type OrderTalk } from "../orderTalk.ts";
 import { GFX_TALKS } from "../shopOrders.ts";
 import { flySketch } from "../../objects/transform.ts";
 import { exampleFor } from "../../recognition/examples.ts";
-import { judge } from "../../recognition/policy.ts";
+import { judge, POLICY, type Verdict } from "../../recognition/policy.ts";
+import { AttemptTracker } from "../../recognition/attempts.ts";
+import { hasMinimumInk } from "../../recognition/strokes.ts";
 import { withArticle, WORDS, wordWithArticle, type WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { tts } from "../../speech/tts.ts";
@@ -306,12 +308,13 @@ function drawOrderPicture(g: Game, kind: ProductKind, word: WordId, paper: Paper
   return withDrawingStop(g, signal, async (): Promise<DrawOutcome> => {
     const { en, ja } = WORDS[word];
     const article = wordWithArticle(word);
-    let misses = 0;
+    const attempts = new AttemptTracker({ extraHelp: g.save.settings.help === "extra", strict: false });
     g.focus(g.graphics.spots[kind].view);
     g.dialogue.hide();
     g.engine.setLensShift(0);
     g.draw.open({ word: en, wordWithArticle: article, ja, paper, example: exampleFor(word),
-      help: g.save.settings.help === "extra" ? 2 : 0, touchpadPen: g.save.settings.touchpadPen });
+      help: attempts.helpLevel, touchpadPen: g.save.settings.touchpadPen,
+      onHint: (level) => { attempts.useHint(level); g.draw.setAssist(attempts.assistUnlocked); } });
     g.engine.renderEvery = 2;
     g.objective(`Draw ${article}!`, `${ja}を かこう！`);
     try {
@@ -320,17 +323,28 @@ function drawOrderPicture(g: Game, kind: ProductKind, word: WordId, paper: Paper
         signal.throwIfAborted();
         if (event.kind === "cancel") continue;
         const { drawing, rect } = event;
-        const verdict = g.recognizer ? judge(g.recognizer.recognize(strokesOf(drawing)), word, { misses }) : null;
-        g.log(`verdict:${word}:${verdict?.kind ?? "accept"}${verdict?.kind === "surprise" ? `:${verdict.label}` : ""}`);
-        if (!verdict || verdict.kind === "accept") {
-          await g.draw.celebrate(en);
+        const strokes = strokesOf(drawing);
+        const assisted = event.kind === "assist" && attempts.assistUnlocked;
+        const verdict: Verdict = assisted ? { kind: "accept", how: "model", score: 0 }
+          : g.recognizer ? judge(g.recognizer.recognize(strokes), word)
+          : hasMinimumInk(strokes, POLICY) ? { kind: "accept", how: "model", score: 0 }
+          : { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
+        const { genuine } = attempts.submit(strokes, verdict.kind === "surprise" || (verdict.kind === "unclear" && verdict.countsAsMiss));
+        g.log(`verdict:${word}:${assisted ? "assist" : verdict.kind}${verdict.kind === "surprise" ? `:${verdict.label}` : ""}`);
+        if (verdict.kind === "accept") {
+          await g.draw.celebrate(en, assisted);
           g.settleArrivals();
           await g.draw.leave();
-          if (!signal.aborted && verdict?.how === "help") g.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
-          return { drawing, rect, crayon: dominantCrayon(drawing), how: verdict?.how ?? "nomodel" };
+          if (!signal.aborted && assisted) g.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
+          else if (!signal.aborted && !g.recognizer) g.hud.say("The magic pen can't check pictures right now. Great drawing!", "いまは まほうのペンが えを みられないよ。じょうずに かけたね！");
+          return { drawing, rect, crayon: dominantCrayon(drawing), how: assisted ? "assist" : g.recognizer ? verdict.how : "nomodel" };
         }
-        if (verdict.kind === "surprise" || verdict.countsAsMiss) misses++;
-        g.draw.setHelp(Math.min(2, Math.max(g.save.settings.help === "extra" ? 2 : 0, misses)));
+        if (!genuine) {
+          g.draw.nudge("Try changing your picture, or use Hint!", "えを なおしてみよう！ヒントも つかえるよ！");
+          continue;
+        }
+        g.draw.setHelp(attempts.helpLevel);
+        g.draw.setAssist(attempts.assistUnlocked);
         if (verdict.kind === "unclear" && verdict.reason === "tooLittle") {
           g.draw.feedback("Draw it bigger!", "もっと おおきく かいてね！");
         } else {
