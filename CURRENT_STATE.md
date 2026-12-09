@@ -33,7 +33,7 @@ and Claude finished it at the user's request.
   (28.9 min). The two: seasons isolation (fixed above, then seasons.spec 3/3, english.spec 3/3) and townLife sparkles
   (known race). On rerun, townLife's owner bench test also timed out once; 4/4 on repeat, 6 of 7 overall, so it's
   intermittent (no owner code changed). Visuals judged: bike toolbar at four viewports; English builder, correction,
-  typing, Remember goal, hint (`.ai/en-shots2/` in the worktree); Seasons house/door, weather, panorama.
+  typing, Remember goal, hint (`.ai/en-shots2/`, local); Seasons house/door, weather, panorama.
 - After merging the PC's five commits (mic presses, Finish spam, stars, bus front): typecheck; 950 unit tests;
   Tier 1 75/77 (32.4 min). The two were afterTalk Taro bubble and market `enter:fallback:penny` (both Known Issues);
   market + afterTalk 5/5 on rerun. Removed `misses` from `testArt.test.ts` (retry acceptance is gone).
