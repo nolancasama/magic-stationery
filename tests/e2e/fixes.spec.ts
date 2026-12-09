@@ -9,6 +9,7 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import type { AskSpec } from "../../src/ui/ask.ts";
+import { answerSentence, sentenceBuilder, sentenceChoice } from "./englishHelpers.ts";
 
 type Step = { at: number; text?: string; final?: boolean; end?: boolean };
 
@@ -362,7 +363,7 @@ test.describe("slow time answers (8:30)", () => {
     expect(await answer).toBe("itsEightThirty");
   });
 
-  test("three misses make the sentences tappable, and a tap answers", async ({ page }) => {
+  test("three speech misses offer the sentence builder", async ({ page }) => {
     await openStore(page);
     await page.evaluate(() => {
       const w = window as unknown as { __speech: Step[][]; __states: string[]; __ms: { game: { asker: { onSession: ((s: string) => void) | null } } } };
@@ -373,25 +374,26 @@ test.describe("slow time answers (8:30)", () => {
     const answer = page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.asker.ask({ kind: "choice", options: ["itsEight", "itsEightThirty"] }));
     const misses = () => page.evaluate(() => (window as unknown as { __states: string[] }).__states.filter((s) => s === "miss").length);
     for (let i = 1; i <= 3; i++) {
-      // After the second miss the sentences are read aloud first; the click waits for the mic to come back.
+      // The next press still uses the microphone until the third miss has ended.
       await page.click("[data-test=mic]");
-      await expect.poll(misses, { timeout: 15000 }).toBe(i);
+      await expect.poll(misses, { timeout: 15000, message: `HARNESS_PRECONDITION_FAILED - speech miss ${i} was not recorded` }).toBe(i);
     }
+    await expect(sentenceChoice(page, "itsEightThirty"), "HARNESS_PRECONDITION_FAILED - the time choice is available").toBeVisible();
     await expect(page.locator("[data-test=mic]")).toBeHidden();
-    await page.click('.say-card.tappable[data-phrase="itsEightThirty"]');
+    await answerSentence(page, "itsEightThirty");
     expect(await answer).toBe("itsEightThirty");
   });
 
-  test("the teacher's mic-off setting goes directly to tap cards", async ({ page }) => {
+  test("the teacher's mic-off setting opens the sentence builder directly", async ({ page }) => {
     await openStore(page);
     const answer = page.evaluate(() => {
       const game = (window as unknown as { __ms: Api }).__ms.game;
       game.save.settings.mic = false;
       return game.asker.ask({ kind: "command", options: ["doYouHavePencil"] });
     });
-    await expect(page.locator(".ask .status")).toContainText("Tap the sentence");
+    await expect(sentenceBuilder(page, "doYouHavePencil"), "HARNESS_PRECONDITION_FAILED - the pencil builder is open").toBeVisible();
     await expect(page.locator("[data-test=mic]")).toBeHidden();
-    await page.click('.say-card.tappable[data-phrase="doYouHavePencil"]');
+    await answerSentence(page, "doYouHavePencil");
     expect(await answer).toBe("doYouHavePencil");
     expect(await page.evaluate(() => (window as Window & { __sessions?: unknown[] }).__sessions?.length ?? 0)).toBe(0);
   });

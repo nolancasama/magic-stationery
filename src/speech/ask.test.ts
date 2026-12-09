@@ -14,6 +14,7 @@ class Element extends EventTarget {
     for (const child of children) if (child instanceof Element) child.parentElement = this;
   }
   appendChild(child: Element) { this.append(child); }
+  replaceChildren(...children: unknown[]) { this.append(...children); }
   setAttribute() {}
   querySelector() { return null; }
 }
@@ -358,7 +359,7 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(sessions).toHaveLength(1);
     expect(states).toEqual(["listening", "blocked"]);
-    expect(statusOf(prompt)).toContain("Tap the sentence");
+    expect(prompt.englishState()).toMatchObject({ mode: "tap", builder: null });
     expect(getSpeechAttempts().at(-1)!.events.filter(({ event }) => event === "error").map(({ error }) => error)).toEqual(["not-allowed", "aborted"]);
   });
 
@@ -404,14 +405,15 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     expect(attempt.timings.listening).toBeUndefined();
   });
 
-  it.each(["not-allowed", "service-not-allowed"])("switches %s to microphone-free answer cards", async (error) => {
+  it.each(["not-allowed", "service-not-allowed"])("switches %s to the microphone-free sentence builder", async (error) => {
     scripts = [[{ at: 100, error }]];
     const { prompt, states } = openPrompt();
     pressMic();
     await vi.advanceTimersByTimeAsync(1500);
     expect(sessions).toHaveLength(1);
     expect(states).toEqual(["listening", "blocked"]);
-    expect(statusOf(prompt)).toContain("Tap the sentence. Say it, too!");
+    expect(statusOf(prompt)).toContain("Choose your answer.");
+    expect(prompt.englishState()).toMatchObject({ mode: "tap", builder: null });
   });
 
   it("does not report a browser failure after a rejected transcript as wrong English", async () => {

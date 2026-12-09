@@ -5,6 +5,7 @@ import { SPOT_IDS } from "../../src/game/postgame.ts";
 import { defaults } from "../../src/game/save.ts";
 import { doorInside } from "../../src/world/areas/room.ts";
 import { BEDS, BIKES, BOOKSTORE, BUS_STOP } from "../../src/world/areas/townLayout.ts";
+import { answerSentence, sentenceOption } from "./englishHelpers.ts";
 
 const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
 const townPrompt = "[data-test=town-spot]";
@@ -177,17 +178,14 @@ test("the discovery hint appears once in the festival unlock card", async ({ pag
 
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
   const complete = page.locator("[data-test=complete-next]");
-  const answer = page.locator(".ask .say-card.tappable").first();
-  // "Start the sports festival!" offers distractors: tap the right card.
-  const letsPlay = page.locator('.ask:not(.hidden) [data-phrase="letsPlay"]');
+  const answer = sentenceOption(page);
   const home = page.locator("[data-test=town]");
   const card = page.locator("[data-test=unlock-card]");
   let left = false;
   await expect.poll(async () => {
     if (await card.isVisible()) return true;
     if (await complete.isVisible()) await complete.click();
-    else if (await letsPlay.isVisible()) await letsPlay.click();
-    else if (await answer.isVisible()) await answer.click();
+    else if (await answer.isVisible()) await answerSentence(page);
     else if (await next.isVisible()) await next.click();
     else if (!left && await page.evaluate(() => {
       const { game } = window.__ms as unknown as Api;

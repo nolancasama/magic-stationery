@@ -448,7 +448,10 @@ async function stepShopping(g: Game) {
   const food = FOODS[slotId];
   g.player.emote("nod", 0.8);
   await g.say("green", `**${cap(food.plural)}**! OK. **How many?**`, `${food.ja}だね！ いくつ？`);
-  const n = await g.ask({ kind: "choice", options: NUMBER_OPTIONS, question: { who: "green", en: "How many?" }, help: "かずを えらんで いおう：___, please." });
+  const n = await g.ask({
+    kind: "choice", options: NUMBER_OPTIONS, question: { who: "green", en: "How many?" },
+    help: "かずを えらんで いおう：___, please.", countNoun: { singular: food.word, plural: food.plural }
+  });
   const count = COUNT_OF[n] ?? 1;
   await g.say("green", `**${cap(NUMBERS[count])}** ${count === 1 ? food.word : food.plural}. Coming up!`, `${food.ja}を ${NUMBERS_JA[count]}だね。まかせて！`);
   // Use the aisle behind the checkout to give Mr. Green room to clear its corner.

@@ -11,6 +11,7 @@ import type { PlaceId } from "../../src/world/areas/townLayout.ts";
 import { doorInside } from "../../src/world/areas/room.ts";
 import { PLACES as TOWN } from "../../src/world/areas/townLayout.ts";
 import { DOOR, FRONT_FENCE_Z, GATE_GAP, type P2 } from "../../src/world/areas/zooLayout.ts";
+import { answerSentence } from "./englishHelpers.ts";
 
 interface Api {
   game: Game;
@@ -56,24 +57,18 @@ async function enter(page: Page, place: PlaceId) {
   await expect.poll(async () => { const s = await read(page); return s.area === place && s.fade === "0"; }, { timeout: 25_000 }).toBe(true);
 }
 
-let tries = 0;
 /** Play on as a student would until `done`; returns every line that was shown. */
 async function playUntil(page: Page, label: string, done: (s: State) => boolean | Promise<boolean>, limit = 150_000) {
   const lines: string[] = [];
-  const t0 = Date.now();
-  for (;;) {
+  await expect.poll(async () => {
     const s = await read(page);
     if (s.line && lines.at(-1) !== s.line) lines.push(s.line);
-    if (await done(s)) return lines;
-    if (Date.now() - t0 > limit) throw new Error(`stuck before "${label}": ${JSON.stringify(s)}`);
+    if (await done(s)) return true;
     const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
     const card = page.locator("[data-test=complete-next]");
     if (await card.isVisible()) await card.click();
-    else if (s.waiting === "ask") {
-      const cards = page.locator(".ask .say-card.tappable");
-      const n = await cards.count();
-      if (n) await cards.nth(tries++ % n).click({ timeout: 1500 }).catch(() => {});
-    } else if (s.waiting.startsWith("slot:")) {
+    else if (s.waiting === "ask") await answerSentence(page);
+    else if (s.waiting.startsWith("slot:")) {
       await page.evaluate((id) => (window as unknown as Harness).__ms.clickSlot(id), s.waiting.slice(5).split(",")[0]);
     } else if (s.waiting === "draw") {
       await page.evaluate(() => {
@@ -82,8 +77,9 @@ async function playUntil(page: Page, label: string, done: (s: State) => boolean 
         if (word && api.game.draw.isOpen) api.drawExample(word);
       });
     } else if (await next.isVisible()) await next.click({ timeout: 1500 }).catch(() => {});
-    await page.waitForTimeout(80);
-  }
+    return false;
+  }, { timeout: limit, intervals: [80], message: `HARNESS_PRECONDITION_FAILED - reached ${label}` }).toBe(true);
+  return lines;
 }
 
 /** Nothing of the visit is left behind: no bubble, prompt, drawing, held item or loose prop. */

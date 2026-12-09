@@ -6,6 +6,8 @@
  */
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { PHRASES } from "../../src/speech/phrases.ts";
+import { placeWords, sentenceBuilder, speechOptions } from "./englishHelpers.ts";
 
 type Strokes = number[][][];
 const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", import.meta.url), "utf8")) as Record<string, Strokes>;
@@ -45,9 +47,9 @@ async function step(page: Page, opts: { surpriseFirst?: boolean; seen: Set<strin
   }
   if (s.waiting === "ask") {
     const q = (await page.locator(".ask .q").textContent()) ?? "";
-    const cards = await page.locator(".ask .say-card").allTextContents();
-    if (cards.length === 1) {
-      const text = cards[0].replace("🔊", "").trim();
+    const options = await speechOptions(page);
+    if (options.length === 1) {
+      const text = PHRASES[options[0]].en;
       expect(await page.evaluate((t) => window.__ms.say(t), text)).toBe(true);
     } else {
       const yes = /pencil|eraser|notebook/i.test(q) && !/ruler|crayons|schoolbag/i.test(q);
@@ -142,30 +144,38 @@ test("Level 1 can be completed by speaking, with a funny surprise on the way", a
   }
 });
 
-test("the whole level works with the microphone switched off (tap mode)", async ({ page }) => {
+test("the first store request works with the microphone switched off", async ({ page }) => {
   await page.goto("/?e2e=1");
   await page.evaluate(() => localStorage.setItem("ms.save.v1", JSON.stringify({ v: 1, started: false, store: { steps: [], slots: {} }, settings: { mic: false, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false } })));
   const errors = await start(page);
-  // Click through Ms. Penny's first lines to the first prompt: "Do you have a pen?" among distractors.
-  const tStart = Date.now();
-  while ((await state(page)).waiting !== "ask") {
-    if (Date.now() - tStart > 90000) throw new Error("no prompt: " + JSON.stringify(await state(page)));
-    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  const builder = sentenceBuilder(page, "doYouHavePen");
+  await expect.poll(async () => {
+    if (await builder.isVisible()) return true;
     if (await next.isVisible()) await next.click({ timeout: 2000 }).catch(() => {});
-    else await page.waitForTimeout(100);
-  }
-  const cards = page.locator(".ask .say-card.tappable");
-  await expect(cards).toHaveCount(3);
-  await page.locator(".ask .say-card.tappable", { hasText: "Do you like pens?" }).click();
+    return false;
+  }, { timeout: 90_000, message: "HARNESS_PRECONDITION_FAILED - Penny's first sentence builder is open" }).toBe(true);
+  const words = await builder.locator("[data-test=sentence-bank] button[data-word]").evaluateAll((tiles) =>
+    tiles.map((tile) => (tile as HTMLElement).dataset.word!));
+  const target = ["Do", "you", "have", "a", "pen"];
+  const distractor = words.find((word) => !target.some((correct) => correct.toLowerCase() === word.toLowerCase()));
+  expect(distractor, "HARNESS_PRECONDITION_FAILED - the bank contains a distractor").toBeDefined();
+  await placeWords(page, [...target.slice(0, -1), distractor!]);
+  const check = builder.locator("[data-test=sentence-check]");
+  await expect(check, "HARNESS_PRECONDITION_FAILED - the distractor sentence can be checked").toBeEnabled();
+  await check.click();
+  const correction = page.locator(".ask:not(.hidden) [data-test=sentence-correction]");
+  await expect(correction).toBeVisible();
   expect((await state(page)).waiting).toBe("ask");
-  await page.locator(".ask .say-card.tappable", { hasText: "Do you have a pen?" }).click();
-  const t0 = Date.now();
-  while (!(await state(page)).steps.includes("pen")) {
-    if (Date.now() - t0 > 60000) throw new Error("pen step did not finish");
-    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+  await correction.locator("[data-test=sentence-acknowledge]").click();
+  await builder.locator(`[data-test=sentence-placed] button[data-word=${JSON.stringify(distractor)}]`).click();
+  await placeWords(page, ["pen"]);
+  await expect(check, "HARNESS_PRECONDITION_FAILED - the revised sentence can be checked").toBeEnabled();
+  await check.click();
+  await expect.poll(async () => {
+    if ((await state(page)).steps.includes("pen")) return true;
     if (await next.isVisible()) await next.click({ timeout: 2000 }).catch(() => {});
-    else await page.waitForTimeout(100);
-  }
-  // Yes/no questions are tappable too, and the truth still matters.
+    return false;
+  }, { timeout: 60_000 }).toBe(true);
   expect(errors).toEqual([]);
 });

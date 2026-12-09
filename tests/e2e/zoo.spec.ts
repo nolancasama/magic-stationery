@@ -7,7 +7,9 @@
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
+import { PHRASES } from "../../src/speech/phrases.ts";
 import { FRONT_FENCE_Z, GATE_GAP, type P2 } from "../../src/world/areas/zooLayout.ts";
+import { speechOptions } from "./englishHelpers.ts";
 
 type Strokes = number[][][];
 const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", import.meta.url), "utf8")) as Record<string, Strokes>;
@@ -138,8 +140,8 @@ async function step(page: Page) {
     return;
   }
   if (s.waiting === "ask") {
-    const cards = (await page.locator(".ask .say-card").allTextContents()).map((c) => c.replace("🔊", "").trim());
-    const text = cards.length === 1 ? cards[0] : cards.includes("Yes, I do.") ? "yes I do" : "I like pandas";
+    const options = await speechOptions(page);
+    const text = options.length === 1 ? PHRASES[options[0]].en : options.includes("likeYes") ? "yes I do" : "I like pandas";
     expect(await page.evaluate((t) => (window as unknown as { __ms: Api }).__ms.say(t), text), text).toBe(true);
     return;
   }

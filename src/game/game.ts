@@ -360,7 +360,17 @@ export class Game {
     });
     this.hud.buttons.insertBefore(this.wardrobe.button, this.hud.soundBtn);
     this.dialogue = new Dialogue(this.ui);
-    this.asker = new AskPrompt(this.ui, { micAllowed: () => this.save.settings.mic, japanese: () => this.save.settings.japanese });
+    this.asker = new AskPrompt(this.ui, {
+      micAllowed: () => this.save.settings.mic,
+      japanese: () => this.save.settings.japanese,
+      practice: (id) => this.save.english?.phrases[id],
+      recordPractice: (id, support) => {
+        const { phrases } = this.save.english ??= { phrases: {} };
+        const record = phrases[id] ??= { full: 0, partial: 0, none: 0 };
+        record[support] = Math.min(Number.MAX_SAFE_INTEGER, record[support] + 1);
+        this.persist();
+      }
+    });
     this.draw = new DrawPanel(this.ui, {
       guess: (d) => this.guess(d),
       japanese: () => this.save.settings.japanese,

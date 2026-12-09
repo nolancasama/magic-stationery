@@ -5,6 +5,7 @@ import { sampleBikeDesign } from "../../src/game/bike/samples.ts";
 import { defaults } from "../../src/game/save.ts";
 import { meetPoint } from "../../src/game/town/ownerLife.ts";
 import { BIKES, OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
+import { answerSentence, sentenceOption } from "./englishHelpers.ts";
 
 type Api = typeof window.__ms & { game: Game };
 type Life = { states: Record<string, string>; chatting: string[]; seated: string[]; log: string[] };
@@ -127,14 +128,9 @@ test("a click interrupts an outing: the owner talks, then walks home", async ({ 
   // She got up to talk (never turned round on the bench).
   expect((await at(page, "penny")).bench).toBeNull();
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-  // Each question has one right answer card: try them in turn (a wrong tap just asks again).
-  let pick = 0;
   await expect.poll(async () => {
     if (await page.evaluate(() => (window.__ms as unknown as Api).game.afterTalkState.npc === null)) return true;
-    const cards = page.locator(".ask .say-card.tappable");
-    const count = await cards.count();
-    const card = cards.nth(count ? pick++ % count : 0);
-    if (await card.isVisible()) await card.click({ timeout: 800 }).catch(() => {});
+    if (await sentenceOption(page).isVisible()) await answerSentence(page);
     else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
   }, { timeout: 90_000, intervals: [200, 300] }).toBe(true);

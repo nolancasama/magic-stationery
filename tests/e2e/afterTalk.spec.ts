@@ -2,7 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import { defaults } from "../../src/game/save.ts";
+import type { PhraseId } from "../../src/speech/phrases.ts";
 import { OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
+import { answerSentence, sentenceOption } from "./englishHelpers.ts";
 
 interface Api {
   game: Game;
@@ -64,12 +66,10 @@ async function finishStore(page: Page) {
     if (await complete.isVisible()) await complete.click();
     else if (s?.waiting === "ask") {
       const question = await page.locator(".ask .q").textContent() ?? "";
-      const cards = page.locator(".ask .say-card.tappable");
-      const answer = /My schoolbag!/i.test(question) ? "Here you are."
-        : /schoolbag/i.test(question) ? "No, I don't." : "Yes, I do.";
-      const card = await cards.count() === 1 ? cards.first()
-        : cards.filter({ hasText: answer }).first();
-      if (await card.isVisible()) await card.click().catch(() => {});
+      const answer = /My schoolbag!/i.test(question) ? "hereYouAre"
+        : /schoolbag/i.test(question) ? "noIDont" : "yesIDo";
+      if (await sentenceOption(page, answer).isVisible()) await answerSentence(page, answer);
+      else if (await sentenceOption(page).isVisible()) await answerSentence(page);
     } else if (s?.waiting.startsWith("slot:")) {
       expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.clickSlot(id), s.waiting.slice(5).split(",")[0])).toBe(true);
     } else if (s?.waiting === "draw") {
@@ -130,15 +130,21 @@ async function standNear(page: Page, who: Who) {
   }, { timeout: 10_000 }).toBe(true);
 }
 
-/** Advance lines; answer by tapping the card for `answer` (mic off). Ends when the talk ends. */
-async function finish(page: Page, answer?: string) {
+/** Advance lines and build `answer` when asked. Ends when the talk ends. */
+async function finish(page: Page, answer?: PhraseId | readonly PhraseId[]) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
-  const card = answer ? page.locator(".ask .say-card.tappable").filter({ hasText: new RegExp(`^${answer.replace(/[.?]/g, "\\$&")}`) }).first() : null;
+  const answers = answer === undefined ? [] : typeof answer === "string" ? [answer] : answer;
   await expect.poll(async () => {
     const s: Talk = await talkState(page);
     if (s.phase === "idle") return true;
-    if (card && await card.isVisible()) await card.click({ timeout: 800 }).catch(() => {});
-    else if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
+    let built = false;
+    for (const id of answers) {
+      if (!await sentenceOption(page, id).isVisible()) continue;
+      await answerSentence(page, id);
+      built = true;
+      break;
+    }
+    if (!built && await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
   }, { timeout: 25_000 }).toBe(true);
 }
@@ -187,7 +193,7 @@ test("a click on someone far away is acknowledged at once: a waiting bubble unti
   expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.cast[id as Who].moving, who)).toBe(false);
   await expect.poll(async () => (await talkState(page)).phase, { timeout: 15_000 }).not.toBe("approaching");
   expect(await bubbleShown(page)).toBe(false);
-  await finish(page, who === "yui" ? "Yes, I do." : undefined);
+  await finish(page, who === "yui" ? "likeYes" : undefined);
   expect(await bubbleShown(page)).toBe(false);
 
   // Taro's guide talk uses the same acknowledgment.
@@ -233,7 +239,7 @@ test("Penny stays through the store finale, moves outside after leaving, and giv
   const who = strollers.includes("yui") ? "yui" : strollers[0];
   await standNear(page, who);
   await clickPerson(page, who);
-  await finish(page, who === "yui" ? "Yes, I do." : undefined);
+  await finish(page, who === "yui" ? "likeYes" : undefined);
   expect(await rewardEvents(page)).toEqual([]);
   await expect.poll(() => page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.game.cast[id as Who].moving, who),
     { timeout: 20_000, message: "the stroller walks on after the talk" }).toBe(true);
@@ -271,7 +277,7 @@ test("Penny stays through the store finale, moves outside after leaving, and giv
   expect((await talkState(page)).available).toContain("ken");
   await standNear(page, "ken");
   await clickPerson(page, "ken");
-  await finish(page, "Yes, I do.");
+  await finish(page, "yesIDo");
   await leaveRoom(page);
 
   // Outdoor owners use the same immediate approach acknowledgment and reward challenge.
@@ -285,12 +291,12 @@ test("Penny stays through the store finale, moves outside after leaving, and giv
     return false;
   }, { timeout: 20_000 }).toBe(true);
   await expect(page.locator(".ask .q")).toContainText("Do you have a pencil?");
-  await finish(page, "Yes, I do.");
+  await finish(page, "yesIDo");
   expect((await talkState(page)).earned).toEqual(["pencilHat"]);
   expect(await rewardEvents(page)).toEqual(["reward:pencilHat"]);
   await expect.poll(async () => (await talkState(page)).available.includes("penny"), { timeout: 10_000 }).toBe(true);
   await clickPerson(page, "penny");
-  await finish(page, "Yes, I do.");
+  await finish(page, "yesIDo");
   expect(await rewardEvents(page)).toEqual(["reward:pencilHat"]);
 
   // Wardrobe: wear it; it is saved.
@@ -382,6 +388,8 @@ test("restored Toy Store and Graphics Shop owners talk and give their reward onc
   });
   // Owners' outings (townLife.spec) are off here: this test is about the talk and the reward.
   await page.evaluate(() => { (window as unknown as { __ms: Api }).__ms.game.ownerOutingsFree = false; });
+  // The debug panel would cover the sentence builder's word tiles.
+  await page.locator("[data-test=debug] .dbg-head").click();
 
   for (const { place, who, reward, first, later } of [
     { place: "toys", who: "tomo", reward: "toyCrown", first: "My shop is full of toys again!", later: "My toy store is full again!" },
@@ -405,7 +413,8 @@ test("restored Toy Store and Graphics Shop owners talk and give their reward onc
     const line = page.locator(".dialogue:not(.hidden) .en");
     await expect(line).toHaveText(first);
     await page.screenshot({ path: `.ai/s2-shots/nav/${who}-talking.png` });
-    await finish(page, "Yes, I do.");
+    // "Do you like toys?" (likeYes) or "Do you have…?" (yesIDo): both are "Yes, I do."
+    await finish(page, ["yesIDo", "likeYes"]);
     expect((await talkState(page)).earned.filter((id) => id === reward)).toEqual([reward]);
     expect((await rewardEvents(page)).filter((event) => event === `reward:${reward}`)).toHaveLength(1);
 

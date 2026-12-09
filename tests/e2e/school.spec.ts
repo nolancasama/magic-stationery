@@ -9,7 +9,9 @@
 import fs from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
+import { PHRASES } from "../../src/speech/phrases.ts";
 import { CLASS_CHAIRS } from "../../src/world/areas/classroom.ts";
+import { speechOptions } from "./englishHelpers.ts";
 
 type Strokes = number[][][];
 const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", import.meta.url), "utf8")) as Record<string, Strokes>;
@@ -59,9 +61,9 @@ async function step(page: Page, seen: Set<string>) {
     return;
   }
   if (s.waiting === "ask") {
-    const cards = (await page.locator(".ask .say-card").allTextContents()).map((c) => c.replace("🔊", "").trim());
+    const options = await speechOptions(page);
     let text: string;
-    if (cards.length === 1) text = cards[0];
+    if (options.length === 1) text = PHRASES[options[0]].en;
     else if (!s.school.steps.includes("time")) {
       // Answer the first time question wrongly once: the clock says eight.
       text = seen.has("wrongTime") ? "it's eight o'clock" : "it's seven o'clock";

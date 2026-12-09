@@ -3,6 +3,8 @@ import type { Game } from "../../src/game/game.ts";
 import {
   GLYPH_KEYS, SCHOOL_SLOT_KEYS, SCHOOL_STEPS, SLOT_KEYS, STORE_STEPS, ZOO_SLOT_KEYS, ZOO_STEPS
 } from "../../src/game/save.ts";
+import { PHRASES } from "../../src/speech/phrases.ts";
+import { speechOptions } from "./englishHelpers.ts";
 
 interface MarketApi {
   state(): { area: string | null; waiting: string; dialogue: string | null; model: number };
@@ -71,7 +73,7 @@ test("Level 4 restores the market and accepts each handoff on the first answer",
       }
     }
     if (s.waiting === "ask") {
-      const cards = (await page.locator(".ask .say-card").allTextContents()).map((c) => c.replace("🔊", "").trim());
+      const cards = (await speechOptions(page)).map((id) => PHRASES[id].en);
       const text = answers.shift();
       if (!text) throw new Error("Unexpected prompt with cards " + cards.join(", "));
       expect(cards).toContain(text);

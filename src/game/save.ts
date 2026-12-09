@@ -4,6 +4,8 @@
  */
 
 import { sanitizeArt, type Art } from "../draw/art.ts";
+import { PHRASES, type PhraseId } from "../speech/phrases.ts";
+import type { PhrasePractice } from "../speech/support.ts";
 import { postgameDefaults, sanitizePostgame, type FlowerBook, type PostgameSave } from "./postgame.ts";
 import { OLD_REWARD_IDS, REWARDS, type RewardId } from "./afterTalk.ts";
 
@@ -217,6 +219,7 @@ export interface SaveData {
   graphics: GraphicsSave;
   /** Postgame town restoration (2026-12-04, `postgame.ts`); old saves get the defaults. */
   postgame: PostgameSave;
+  english?: { phrases: Partial<Record<PhraseId, PhrasePractice>> };
   settings: Settings;
   rewards?: { earned: RewardId[]; worn: RewardId[] };
 }
@@ -235,6 +238,7 @@ export function defaults(): SaveData {
     toys: { steps: [], slots: {}, designs: {}, shown: {}, kendama: 0, records: {} },
     graphics: { steps: [], slots: {}, sign: null, designs: {}, shown: {}, shirt: null },
     postgame: postgameDefaults(),
+    english: { phrases: {} },
     rewards: { earned: [], worn: [] },
     settings: { mic: true, help: "normal", japanese: true, slowVoice: false, music: true, sfx: true, touchpadPen: false }
   };
@@ -263,6 +267,20 @@ function rewardIds(value: unknown): RewardId[] {
   if (!Array.isArray(value)) return [];
   const ids = value.map((id) => (typeof id === "string" ? OLD_REWARD_IDS[id] ?? id : id));
   return [...new Set(ids.filter((id): id is RewardId => typeof id === "string" && Object.hasOwn(REWARDS, id)))];
+}
+
+function sanitizeEnglish(raw: unknown): NonNullable<SaveData["english"]> {
+  const phrases: Partial<Record<PhraseId, PhrasePractice>> = {};
+  const records = raw && typeof raw === "object" && "phrases" in raw ? raw.phrases : null;
+  if (records && typeof records === "object" && !Array.isArray(records)) {
+    const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    for (const [id, record] of Object.entries(records)) {
+      if (!Object.hasOwn(PHRASES, id) || !record || typeof record !== "object" || Array.isArray(record)) continue;
+      const { full, partial, none } = record as Record<string, unknown>;
+      phrases[id as PhraseId] = { full: count(full), partial: count(partial), none: count(none) };
+    }
+  }
+  return { phrases };
 }
 
 /** Rebuild a save from untrusted JSON, keeping only valid fields. */
@@ -320,6 +338,7 @@ export function sanitize(raw: unknown): SaveData {
     if (rec && typeof rec === "object") for (const k of TOY_KINDS) if (typeof rec[k] === "number" && Number.isFinite(rec[k]) && (rec[k] as number) >= 0) t.records[k] = rec[k] as number;
   }
   out.postgame = sanitizePostgame(r.postgame);
+  out.english = sanitizeEnglish(r.english);
   const gfx = r.graphics as Record<string, unknown> | undefined;
   if (gfx && typeof gfx === "object") {
     const g = out.graphics;

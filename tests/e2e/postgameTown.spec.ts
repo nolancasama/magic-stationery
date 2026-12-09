@@ -4,7 +4,9 @@ import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
+import type { PhraseId } from "../../src/speech/phrases.ts";
 import { BEDS, BUS_STOP } from "../../src/world/areas/townLayout.ts";
+import { answerSentence } from "./englishHelpers.ts";
 
 const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
 type Api = typeof window.__ms & { game: Game };
@@ -36,30 +38,25 @@ async function standAt(page: Page, x: number, z: number) {
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt), { message: precondition(`a town prompt near ${x}, ${z}`) }).not.toBeNull();
 }
 
-/** Play the running activity: advance lines, tap the answer, draw when asked, pick menu items. */
-async function drive(page: Page, o: { answer?: string; draw?: () => Promise<void>; menu?: string; timeout?: number } = {}) {
+/** Play the running activity: advance lines, build the answer, draw when asked, pick menu items. */
+async function drive(page: Page, o: { answer?: PhraseId; draw?: () => Promise<void>; menu?: string; timeout?: number } = {}) {
   const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
   let drawn = false;
   await expect.poll(async () => {
     const s = await page.evaluate(() => {
       const g = (window.__ms as unknown as Api).game;
       // In town the idle place wait stays set under an activity: ask the panels directly.
-      const ask = !!document.querySelector(".ask:not(.hidden) .say-card");
-      return { active: g.townSpotState.active, waiting: g.draw.isOpen ? "draw" : ask ? "ask" : "" };
+      return { active: g.townSpotState.active, waiting: g.draw.isOpen ? "draw" : g.asker.open ? "ask" : "" };
     });
     if (!s.active) return true;
     if (o.menu && await page.locator(`[data-test=${o.menu}]`).isVisible()) { await page.locator(`[data-test=${o.menu}]`).click(); return false; }
     if (s.waiting === "draw" && o.draw && !drawn) {
       drawn = true;
       await o.draw();
-      // Wait for the submitted panel to close or move on before the next step is judged.
-      await page.waitForTimeout(400); // timed: the panel's finish animation
       return false;
     }
     if (s.waiting === "ask") {
-      const cards = page.locator(".ask .say-card.tappable");
-      const card = o.answer ? cards.filter({ hasText: o.answer }).first() : cards.first();
-      if (await card.isVisible()) await card.click({ timeout: 800 }).catch(() => {});
+      await answerSentence(page, o.answer);
       return false;
     }
     if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
@@ -194,7 +191,7 @@ test("the missing cat: scribble refused, cat accepted, roof cat and coloured hou
   await page.keyboard.press("Space");
   let refused = false;
   await drive(page, {
-    answer: "What does it look like?",
+    answer: "whatDoesItLookLike",
     draw: async () => {
       // A scribble first: the panel must stay open with feedback.
       await page.evaluate(() => {
@@ -220,7 +217,7 @@ test("the missing cat: scribble refused, cat accepted, roof cat and coloured hou
   expect((await levels(page)).catHouse).toBe(1);
   await standAt(page, -13.9, 5.6);
   await page.keyboard.press("Space");
-  await drive(page, { answer: "It's on the roof!" });
+  await drive(page, { answer: "itsOnTheRoof" });
   expect(await page.evaluate(() => {
     let n = 0;
     (window.__ms as unknown as Api).game.town.scene.traverse((o) => { if (o.name === "roof-cat") n++; });

@@ -6,8 +6,9 @@ import type { Game } from "../../src/game/game.ts";
 import { MAX_DESIGNS, SLOT_KEYS, STORE_STEPS, TOY_KINDS, type ToyKind, type ToySave } from "../../src/game/save.ts";
 import { exchanges } from "../../src/game/orderTalk.ts";
 import { TOY_TALKS } from "../../src/game/shopOrders.ts";
-import { PHRASES } from "../../src/speech/phrases.ts";
+import type { PhraseId } from "../../src/speech/phrases.ts";
 import { doorInside } from "../../src/world/areas/room.ts";
+import { answerSentence, sentenceOption } from "./englishHelpers.ts";
 // @ts-expect-error The standalone screenshot script is JavaScript.
 import { captureToyShot } from "../../scripts/shops-shots.mjs";
 
@@ -173,11 +174,9 @@ async function line(page: Page, english: string) {
   await next.click();
 }
 
-async function answer(page: Page, text: string, tap = false) {
-  const card = page.locator(`.ask:not(.hidden) .say-card${tap ? ".tappable" : ""}`).filter({ hasText: text });
-  await throughDialogue(page, () => card.isVisible(), `speaking card ${text}`);
-  if (tap) await card.click();
-  else expect(await page.evaluate((text) => (window as unknown as Harness).__ms.say(text), text), text).toBe(true);
+async function answer(page: Page, id: PhraseId) {
+  await throughDialogue(page, () => sentenceOption(page, id).isVisible(), `the builder offers ${id}`);
+  await answerSentence(page, id);
 }
 
 /** Enter by clicking the actual Toy Store building on the town map. */
@@ -266,7 +265,7 @@ async function openBody(page: Page, kind: ToyKind, capture = false) {
   const questions = exchanges(talk);
   expect(questions.map(({ detail }) => detail)).toEqual(["product", "colour"]);
   for (const step of questions) {
-    await answer(page, PHRASES[step.question].en);
+    await answer(page, step.question);
     await line(page, step.answer[0]);
   }
   const swatch = `toy-colour-${order.colour}`;
@@ -290,7 +289,7 @@ async function openBody(page: Page, kind: ToyKind, capture = false) {
 }
 
 async function playOrder(page: Page, kind: ToyKind) {
-  await answer(page, kind === "kendama" ? "Yes, I can" : "Yes, it can", kind === "car");
+  await answer(page, kind === "kendama" ? "yesICan" : "yesItCan");
   await throughDialogue(page, async () => (await currentStage(page))?.kind === kind, `${kind} activity is open`);
   expect((await saved(page)).designs[kind], "an order saves after playing and handing it over").toBeUndefined();
 }
@@ -362,8 +361,8 @@ async function startOrder(page: Page, kind: ToyKind) {
 }
 
 async function finishOrder(page: Page, kind: ToyKind, { art, species }: { art: Art; species?: string }, last = false) {
-  await answer(page, "Here you are.");
-  await answer(page, "You're welcome!");
+  await answer(page, "hereYouAre");
+  await answer(page, "youreWelcome");
   if (last) {
     await line(page, "Wonderful! My toy store is full!");
     await line(page, "Now you can make your own toys!");
@@ -575,10 +574,10 @@ async function commandPlush(page: Page) {
   expect(hop!.lift, precondition("the plush is off the floor")).toBeGreaterThan(40);
   await advance(page, 2);
   // Any command works: the child chooses (Jump first here, which the old fixed order refused).
-  for (const command of ["Jump!", "Turn!", "Walk!"]) {
-    await answer(page, command, command === "Jump!");
+  for (const command of ["jump", "turn", "walk"] as const) {
+    await answer(page, command);
     await stageIs(page, "plush", "animating");
-    if (command === "Walk!") {
+    if (command === "walk") {
       await advance(page, 0.35);
       await expect.poll(() => currentStage(page), { message: precondition("the plush is walking") })
         .toMatchObject({ animation: "waddle" });
@@ -733,7 +732,7 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
   await page.mouse.click(tomo!.x, tomo!.y);
   await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.npc),
     { message: "Clicking Tomo starts his conversation while the shelf picker waits" }).toBe("tomo");
-  await answer(page, "Yes, I do.");
+  await answer(page, "yesIDo");
   await throughDialogue(page, () => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.earned.includes("toyCrown")),
     "the Toy Crown conversation finished");
   await throughDialogue(page, () => page.evaluate(() => (window as unknown as Harness).__ms.game.afterTalkState.phase === "idle"), "talk ended");
