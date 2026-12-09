@@ -209,3 +209,33 @@
   .bike-header h2 .ja { display: block; margin: 4px 0 0; }
   .bike-frame-example { order: 3; }
 }
+
+/* Reserve the same workspace in every stage, including the layer header. */
+.bike-designer {
+  box-sizing: border-box;
+  width: min(1136px, calc(100vw - 20px));
+  height: calc(100dvh - 20px);
+  max-height: none;
+  padding: 10px;
+  overflow: hidden;
+}
+.bike-header { height: 84px; margin: 0; gap: 8px; }
+.bike-header-actions, .bike-navigation { display: flex; flex: none; gap: 6px; align-items: center; }
+.bike-instruction { flex: 1; min-width: 0; }
+.bike-header h2 { font-size: 16px; line-height: 1.2; }
+.bike-header h2 .ja { display: block; margin: 4px 0 0; font-size: 12px; }
+.bike-step { display: block; margin-bottom: 4px; }
+.bike-button { min-height: 44px; }
+.bike-navigation .primary { min-width: 110px; background: #704abb; border-color: #704abb; color: white; }
+.bike-workbench { height: calc(100% - 84px); grid-template-columns: minmax(0, 1fr) 215px; gap: 12px; }
+.bike-editor { min-width: 0; }
+.bike-paper { width: min(100%, calc((100dvh - 260px) * 1.90476)); }
+.bike-region-headers { height: 80px; box-sizing: border-box; }
+.bike-ink-actions { align-content: center; padding: 2px 3px; }
+.bike-pen-tools { margin-top: 6px; gap: 4px; }
+.bike-pen-tools button:not(.bike-button), .bike-pen-tools input { width: 44px; height: 44px; }
+.bike-handle { width: 44px; height: 44px; }
+.bike-sidebar { display: block; max-height: 100%; overflow-y: auto; }
+.bike-sidebar > * { margin-bottom: 8px; }
+.bike-problems button { min-height: 44px; }
+.bike-navigation .primary .ja { color: #efe6ff; }

@@ -39,9 +39,9 @@ interface DesignerOptions {
 }
 
 const STEPS = {
-  1: ["Draw the wheels!", "タイヤを かこう！", "Draw a closed outline on each side. Drag the dots to move the hubs.", "りょうがわに つながった わを かこう。 てんを うごかすと タイヤの ちゅうしんを えらべるよ。"],
-  2: ["Draw the frame!", "フレームを かこう！", "Draw only the frame. Don't draw the seat or handlebars. You'll add them next!", "フレームだけ かこう！サドルと ハンドルは かかないでね。つぎに うごかして つけるよ！"],
-  3: ["Seat and handlebars", "サドルと ハンドル", "Drag the seat and handlebars onto your frame!", "サドルと ハンドルを フレームの うえに うごかそう！"]
+  1: ["Draw two wheels!", "タイヤを 2つ かこう！"],
+  2: ["Draw the frame! Don't draw the seat or handlebars. You'll add them next!", "フレームを かこう！サドルと ハンドルは かかないでね。つぎに つけるよ！"],
+  3: ["Drag the seat and handlebars onto your bicycle!", "サドルと ハンドルを じてんしゃに つけよう！"]
 };
 /** Stage 2 example (2026-12-07): two wheels and a frame, no seat or handlebars. A guide, not a template. */
 const FRAME_EXAMPLE = `<svg viewBox="0 0 100 60" aria-hidden="true">
@@ -210,7 +210,7 @@ class BikeDesigner {
     this.stage = stage;
     if (stage === 3) this.checked = true;
     this.dialog.dataset.stage = String(stage);
-    const [title, translation, tip, tipJa] = STEPS[stage];
+    const [title, translation] = STEPS[stage];
     const help = this.button("Help", "ヒント", "help", () => {
       this.help = !this.help;
       help.setAttribute("aria-pressed", String(this.help));
@@ -218,10 +218,10 @@ class BikeDesigner {
     });
     help.setAttribute("aria-pressed", String(this.help));
     const layers = stage === 1 ? ["rear", "front"] as const : ["frame"] as const;
-    const paper = h("div", { class: "bike-paper" }, stage === 3 ? null : h("div", {
+    const paper = h("div", { class: "bike-paper" }, h("div", {
       class: "bike-region-headers", "data-test": "bike-region-headers",
       style: { gridTemplateColumns: stage === 1 ? `${100 * bikeRegionSplit(this.w) / this.w}% 1fr` : "1fr" }
-    }, ...layers.map((layer) => this.inkActions(layer))), this.board);
+    }, ...(stage === 3 ? [] : layers.map((layer) => this.inkActions(layer)))), this.board);
     const panel = h("div", { class: "bike-editor" }, paper);
     if (stage !== 3) panel.append(this.penTools(), this.padHint);
     const engineering = this.button("Engineering view", "しくみを みる", "engineering", () => {
@@ -233,21 +233,22 @@ class BikeDesigner {
     engineering.setAttribute("aria-controls", "bike-metrics");
     this.metrics.id = "bike-metrics";
     const sidebar = h("aside", { class: "bike-sidebar" },
+      stage === 2 ? h("figure", { class: "bike-frame-example", "data-test": "bike-frame-example" },
+        h("div", { html: FRAME_EXAMPLE }), h("figcaption", {}, "Example: any frame shape is OK", ja("れい：どんな かたちでも いいよ"))) : null,
       h("figure", { class: "bike-preview" }, h("figcaption", {}, "Bike preview", ja("じてんしゃの プレビュー")), this.preview),
       this.problems, stage === 3 ? engineering : null, this.metrics);
-    const back = stage > 1 ? this.button("Back", "もどる", "back", () => this.show(stage === 3 ? 2 : 1)) : null;
+    const back = this.button("Back", "もどる", "back", () => this.show(stage === 3 ? 2 : 1));
+    back.disabled = stage === 1;
     const next = stage < 3
       ? this.button("Next", "つぎへ", "next", () => this.show(stage === 1 ? 2 : 3), "primary")
       : this.endButton;
     this.dialog.replaceChildren(
       h("header", { class: "bike-header" },
-        h("div", {}, h("h2", { id: "bike-heading", tabindex: "-1" }, title, ja(translation)), h("p", { "data-test": "bike-tip" }, tip, ja(tipJa))),
-        stage === 2 ? h("figure", { class: "bike-frame-example", "data-test": "bike-frame-example" },
-          h("div", { html: FRAME_EXAMPLE }), h("figcaption", {}, "Example: any frame shape is OK", ja("れい：どんな かたちでも いいよ"))) : null,
-        h("div", { class: "bike-header-actions" }, stage !== 3 ? help : null, this.button("Cancel", "やめる", "cancel", () => this.close(null)))
+        h("div", { class: "bike-header-actions" }, help, this.button("Cancel", "やめる", "cancel", () => this.close(null))),
+        h("div", { class: "bike-instruction" }, h("span", { class: "bike-step", "aria-label": `Step ${stage} of 3` }, `STEP ${stage}/3`), h("h2", { id: "bike-heading", tabindex: "-1", "data-test": "bike-tip" }, title, ja(translation))),
+        h("div", { class: "bike-navigation" }, back, next)
       ),
-      h("div", { class: "bike-workbench" }, panel, sidebar),
-      h("footer", { class: "bike-footer" }, back, h("span", { class: "bike-step", "aria-label": `Step ${stage} of 3` }, `${stage} / 3`), next)
+      h("div", { class: "bike-workbench" }, panel, sidebar)
     );
     this.refresh();
     if (this.dialog.open) this.dialog.querySelector<HTMLElement>("#bike-heading")?.focus({ preventScroll: true });

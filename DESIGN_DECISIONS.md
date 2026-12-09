@@ -1444,3 +1444,5 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
   Reuse across places uses existing conversations only (no new dialogues this pass).
 - **Bicycle designer:** accepted as written (toolbar above the canvas, Next/Back/Test Ride top right, secondary
   sidebar, no gameplay change).
+  The layer Undo/Clear header remains above the drawing surface; its space is reserved on every stage so the
+  canvas stays fixed. The frame example moves into the independently scrolling sidebar with preview and feedback.

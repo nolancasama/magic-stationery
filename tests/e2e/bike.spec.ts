@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
 import { sampleBikeDesign } from "../../src/game/bike/samples.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
@@ -77,6 +78,57 @@ async function playUntil(page: Page, until: () => Promise<boolean>, click: strin
     return false;
   }, { timeout, message, intervals: [200, 300] }).toBe(true);
 }
+
+test("designer navigation and drawing workspace stay in view at each viewport", async ({ page }) => {
+  test.setTimeout(180_000);
+  await start(page, true);
+  await standByBike(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt), { message: precondition("bike prompt") }).toBe("bike");
+  await page.keyboard.press("Space");
+  const designer = page.locator("[data-test=bike-designer]");
+  await playUntil(page, () => designer.isVisible(), [], 90_000, precondition("designer opened"));
+  const shots = process.env.MS_BIKE_UI_SHOTS;
+  if (shots) await mkdir(shots, { recursive: true });
+  const instructions = ["Draw two wheels!", "Draw the frame! Don't draw the seat or handlebars. You'll add them next!", "Drag the seat and handlebars onto your bicycle!"];
+  for (const [width, height] of [[1366, 768], [1280, 720], [1024, 768], [1366, 600]]) {
+    await page.setViewportSize({ width, height });
+    for (let stage = 1; stage <= 3; stage++) {
+      await expect(designer, precondition(`stage ${stage} open`)).toHaveAttribute("data-stage", String(stage));
+      const instruction = page.locator("[data-test=bike-tip]");
+      await expect(instruction).toContainText(instructions[stage - 1]);
+      const selectors = ["bike-tip", "bike-help", "bike-back", stage === 3 ? "bike-test-ride" : "bike-next"];
+      const geometry = await page.evaluate((selectors) => {
+        const rect = (el: Element) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+        return { canvas: rect(document.querySelector('[data-test="bike-canvas"]')!), controls: selectors.map((s) => rect(document.querySelector(`[data-test="${s}"]`)!)), scroll: document.scrollingElement!.scrollTop };
+      }, selectors);
+      expect(geometry.scroll).toBe(0);
+      for (const [index, box] of geometry.controls.entries()) {
+        expect(box.x).toBeGreaterThanOrEqual(0); expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width); expect(box.bottom).toBeLessThanOrEqual(height);
+        expect(box.bottom).toBeLessThanOrEqual(geometry.canvas.y);
+        if (index > 0) { expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
+      }
+      expect(geometry.canvas.bottom).toBeLessThanOrEqual(height);
+      if (stage < 3) {
+        for (const name of ["bike-tool-pen", "bike-tool-eraser", "bike-rear-undo"].slice(0, stage === 1 ? 3 : 2)) {
+          const box = await page.locator(`[data-test=${name}]`).boundingBox();
+          expect(box, precondition(`${name} visible`)).not.toBeNull();
+          expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+        }
+      }
+      if (shots && ((width === 1366 && height === 768) || (stage === 3 && (width === 1024 || height === 600))))
+        await page.screenshot({ path: `${shots}/stage-${stage}-${width}x${height}.png` });
+      if (stage < 3) await page.locator("[data-test=bike-next]").click();
+    }
+    if (width !== 1366 || height !== 600) {
+      await page.locator("[data-test=bike-back]").click();
+      await page.locator("[data-test=bike-back]").click();
+    }
+  }
+  await expect(page.locator("[data-test=bike-test-ride]"), precondition("seeded bike is rideable")).toBeEnabled();
+  await page.locator("[data-test=bike-test-ride]").click();
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 20_000 }).toBe("test");
+});
 
 test("the bike is locked before the festival and only the first bike is grey", async ({ page }) => {
   await start(page, false);
@@ -175,14 +227,14 @@ test("an incomplete saved bicycle cannot be test-ridden and shows what to fix", 
   // Stage 2 says to draw only the frame: the seat and handlebars are premade (2026-12-07).
   await expect(designer).toHaveAttribute("data-stage", "2");
   const tip = page.locator("[data-test=bike-tip]");
-  await expect(tip).toContainText("Draw only the frame. Don't draw the seat or handlebars. You'll add them next!");
+  await expect(tip).toContainText("Draw the frame! Don't draw the seat or handlebars. You'll add them next!");
   await expect(tip).toContainText("サドルと ハンドルは かかないでね");
   await expect(page.locator("[data-test=bike-frame-example]")).toBeVisible();
   await expect(page.locator("[data-test=bike-frame-example]")).toContainText("Example");
   if (process.env.MS_SHOTS) await designer.screenshot({ path: `${process.env.MS_SHOTS}/bike-frame-stage.png` });
   await page.locator("[data-test=bike-next]").click();
   await expect(designer, precondition("designer entered the fittings stage")).toHaveAttribute("data-stage", "3");
-  await expect(tip).toContainText("Drag the seat and handlebars onto your frame!");
+  await expect(tip).toContainText("Drag the seat and handlebars onto your bicycle!");
   await expect(page.locator("[data-test=bike-frame-example]")).toHaveCount(0);
   await expect(page.locator("[data-test=bike-test-ride]")).toBeDisabled();
   const problems = page.locator("[data-test=bike-problems]");
