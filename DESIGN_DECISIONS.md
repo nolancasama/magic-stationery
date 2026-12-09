@@ -1383,3 +1383,64 @@ User plan (9 parts), reviewed by Claude and accepted with these changes:
 with the saved strokes. The preview is a canvas in the existing menu dialog. Revising from it restores the exact
 paper strokes and fills, while “Change My Bus” fits the saved art into the body guide. If an old visit is still
 running when a redesign is accepted, it completes the passenger exchange before the new bus takes over.
+
+## 2026-12-09 — Plan review: Four Seasons Town (debug-only expansion)
+
+User plan (24 sections), reviewed by Claude. Accepted in concept; changed and scoped as follows.
+- **Isolation = `?debug=1` gate, merged to `main`.** The debug version is the same GitHub Pages build opened with
+  `?debug=1`, and the user asked for the work to be pushed live. Keeping it on an unmerged branch (as the plan
+  says) would make it unreachable, so it is developed on branch `fs-town` and merged with this isolation:
+  - Everything lives under `src/seasons/` and is reached only through `import()` when `?debug=1` is set **and**
+    the debug panel's "Four Seasons Town (experimental)" toggle is on. A normal load never fetches the chunk.
+  - Its save is a separate key, `ms.seasons.v1`, read only in that mode. `ms.save.v1` gains no field, so a
+    classroom save cannot carry expansion state and direct navigation (`?scene=seasons` etc.) is refused without the
+    flag.
+  - The standard bus sequence is untouched. The golden star, driver question and boarding run only when the flag is
+    on, after the existing restoration sequence has finished.
+  *Rejected:* a separate deploy (needs new hosting); an unmerged branch (cannot be played on the live debug URL).
+- **Recognition labels (verified in `public/models/sketch-model.bin`, 138 classes):** sun, moon, star, cloud,
+  rainbow, lightning, snowflake, snowman, mountain, house, tree, flower, leaf, umbrella, calendar, candle,
+  strawberry, watermelon, grapes, apple, pear, blueberry, broccoli, carrot, onion, peas, potato, mushroom, ice cream.
+  **Not in the model:** rain, hail, firework, asparagus, Christmas tree, Danjiri, dango, kakigori. Rain is a
+  contextual mission (cloud / line / squiggle with drops is accepted inside the rain mission); hail is a circle in
+  the hail mission.
+- **This delivery = Phase 1 plus a vertical slice of Phases 2–3**, because six phases cannot be reviewed in one change:
+  bus access and return, wide camera with ~1/3 sky, desaturated town with outlines, creator signs, Cal the Calendar
+  Robot (first encounter, month numeral + calendar, "It's April." / "It's spring."), compact HUD, Sunny the Weather
+  Robot with sun, cloud, rain, snowflake, lightning, rainbow drawings, a shared instanced particle engine (rain, snow,
+  petals, leaves), snow accumulation, three drawable mountain ridges with seasonal colours, four house lots built
+  from a front drawing in parts (walls, roof, door, windows) into extruded 3D with a door that opens, and four seasonal
+  tree spots. The first season is complete after: Cal, one weather drawing, one mountain, one house, one tree.
+  Completing it unlocks calendar travel. **Deferred to later passes:** agriculture, park, vendors, imports of
+  original-town creations, NPC daily routines, the four celebrations, 3D backpacks, hail, day/night beyond lit windows.
+- **Doors:** the door's own outline is cut from the wall and extruded. Tall shapes get a side hinge; round or
+  wide-low shapes slide/lift. "It's too small!" is shown below a minimum clear width and height measured in metres.
+  Full NPC navigation through doors waits for the routines pass; this pass places the nav points on both sides.
+- **Season look** uses real material/colour sets per season, saved tree drawings and snow coverage, never a global
+  filter (as in the plan).
+
+## 2026-12-09 — Plan review: English learning improvements + bicycle designer UI
+
+User plan (7 parts), reviewed by Claude. Accepted with these changes:
+- **Sentence building replaces one-tap sentences** in every tap rescue (mic off, no recogniser, permission/hardware
+  error, after genuine misses). Tiles come from the phrase's own `en` text in `speech/phrases.ts` (no second
+  sentence list). Final punctuation is not a tile (it is added automatically and never judged). Distractors are
+  at most two words taken from the phrase's existing `distractors`. Check is explicit; nothing auto-submits.
+  Choice prompts first ask for the meaning (Yes / No, or the keyword chip such as "soccer"), then the sentence for
+  that choice; every valid choice is accepted. "Type my answer" is an optional toggle, never the only route. The
+  teacher's existing mic-off switch is the alternative response mode (no new setting).
+- **Corrective feedback only for built or typed answers.** Speech misses keep the current forgiving flow and never
+  get a grammar lesson (a mishearing is not an error). Categories: word order (same words), wrong word (shows the
+  scene's word), plural after a number, wrong answer pattern (e.g. "Yes, I can." to "Do you have…?"), wrong time
+  (the clock's hands explained, highlighted in the scene where the level provides the clock), and wrong scene fact.
+  Preferences are never corrected. **Acknowledgement is an action, not a timer:** the child taps the highlighted
+  correct word or tile in the example to close it; answer controls are disabled while it shows; clicks that
+  arrive before it appears do not count. The same error again gets a one-line hint and the first tiles placed.
+- **Speaking support levels** are saved per phrase in a new optional `english` section of `ms.save.v1` (counts of
+  prompts completed with full sentence shown / partial / none). Old saves default to empty. Learn the first time;
+  Practice (sentence frame with a blank) after one completion; Remember (goal only, e.g. "Ask for a pen!") after
+  two, and only for phrases that have an authored goal and frame. Hints: 1 = starter, 2 = full sentence, 3 = audio
+  model, all available at once from a Hint button. A keyword match records "recalled", never "mastered".
+  Reuse across places uses existing conversations only (no new dialogues this pass).
+- **Bicycle designer:** accepted as written (toolbar above the canvas, Next/Back/Test Ride top right, secondary
+  sidebar, no gameplay change).
