@@ -11,7 +11,7 @@ import { growIntoLines, interior } from "./fill.ts";
 export interface Silhouette {
   /** Outer outlines in art units (y down), largest first. */
   outlines: Point[][];
-  /** False when the lines enclose too little: `outlines` is then one cut-out round the drawing. */
+  /** False when the lines enclose too little of the drawing's hull. */
   closed: boolean;
   /** Is this point (art units) part of the body? */
   covers(x: number, y: number): boolean;
@@ -25,7 +25,7 @@ const CLOSED_SHARE = 0.45;
 /** Detached bits smaller than this share of the biggest piece are not worth their own body. */
 const MIN_PIECE = 0.004;
 
-export function silhouette(art: Art): Silhouette | null {
+export function silhouette(art: Art, opts: { preservePieces?: boolean } = {}): Silhouette | null {
   const cell = Math.max(art.w, art.h) / GRID;
   const pad = GAP + 2;
   const W = Math.ceil(art.w / cell) + pad * 2, H = Math.ceil(art.h / cell) + pad * 2;
@@ -58,7 +58,8 @@ export function silhouette(art: Art): Silhouette | null {
   for (let i = 0; i < mask.length; i++) if (thin[i] || inside[i]) { mask[i] = 1; area++; }
   const around = hull(ink);
   const closed = area >= polygonArea(around) * CLOSED_SHARE;
-  if (!closed) mask = fillPolygon(around, W, H);
+  // Separate small windows can leave most of the drawing's hull empty.
+  if (!closed && !opts.preservePieces) mask = fillPolygon(around, W, H);
   const traced = trace(mask, W, H).map((loop) => ({ loop, area: polygonArea(loop) })).sort((a, b) => b.area - a.area);
   if (!traced.length) return null;
   const outlines = traced.filter((t) => t.area >= traced[0].area * MIN_PIECE && t.area > 4)

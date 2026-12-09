@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Four Seasons Town — Generator Preview</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #faf8f1; color: #283b35; font: 15px/1.35 system-ui, sans-serif; }
+      main { max-width: 1440px; position: relative; margin: auto; padding: 20px 34px 22px; }
+      header { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; border-bottom: 1px solid #c6cbbd; padding-bottom: 9px; }
+      h1 { margin: 0; font: 600 39px/1.15 Georgia, serif; letter-spacing: -0.035em; }
+      header p { margin: 0; color: #53665b; font-size: 15px; }
+      h2 { margin: 10px 0 5px; font: 600 20px/1.15 Georgia, serif; }
+      .panels { display: grid; gap: 12px; }
+      #houses { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #ridges { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      #weather { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      figure { margin: 0; }
+      .view { height: 128px; background: #e3ece4; }
+      #houses .view { height: 232px; }
+      figcaption { padding: 5px 1px 0; font-weight: 600; }
+      canvas { position: absolute; top: 0; left: 0; display: block; pointer-events: none; }
+      @media (max-width: 650px) {
+        main { padding-inline: 14px; }
+        header { display: block; }
+        #houses, #ridges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        #houses .view { height: 194px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><h1>Four Seasons Town</h1><p>Generator preview</p></header>
+      <section aria-labelledby="houses-title">
+        <h2 id="houses-title">Drawn houses</h2><div class="panels" id="houses"></div>
+      </section>
+      <section aria-labelledby="ridges-title">
+        <h2 id="ridges-title">A ridge through the seasons</h2><div class="panels" id="ridges"></div>
+      </section>
+      <section aria-labelledby="weather-title">
+        <h2 id="weather-title">Weather particles</h2><div class="panels" id="weather"></div>
+      </section>
+    </main>
+    <script type="module">
+      import { mountPreview } from "./preview.ts";
+      mountPreview();
+    </script>
+  </body>
+</html>

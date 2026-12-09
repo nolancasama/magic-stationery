@@ -1418,6 +1418,16 @@ User plan (24 sections), reviewed by Claude. Accepted in concept; changed and sc
   Full NPC navigation through doors waits for the routines pass; this pass places the nav points on both sides.
 - **Season look** uses real material/colour sets per season, saved tree drawings and snow coverage, never a global
   filter (as in the plan).
+- **Generator geometry.** House layers share one canvas. The wall outline sets the three-metre scale, centred x,
+  ground at y=0 and the front facing +z. A doorway needs a clear 0.8 × 1.5 m rectangle inside the drawn outline,
+  with the sill within 0.25 m of the base. Window frames follow their own outlines. The house returns local waypoints
+  either side of the door and moves the drawn leaf with a hinge, slide or lift. Snow adds a thin cap to the roof.
+- **Seasonal rendering.** The ridge keeps the drawing's highest point and joins three depth layers in one mesh.
+  Season changes update vertex colours, including the descending winter snowline. The shared snow-cover shader
+  uses world-up normals so upward-facing surfaces whiten first. The particle engine keeps live particles in
+  fixed buffers and renders each field in one Points draw with sprite rotation and opacity on the GPU.
+- **Generator preview.** The screenshot script bundles the standalone page separately from the game entry. Its
+  read-only `seasonsGenPreview` getter reports rendered draw calls, door poses, and live particle counts.
 
 ## 2026-12-09 — Plan review: English learning improvements + bicycle designer UI
 
