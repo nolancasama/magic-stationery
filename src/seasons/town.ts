@@ -1,18 +1,44 @@
 import * as THREE from "three";
+import { renderArt, type Art } from "../draw/art.ts";
 import { makeRestoreUniforms, worldMaterial, type RestoreUniforms } from "../world/materials.ts";
 import { Parts, type Col } from "../world/parts.ts";
 import { signTexture } from "../world/signs.ts";
-import type { Rect } from "../world/nav.ts";
+import { NavMap, type Rect } from "../world/nav.ts";
 import type { Season } from "./calendar.ts";
+import { buildHouse, checkHouse, type HouseModel, type HouseParts } from "./gen/house.ts";
+import { buildRidge, type Ridge } from "./gen/mountain.ts";
+import { SEASON_PALETTE } from "./gen/season.ts";
+import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
+import { treePrompt } from "./tree.ts";
+import type { HouseDesign, SeasonsSave } from "./save.ts";
 import { addSky, countryScene, SceneAssets } from "./scenery.ts";
+import { TownWeather } from "./weather.ts";
 
-const PALETTES: Record<Season, { ground: Col; park: Col; foliage: Col; fields: Col }> = {
-  spring: { ground: "#afc99d", park: "#a5c39d", foliage: "#ddacae", fields: "#a4b482" },
-  summer: { ground: "#a5c88b", park: "#8db77b", foliage: "#83b26b", fields: "#9ebd70" },
-  autumn: { ground: "#c6ba8d", park: "#c4b385", foliage: "#d39560", fields: "#cfa772" },
-  winter: { ground: "#c0cbc5", park: "#b2c4bd", foliage: "#afbbb5", fields: "#b5b593" }
-};
+export type CreatorKind = "mountain" | "house" | "tree";
+
+export interface Creator {
+  kind: CreatorKind;
+  index: number;
+  outline: THREE.Group;
+  sign: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  stand: { x: number; z: number };
+}
+
+interface LandRidge { art: Art; model: Ridge }
+interface LandTree { art: Art; group: THREE.Group; assets: SceneAssets }
+interface LandHouse {
+  design: HouseDesign;
+  model: HouseModel;
+  front: THREE.Vector3;
+  inside: THREE.Vector3;
+  obstacles: Rect[];
+  door: number;
+  nearDoor: boolean;
+}
+
+const DRY_SPECULAR = new THREE.Color("#101010");
+const WET_SPECULAR = new THREE.Color("#777e89");
 
 function center({ minX, maxX, minZ, maxZ }: Rect) {
   return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
@@ -51,18 +77,25 @@ interface Instance {
 export class SeasonsTown {
   readonly scene = countryScene();
   readonly root = new THREE.Group();
-  readonly nav = L.seasonsNav();
+  nav = L.seasonsNav();
   readonly ground: THREE.Mesh;
   readonly sunny: THREE.Group;
   readonly busStop = new THREE.Group();
   readonly restoreUniforms = new Map<string, RestoreUniforms>();
+  readonly weather: TownWeather;
   private readonly assets = new SceneAssets();
   private readonly civicMaterial = this.assets.own(new THREE.MeshLambertMaterial({ vertexColors: true }));
-  private readonly groundPaint = this.assets.own(new THREE.MeshLambertMaterial());
-  private readonly parkPaint = this.assets.own(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
+  private readonly parkPaint = applySnowCover(this.unrestored("park"));
   private readonly fieldPaints: THREE.MeshLambertMaterial[] = [];
-  private readonly orchardPaint = this.unrestored("orchard", { vertexColors: false });
+  private readonly orchardPaint = applySnowCover(this.unrestored("orchard", { vertexColors: false }));
   private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly creators: Creator[] = [];
+  private readonly ridges: (LandRidge | undefined)[] = [];
+  private readonly houses: (LandHouse | undefined)[] = [];
+  private readonly trees = L.TREE_SPOTS.map(() => new Map<Season, LandTree>());
+  private season: Season = "spring";
+  private generatorSnow = 0;
 
   constructor() {
     this.root.name = "four-seasons-town";
@@ -70,6 +103,7 @@ export class SeasonsTown {
     addSky(this.root, this.assets, [
       [-57, 20, -86, 38], [-24, 22, -94, 23], [16, 28, -107, 36], [51, 19, -77, 30]
     ]);
+    this.weather = new TownWeather(this.scene, this.root);
     this.ground = this.parts(this.root, new Parts().box(
       L.TERRAIN.maxX - L.TERRAIN.minX, 0.1, L.TERRAIN.maxZ - L.TERRAIN.minZ, "#ffffff",
       { p: [0, -0.05, center(L.TERRAIN).z] }
@@ -88,14 +122,204 @@ export class SeasonsTown {
   }
 
   setSeason(season: Season) {
-    const palette = PALETTES[season];
+    this.season = season;
+    const palette = SEASON_PALETTE[season];
     this.groundPaint.color.set(palette.ground);
-    this.parkPaint.color.set(palette.park);
-    this.orchardPaint.color.set(palette.foliage);
-    for (const paint of this.fieldPaints) paint.color.set(palette.fields);
+    this.parkPaint.color.set(palette.grass);
+    this.orchardPaint.color.set(palette.blossom ?? palette.foliage[0]);
+    for (const paint of this.fieldPaints) paint.color.set(palette.grass);
+    for (const creator of this.creators) {
+      if (creator.kind === "tree") creator.sign.material = this.signMaterial(treePrompt(season));
+    }
+    this.weather.setSeason(season);
+    this.updateGeneratorSeason(snowUniform.value);
+  }
+
+  openCreators() { return this.creators.filter((target) => target.outline.parent === this.root); }
+
+  private updateGeneratorSeason(snow: number) {
+    this.generatorSnow = snow;
+    for (const ridge of this.ridges) ridge?.model.setSeason(this.season, snow);
+    for (const house of this.houses) house?.model.setSeason(this.season, snow);
+  }
+
+  update(dt: number, player: THREE.Vector3) {
+    this.weather.update(dt);
+    const wetness = this.weather.wetness;
+    this.groundPaint.color.set(SEASON_PALETTE[this.season].ground).multiplyScalar(1 - wetness * 0.33);
+    this.groundPaint.specular.copy(DRY_SPECULAR).lerp(WET_SPECULAR, wetness);
+    this.groundPaint.shininess = 18 + wetness * 35;
+    const snow = Math.floor(snowUniform.value * 32) / 32;
+    if (snow !== this.generatorSnow) this.updateGeneratorSeason(snow);
+    for (const house of this.houses) {
+      if (!house?.model.door) continue;
+      const distance = Math.hypot(player.x - house.front.x, player.z - (house.front.z + house.inside.z) / 2);
+      house.nearDoor = distance < (house.nearDoor ? 1.67 : 1.3);
+      const next = THREE.MathUtils.clamp(house.door + (house.nearDoor ? 1 : -1) * dt * 2.4, 0, 1);
+      if (next === house.door) continue;
+      house.door = next;
+      house.model.door.open(next * next * (3 - 2 * next));
+    }
+  }
+
+  syncDrawings(save: SeasonsSave, preview?: { index: number; model: HouseModel }) {
+    let housesChanged = false;
+    for (const creator of this.creators) {
+      const { kind, index, outline } = creator;
+      let drawn = false;
+      if (kind === "mountain") drawn = this.syncRidge(index, save.mountains[index]);
+      if (kind === "house") {
+        const previous = this.houses[index];
+        const model = preview?.index === index ? preview.model : undefined;
+        drawn = this.syncHouse(index, save.houses[index], model);
+        housesChanged ||= previous !== this.houses[index];
+      }
+      if (kind === "tree") drawn = this.syncTree(index, save.trees[index]);
+      if (drawn) outline.removeFromParent();
+      else if (!outline.parent) this.root.add(outline);
+    }
+    if (housesChanged) {
+      const obstacles = this.houses.flatMap((house) => house?.obstacles ?? []);
+      this.nav = new NavMap(L.BOUNDS, [...L.FIXED_OBSTACLES, ...obstacles], 0.28, this.nav.ovals);
+    }
+    const trees = L.TREE_SPOTS.filter((_, index) => this.trees[index].has(this.season)).map((spot) => ({ ...spot, y: 2 }));
+    this.weather.setSeasonalTrees(trees);
+    this.restore("station", save.missions.includes("weather"));
+    this.restore("sunny", save.missions.includes("weather"));
+    this.restore("orchard", save.missions.includes("tree"));
+    this.restore("park", trees.length > 0);
+  }
+
+  private restore(id: string, restored: boolean) {
+    const uniforms = this.restoreUniforms.get(id);
+    if (uniforms) uniforms.uRestore.value = restored ? 1 : 0.12;
+  }
+
+  private syncRidge(index: number, art: Art | null) {
+    const active = this.ridges[index];
+    if (active && active.art === art) return true;
+    active?.model.group.removeFromParent();
+    active?.model.dispose();
+    this.ridges[index] = undefined;
+    if (!art) return false;
+    const { z, profile } = L.RIDGES[index];
+    const model = buildRidge(art, {
+      width: profile[profile.length - 1][0] - profile[0][0], height: Math.max(...profile.map(([, y]) => y)),
+      depth: 13 - index * 2, seed: index + 1
+    });
+    model.group.name = `seasons-mountain-${index}`;
+    model.group.position.z = z;
+    model.setSeason(this.season, this.generatorSnow);
+    model.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) applySnowCover(object.material);
+    });
+    this.ridges[index] = { art, model };
+    this.root.add(model.group);
+    return true;
+  }
+
+  private syncHouse(index: number, design: HouseDesign | null, preview?: HouseModel) {
+    const active = this.houses[index];
+    if (active && active.design === design && !preview) return true;
+    active?.model.group.removeFromParent();
+    active?.model.dispose();
+    this.houses[index] = undefined;
+    const saved = design?.parts;
+    if (!design || !saved?.walls) return false;
+    const parts: HouseParts = { walls: saved.walls, roof: saved.roof ?? null, door: saved.door ?? null, windows: saved.windows ?? null };
+    const fit = checkHouse(parts).door;
+    if (!fit) {
+      preview?.dispose();
+      return false;
+    }
+    const model = preview ?? buildHouse(parts);
+    const { x, z } = center(L.HOUSE_LOTS[index]);
+    model.group.name = `seasons-house-${index}`;
+    model.group.position.set(x, 0, z);
+    model.setSeason(this.season, this.generatorSnow);
+    const roof = model.group.getObjectByName("house-roof-front");
+    if (roof instanceof THREE.Mesh) applySnowCover(roof.material);
+    this.root.add(model.group);
+    const front = model.group.localToWorld(model.navFront.clone());
+    const inside = model.group.localToWorld(model.navInside.clone());
+    const { w, d } = model.size;
+    const left = x - w / 2, right = x + w / 2, back = z - d / 2, face = z + d / 2;
+    const wall = 0.1;
+    const obstacles = [
+      { minX: left, maxX: left + wall, minZ: back, maxZ: face },
+      { minX: right - wall, maxX: right, minZ: back, maxZ: face },
+      { minX: left, maxX: right, minZ: back, maxZ: back + wall },
+      { minX: left, maxX: x + fit.clearance.left, minZ: face - wall, maxZ: face },
+      { minX: x + fit.clearance.right, maxX: right, minZ: face - wall, maxZ: face }
+    ];
+    this.houses[index] = { design, model, front, inside, obstacles, door: 0, nearDoor: false };
+    return true;
+  }
+
+  houseApproaches() { return L.HOUSE_LOTS.map((_, index) => this.houses[index]?.front ?? null); }
+
+  private syncTree(index: number, appearances: SeasonsSave["trees"][number]) {
+    const variants = this.trees[index];
+    for (const [season, variant] of variants) {
+      variant.group.removeFromParent();
+      if (variant.art === appearances[season]) continue;
+      variant.assets.dispose();
+      variants.delete(season);
+    }
+    const art = appearances[this.season];
+    if (!art) return false;
+    let tree = variants.get(this.season);
+    if (!tree) {
+      tree = this.makeTree(index, art);
+      variants.set(this.season, tree);
+    }
+    this.root.add(tree.group);
+    return true;
+  }
+
+  private makeTree(index: number, art: Art): LandTree {
+    const assets = new SceneAssets();
+    const { canvas, aspect } = renderArt(art);
+    const map = assets.own(new THREE.CanvasTexture(canvas));
+    map.colorSpace = THREE.SRGBColorSpace;
+    const height = Math.min(2.95, 3.1 / aspect);
+    const geometry = assets.own(new THREE.PlaneGeometry(height * aspect, height));
+    const group = new THREE.Group();
+    group.name = `seasons-tree-${index}`;
+    const { x, z } = L.TREE_SPOTS[index];
+    group.position.set(x, 0.02, z);
+    group.rotation.y = Math.atan2(L.WIDE_VIEW.pos.x - L.WIDE_VIEW.look.x, L.WIDE_VIEW.pos.z - L.WIDE_VIEW.look.z);
+    for (const [side, color] of [[1, "#ffffff"], [-1, "#c9c2b8"]] as const) {
+      const material = assets.own(applySnowCover(new THREE.MeshLambertMaterial({ map, color, alphaTest: 0.22, side: THREE.DoubleSide })));
+      const face = new THREE.Mesh(geometry, material);
+      face.rotation.x = -0.29;
+      face.position.set(0, height * 0.48, side * 0.034);
+      group.add(face);
+    }
+    return { art, group, assets };
+  }
+
+  state() {
+    const outline = (kind: CreatorKind, index: number) => this.creators.some((creator) =>
+      creator.kind === kind && creator.index === index && creator.outline.parent === this.root);
+    const palette = SEASON_PALETTE[this.season];
+    return {
+      season: this.season, ground: palette.ground,
+      ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], outline: outline("mountain", index), season: this.season, palette: palette.mountainLow })),
+      houses: L.HOUSE_LOTS.map((_, index) => {
+        const house = this.houses[index];
+        return { built: !!house, outline: outline("house", index), door: house?.door ?? 0,
+          navFront: house?.front.toArray() ?? null, navInside: house?.inside.toArray() ?? null };
+      }),
+      trees: this.trees.map((variants, index) => ({ built: variants.has(this.season), outline: outline("tree", index), season: this.season }))
+    };
   }
 
   dispose() {
+    this.weather.dispose();
+    for (const ridge of this.ridges) ridge?.model.dispose();
+    for (const house of this.houses) house?.model.dispose();
+    for (const variants of this.trees) for (const tree of variants.values()) tree.assets.dispose();
     this.root.removeFromParent();
     this.root.clear();
     this.assets.dispose();
@@ -128,16 +352,20 @@ export class SeasonsTown {
     return mesh;
   }
 
-  private sign(x: number, y: number, z: number, text: string, width: number, bg = "#845f49", parent = this.root) {
+  private signMaterial(text: string, bg = "#845f49") {
     let material = this.signMaterials.get(text);
     if (!material) {
       const map = this.assets.own(signTexture(text, { w: 512, h: 138, bg, fg: "#fff7dd", border: "#a9916e" }));
       material = this.assets.own(new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.12 }));
       this.signMaterials.set(text, material);
     }
+    return material;
+  }
+
+  private sign(x: number, y: number, z: number, text: string, width: number, bg = "#845f49", parent = this.root) {
     const sign = new THREE.Mesh(
       this.assets.own(new THREE.PlaneGeometry(width, width * 138 / 512)),
-      material
+      this.signMaterial(text, bg)
     );
     sign.position.set(x, y, z);
     parent.add(sign);
@@ -158,13 +386,20 @@ export class SeasonsTown {
       fill.position.z = z;
       fill.renderOrder = -3 + index;
       fill.name = `seasons-mountain-outline-${index}`;
-      this.root.add(fill);
+      const creator = new THREE.Group();
+      creator.add(fill);
       const outline = new THREE.Line(
         this.assets.own(new THREE.BufferGeometry().setFromPoints(profile.map(([x, y]) => new THREE.Vector3(x, y, z + 0.02)))),
         this.assets.own(new THREE.LineBasicMaterial({ color: colours[index], transparent: true, opacity: 0.53, depthWrite: false }))
       );
       outline.renderOrder = -3 + index;
-      this.root.add(outline);
+      creator.add(outline);
+      const sx = [-44, 0, 34][index];
+      const sy = [11.4, 10.3, 8][index];
+      const sign = this.sign(sx, sy, z + 1, "Draw a mountain!", 10.8, "#647a8e", creator);
+      sign.name = `seasons-mountain-sign-${index}`;
+      this.root.add(creator);
+      this.creators.push({ kind: "mountain", index, outline: creator, sign, stand: { x: [-13, 0, 9][index], z: -6.4 } });
     }
   }
 
@@ -226,16 +461,16 @@ export class SeasonsTown {
   }
 
   private buildHouseLots() {
-    const wood = new Parts();
     const outlineMaterial = this.assets.own(new THREE.MeshBasicMaterial({
       color: "#fff7d9", transparent: true, opacity: 0.67, depthWrite: false
     }));
     for (const [i, lot] of L.HOUSE_LOTS.entries()) {
+      const creator = new THREE.Group();
       const { x, z } = center(lot);
       const pad = new Parts();
       patch(pad, lot, 0.043, "#c9b794");
       patch(pad, L.rect(x, z, 3.48, 3.01), 0.049, "#aca48a");
-      this.parts(this.root, pad, this.unrestored(`house${i}`));
+      this.parts(creator, pad, this.unrestored(`house${i}`));
 
       const outline = new Parts();
       const tint = "#ffffff";
@@ -249,16 +484,20 @@ export class SeasonsTown {
         trace(outline, [[a, y, -1.47], [a, y, 1.47]], 0.052, tint);
       }
       trace(outline, [[-0.42, 0.08, 1.48], [-0.42, 1.03, 1.48], [0.42, 1.03, 1.48], [0.42, 0.08, 1.48]], 0.038, tint);
-      const preview = this.parts(this.root, outline, outlineMaterial);
+      const preview = this.parts(creator, outline, outlineMaterial);
       preview.position.set(x, 0, z);
       preview.name = `seasons-house-outline-${i}`;
 
       const sx = lot.maxX - 1.03;
       const sz = lot.maxZ - 0.17;
+      const wood = new Parts();
       wood.box(0.09, 0.79, 0.09, "#876c54", { p: [sx, 0.41, sz] });
-      this.sign(sx, 0.78, sz + 0.064, "Build a house!", 1.92).name = `seasons-house-sign-${i}`;
+      this.parts(creator, wood);
+      const sign = this.sign(sx, 0.78, sz + 0.064, "Build a house!", 1.92, undefined, creator);
+      sign.name = `seasons-house-sign-${i}`;
+      this.root.add(creator);
+      this.creators.push({ kind: "house", index: i, outline: creator, sign, stand: { x, z: lot.maxZ + 0.52 } });
     }
-    this.parts(this.root, wood);
   }
 
   private buildPark() {
@@ -281,9 +520,20 @@ export class SeasonsTown {
     }
     ring.dispose();
     const outline = this.assets.own(new THREE.MeshBasicMaterial({ color: "#f8f2e5", opacity: 0.58, transparent: true, depthWrite: false }));
-    this.instances(crown.build(), outline, L.TREE_SPOTS.map(({ x, z }) => ({ x: x - 0.15, y: 0.04, z, w: 0.96, h: 1.33, d: 0.96 })))
-      .name = "seasons-tree-outlines";
-    for (const { x, z } of L.TREE_SPOTS) path.disc(0.66, "#b0a38a", { p: [x, 0.043, z] }, 14);
+    const treeGeometry = this.assets.own(crown.build());
+    for (const [index, { x, z }] of L.TREE_SPOTS.entries()) {
+      const creator = new THREE.Group();
+      const mesh = new THREE.Mesh(treeGeometry, outline);
+      mesh.position.set(x - 0.15, 0.04, z);
+      mesh.scale.set(0.96, 1.33, 0.96);
+      mesh.name = `seasons-tree-outline-${index}`;
+      creator.add(mesh);
+      const sign = this.sign(x, 0.46, z + 0.62, treePrompt(this.season), 2.03, undefined, creator);
+      sign.name = `seasons-tree-sign-${index}`;
+      this.root.add(creator);
+      this.creators.push({ kind: "tree", index, outline: creator, sign, stand: { x, z: z + 1.25 } });
+      path.disc(0.66, "#b0a38a", { p: [x, 0.043, z] }, 14);
+    }
     this.parts(this.root, path);
   }
 
@@ -294,13 +544,13 @@ export class SeasonsTown {
       for (let x = field.minX + 0.32; x < field.maxX - 0.23; x += 0.52) {
         patch(p, L.rect(x, center(field).z, 0.27, field.maxZ - field.minZ - 0.48), 0.062, "#dedec9");
       }
-      const paint = this.unrestored(`field${i}`);
+      const paint = applySnowCover(this.unrestored(`field${i}`));
       this.fieldPaints.push(paint);
       this.parts(this.root, p, paint);
     }
     const orchard = new Parts();
     patch(orchard, L.ORCHARD, 0.034, "#cab991");
-    this.parts(this.root, orchard, this.unrestored("orchard-bed"));
+    this.parts(this.root, orchard, applySnowCover(this.unrestored("orchard-bed")));
     const trunks: Instance[] = [];
     const crowns: Instance[] = [];
     for (let z = L.ORCHARD.minZ + 0.67; z < L.ORCHARD.maxZ - 0.35; z += 1.42) {
@@ -321,7 +571,7 @@ export class SeasonsTown {
     for (const offset of [-2.11, -1.05, 0, 1.05, 2.11]) {
       greenhouse.box(0.065, 1.01, 0.075, "#819e96", { p: [x + offset, 0.56, z + 1.36] });
     }
-    this.parts(this.root, greenhouse, this.unrestored("greenhouse"));
+    this.parts(this.root, greenhouse, applySnowCover(this.unrestored("greenhouse")));
   }
 
   private buildVendor() {

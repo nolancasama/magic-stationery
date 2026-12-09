@@ -127,6 +127,7 @@ function terrain(profile: Point[], art: Art, opts: RidgeOptions) {
   geometry.setAttribute("position", position);
   geometry.setAttribute("color", colours);
   geometry.setIndex(indices);
+  geometry.computeVertexNormals();
   // The layers carry their own lighting through tint and height so the ridge is legible from afar.
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geometry, material);

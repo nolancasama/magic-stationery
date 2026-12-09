@@ -1466,3 +1466,23 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
   Reuse across places uses existing conversations only (no new dialogues this pass).
 - **Bicycle designer:** accepted as written (toolbar above the canvas, Next/Back/Test Ride top right, secondary
   sidebar, no gameplay change).
+
+### Four Seasons Town integration (2026-12-09, finished by Claude after Codex usage ran out)
+- **One bright star, in Cal's order:** Cal → Sunny (weather) → a mountain sign → a house lot → a tree spot →
+  Cal again once the calendar opens. Other signs and outlines still answer clicks; only the next one glows.
+- **Weather:** Sunny offers the six kinds in a menu, then the child draws it (`drawFor` strict for sun, cloud,
+  snowflake, lightning, rainbow; rain is a free drawing checked by `acceptRainDrawing`, because the model has no
+  rain label). Sunny then asks "How's the weather?" ("It's sunny / cloudy / rainy / snowy / stormy." or
+  "I see a rainbow!"). Snow is refused outside winter with a short explanation unless the debug panel's
+  "Free weather" is on. *Rejected:* weather chosen by recognising the drawing alone (one drawing can be a sun
+  or a balloon; the menu makes the English goal clear first).
+- **Winter trees** are free drawings checked by `bareWinterTree` (Quick Draw's "tree" expects leaves); the other
+  seasons use `drawFor("tree")` and then a colour check with a one-line seasonal hint before redrawing.
+- **Season change:** Cal's month question after the unlock; a new season pans over three views (about 6 s),
+  switching palette, ridges, saved trees and the default weather at the highest view. Snow only comes from
+  snowfall: it melts when the season changes or the weather stops.
+- **Bus hint banner:** raised above the town's place labels by a seasons-only CSS rule (the stylesheet is added
+  only when the expansion loads, so the classroom game's toast is untouched). The objective pill stays: the
+  hint sits below it and is shown for 3.5 s.
+- **Test drawings** (`src/seasons/testArt.ts`) are checked against the real model in `testArt.test.ts`, so the
+  browser spec never depends on a drawing the model would refuse.

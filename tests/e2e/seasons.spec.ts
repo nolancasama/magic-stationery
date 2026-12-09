@@ -1,10 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Mesh } from "three";
 import { artFromDrawing } from "../../src/draw/art.ts";
+import type { Drawing } from "../../src/draw/drawing.ts";
 import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
+import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
+import { bareTreeDrawing, houseLayers, mountainDrawing, snowflakeDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
 type Point = { x: number; y: number };
@@ -36,20 +39,20 @@ function seasonsRequests(page: Page) {
   return requests;
 }
 
-async function seed(page: Page, debug: boolean) {
+async function seed(page: Page, debug: boolean, expansion?: SeasonsSave) {
   const save = presetSave("done", { ...defaults().settings, mic: false, music: false, sfx: false, japanese: true });
   save.postgame.bus = { art: BUS_ART, chassis: null, restored: true, passenger: "bench" };
-  await page.addInitScript(({ save, stale }) => {
+  await page.addInitScript(({ save, expansion }) => {
     if (sessionStorage.getItem("seasons-test-seeded")) return;
     localStorage.setItem("ms.save.v1", JSON.stringify(save));
     localStorage.setItem("ms.debug.seasons", "1");
     localStorage.setItem("ms.debug.seasons.month", "12");
-    if (stale) localStorage.setItem("ms.seasons.v1", JSON.stringify(stale));
+    if (expansion) localStorage.setItem("ms.seasons.v1", JSON.stringify(expansion));
     sessionStorage.setItem("seasons-test-seeded", "1");
-  }, { save, stale: debug ? null : STALE_SAVE });
+  }, { save, expansion: debug ? expansion : STALE_SAVE });
   // Keep the real scenic duration during evidence capture so the screenshot can catch a mid-journey frame.
-  const speed = debug && process.env.MS_SHOTS ? 1 : 3;
-  await page.goto(`/?e2e=1&speed=${speed}${debug ? "&debug=1" : "&scene=seasons"}`);
+  const speed = debug && !expansion && process.env.MS_SHOTS ? 1 : 3;
+  await page.goto(`/?e2e=1&speed=${speed}${debug ? "&debug=1" : ""}${!debug || expansion ? "&scene=seasons" : ""}`);
 }
 
 async function continueTown(page: Page) {
@@ -154,7 +157,7 @@ async function lotsShot(page: Page) {
   await page.screenshot({ path: `${process.env.MS_SHOTS}/lots.png`, clip: clip! });
 }
 
-const persistedSeasons = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "null") as unknown);
+const persistedSeasons = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "null") as SeasonsSave);
 
 test("a non-debug load ignores the stale flag, scene URL and save, and the regular bus visit still runs", async ({ page }) => {
   const requests = seasonsRequests(page);
@@ -192,9 +195,17 @@ test("the experimental bus, first Cal lesson and return preserve each town's pro
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
   await page.locator("[data-test=debug] .dbg-head").click();
   await atOriginalStop(page);
-  await expect(page.locator(".toast:not(.hidden)"), precondition("the bus hint appears near the restored stop"))
+  const hint = page.locator(".toast:not(.hidden)");
+  await expect(hint, precondition("the bus hint appears near the restored stop"))
     .toContainText("Take the bus to Four Seasons Town!", { timeout: READY_TIMEOUT });
   await settledCamera(page);
+  await expect(hint, precondition("the bus hint is visible with the settled town camera")).toBeVisible();
+  const stacking = await hint.evaluate((banner) => {
+    const z = (el: Element) => Number.parseInt(getComputedStyle(el).zIndex, 10) || 0;
+    return { aboveLabels: Array.from(document.querySelectorAll(".place-label")).every((label) => z(banner) > z(label)) };
+  });
+  expect(stacking).toEqual({ aboveLabels: true });
+  await shot(page, "bus-hint-above-labels");
   await anchor(page, "star", "the experimental star is in view over the finished bus visit");
   expect(await bus(page)).toMatchObject({ visible: true, art: BUS_ART });
   const doorAngle = await page.evaluate(() => {
@@ -281,4 +292,123 @@ test("the experimental bus, first Cal lesson and return preserve each town's pro
   await anchor(page, "stop", "the revisit reaches free exploration without repeating Cal's lesson");
   expect((await state(page)).seasons).toMatchObject({ month: 12, firstJourneyDone: true, missions: ["cal"] });
   expect(await persistedSeasons(page)).toEqual(save);
+});
+
+/** Inject a drawing into the open draw panel (0-255 page, same scale for every layer) and press Finish. */
+async function drawWhenOpen(page: Page, drawing: Drawing, what: string) {
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen), ready(`the ${what} drawing opens`)).toBe(true);
+  await page.evaluate((d) => (window as unknown as { __ms: { drawStrokes(d: Drawing): void } }).__ms.drawStrokes(d), drawing);
+}
+
+async function clickStar(page: Page, what: string) {
+  await settledCamera(page);
+  const star = await anchor(page, "star", `the ${what} star is in view`);
+  await page.mouse.click(star.x, star.y);
+}
+
+async function activityDone(page: Page, what: string) {
+  await expect.poll(async () => {
+    const s = (await state(page)).seasons;
+    return s?.activity === null && s.stage === "town" && !s.panorama;
+  }, ready(`the ${what} activity ends`)).toBe(true);
+}
+
+test("the first season's missions build the weather, a mountain, a house and a tree, then the calendar changes the season", async ({ page }) => {
+  test.setTimeout(420_000);
+  const expansion = { ...seasonsDefaults(12), visited: true, firstJourneyDone: true, missions: ["cal" as const] };
+  await seed(page, true, expansion);
+  await expect.poll(async () => (await state(page))?.seasons?.stage, ready("the debug entry reaches Four Seasons Town")).toBe("town");
+  await activityDone(page, "arrival");
+
+  // Weather: Sunny, the snowflake drawing, snow particles, then "How's the weather?".
+  await clickStar(page, "Sunny");
+  await nextLine(page, "Hi! I'm Sunny the Weather Robot!");
+  if (process.env.MS_SHOTS) await settledCamera(page);
+  await shot(page, "sunny-talk");
+  await nextLine(page, "Draw the weather, and I'll make it real!");
+  await page.locator("[data-test=seasons-weather-snowflake]").click();
+  await drawWhenOpen(page, snowflakeDrawing(), "snowflake");
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowParticles ?? 0, ready("snow begins to fall")).toBeGreaterThan(20);
+  await shot(page, "snow-falling");
+  await nextLine(page, "How's the weather?");
+  await expect(page.locator(".ask:not(.hidden) .q"), precondition("Sunny's question is open")).toContainText("How's the weather?", { timeout: READY_TIMEOUT });
+  await answer(page, "It's snowy.");
+  await nextLine(page, "That's right! Thank you!");
+  await activityDone(page, "weather");
+  expect((await state(page)).seasons).toMatchObject({ weather: "snowflake", missions: ["cal", "weather"] });
+  await expect(hud(page)).toContainText("❄️");
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0, ready("snow starts to cover the town")).toBeGreaterThan(0.05);
+
+  // Mountain: the first ridge's outline becomes the child's mountain.
+  await clickStar(page, "mountain");
+  await drawWhenOpen(page, mountainDrawing(), "mountain");
+  await activityDone(page, "mountain");
+  const afterMountain = (await state(page)).seasons!;
+  expect(afterMountain.town?.ridges[0]).toMatchObject({ built: true, outline: false });
+  expect(afterMountain.missions).toContain("mountain");
+  await shot(page, "mountain-drawn");
+
+  // House: four layers on one page, the 3D preview, then Build it!
+  await clickStar(page, "house lot");
+  const layers = houseLayers();
+  for (const step of ["walls", "roof", "door", "windows"] as const) {
+    await expect.poll(async () => (await state(page)).seasons?.house?.step, ready(`the house designer reaches ${step}`)).toBe(step);
+    if (step === "door") await shot(page, "house-designer-door");
+    await drawWhenOpen(page, layers[step], `house ${step}`);
+  }
+  await expect(page.locator("[data-test=seasons-house-preview]"), precondition("the 3D house preview opens")).toBeVisible({ timeout: READY_TIMEOUT });
+  await shot(page, "house-preview");
+  await page.locator("[data-test=seasons-house-build]").click();
+  await activityDone(page, "house");
+  const houseState = (await state(page)).seasons!;
+  const builtLot = houseState.town!.houses.findIndex((house) => house.built);
+  expect(builtLot).toBeGreaterThanOrEqual(0);
+  expect(houseState.town!.houses[builtLot].outline).toBe(false);
+  const front = houseState.town!.houses[builtLot].navFront!;
+  await page.evaluate(([x, , z]) => (window as unknown as TestWindow).__ms.game.player.place(x, z + 0.3), front);
+  await expect.poll(async () => (await state(page)).seasons?.town?.houses[builtLot].door ?? 0, ready("the door opens when the child walks up")).toBeGreaterThan(0.6);
+  await shot(page, "house-door-open");
+
+  // Winter tree: bare branches are accepted without a leaf colour; finishing the season unlocks the calendar.
+  await clickStar(page, "tree");
+  await drawWhenOpen(page, bareTreeDrawing(), "winter tree");
+  await nextLine(page, "Wow! You made this season beautiful!");
+  await nextLine(page, "Now you can visit any month. Talk to me!");
+  await activityDone(page, "tree");
+  const winter = (await state(page)).seasons!;
+  expect(winter).toMatchObject({ calendarUnlocked: true, season: "winter" });
+  expect(winter.town?.trees.some((tree) => tree.built)).toBe(true);
+  await settledCamera(page);
+  await shot(page, "winter-wide");
+
+  // Calendar travel: April is spring; the winter tree waits for winter, the mountain turns green, the sky clears.
+  await clickStar(page, "Cal");
+  await nextLine(page, "What month is it?");
+  await question(page, "month", "What month is it?");
+  await answer(page, "It's April.");
+  await nextLine(page, "What season is it?");
+  await question(page, "season", "What season is it?");
+  await answer(page, "It's spring.");
+  await nextLine(page, "That's right! Let's go to April!");
+  await expect.poll(async () => (await state(page)).seasons?.panorama, ready("the season change pans across the town")).toBe(true);
+  await activityDone(page, "season change");
+  const spring = (await state(page)).seasons!;
+  expect(spring).toMatchObject({ month: 4, season: "spring", weather: "sun" });
+  expect(spring.town?.ridges[0]).toMatchObject({ built: true, season: "spring" });
+  expect(spring.town?.trees.every((tree) => !tree.built)).toBe(true);
+  await expect(hud(page)).toContainText(/4\s+April\s*·\s*Spring/);
+  await settledCamera(page);
+  await shot(page, "spring-wide");
+
+  // Reload: every drawing and the month come back without redrawing.
+  const saved = await persistedSeasons(page);
+  expect(saved.mountains[0]).not.toBeNull();
+  expect(saved.houses[builtLot]?.parts.walls).toBeTruthy();
+  expect(Object.keys(saved.trees.find((tree) => tree.winter) ?? {})).toContain("winter");
+  await page.reload();
+  await expect.poll(async () => (await state(page))?.seasons?.stage, ready("the reload returns to Four Seasons Town")).toBe("town");
+  const reloaded = (await state(page)).seasons!;
+  expect(reloaded).toMatchObject({ month: 4, calendarUnlocked: true });
+  expect(reloaded.town?.houses[builtLot].built).toBe(true);
+  expect(reloaded.town?.ridges[0].built).toBe(true);
 });

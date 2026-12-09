@@ -43,7 +43,13 @@ type SeasonsPhraseId =
   | "itsSpring"
   | "itsSummer"
   | "itsAutumn"
-  | "itsWinter";
+  | "itsWinter"
+  | "itsSunny"
+  | "itsCloudy"
+  | "itsRainy"
+  | "itsSnowy"
+  | "itsStormy"
+  | "iSeeARainbow";
 
 export interface Phrase {
   id: PhraseId;
@@ -311,6 +317,12 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   itsSpring: { id: "itsSpring", en: "It's spring.", ja: "はるです。", keys: [["spring", "springtime"]], distractors: ["itsSummer", "itsWinter"] },
   itsSummer: { id: "itsSummer", en: "It's summer.", ja: "なつです。", keys: [["summer", "summertime", "sumer"]], distractors: ["itsSpring", "itsAutumn"] },
   itsAutumn: { id: "itsAutumn", en: "It's autumn.", ja: "あきです。", keys: [["autumn", "autum", "fall"]], distractors: ["itsSummer", "itsWinter"] },
-  itsWinter: { id: "itsWinter", en: "It's winter.", ja: "ふゆです。", keys: [["winter", "wintertime"]], distractors: ["itsAutumn", "itsSpring"] }
+  itsWinter: { id: "itsWinter", en: "It's winter.", ja: "ふゆです。", keys: [["winter", "wintertime"]], distractors: ["itsAutumn", "itsSpring"] },
+  itsSunny: { id: "itsSunny", en: "It's sunny.", ja: "はれです。", keys: [["sunny", "sunnie", "sonny", "sun"]], distractors: ["itsCloudy", "itsRainy"] },
+  itsCloudy: { id: "itsCloudy", en: "It's cloudy.", ja: "くもりです。", keys: [["cloudy", "cloudie", "clouds", "cloud"]], distractors: ["itsSunny", "itsSnowy"] },
+  itsRainy: { id: "itsRainy", en: "It's rainy.", ja: "あめです。", keys: [["rainy", "raining", "rain", "rainey"]], distractors: ["itsSunny", "itsSnowy"] },
+  itsSnowy: { id: "itsSnowy", en: "It's snowy.", ja: "ゆきです。", keys: [["snowy", "snowing", "snow", "snowie"]], distractors: ["itsRainy", "itsSunny"] },
+  itsStormy: { id: "itsStormy", en: "It's stormy.", ja: "あらしです。", keys: [["stormy", "storm", "thunder", "lightning"]], distractors: ["itsSunny", "itsCloudy"] },
+  iSeeARainbow: { id: "iSeeARainbow", en: "I see a rainbow!", ja: "にじが みえるよ！", keys: [["rainbow", "rain bow"]], distractors: ["itsCloudy", "itsSnowy"] }
   // ---- end Four Seasons Town
 };

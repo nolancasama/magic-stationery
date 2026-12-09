@@ -143,7 +143,13 @@ export function installDebugPanel(game: Game) {
       }
     });
     go.dataset.test = "seasons-go";
-    panel.append(month, unlock, reset, go, seasonsInfo);
+    // Free play: any weather in any season (snow in summer), for trying the effects.
+    const free = button("Free weather", () => {
+      seasons.debugFreeWeather(!seasons.freeWeatherOn);
+      free.classList.toggle("on", seasons.freeWeatherOn);
+    });
+    free.dataset.test = "seasons-free-weather";
+    panel.append(month, unlock, reset, go, free, seasonsInfo);
   }
 
   section("Jump to a stage (replaces the save)");
