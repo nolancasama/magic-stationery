@@ -4,7 +4,7 @@
  * place, change the game speed, and read live stats. Changes to progress are
  * saved and the page reloads into the town (the title is skipped).
  */
-import { completePlace, presetSave, PRESETS, resetPlace, type PresetId } from "../game/debug.ts";
+import { completePlace, presetSave, PRESETS, resetPlace, SEASONS_DEBUG_KEY, type PresetId } from "../game/debug.ts";
 import type { Game } from "../game/game.ts";
 import type { PlaceId } from "../world/areas/town.ts";
 import { ROOM_PLACES } from "../game/game.ts";
@@ -88,6 +88,64 @@ export function installDebugPanel(game: Game) {
     }, debugUnlock.all ? "on" : "")
   );
 
+  section("Four Seasons Town");
+  const seasons = game.seasons;
+  const seasonsToggle = button("Four Seasons Town (experimental)", () => {
+    try { game.storage?.setItem(SEASONS_DEBUG_KEY, seasons ? "0" : "1"); }
+    catch { game.hud.say("Debug: Could not save the experiment setting."); return; }
+    const url = new URL(window.location.href);
+    url.searchParams.set("debug", "1");
+    if (game.waitingFor || seasons?.active) url.searchParams.set("go", "1");
+    window.location.href = url.toString();
+  }, seasons ? "on" : "");
+  seasonsToggle.dataset.test = "seasons-toggle";
+  seasonsToggle.setAttribute("aria-pressed", String(!!seasons));
+  panel.append(seasonsToggle);
+  const seasonsInfo = document.createElement("pre");
+  if (seasons) {
+    const month = document.createElement("select");
+    month.dataset.test = "seasons-month";
+    const names = new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" });
+    for (let i = 1; i <= 12; i++) {
+      const name = names.format(Date.UTC(2026, i - 1, 1));
+      month.add(new Option(`${i} ${name}`, String(i)));
+    }
+    month.value = String(seasons.month);
+    month.setAttribute("aria-label", "Set Four Seasons Town month");
+    month.addEventListener("change", () => {
+      seasons.debugSetMonth(Number(month.value));
+      month.value = String(seasons.month);
+    });
+    const unlock = button("Unlock calendar", () => {
+      seasons.debugUnlockCalendar();
+      unlock.disabled = seasons.calendarUnlocked;
+    });
+    unlock.dataset.test = "seasons-unlock";
+    unlock.disabled = seasons.calendarUnlocked;
+    const reset = button("Reset Four Seasons save", () => {
+      seasons.debugReset();
+      month.value = String(seasons.month);
+      unlock.disabled = seasons.calendarUnlocked;
+    });
+    reset.dataset.test = "seasons-reset";
+    const go = button("Go to Four Seasons Town", () => {
+      if (seasons.active) return;
+      if (game.scripting || game.draw.isOpen || game.asker.open) {
+        game.hud.say("Debug: Finish the current activity before leaving.");
+        return;
+      }
+      if (game.area === "town" && game.seasonsBusReady) void seasons.debugGo();
+      else {
+        const url = new URL(window.location.href);
+        url.searchParams.set("scene", "seasons");
+        url.searchParams.set("go", "1");
+        window.location.href = url.toString();
+      }
+    });
+    go.dataset.test = "seasons-go";
+    panel.append(month, unlock, reset, go, seasonsInfo);
+  }
+
   section("Jump to a stage (replaces the save)");
   for (const [id, label] of Object.entries(PRESETS) as [PresetId, string][]) {
     panel.append(button(label, () => {
@@ -140,10 +198,14 @@ export function installDebugPanel(game: Game) {
     if (panel.classList.contains("min")) return;
     const p = game.player.position;
     info.textContent = [
-      `area ${game.area ?? "title"}  waiting ${game.waitingFor || "-"}`,
+      `area ${(seasons?.active ? seasons.area : game.area) ?? "title"}  waiting ${game.waitingFor || "-"}`,
       `player ${p.x.toFixed(2)}, ${p.z.toFixed(2)}`,
       `fps ${game.engine.fps.toFixed(0)}  draw calls ${game.engine.renderer.info.render.calls}`
     ].join("\n");
+    if (seasons) {
+      const state = seasons.state();
+      seasonsInfo.textContent = `Stage: ${state.stage}\nDefault view draw calls: ${state.defaultDrawCalls ?? "—"}`;
+    }
     const attempts = getSpeechAttempts();
     speechInfo.textContent = [
       "summary (median / p95 ms from the press)",

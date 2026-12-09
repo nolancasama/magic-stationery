@@ -1,0 +1,43 @@
+const MONTH_NAMES = {
+  1: "January", 2: "February", 3: "March", 4: "April", 5: "May", 6: "June",
+  7: "July", 8: "August", 9: "September", 10: "October", 11: "November", 12: "December"
+} as const;
+
+export type Month = keyof typeof MONTH_NAMES;
+export const MONTHS = Object.keys(MONTH_NAMES).map(Number) as Month[];
+
+const SEASON_DETAILS = {
+  spring: { name: "Spring", ja: "はる", months: [3, 4, 5] },
+  summer: { name: "Summer", ja: "なつ", months: [6, 7, 8] },
+  autumn: { name: "Autumn", ja: "あき", months: [9, 10, 11] },
+  winter: { name: "Winter", ja: "ふゆ", months: [12, 1, 2] }
+} as const satisfies Record<string, { name: string; ja: string; months: readonly Month[] }>;
+
+export type Season = keyof typeof SEASON_DETAILS;
+export const SEASONS = Object.keys(SEASON_DETAILS) as Season[];
+
+export function isMonth(value: unknown): value is Month {
+  return typeof value === "number" && Object.hasOwn(MONTH_NAMES, value);
+}
+
+export function currentMonth(date = new Date()): Month {
+  return MONTHS[date.getMonth()];
+}
+
+export const monthName = (month: Month) => MONTH_NAMES[month];
+export const seasonName = (season: Season) => SEASON_DETAILS[season].name;
+export const seasonJapanese = (season: Season) => SEASON_DETAILS[season].ja;
+
+export function seasonOfMonth(month: Month): Season {
+  return SEASONS.find((season) => SEASON_DETAILS[season].months.some((value) => value === month))!;
+}
+
+export function seasonMonthNames(season: Season): string {
+  const [first, second, third] = SEASON_DETAILS[season].months.map(monthName);
+  return `${first}, ${second} and ${third}`;
+}
+
+export const monthPhrase = (month: Month) => `its${monthName(month)}` as const;
+export const seasonPhrase = (season: Season) => `its${seasonName(season)}` as const;
+export const MONTH_PHRASES = MONTHS.map(monthPhrase);
+export const SEASON_PHRASES = SEASONS.map(seasonPhrase);

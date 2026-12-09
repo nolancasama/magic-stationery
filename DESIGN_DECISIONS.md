@@ -1419,6 +1419,18 @@ User plan (24 sections), reviewed by Claude. Accepted in concept; changed and sc
 - **Season look** uses real material/colour sets per season, saved tree drawings and snow coverage, never a global
   filter (as in the plan).
 
+**Slice 1 implementation.** The first trip becomes available after the existing bus visit and restoration dialogue.
+The bus waits with the door open. First-time boarding asks for the destination and later trips recall the bus in
+one interaction at either stop. Both directions reuse the child's fitted bus mesh in a 7.5-second countryside scene.
+Magic Town stays in memory and resumes from its existing save and scenery. Four Seasons Town and the travel
+landscape release their scene resources when the player leaves them.
+
+Cal uses the local calendar month on a fresh save. Winter is December–February, spring March–May, summer June–August,
+and autumn September–November. This slice completes Cal's mission and points to Sunny's placeholder station.
+`completeMission(id)` unlocks calendar travel when the five required missions are done. The debug controls can also
+set the month, force the unlock, or open the scene directly. `window.__ms.state().seasons` exposes travel stage,
+prompt, targets, save progress and the default-view draw-call count for acceptance.
+
 ## 2026-12-09 — Plan review: English learning improvements + bicycle designer UI
 
 User plan (7 parts), reviewed by Claude. Accepted with these changes:

@@ -63,6 +63,7 @@ import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk
 import { followSignals, Visit } from "./visit.ts";
 import { shopMenu } from "./toys/shopMenu.ts";
 import { clearTownCarry, dressCast, dressPlayer, syncClassroomDecor, syncGraphicsDisplays, syncToyDisplays, syncTownDecor } from "./shopDecor.ts";
+import type { SeasonsExpansion } from "../seasons/seasons.ts";
 import {
   festivalOpen,
   mainStoryDone,
@@ -254,6 +255,7 @@ export class Game {
   readonly effects = new Effects();
   readonly store = new StoreArea();
   readonly town = new TownArea();
+  seasons: SeasonsExpansion | null = null;
   /** A level room's outdoor cutaway is showing the town scene (see cutaway.ts). */
   cutaway = false;
   /** A town activity's own camera (2026-12-04); null = follow the player. */
@@ -587,6 +589,10 @@ export class Game {
   private update(dt: number, t: number) {
     this.effects.update(dt);
     this.updateDrive();
+    if (this.seasons?.active) {
+      this.seasons.update(dt);
+      return;
+    }
     this.updateGaze(dt);
     // Every level room, not a list of names: the zoo was missing from such a list and stood frozen.
     if (this.inLevelRoom) {
@@ -666,6 +672,8 @@ export class Game {
 
   /** Free walking is allowed whenever clicking the floor would be. */
   get canWalk(): boolean {
+    if (this.seasons?.active) return this.seasons.canWalk && this.doorShortcutAllowed();
+    if (this.seasons?.inputLocked) return false;
     if (!this.area || this.draw.isOpen || this.asker.open) return false;
     if (this.area === "town") return !!this.placeWait && !this.taroTalk && !this.townActivity;
     return !this.scripting || !!this.slotWait;
@@ -760,6 +768,7 @@ export class Game {
 
   private useDoorShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !this.doorShortcutAllowed(e.target)) return;
+    if (this.seasons?.active) return;
     if (this.area === "town" && this.placeWait) {
       const id = this.nearestTownDoor();
       const spot = id ? null : this.nearestTownSpot();
@@ -860,6 +869,7 @@ export class Game {
     window.addEventListener("blur", () => this.keys.clear());
     // People are obstacles for a player steered by keys (routes keep their own planning).
     this.player.driveCollide = (x, z, r) => {
+      if (this.seasons?.active) return false;
       const scene = this.area === "town" ? this.town.scene : this.room.scene;
       for (const c of Object.values(this.cast)) {
         if (c.root.parent !== scene) continue;
@@ -920,10 +930,15 @@ export class Game {
     canvas.addEventListener("pointerdown", (e) => {
       audio.unlock();
       if (this.draw.isOpen) return;
-      if (this.area === "town") this.clickTown(e.clientX, e.clientY);
+      if (this.seasons?.active) this.seasons.click(e.clientX, e.clientY);
+      else if (this.area === "town") this.clickTown(e.clientX, e.clientY);
       else if (this.area) this.clickRoom(e.clientX, e.clientY);
     });
     canvas.addEventListener("pointermove", (e) => {
+      if (this.seasons?.active || this.seasons?.hitsOriginalBus(e.clientX, e.clientY)) {
+        canvas.style.cursor = this.seasons.hits(e.clientX, e.clientY) ? "pointer" : "default";
+        return;
+      }
       if (!this.area) return;
       const objs = this.area === "town" ? this.townPickables() : this.roomPickables();
       const hit = this.engine.pick(e.clientX, e.clientY, objs);
@@ -1000,7 +1015,9 @@ export class Game {
   }
 
   private clickTown(x: number, y: number) {
+    if (this.seasons?.inputLocked) return;
     if (this.taroTalk || this.afterTalk || this.townActivity) return;
+    if (this.seasons?.clickOriginalBus(x, y)) return;
     // Things a postgame activity left in town (the roof cat, the bus passenger) answer clicks.
     if (this.townInteractionReady) {
       for (const [n, m] of TOWN_ACTIVITY_MODULES.entries()) {
@@ -1094,6 +1111,33 @@ export class Game {
 
   private get townInteractionReady(): boolean {
     return this.area === "town" && !!this.placeWait && !this.townActivity && this.doorShortcutAllowed();
+  }
+
+  get seasonsBusReady(): boolean {
+    return this.townInteractionReady;
+  }
+
+  /** Share the movement lock used by scripts while the expansion owns the input. */
+  setSeasonsBusy(busy: boolean) {
+    this.scripting = busy;
+    this.wardrobe.button.disabled = busy;
+    this.hud.settingsBtn.disabled = busy;
+    if (!busy) return;
+    this.wardrobe.close();
+    this.keys.clear();
+    this.player.drive.set(0, 0);
+    this.player.stop();
+  }
+
+  /** Park Magic Town while the same renderer and player are used by the expansion. */
+  suspendTownForSeasons() {
+    this.stopStrollers();
+    this.area = null;
+    this.objective(null);
+    this.hud.setMarker(null);
+    this.hud.setVisible(false);
+    for (const el of this.labels.values()) el.remove();
+    this.labels.clear();
   }
 
   /** Gameplay state for the test harness. Every read returns the current prompt and activity. */

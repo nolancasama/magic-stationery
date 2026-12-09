@@ -16,7 +16,7 @@ import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/s
 import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
-import { BUS_END_X, BUS_START_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
+import { BUS_END_X, BUS_START_X, BUS_STOP_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
 import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, legacyBusFit, savedChassisBusFit, type BusFit } from "./busFit.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
 import { BUS_KERB_Z, townTraffic } from "./traffic.ts";
@@ -316,6 +316,11 @@ export function townUpdate(g: Game, dt: number): void {
   if (!bus) return;
   const pg = g.save.postgame.bus;
   if (cycle.phase === "gone") {
+    // Experimental travel takes over only once the original visit is fully finished.
+    if (pg.restored && g.seasons) {
+      g.seasons.updateOriginalBus(bus, BUS_STOP_X, BUS_Z, dt);
+      return;
+    }
     if (!pg.restored || g.scripting) return;
     // Mr. Sato's small idle moves while he waits.
     if (pg.passenger === "bench" && (idleIn -= dt) <= 0) {

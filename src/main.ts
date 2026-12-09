@@ -12,6 +12,7 @@ import { discoveries } from "./game/discovery.ts";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
 import { Game, ROOM_PLACES, takeAutoStart } from "./game/game.ts";
+import { seasonsDebugEnabled } from "./game/debug.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
 import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress, postGameOpen } from "./game/save.ts";
@@ -46,6 +47,11 @@ async function boot() {
   }
   if (DEBUG) loadDebugUnlock();
   const game = new Game(app);
+  if (seasonsDebugEnabled(params, game.storage)) {
+    const { SeasonsExpansion } = await import("./seasons/seasons.ts");
+    game.seasons = new SeasonsExpansion(game);
+  }
+  const seasonsPreview = scene === "seasons" && game.seasons;
   if (DEBUG) installDebugPanel(game);
   if (E2E) {
     tts.setMuted(true);
@@ -94,7 +100,7 @@ async function boot() {
 
   // The debug panel reloads straight into the town (`&go=1`); New Game reloads straight into a new game.
   const autoStart = takeAutoStart();
-  const choice = (DEBUG && params.has("go")) || autoStart ? "continue" : await titleScreen(game.ui, game.save.started);
+  const choice = seasonsPreview || (DEBUG && params.has("go")) || autoStart ? "continue" : await titleScreen(game.ui, game.save.started);
   audio.unlock();
   if (autoStart) {
     // Chrome carries the New Game click across this same-origin reload for audio and speech; where a
@@ -111,13 +117,15 @@ async function boot() {
     game.save = defaults();
     game.save.settings = settings;
   }
-  game.save.started = true;
-  game.persist();
+  if (!seasonsPreview) {
+    game.save.started = true;
+    game.persist();
+  }
   music.start();
   await modelReady;
 
   game.hud.setVisible(true);
-  if (!game.stepDone("pen")) {
+  if (!seasonsPreview && !game.stepDone("pen")) {
     game.scripting = true;
     await game.say("narrator", "Oh no! The town has been **erased**!", "たいへん！ まちが きえてしまった！");
     await game.say("narrator", "Let's go to the **Stationery Store**!", "ぶんぼうぐやに いってみよう！");
@@ -125,11 +133,16 @@ async function boot() {
     game.scripting = false;
   }
 
-  game.hud.townBtn.addEventListener("click", () => void game.requestLeave());
+  game.hud.townBtn.addEventListener("click", () => {
+    if (game.seasons?.active) void game.seasons.returnToOriginal();
+    else void game.requestLeave();
+  });
 
   game.hud.mapBtn.addEventListener("click", () => {
     if (game.area === "town" && !game.scripting) game.setTownMap(!game.townMap);
   });
+
+  if (seasonsPreview) void seasonsPreview.debugGo();
 
   for (;;) {
     const next = game.nextPlace();
@@ -204,7 +217,8 @@ function exposeHooks(game: Game) {
     speechAttempts: () => game.asker.speechAttempts(),
     speechSummary: () => summarizeSpeechAttempts(game.asker.speechAttempts()),
     state: () => ({
-      area: game.area,
+      area: game.seasons?.active ? game.seasons.area : game.area,
+      seasons: game.seasons?.state() ?? null,
       waiting: game.waitingFor,
       townGuide: game.townGuideState,
       steps: game.save.store.steps.slice(),
