@@ -11,6 +11,8 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Game } from "../../src/game/game.ts";
 import { PHRASES } from "../../src/speech/phrases.ts";
 import { CLASS_CHAIRS } from "../../src/world/areas/classroom.ts";
+import { artFromDrawing } from "../../src/draw/art.ts";
+import type { Drawing } from "../../src/draw/drawing.ts";
 import { speechOptions } from "./englishHelpers.ts";
 
 type Strokes = number[][][];
@@ -170,3 +172,114 @@ test("Level 2 can be completed: desks, chairs, the clock, the ABC and the bell",
   expect(after.school.glyphs.length).toBe(8);
   expect(after.school.steps).toContain("bell");
 });
+
+for (const writing of [false, true]) {
+  test(`${writing ? "Writing 12" : "Drawing a desk"}: unchanged Finish presses do not replace effort, and explicit help finishes once`, async ({ page }) => {
+    const word = writing ? "12" : "desk";
+    const key = writing ? "n12" : "desks";
+    const prefix = writing ? "write:12" : "verdict:desk";
+    const save = {
+      ...SHOP_DONE,
+      settings: { ...SHOP_DONE.settings, mic: false, music: false, sfx: false },
+      school: {
+        steps: writing ? ["arrive", "desks"] : ["arrive"],
+        slots: writing ? { desks: { tints: [null] }, chairs: { tints: [null] } } : {},
+        glyphs: {}
+      }
+    };
+    await page.goto("/?e2e=1&speed=5");
+    await page.evaluate((s) => localStorage.setItem("ms.save.v1", JSON.stringify(s)), save);
+    await page.reload();
+    await page.locator("[data-test=continue]").click();
+    await expect.poll(async () => (await state(page)).model, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await state(page)).glyphModel, { timeout: 15_000 }).toBe(63);
+    await expect.poll(async () => (await state(page)).waiting).toBe("place");
+    expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.clickPlace("school"))).toBe(true);
+    const seen = new Set<string>();
+    await expect.poll(async () => {
+      if ((await state(page)).waiting === "draw") return true;
+      await step(page, seen);
+      return false;
+    }, { timeout: 30_000, intervals: [80, 125] }).toBe(true);
+    await expect(page.locator(".draw-head .word")).toHaveText(word);
+    const finish = page.locator("[data-test=draw-finish]");
+    const assist = page.locator("[data-test=draw-assist]");
+    const hint = page.locator("[data-test=draw-hint]");
+    for (let i = 0; i < 4; i++) await hint.click();
+    await expect(assist, "Hint alone never unlocks completion help").toBeHidden();
+
+    // This is one continuous scribble, so it cannot split into the two requested digits.
+    // Chromium's touch input produces real pointerType=touch events and pointer capture.
+    const paper = await page.locator("[data-test=draw-canvas]").boundingBox();
+    if (!paper) throw new Error("HARNESS_PRECONDITION_FAILED - drawing paper has bounds");
+    const touch = await page.context().newCDPSession(page);
+    const points = Array.from({ length: 24 }, (_, i) => ({ x: paper.x + 55 + i * 10, y: paper.y + 55 + (i % 2) * 180 }));
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...points[0], id: 1 }] });
+    for (const point of points.slice(1)) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...point, id: 1 }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await touch.detach();
+    const original = await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.draw.drawing);
+    expect(original.strokes).toHaveLength(1);
+    const settleAttempt = async (drawing: Drawing) => {
+      const verdict = await page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith(p + ":")).at(-1), prefix);
+      expect(verdict).not.toBe(prefix + ":accept");
+      if (verdict?.startsWith(prefix + ":surprise:")) {
+        // A real model may confidently name this scribble. The first genuine
+        // surprise reopens blank; redraw the same geometry to test its baseline.
+        await expect.poll(() => page.evaluate(() => {
+          const { draw } = (window as unknown as { __ms: Api }).__ms.game;
+          return draw.isOpen && draw.drawing.strokes.length === 0;
+        }), { timeout: 20_000 }).toBe(true);
+        await page.evaluate((d) => (window as unknown as { __ms: Api }).__ms.game.draw.inject(d), drawing);
+      }
+    };
+    await finish.click();
+    await expect.poll(() => page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith(p + ":")).length, prefix)).toBeGreaterThan(0);
+    await settleAttempt(original);
+    await expect(assist).toBeHidden();
+    // Individual rapid presses allow recognition to run between presses; every drawing is unchanged.
+    for (let i = 0; i < 10; i++) await finish.click();
+    const nudge = writing ? "Try changing your letter, or use Hint!" : "Try changing your picture, or use Hint!";
+    await expect(page.locator(".pen-bubble")).toContainText(nudge);
+    await expect(assist).toBeHidden();
+    expect(await page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.some((e) => e === p + ":accept" || e === p + ":assist"), prefix)).toBe(false);
+
+    await page.locator("[data-test=draw-close]").click();
+    await page.locator("[data-test=draw-stop]").click();
+    await expect.poll(async () => (await state(page)).waiting).toBe(`slot:${key}`);
+    expect(await page.evaluate((id) => (window as unknown as { __ms: Api }).__ms.clickSlot(id), key)).toBe(true);
+    await expect(finish).toBeVisible();
+    await page.evaluate((d) => (window as unknown as { __ms: Api }).__ms.game.draw.inject(d), original);
+    await finish.click();
+    await expect(page.locator(".pen-bubble")).toContainText(nudge);
+    await expect(assist, "closing and reopening retains the genuine-attempt baseline").toBeHidden();
+
+    const revised: Drawing = { strokes: original.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [x * 0.55 + 185, y * 0.55 + 15]) })) };
+    await page.evaluate((d) => (window as unknown as { __ms: Api }).__ms.game.draw.inject(d), revised);
+    const beforeRevision = await page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith(p + ":")).length, prefix);
+    await finish.click();
+    await expect.poll(() => page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e.startsWith(p + ":")).length, prefix)).toBeGreaterThan(beforeRevision);
+    await settleAttempt(revised);
+    await expect(assist, "a second genuine miss with stencil help unlocks the explicit choice").toBeVisible();
+    await expect(assist).toContainText("Finish with Help");
+    const helpBounds = await assist.boundingBox();
+    const finishBounds = await finish.boundingBox();
+    expect(helpBounds).not.toBeNull();
+    expect(finishBounds).not.toBeNull();
+    expect(helpBounds!.y + helpBounds!.height).toBeLessThanOrEqual(finishBounds!.y);
+    expect(finishBounds!.y + finishBounds!.height).toBeLessThanOrEqual(768);
+    await page.screenshot({ path: test.info().outputPath(`finish-with-help-${writing ? "writing-12" : "desk"}.png`) });
+    await assist.evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      (document.querySelector("[data-test=draw-finish]") as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    await expect(page.locator(".draw-veil")).toBeHidden();
+    await expect.poll(() => page.evaluate(({ writing, key }) => {
+      const g = (window as unknown as { __ms: Api }).__ms.game;
+      return writing ? g.save.school.glyphs[key as "n12"] : g.save.school.slots.desks?.arts?.[0];
+    }, { writing, key }), { timeout: 15_000 }).toEqual(artFromDrawing(revised));
+    expect(await page.evaluate((p) => (window as unknown as { __ms: Api }).__ms.game.events.filter((e) => e === p + ":assist").length, prefix)).toBe(1);
+    await expect.poll(async () => (await state(page)).dialogue, { timeout: 15_000 }).toContain(writing ? "12" : "Desks");
+  });
+}

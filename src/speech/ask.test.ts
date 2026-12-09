@@ -370,7 +370,7 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(sessions).toHaveLength(1);
     expect(states).toEqual(["listening", "silence"]);
-    expect(statusOf(prompt)).toContain("I couldn't hear you — press and try again.");
+    expect(statusOf(prompt)).toContain("マイクに向かって英語を話してみよう！");
     expect(getSpeechAttempts().at(-1)!.retryCount).toBe(0);
   });
 
@@ -397,7 +397,7 @@ describe("speech prompt start (2026-11-29 first-try fixes)", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(sessions).toHaveLength(2);
     expect(states).toEqual(["listening", "silence"]);
-    expect(statusOf(prompt)).toContain("I couldn't hear you");
+    expect(statusOf(prompt)).toContain("Speak English into the mic!");
     const attempt = getSpeechAttempts().at(-1)!;
     expect(attempt.retryCount).toBe(1);
     expect(attempt.timings.recognizerStarted).toBe(0);
@@ -536,7 +536,7 @@ describe("speech investigation fixes (2026-12-02)", () => {
     expect(states).toEqual(["listening"]);
     await vi.advanceTimersByTimeAsync(1200);
     expect(states).toEqual(["listening", "silence"]);
-    expect(statusOf(prompt)).toContain("couldn't hear");
+    expect(statusOf(prompt)).toContain("Speak English into the mic!");
     expect(getSpeechAttempts().at(-1)!.outcome).toBe("silence");
   });
 
@@ -567,6 +567,107 @@ describe("speech investigation fixes (2026-12-02)", () => {
     pressMic();
     await vi.advanceTimersByTimeAsync(600);
     expect(await answer).toBe("turn");
+  });
+});
+
+describe("mic presses without speaking never count as misses (2026-12-08)", () => {
+  const statusOf = (prompt: AskPrompt) => (prompt as unknown as { status: { innerHTML: string } }).status.innerHTML;
+  const inner = (prompt: AskPrompt) => prompt as unknown as { misses: number; mode: string; silent: number };
+
+  it("20 empty presses (stopped, timed out, no-speech, filler noise) leave zero misses and the mic on", async () => {
+    const { prompt, states } = openPrompt();
+    const kinds = ["stop", "noSpeech", "filler", "speechOnly", "timeout"] as const;
+    for (let i = 0; i < 20; i++) {
+      const kind = kinds[i % kinds.length];
+      scripts.push(
+        kind === "noSpeech" ? [{ at: 100, error: "no-speech" }]
+          : kind === "filler" ? [{ at: 200, text: ["uh", "hmm", "a", "Oh.", "um uh"][i % 5], final: true }]
+          : kind === "speechOnly" ? [{ at: 100, speechStart: true }, { at: 400, end: true }]
+          : []
+      );
+      pressMic();
+      if (kind === "stop") {
+        await vi.advanceTimersByTimeAsync(400);
+        pressMic(); // "I'm done" without saying anything
+      }
+      await vi.advanceTimersByTimeAsync(kind === "timeout" ? 8000 : 2500);
+      expect(inner(prompt).misses).toBe(0);
+    }
+    expect(states.filter((s) => s === "miss")).toHaveLength(0);
+    expect(states.filter((s) => s === "silence")).toHaveLength(20);
+    expect(inner(prompt).mode).toBe("speech");
+    expect(sessions).toHaveLength(20);
+  });
+
+  it("shows the speak-into-the-mic line, not wrong-answer feedback, after an empty press", async () => {
+    scripts = [[{ at: 200, text: "uh", final: true }]];
+    const { prompt, states } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(states).toEqual(["listening", "silence"]);
+    expect(statusOf(prompt)).toContain("マイクに向かって英語を話してみよう！");
+    expect(statusOf(prompt)).not.toContain("Try again");
+    expect(getSpeechAttempts().at(-1)!.outcome).toBe("silence");
+  });
+
+  it("three genuine wrong answers still unlock the cards, one miss per press", async () => {
+    scripts = [
+      [{ at: 200, text: "banana", final: true }],
+      [{ at: 200, text: "I like dogs", final: true }, { at: 600, text: "I like dogs very much", final: true }],
+      [{ at: 200, text: "seven", final: true }]
+    ];
+    const { prompt, states } = openPrompt();
+    for (let i = 0; i < 3; i++) {
+      pressMic();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(inner(prompt).misses).toBe(i + 1);
+    }
+    expect(states.filter((s) => s === "miss")).toHaveLength(3);
+    expect(inner(prompt).mode).toBe("tap");
+  });
+
+  it("empty presses between genuine attempts do not bring the cards closer", async () => {
+    scripts = [
+      [{ at: 200, text: "banana", final: true }],
+      [], [{ at: 100, error: "no-speech" }], [{ at: 200, text: "hmm", final: true }],
+      [{ at: 200, text: "banana", final: true }]
+    ];
+    const { prompt } = openPrompt();
+    for (const wait of [3000, 8000, 2500, 2500, 3000]) {
+      pressMic();
+      await vi.advanceTimersByTimeAsync(wait);
+    }
+    expect(inner(prompt).misses).toBe(2);
+    expect(inner(prompt).mode).toBe("speech");
+  });
+
+  it.each(["No", "Hi", "OK", "8"])("counts a short real answer (%s) as a genuine attempt", async (text) => {
+    scripts = [[{ at: 1500, text, final: true }]];
+    const { prompt, states } = openPrompt(["hereYouAre"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(states).toEqual(["listening", "miss"]);
+    expect(inner(prompt).misses).toBe(1);
+  });
+
+  it("a filler before the answer does not get in the way of a slow, quiet speaker", async () => {
+    scripts = [[{ at: 1200, text: "um" }, { at: 3000, text: "um it's eight thirty", final: true }]];
+    const { answer } = openPrompt();
+    pressMic();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await answer).toBe("itsEightThirty");
+  });
+
+  it("a network failure is not a miss and the next press works normally", async () => {
+    scripts = [[{ at: 100, error: "network" }], [{ at: 100, error: "network" }], [{ at: 300, text: "It's eight.", final: true }]];
+    const { prompt, states, answer } = openPrompt(["itsEight"]);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(states).toEqual(["listening", "error"]);
+    expect(inner(prompt).misses).toBe(0);
+    pressMic();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await answer).toBe("itsEight");
   });
 });
 

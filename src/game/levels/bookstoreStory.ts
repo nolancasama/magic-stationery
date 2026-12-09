@@ -38,7 +38,7 @@ let readingBook: StoryBook | null = null;
 let readingPage: number | null = null;
 let birdFlight: number | null = null;
 let selectedStory: StoryId | null = null;
-let phase: "idle" | "chooser" | "illustrating" | "shelf" | "reading" | "browsing" = "idle";
+let phase: "idle" | "chooser" | "illustrating" | "shelf" | "reading" | "browsing" | "next" = "idle";
 let debugGame: Game | null = null;
 
 function store(g: Game, story: Story) {
@@ -337,12 +337,23 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
         const from = bs.pages.findIndex((p) => !p.done);
         if (from <= 0 && !Object.keys(bs.art).length) await g.say("shiori", "This is our new picture book. Can you draw the pictures?", "えほんの えを かいてくれる？");
         else await g.say("shiori", "Let's finish your picture book!", "えほんの つづきを かこう！");
-        if (!await illustrate(g, area, story, from < 0 ? story.pages.length : from)) return;
+        // Stopping keeps the pages done so far and goes back to the chooser (another story, or Back to the room).
+        if (!await illustrate(g, area, story, from < 0 ? story.pages.length : from)) continue;
         bs.finished = true;
         save(g);
         g.updateRoomHud();
         await readingTime(g, area, story);
-        return;
+        // The new book is on the shelf: make another one in the same visit, or walk about (2026-12-08).
+        phase = "next";
+        g.dialogue.hide();
+        g.focus(area.views.display);
+        const allDone = STORIES.every((s) => g.save.postgame.bookstore.stories[s.id]?.finished);
+        const after = await shopMenu<"another" | "room">(g.ui, ["Your book is on the shelf!", "えほんが たなに ならんだよ！"], [
+          { value: "another", test: "book-another", label: allDone ? ["Look at my books", "えほんを みる"] : ["Make another book!", "べつの えほんを つくろう！"] },
+          { value: "room", test: "book-back-room", label: ["Back to the room", "へやに もどる"] }
+        ], { cancel: false });
+        if (after !== "another") return;
+        continue;
       }
       for (;;) {
         phase = "shelf";
@@ -375,6 +386,18 @@ export const bookDebug = {
       [id, { finished: progress.finished, art: Object.keys(progress.art), pages: progress.pages.map((p) => ({ done: p.done })) }])),
     restored: debugGame?.save.postgame.bookstore.restored ?? false,
     shelfStories: [...shelfBooks].filter(([, book]) => !!book.root.parent).map(([id]) => id),
+    shelfBoxes: [...shelfBooks].filter(([, book]) => !!book.root.parent).map(([id, book]) => {
+      // Visible meshes only: the closed book keeps hidden sheets for opening.
+      const box = new THREE.Box3();
+      book.root.updateWorldMatrix(true, true);
+      book.root.traverseVisible((o) => {
+        const geometry = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null;
+        if (!geometry) return;
+        geometry.computeBoundingBox();
+        box.union(geometry.boundingBox!.clone().applyMatrix4(o.matrixWorld));
+      });
+      return { id, minX: box.min.x, maxX: box.max.x, minY: box.min.y, maxY: box.max.y };
+    }),
     reading: readingNow, readingPage, birdFlight, shelf: [...shelfBooks.values()].some((book) => !!book.root.parent), kids: kids?.filter((k) => k.root.parent).length ?? 0, browsing: browsing?.state ?? null,
     turn: readingBook ? { sheet: readingBook.turning, t: readingBook.turnProgress, spread: readingBook.spreadIndex, cover: readingBook.coverProgress } : null })
 };

@@ -23,7 +23,7 @@ describe.skipIf(!fs.existsSync(file))("Four Seasons test drawings", () => {
   for (const [word, drawing] of cases) {
     it(`the ${word} test drawing is accepted at the first strict try`, () => {
       const r = rec.recognize(strokesOf(drawing));
-      const verdict = judge(r, word, { misses: 0, strict: true });
+      const verdict = judge(r, word, { strict: true });
       expect(verdict.kind, `${word}: ${r.ranked.slice(0, 3).map((x) => `${x.label} ${x.p.toFixed(2)}`).join(", ")}`).toBe("accept");
     });
   }

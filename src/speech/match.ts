@@ -21,6 +21,22 @@ export function tokenize(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Sounds the recogniser writes for hesitation, breath, laughter or a mic bump, never an answer. */
+const FILLERS = new Set([
+  "uh", "uhh", "um", "umm", "uhm", "hmm", "hm", "hmmm", "mm", "mmm", "mhm", "ah", "aah", "ahh", "eh", "er", "erm",
+  "oh", "ooh", "huh", "ha", "hah", "haha", "ugh", "shh", "psst"
+]);
+
+/**
+ * Whether a transcript is a credible spoken attempt (2026-12-08, mic-spam fix): at least one number or
+ * one real word of two letters or more. Filler sounds and stray single letters picked up from breath,
+ * desk noise or a mic tap are not an attempt and never count as a wrong answer. Short real answers
+ * ("Hi", "No", "OK", "8") stay credible. This only decides what counts as a miss, never what is accepted.
+ */
+export function isCredibleSpeech(text: string): boolean {
+  return tokenize(text).some((t) => /\d/.test(t) || (t.replace(/'/g, "").length >= 2 && !FILLERS.has(t)));
+}
+
 /** Words heard, plus every pair (and triple) of neighbours joined. */
 export function heardWords(text: string): Set<string> {
   const tokens = tokenize(text);

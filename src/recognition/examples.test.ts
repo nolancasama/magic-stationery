@@ -21,18 +21,18 @@ describe.skipIf(!present)("hint drawings", () => {
     const ex = exampleFor(word);
     expect(ex).not.toBeNull();
     const strokes = ex!.strokes.map((s) => s.points);
-    const v = judge((r as Recognizer).recognize(strokes), word, { misses: 0 });
+    const v = judge((r as Recognizer).recognize(strokes), word);
     expect(v.kind, JSON.stringify(v)).toBe("accept");
   });
 
   it("is not just accepting anything: the racket hint is not a bat or a basketball", () => {
     const strokes = exampleFor("racket")!.strokes.map((s) => s.points);
     for (const other of ["bat", "basketball"] as const) {
-      expect(judge((r as Recognizer).recognize(strokes), other, { misses: 0 }).kind, other).not.toBe("accept");
+      expect(judge((r as Recognizer).recognize(strokes), other).kind, other).not.toBe("accept");
     }
   });
 
-  const strict = { misses: 0, strict: true };
+  const strict = { strict: true };
 
   it.each(["cat", "rabbit", "balloon", "tree", "bird", "animal"] as const)("the %s postgame hint is accepted in strict mode", (word) => {
     const example = exampleFor(word);

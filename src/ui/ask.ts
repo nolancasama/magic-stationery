@@ -15,7 +15,7 @@
 import { audio } from "../audio/audio.ts";
 import { choiceLabels, sentenceWords, type BuildContext, type CorrectionCategory } from "../speech/build.ts";
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
-import { endsWithPlease, isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
+import { endsWithPlease, isCredibleSpeech, isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
 import { HARD_ERRORS, recognition, type ListenHandle, type RecognitionTiming } from "../speech/recognition.ts";
 import { PHRASE_SUPPORT, speakingLevel, starter, type PhrasePractice, type SupportUsed } from "../speech/support.ts";
 import { tts } from "../speech/tts.ts";
@@ -764,14 +764,19 @@ export class AskPrompt {
       this.onSession?.("error");
       return;
     }
-    if (this.attempt) this.attempt.outcome = !this.lastHeard || browserError === "no-speech" ? "silence" : "rejected";
-    if (!this.lastHeard || browserError === "no-speech") {
+    // Only a credible spoken attempt is a miss (2026-12-08 mic-spam fix). Silence, a stop or cancel,
+    // a no-speech timeout, speech events with no words, and filler-only transcripts ("uh", "hmm")
+    // never advance the miss counter, however often the mic is pressed.
+    const spoke = !!this.lastHeard && browserError !== "no-speech" && isCredibleSpeech(this.lastHeard);
+    if (this.attempt) this.attempt.outcome = spoke ? "rejected" : "silence";
+    if (!spoke) {
       this.silent++;
+      this.heard.textContent = "";
       this.onSession?.("silence");
       if (this.silent >= 2 && !this.modelled) {
         this.setStatus("Listen, then say it!", "よく きいて、いってみよう！");
         void this.modelSentence();
-      } else this.setStatus("I couldn't hear you — press and try again.", "きこえなかったよ。もういちど マイクを おしてね。");
+      } else this.setStatus("Speak English into the mic!", "マイクに向かって英語を話してみよう！");
       return;
     }
     this.misses++;

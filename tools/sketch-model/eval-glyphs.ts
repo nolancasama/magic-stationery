@@ -27,7 +27,7 @@ for (const t of GLYPH_TARGETS) {
   let bestP = -1;
   for (const d of own) {
     const rec = r.recognize(d);
-    if (judgeGlyph(rec, t, 0).kind === "accept") ok++;
+    if (judgeGlyph(rec, t).kind === "accept") ok++;
     const p = glyphScore(rec, t);
     if (p > bestP) {
       bestP = p;
@@ -40,14 +40,14 @@ for (const t of GLYPH_TARGETS) {
     if (label === SCRIBBLE || lower(label) === lower(t)) continue;
     for (const d of ds) {
       others++;
-      if (judgeGlyph(r.recognize(d), t, 0).kind === "accept") falseOk++;
+      if (judgeGlyph(r.recognize(d), t).kind === "accept") falseOk++;
     }
   }
   let scrOk = 0;
-  for (const d of test[SCRIBBLE]) if (judgeGlyph(r.recognize(d), t, 0).kind === "accept") scrOk++;
+  for (const d of test[SCRIBBLE]) if (judgeGlyph(r.recognize(d), t).kind === "accept") scrOk++;
   const ex = glyphExample(t);
   const exRec = ex ? r.recognize(ex.strokes.map((s) => s.points)) : null;
-  const exTxt = exRec ? `${exRec.ranked[0].label} ${exRec.ranked[0].p.toFixed(2)} (${judgeGlyph(exRec, t, 0).kind})` : "-";
+  const exTxt = exRec ? `${exRec.ranked[0].label} ${exRec.ranked[0].p.toFixed(2)} (${judgeGlyph(exRec, t).kind})` : "-";
   console.log(
     `${t.padEnd(7)} ${((100 * ok) / Math.max(1, own.length)).toFixed(0).padStart(5)}% of ${own.length}   ${((100 * falseOk) / others).toFixed(1).padStart(5)}%   ${((100 * scrOk) / test[SCRIBBLE].length).toFixed(1).padStart(5)}%   ${exTxt}`
   );

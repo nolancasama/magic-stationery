@@ -49,6 +49,23 @@ function lineColour(art: Art): string {
   return [...ink].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
 }
 
+/** The body's side profile in metres (x along the bus, y up from the road) with the door cut out of the main piece. */
+export function busBodyShapes(art: Art, shape: Silhouette, fit: BusFit): THREE.Shape[] {
+  const { scale, width, door } = fit;
+  const shapes = shape.outlines.map((o) => new THREE.Shape(o.map(([x, y]) => new THREE.Vector2(x * scale - width / 2, BODY_Y + (art.h - y) * scale))));
+  if (door.w > 0 && door.h > 0) {
+    const left = door.x - door.w / 2, right = door.x + door.w / 2, top = door.bottom + door.h;
+    const hole = new THREE.Path();
+    hole.moveTo(left, door.bottom);
+    hole.lineTo(right, door.bottom);
+    hole.lineTo(right, top);
+    hole.lineTo(left, top);
+    hole.closePath();
+    shapes[0].holes.push(hole);
+  }
+  return shapes;
+}
+
 export class DrawnBus {
   readonly root = new THREE.Group();
   private wheels: THREE.Mesh[] = [];
@@ -80,19 +97,9 @@ export class DrawnBus {
     const north = SOUTH - depth;
     const u = (x: number) => x / width + 0.5, v = (y: number) => (y - BODY_Y) / height;
 
-    const shapes = shape.outlines.map((o) => new THREE.Shape(o.map(([x, y]) => new THREE.Vector2(x * scale - width / 2, BODY_Y + (art.h - y) * scale))));
     const left = door.x - door.w / 2, right = door.x + door.w / 2;
     const top = door.bottom + door.h;
-    if (door.w > 0 && door.h > 0) {
-      const hole = new THREE.Path();
-      hole.moveTo(left, door.bottom);
-      hole.lineTo(right, door.bottom);
-      hole.lineTo(right, top);
-      hole.lineTo(left, top);
-      hole.closePath();
-      shapes[0].holes.push(hole);
-    }
-    const body = this.own(new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false }));
+    const body = this.own(new THREE.ExtrudeGeometry(busBodyShapes(art, shape, fit), { depth, bevelEnabled: false }));
     const at = body.getAttribute("position"), uv = body.getAttribute("uv");
     for (let i = 0; i < at.count; i++) uv.setXY(i, u(at.getX(i)), v(at.getY(i)));
     const mesh = new THREE.Mesh(body, [face, edge]);

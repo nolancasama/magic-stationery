@@ -1504,3 +1504,114 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
 - **Seasons prompts don't count toward English practice (merge fix, 2026-12-09):** the expansion's asks set
   `SeasonsExpansion.asking`, and `Game.recordPractice` skips them, so `ms.save.v1` stays untouched by the debug
   expansion. *Rejected:* a seasons-owned practice store. It isn't needed while Seasons stays debug-only.
+## 2026-12-08 — Plan review: bus front clipping, three Bookstore stories in one visit (user plan; Claude directly, no Codex)
+
+**Bus: cause found by staged repro** (`scripts/bus-front-shots.mjs`: paper, preview card, arriving, stopped from the
+game camera, side and front close-ups, with the fitted numbers in `report.json`). The saved art, silhouette,
+triangulation, winding, UVs and culling were all correct; the front was cut by the **doorway**. `checkBus` searched
+door positions from the nose forwards with only a 2.5 cm margin, so on rectangular, asymmetric and most child-like
+fronts the door hole started 5 cm behind the nose: it removed the child's front outline line, the windscreen and
+the headlight area in 3D, and the preview card's door frame lay on the same spot. Second, smaller cause: the stop
+camera aimed at the door, so the rear ran off the right edge and the corner house hid the rear wheel.
+- **Door rule:** body must remain ahead of the doorway over its whole height (`DOOR_FRONT_PILLAR` 0.3 m, tested as
+  part of the door's clear strip, so sloping and rounded noses count only where there is body). The door prefers
+  the paper guide's place (16% of the body length behind the nose, at most 0.9 m) and the front wheel goes behind
+  the door when the wheelbase allows (as on the guide), so a wheel does not cover a headlight at the nose. A body
+  that only has room for a door against the nose is now refused while drawing with "Make more room for the door!".
+  *Rejected:* shrinking the door; moving the door to the rear; enlarging or boxing the body.
+- **Saved buses** (`savedBusFit`): the new rule first; a body accepted under the old rule that fails it keeps the
+  old door placement rather than dropping to the legacy platform. Saved chassis art keeps the old rule exactly.
+- **Detached details:** a piece drawn within 5% of the drawing's size of the body (a headlight, a bumper) is joined
+  to the body by a small bridge in the silhouette (`silhouette(art, { attach })`, bus only), so it is part of the
+  solid body, the preview and the lights' placement instead of floating as its own solid. Farther pieces stay
+  separate pieces as before. *Rejected:* dropping detached pieces; one convex hull (loses the drawn shape).
+- **Stop camera:** aimed at the middle of the stopped bus from the left and above (whole bus, both wheels, bench
+  and sign in frame at 1366x768, nothing in front of it).
+
+**Bookstore:** confirmed cause (`return` after Reading Time). After each new book's Reading Time a menu over the
+shelf view offers "Make another book!" (back to the chooser) or "Back to the room"; when all three are finished
+the first button reads "Look at my books". *Added to the plan:* stopping a story part-way (page editor Cancel, a
+cancelled drawing, "Later") now returns to the chooser instead of ending the visit, so the child can switch
+stories without leaving; the chooser's own "Back to the room" still closes the activity. Restoration stays tied
+to the first Reading Time. *Not done (noted):* after "Back to the room" the chooser opens again only on the next
+visit (no in-room "talk to Ms. Shiori" entry); the plan did not ask for one.
+
+## 2026-12-08 — Plan review: tappable floating stars (user plan; Claude directly, no Codex)
+
+Children tapped the postgame stars and nothing happened (only the spot's invisible hotspot below answered).
+Accepted with changes. Most of the asked-for flow already existed in `runTownActivity` (walk there with the
+town's router, open the activity, `townActivity` ignores further taps, stars hidden while one runs, controls
+restored in `finally`); the missing piece was a hit test on the star itself.
+- **Hit test:** screen space, not a raycast. At tap time each visible star's position is projected
+  (`TownSparkles.pick`), and the target is a square of 56 CSS px (`STAR_HIT_HALF` 28) around it, or the drawn
+  star's projected size if larger; with two overlapping targets the nearer centre wins (`hitStar`, unit tested).
+  Projected per tap, so it cannot drift from the star as the camera moves; nothing runs per frame and no DOM is
+  added. *Rejected:* DOM buttons over the canvas (per-frame layout updates, would block taps around them);
+  enlarging the sprite or adding a big invisible raycast mesh (a 3D box grows and shrinks with distance).
+- **Priority:** a star is checked first in `clickTown`, ahead of left-behind activity objects, spot hotspots,
+  people, Taro, buildings and the ground; only when town interaction is ready and not in the map view. Hover
+  shows the pointer cursor over a star. Occlusion is ignored (stars float above their spot).
+- **Feedback:** the existing click sound; the tapped star swells and brightens for 0.45 s. *Changed from the plan:*
+  while the player walks there, the tapped star stays shown (the others hide) so the child sees where they are
+  going; all stars hide once the activity opens. The bilingual activity name (the spot's existing prompt) shows
+  as a toast only when a walk is needed (nearby, the activity opens at once and needs no label).
+- **Navigation failure:** if the walk ends out of reach, "Hmm, I can't get there. Try again!" / 「そこへ いけないよ。
+  もう いちど！」 and normal play resumes (was silent).
+- Test hook: `townStarState` (`approach`: the spot being walked to; `starts`: activities started).
+- **Found while testing: a tap dead zone at the bottom of every screen.** `#ui > * { pointer-events: auto }` (an
+  id selector) outranked `.dialogue.hidden { pointer-events: none }`, so the faded-out dialogue panel (1000 x 132 px,
+  bottom centre) caught every tap meant for the scene behind it, here the bus stop's star, and in general any
+  ground, object or person in that strip. Fixed in the shell: `#ui > .hidden { pointer-events: none }` (only the
+  dialogue and the objective pill fade out by opacity; the other hidden panels use `display: none`).
+
+## 2026-12-08 — Plan review: microphone spam exploit (user plan; Claude directly)
+
+Report: children reached the answer cards by pressing the mic repeatedly without speaking. Finding: true
+silence, stops, cancels, no-speech timeouts and speech events without words already never counted (rule since
+2026-11-23), and each press already counted at most one miss. The open path was **noise transcripts**: Chrome
+writes breath, desk bumps, hesitation and stray sounds as "uh", "hmm", "a", "Oh." and any non-empty transcript
+counted as a wrong answer, so three noisy presses unlocked the cards. Accepted with changes:
+- **A miss needs a credible spoken attempt** (`isCredibleSpeech` in `speech/match.ts`): at least one number or
+  one real word of two letters or more; filler sounds (uh, um, hmm, oh, ah, ha…) and single letters are not an
+  attempt. Short real answers ("Hi", "No", "OK", "8") stay credible. Everything else is the silence path: no
+  miss, no wrong-answer sound or hint, status 「マイクに向かって英語を話してみよう！」 / "Speak English into the
+  mic!" (after two such presses the sentence is still modelled once, as before). Used only for counting;
+  acceptance, matching tolerance, the three-miss card threshold, briefRetry, mic-off and permission fallbacks
+  are unchanged.
+- *Changed from the plan:* "credible speech detected but not recognised" (speechstart with no words) does
+  **not** count. In Chrome that event is what noise produces, so counting it would reopen the exploit.
+- *Rejected:* a parallel getUserMedia level meter with an adaptive noise floor. A second capture stream next to
+  SpeechRecognition is an untested Chromebook risk on the core speaking path (monster-island lesson; the
+  aquarium-tycoon meter is unverified on Chromebooks). The recogniser's own activity events (Chrome's
+  noise-adapted voice detection) remain the activity signal. Known limit: a classmate's clear English picked up
+  by the mic is still a credible transcript and can count; only a real Chromebook in a classroom can say how often.
+- Already in place and kept: overlapping sessions are impossible (one session per prompt, a press while
+  listening means "I'm done", presses during "Checking…" are ignored, 350 ms double-click guard); browser
+  errors other than permission go to "The microphone couldn't connect" with no miss; the next press works.
+
+## Plan review: drawing Finish spam (2026-12-09)
+
+- Removed counter-based auto-acceptance from object and glyph recognition and the unsplit multi-character
+  writing path. Recognition remains a pure decision about the target and drawing; thresholds, aliases,
+  look-alikes, shape rules and surprise decisions are unchanged.
+- A shared task-local `AttemptTracker` counts only meaningful geometry changes at Finish, relative to the last
+  genuine submission. Strokes shorter than max(12 canvas px, 6% of the drawing's larger side) are dropped.
+  Both signatures are rasterised on a 28 x 28 union-bbox grid with one-cell Manhattan dilation. Added plus
+  removed cells must reach max(6, ceil(10% of previous occupancy)). Tuned from 20 x 20 / 15%: that setting
+  hid a closed loop and a moved crossbar in a two-character drawing; the finer grid and narrower dilation
+  preserve those corrections while the jitter test stays below threshold. This scales with small drawings, ignores recolouring,
+  widths, dots, identical redraws and hand jitter, and allows corrections and smaller complete redraws.
+  No comparison runs during pointer movement. Unchanged rejected submissions get a quiet bilingual nudge and
+  a Hint pulse, without another surprise scene, failure sound, shake or spoken feedback.
+- Hint stays voluntary from the start and reports its reached level. Help level is max(extraHelp ? 2 : 0,
+  min(2, genuine misses), highest Hint level). Explicit **Finish with Help** unlocks for non-strict tasks at
+  three genuine misses, or two with level-two help, or extraHelp plus one genuine miss. Under this formula the
+  automatic stencil also reaches level two on the second genuine miss. Hints, waiting and repeated unchanged
+  Finish presses alone never unlock assistance. Tracker state survives panel closure within the task loop.
+- Assistance keeps the child's actual art, uses the existing celebration and rewards, logs `assist`, and says
+  the magic pen helped. It makes no recognition claim. The button is hidden in free drawing and strict tasks;
+  strict tasks keep their outline hints. No save-schema changes.
+- Missing models keep immediate acceptance once the existing raw ink/size minimum is met, with an explanatory
+  bilingual bubble. Spam gives no advantage on this path. Too-small drawings still ask for a bigger mark.
+- Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
+  image diffs on every pen move (canvas work and memory cost on school Chromebooks).

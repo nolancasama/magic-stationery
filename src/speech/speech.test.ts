@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSpeechPrefix, judgeSpeech, matchesPhrase } from "./match.ts";
+import { isCredibleSpeech, isSpeechPrefix, judgeSpeech, matchesPhrase } from "./match.ts";
 import { PHRASES, type PhraseId } from "./phrases.ts";
 
 const P = PHRASES;
@@ -75,5 +75,14 @@ describe("What sport do you like? (badminton replaced tennis, 2026-11-29)", () =
     expect(judgeSpeech(["I like baseball"], opts)).toMatchObject({ kind: "match", id: "iLikeBaseball" });
     expect(judgeSpeech(["I like soccer"], opts)).toMatchObject({ kind: "match", id: "iLikeSoccer" });
     expect(judgeSpeech(["I like tennis"], opts).kind).not.toBe("match");
+  });
+});
+
+describe("credible speech (mic-spam fix)", () => {
+  it.each(["", "   ", "uh", "Um.", "hmm hmm", "a", "I", "oh", "uh-huh", "Ha ha"])("%j is not a spoken attempt", (text) => {
+    expect(isCredibleSpeech(text)).toBe(false);
+  });
+  it.each(["No", "Hi", "OK", "8", "yes", "banana", "um eight thirty", "I'm", "what color now I"])("%j is a spoken attempt", (text) => {
+    expect(isCredibleSpeech(text)).toBe(true);
   });
 });

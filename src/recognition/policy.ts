@@ -4,8 +4,7 @@
  * - a confident drawing of some other fun thing is a "surprise" (it appears
  *   and plays, but does not complete the task);
  * - scribbles, plain shapes and near-empty canvases are "unclear";
- * - the third non-accepted attempt is accepted with the pen's help, so every
- *   child can always finish.
+ * Explicit assistance is handled by the task loop, separately from recognition.
  */
 import type { Recognition } from "./recognizer.ts";
 import { longThinScore, ovalScore, roundScore } from "./shapeRules.ts";
@@ -13,7 +12,7 @@ import { SHAPE_LABELS, WORDS, type TargetId } from "./vocab.ts";
 import { decideSpecies, speciesName, speciesPredictions } from "./species.ts";
 
 export type Verdict =
-  | { kind: "accept"; how: "model" | "rule" | "help"; score: number }
+  | { kind: "accept"; how: "model" | "rule"; score: number }
   | { kind: "surprise"; label: string; p: number }
   | { kind: "unclear"; reason: "tooLittle" | "shape" | "unsure"; best: string | null; countsAsMiss: boolean };
 
@@ -28,14 +27,10 @@ export const POLICY = {
   /** A confident other thing becomes a surprise from this probability. */
   surpriseP: 0.38,
   /** Shape rule score that accepts. */
-  ruleAccept: 0.55,
-  /** Non-accepted attempts before the pen helps (the next one is accepted). */
-  helpAfter: 3
+  ruleAccept: 0.55
 };
 
 export interface JudgeOptions {
-  /** Non-accepted attempts so far on this task. */
-  misses: number;
   /** Labels that can appear as a surprise (default: every non-shape label). */
   canSurprise?: (label: string) => boolean;
   /** Postgame checks (2026-12-04): never accept on misses alone; the outline hint helps instead. */
@@ -61,7 +56,7 @@ export function ruleScore(rec: Recognition, target: TargetId): number {
   return 0;
 }
 
-export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions): Verdict {
+export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions = {}): Verdict {
   const best = rec.ranked[0] ?? null;
   if (rec.ink < POLICY.minInk || rec.size < POLICY.minSize) {
     return { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
@@ -75,7 +70,6 @@ export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions): V
   if (topIsTarget || score >= POLICY.acceptScore || (strongInTop3 && score >= POLICY.top3Score)) {
     return { kind: "accept", how: "model", score };
   }
-  if (!opts.strict && opts.misses + 1 >= POLICY.helpAfter) return { kind: "accept", how: "help", score };
   const canSurprise = opts.canSurprise ?? (() => true);
   if (best && !SHAPE_LABELS.has(best.label) && best.p >= POLICY.surpriseP && canSurprise(best.label)) {
     return { kind: "surprise", label: best.label, p: best.p };

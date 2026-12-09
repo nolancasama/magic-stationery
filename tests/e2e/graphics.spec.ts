@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Drawing } from "../../src/draw/drawing.ts";
+import { artFromDrawing } from "../../src/draw/art.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults, MAX_DESIGNS, PRODUCT_KINDS, SCHOOL_STEPS, SLOT_KEYS, STORE_STEPS, type ProductKind, type SignMethod } from "../../src/game/save.ts";
 import type { WordId } from "../../src/recognition/vocab.ts";
@@ -752,4 +753,46 @@ test("An unsaved sign can be cancelled and restarted, and a drawing-only sign ca
   await ui(page, "gfx-sign-confirm").click();
   await until(page, async () => (await phase(page))?.phase === "orders", "the freehand sign is confirmed");
   expect((await graphics(page)).sign).toMatchObject({ name: "", free: { strokes: [expect.any(Object)] } });
+});
+
+test("An order picture requires genuine changes before Finish with Help and keeps the child's picture", async ({ page }) => {
+  await boot(page);
+  await enter(page);
+  await ui(page, "gfx-sign-name").fill("MAGIC PRINTS");
+  await ui(page, "gfx-sign-confirm").click();
+  await until(page, async () => (await phase(page))?.phase === "orders", "the sign is finished and orders open");
+  await chooseOrder(page, "poster");
+  await talkUntil(page, async () => (await phase(page))?.phase === "required" && await waiting(page) === "draw", "the poster requests an apple picture");
+  await reached(() => page.evaluate(() => (window as unknown as TestWindow).__ms.state().model), (count) => count > 0, "the real picture model is available");
+  const assist = ui(page, "draw-assist");
+  const finish = ui(page, "draw-finish");
+  for (let i = 0; i < 4; i++) await ui(page, "draw-hint").click();
+  await expect(assist).toBeHidden();
+  const scribble: Drawing = { strokes: [{ color: INK, points: Array.from({ length: 24 }, (_, i) => [55 + i * 10, 55 + (i % 2) * 180]) }] };
+  await page.evaluate((d) => (window as unknown as TestWindow).__ms.game.draw.inject(d), scribble);
+  await finish.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.events.filter((e) => e.startsWith("verdict:apple:")).length)).toBeGreaterThan(0);
+  for (let i = 0; i < 10; i++) await finish.click();
+  await expect(page.locator(".pen-bubble")).toContainText("Try changing your picture, or use Hint!");
+  await expect(assist).toBeHidden();
+  expect((await phase(page))?.phase).toBe("required");
+  expect((await graphics(page)).designs.poster).toBeUndefined();
+
+  const revised: Drawing = { strokes: scribble.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [185 + x * 0.55, 15 + y * 0.55]) })) };
+  await page.evaluate((d) => (window as unknown as TestWindow).__ms.game.draw.inject(d), revised);
+  await finish.click();
+  await expect(assist).toBeVisible();
+  await assist.evaluate((button) => {
+    (button as HTMLButtonElement).click();
+    (document.querySelector("[data-test=draw-finish]") as HTMLButtonElement).click();
+    (button as HTMLButtonElement).click();
+  });
+  const skip = page.getByRole("button", { name: /^No thanks(?:$|\s)/i }).first();
+  await visible(skip, "the helped picture advances to the normal printing choice");
+  await expect(page.locator(".draw-veil")).toBeHidden();
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.events.filter((e) => e === "verdict:apple:assist").length)).toBe(1);
+  await skip.click();
+  await talkUntil(page, async () => (await graphics(page)).steps.includes("poster"), "the normal handoff saves the poster");
+  expect((await graphics(page)).designs.poster?.[0]?.art).toEqual(artFromDrawing(revised));
+  expect((await graphics(page)).designs.poster).toHaveLength(1);
 });

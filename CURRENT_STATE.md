@@ -5,7 +5,7 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-09 English + bike UI + debug-only Four Seasons, pushed 2026-12-09):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-09 English + bike UI + debug-only Four Seasons, merged with the drawing Finish-spam fix, pushed 2026-12-09):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
@@ -34,6 +34,73 @@ and Claude finished it at the user's request.
   (known race). On rerun, townLife's owner bench test also timed out once; 4/4 on repeat, 6 of 7 overall, so it's
   intermittent (no owner code changed). Visuals judged: bike toolbar at four viewports; English builder, correction,
   typing, Remember goal, hint (`.ai/en-shots2/` in the worktree); Seasons house/door, weather, panorama.
+
+## Drawing Finish-spam fix 2026-12-09 (DESIGN_DECISIONS "Plan review: drawing Finish spam")
+Object drawing, whole-drawing letter/number tasks and Graphics Shop order pictures now count meaningful
+geometry changes against the last genuine submission. Unchanged Finish presses quietly point to Hint;
+recognition no longer accepts because a retry counter was reached. An explicit bilingual "Finish with Help"
+button unlocks after genuine effort (including the extra-help path), preserves the child's drawing and logs
+`assist`. Strict outline checks and free drawing stay unchanged. Missing models require the existing ink/size
+minimum before immediate acceptance. No save-schema change. Implemented by Codex via the router (Sol);
+reviewed, verified and pushed by Claude.
+- Help unlocks after 3 genuine misses, or 2 with the stencil, or 1 under extra help. The stencil turns on
+  by itself at the second genuine miss, so in practice the button appears after 2 genuine attempts.
+- Detector (`src/recognition/attempts.ts`): 28 x 28 union-bbox grid, Manhattan dilation, change >= max(6, 10%
+  of previous cells); dots/short strokes, colour, width and jitter ignored. Runs only on Finish.
+- The help button icon is ✏️: the first choice, 🪄, rendered as an empty box on Windows Chromium and may on
+  older Chromebooks.
+- Verified by Claude (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 848/848; full Tier 1
+  70/70 (32.8 min); the two school.spec assist tests again after the icon change (2/2). The panel at
+  1366 x 768 was judged from the tests' screenshots (desk and "12"): help above Finish, no overlap.
+- Not verified: real touchscreen/touchpad on a Chromebook; how often children's genuine corrections fall below
+  the change threshold in class (watch `?debug=1` for repeated "Try changing your picture" on visibly new
+  drawings).
+
+## Mic-spam fix 2026-12-08 (DESIGN_DECISIONS "Plan review: microphone spam exploit")
+User plan, accepted with changes; Claude directly. Silence already never counted; filler/noise transcripts
+("uh", "hmm", "a") did. `isCredibleSpeech` (`speech/match.ts`) now gates the miss counter in `AskPrompt.endSession`
+(`ui/ask.ts`), so every `g.ask` prompt (levels, orders, postgame, after-talks) is covered. Non-credible presses take the
+silence path with 「マイクに向かって英語を話してみよう！」. No change to matching, thresholds, fallbacks or saves.
+Unit: `ask.test.ts` "mic presses without speaking…" (20 empty presses = 0 misses; three genuine misses still unlock;
+short answers count; filler before an answer; network error then a normal press) failed 3/10 on the old `ask.ts`.
+Verified (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 833/833; Tier 1 66/67 (31.6 min; market.spec
+`enter:fallback:penny`, Known Issues), then market.spec alone 1/1. Pushed before Tier 1 ended (user's request).
+
+## Tappable stars 2026-12-08 (DESIGN_DECISIONS "Plan review: tappable floating stars")
+User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
+- `TownSparkles.pick` / `hitStar` (`game/town/sparkles.ts`): a 56 px screen-space square around each visible
+  star, projected at tap time; checked first in `Game.clickTown`; pointer cursor on hover. A tap runs the
+  existing `runTownActivity(spot, undefined, true)`: pulse, bilingual toast when a walk is needed, the tapped
+  star stays shown while walking (`townApproach`), "can't get there" toast if the walk ends out of reach.
+  Test hook `Game.townStarState` (`approach`, `starts`).
+- Found in testing and fixed: the faded-out dialogue panel caught taps over the bottom-centre strip of every
+  screen (`#ui > *` outranked `.dialogue.hidden`); `styles.css` now has `#ui > .hidden { pointer-events: none }`.
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11, one worker): typecheck; unit 804 (Bookstore shelf-plane test timed
+  out once under another session's load, passed alone); Tier 1 64/67 (31.1 min): postgame.spec x2 compared
+  `townSpotState` exactly (new fields moved to `townStarState`), town.spec Taro click (known intermittent); then
+  postgame + townLife + town 13/13. New star tests failed against the dialogue dead zone before its fix.
+- Not verified: real touchscreen and Chromebook; the pulse was not judged visually (functional tests only).
+
+## Fix pass 2026-12-08: bus front, three Bookstore stories in one visit (DESIGN_DECISIONS "Plan review: bus front clipping…")
+User plan, accepted with changes; Claude directly (user: no Codex). No save-schema change.
+- Bus front cause: the door was cut 2.5 cm behind the nose (`checkBus` searched from the nose), removing the
+  child's front outline and windscreen. Now `DOOR_FRONT_PILLAR` 0.3 m of body ahead of the door over its height,
+  door preferred at the paper guide's place, front wheel behind the door when possible; `savedBusFit` keeps the
+  old placement for saved buses that fail the new rule; detached details near the body are bridged on
+  (`busSilhouette` = `silhouette(art, { attach: 0.05 })`); `busBodyShapes` exported for the geometry test.
+  Stop camera re-aimed (whole bus in frame, the corner house no longer hides the rear).
+- Bookstore: after a new book's Reading Time, "Make another book!" (chooser) / "Back to the room"; stopping a story
+  part-way returns to the chooser. `bookDebug.state().shelfBoxes` (visible-mesh bounds) and phase `"next"`.
+- Tests: `src/world/town/busFront.test.ts` (8 shapes: ink in silhouette, front pillar, triangulated front cap
+  area/coverage/winding/nose; shown failing on the old door rule); bookstore.spec new uninterrupted three-story
+  test (back out + resume, restore once, shelf without overlap, browse, Back to the room, walk, leave, reload).
+- Verified (NolanPC, GTX 1080 via ANGLE D3D11, one worker): typecheck; 800 unit tests; Tier 1 61/65 (31.6 min). The
+  four: postgame.spec Bookstore walk (expected: stopping now returns to the chooser; test updated, passes),
+  postgameTown bus (its milk-carton "bus" is 1.65 m long, now rightly refused; test draws a bus, passes),
+  afterTalk Taro bubble (known intermittent, passed on rerun), afterTalk "Penny stays…" (fails the same way on
+  the unchanged eddd1b9: pre-existing, Known Issues). Full tier not repeated after the two test edits.
+- Evidence (local): `.ai/z-shots/bus-before/` and `bus-after/` (`scripts/bus-front-shots.mjs`, with `report.json`),
+  `.ai/z-shots/book/` (next menu, chooser, three books on the shelf).
 
 ## Fix pass 2026-12-07 (DESIGN_DECISIONS "Plan review: one-click start, one-drawing bus, Bookstore 0/3…")
 User plan, accepted with changes. Bus by Codex via the router (worktree `../ms-y-bus`, branch `y-bus`, merged);
@@ -471,10 +538,14 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- Mic spam: a classmate's clear English caught by the mic is still a credible transcript and can count as a miss
+  (no level meter by decision, 2026-12-08). Unmeasured on a real Chromebook in a classroom.
+- afterTalk.spec "Penny stays through the store finale…" fails at the `ken` talk (npc null after 5 s) on 2026-12-08, also on the unchanged eddd1b9; not investigated.
 - afterTalk.spec "a click on someone far away": the Taro half fails about 1 in 3 on the MacBook. The strolling Taro
   has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
   works; the dialogue is up). Test race, not a game fault; fix by re-measuring the distance just before the click.
-- townLife.spec sparkles: "no stars while an activity runs" fails about 1 in 2 on the MacBook, also on f5313fd.
+- townLife.spec sparkles: "no stars while an activity runs" failed about 1 in 2 on the MacBook (also on f5313fd).
+  The check now waits for arrival (the tapped star stays while walking, 2026-12-08); watch whether it still flakes.
 - townLife.spec owner bench ("Penny sits on the bench") occasionally times out before an outing starts (1 in 7 on
   merged main 2026-12-09).
 - town.spec "Taro is available before the store": the player sometimes stands 6 m from Taro (limit 4.5) before the
@@ -520,6 +591,11 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-09) On a Chromebook: on an unrecognised drawing, press Finish 10 times (no help button, calm bubble).
+  Then genuinely change the drawing twice (help button appears), and use "Finish with Help". Repeat with
+  a two-character number and with a finger on the touchscreen.
+- (2026-12-08) On a Chromebook in a noisy classroom: press the mic 10 times without speaking (cards must not
+  appear; read the outcomes in `?debug=1`), whisper a short answer, say a wrong answer three times (cards appear).
 - (2026-12-07) On a Chromebook touchscreen: draw a bus body, revise it from the preview, and watch the bus drive in.
 - (2026-12-06) On a Chromebook: watch the town with owners out and sparkles for frame rate; choose each Bookstore
   story; confirm a plush species by tapping.

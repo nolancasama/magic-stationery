@@ -48,14 +48,14 @@ const WORDS: [WordId, string][] = [["pencil", "pencil"], ["eraser", "eraser"], [
 const others = r.labels.filter((l) => !["pencil", "marker", "crayon", "paintbrush", "eraser", "scissors", "book", "backpack", "calendar", "laptop", "square", "line", "eyeglasses", "basket"].includes(l));
 for (const [word, label] of WORDS) {
   const v = { accept: 0, surprise: 0, unclear: 0 };
-  for (const rec of recs(label)) v[judge(rec, word, { misses: 0 }).kind]++;
+  for (const rec of recs(label)) v[judge(rec, word).kind]++;
   const total = recs(label).length;
   let falseAccept = 0;
   let otherN = 0;
   for (const o of others) {
     for (const rec of recs(o).slice(0, 25)) {
       otherN++;
-      if (judge(rec, word, { misses: 0 }).kind === "accept") falseAccept++;
+      if (judge(rec, word).kind === "accept") falseAccept++;
     }
   }
   console.log(

@@ -234,7 +234,11 @@ test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, 
   const bus = () => page.evaluate(() => (window.__ms as unknown as { postgame: { bus: typeof busDebug } }).postgame.bus.state());
   const body = page.locator("[data-test=draw-canvas]");
   await expect(body, precondition("the bus drawing is open")).toBeVisible();
-  expect(await drawExample(page, "milk", "#1e88e5")).toBe(true);
+  // A plain bus body with a windscreen (a milk carton is too short for a door behind a front pillar, 2026-12-08).
+  await page.evaluate(() => (window.__ms as unknown as { drawStrokes(d: unknown): void }).drawStrokes({ strokes: [
+    { color: "#1e88e5", points: [[10, 120], [250, 120], [250, 230], [10, 230], [10, 120]] },
+    { color: "#1565c0", points: [[18, 130], [44, 130], [44, 162], [18, 162], [18, 130]] }
+  ] }));
   const driveBus = page.locator("[data-test=bus-drive]");
   await expect(driveBus, precondition("one body drawing reaches the preview")).toBeVisible();
   await expect(body).toBeHidden();

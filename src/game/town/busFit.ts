@@ -1,6 +1,6 @@
 /** Fit engineering parts to the same polygon the renderer extrudes. World y is measured from the road. */
 import type { Art } from "../../draw/art.ts";
-import type { Silhouette } from "../../draw/silhouette.ts";
+import { silhouette, type Silhouette } from "../../draw/silhouette.ts";
 import type { Point } from "../../recognition/strokes.ts";
 import { BUS_LENGTH } from "./busCycle.ts";
 
@@ -12,6 +12,11 @@ export const DOOR_MIN_HEIGHT = 1.5;
 export const DOOR_MIN_WIDTH = 0.82;
 export const DOOR_MAX_SILL = 0.45;
 const PREFERRED_HEIGHT = 1.7;
+/** Body kept ahead of the doorway over its whole height, so the child's nose, front outline and
+ * windscreen stay (2026-12-08: the door used to be cut 2.5 cm behind the nose). */
+export const DOOR_FRONT_PILLAR = 0.3;
+/** The design paper's door guide starts this share of the guide's length behind the front. */
+export const DOOR_GUIDE_SHARE = 0.16;
 const SUPPORT_WIDTH = 0.14;
 const MARGIN = 0.025;
 const SAMPLE_STEP = 0.025;
@@ -39,6 +44,11 @@ const feedback = {
 } as const;
 export type BusProblem = { code: keyof typeof feedback; at: Point; en: string; ja: string };
 export type BusCheck = { ok: true; fit: BusFit; problems: [] } | { ok: false; fit: null; problems: [BusProblem] };
+
+/** The bus body's outline. A detached detail drawn close to the body (a headlight, a bumper) is bridged onto it. */
+export function busSilhouette(art: Art): Silhouette | null {
+  return silhouette(art, { attach: 0.05 });
+}
 
 /** Front/rear wheel centres in the body's canvas frame; hubs are derived, never saved. */
 export function busHubs(body: Art, fit: BusFit): [Point, Point] {
@@ -120,17 +130,29 @@ function buildFit(body: ReturnType<typeof profileFor>, door: BusDoor, axles: [Ax
   };
 }
 
+/** Where the door may go: `pillar` metres of body ahead of it; "guide" prefers the paper's door guide, "front" the nose. */
+type DoorRule = { pillar: number; prefer: "guide" | "front" };
+const NEW_DOOR: DoorRule = { pillar: DOOR_FRONT_PILLAR, prefer: "guide" };
+/** Before 2026-12-08: the first opening from the nose, with only the margin ahead of it. */
+const OLD_DOOR: DoorRule = { pillar: MARGIN, prefer: "front" };
+
 /** Problem locations use the supplied Art's canvas coordinates (including its crop padding). */
 export function checkBus(art: Art, shape: Silhouette | null): BusCheck {
-  return fitBus(art, shape, (r) => 2 * r + 0.1);
+  return fitBus(art, shape, (r) => 2 * r + 0.1, NEW_DOOR);
+}
+
+/** A saved body: the current fit, or, for one accepted under the older door rule, that rule rather than the legacy platform. */
+export function savedBusFit(art: Art, shape: Silhouette): BusCheck {
+  const now = checkBus(art, shape);
+  return now.ok ? now : fitBus(art, shape, (r) => 2 * r + 0.1, OLD_DOOR);
 }
 
 /** Saved chassis art is drawn around the earlier fit's hubs and door. */
 export function savedChassisBusFit(art: Art, shape: Silhouette): BusCheck {
-  return fitBus(art, shape, (r) => Math.min(chassisTop(r) + 0.5, 2 * r + 0.18 + MARGIN));
+  return fitBus(art, shape, (r) => Math.min(chassisTop(r) + 0.5, 2 * r + 0.18 + MARGIN), OLD_DOOR);
 }
 
-function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => number): BusCheck {
+function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => number, rule: DoorRule): BusCheck {
   if (!shape) return { ok: false, fit: null, problems: [{ code: "door", at: [art.w / 2, art.h / 2], en: feedback.door[0], ja: feedback.door[1] }] };
   const body = profileFor(art, shape);
   const { profile, scale, width, left, right, lowest, highest } = body;
@@ -161,13 +183,17 @@ function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => n
     return problem("attachment", missedAt, Number.isFinite(missedY) ? missedY : lowest[1]);
   }
 
-  // Prefer headroom, then width, then the first opening towards the front.
+  // Prefer headroom, then width, then the opening nearest the paper's door guide (old rule: nearest the front).
+  // The strip tested for body includes the front pillar, so the door never eats the nose.
+  const guideEdge = left + Math.max(rule.pillar, Math.min(0.9, (right - left) * DOOR_GUIDE_SHARE));
   let blockedDoor: Point | null = null;
   for (const h of [PREFERRED_HEIGHT, DOOR_MIN_HEIGHT]) {
     for (const w of [0.9, DOOR_MIN_WIDTH]) {
-      for (const x of sample(left + w / 2 + MARGIN, Math.min(-w / 4, right - w / 2 - MARGIN))) {
+      const xs = sample(left + w / 2 + rule.pillar, Math.min(-w / 4, right - w / 2 - MARGIN));
+      if (rule.prefer === "guide") xs.sort((a, b) => Math.abs(a - w / 2 - guideEdge) - Math.abs(b - w / 2 - guideEdge));
+      for (const x of xs) {
         const lo = x - w / 2 - MARGIN, hi = x + w / 2 + MARGIN;
-        for (const span of clearSpans(profile, lo, hi)) {
+        for (const span of clearSpans(profile, x - w / 2 - rule.pillar, hi)) {
           const sill = Math.max(span.low + MARGIN, BODY_Y + MARGIN, top + MARGIN);
           // On a short body a low wheel may fit below the step, with the opening above it.
           for (const bottom of [sill, Math.max(sill, 2 * r + MARGIN)]) {
@@ -178,7 +204,11 @@ function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => n
               return (clear(r) || 2 * r + MARGIN <= bottom) &&
                 (clear(SUPPORT_WIDTH / 2) || a.mount <= bottom);
             });
-            const first = usable[0], last = usable[usable.length - 1];
+            const last = usable[usable.length - 1];
+            // As on the paper's guide, the front wheel goes behind the door when the wheelbase allows,
+            // so it does not cover a headlight or bumper drawn at the nose.
+            const behind = rule.prefer === "guide" ? usable.find((a) => a.x - r >= hi && last.x - a.x >= spacing) : undefined;
+            const first = behind ?? usable[0];
             if (first && last.x - first.x >= spacing) {
               return { ok: true, fit: buildFit(body, { x, w, h, bottom }, [first, last], r), problems: [] };
             }
