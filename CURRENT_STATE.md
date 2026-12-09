@@ -3,11 +3,37 @@
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
-§8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-07 plan review.
+§8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-07 fix pass pushed 2026-12-07):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-09 English + bike UI + debug-only Four Seasons, pushed 2026-12-09):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Two plans 2026-12-09 (DESIGN_DECISIONS "Plan review: Four Seasons Town" and "Plan review: English learning improvements + bicycle designer UI")
+Worktrees `../ms-{bike-ui,en-learn,fs-gen,fs-town}` (branches merged into `main`). Bike UI, English and the
+Four Seasons generators/slice 1 by Codex via the router. Codex hit its usage limit during the Four Seasons integration,
+and Claude finished it at the user's request.
+- **Bike designer:** toolbar above the canvas (STEP x/3, bilingual instruction, Help/Cancel left, Back + Next/Test Ride
+  right), secondary sidebar, tools under the canvas. No gameplay change.
+- **English:** tap rescue is now sentence building (`ui/sentenceBuilder.ts`, `speech/build.ts`), with optional typing.
+  Built or typed answers get corrective explanations, closed by tapping the highlighted word; speech misses never
+  get one. Learn / Practice / Remember support is saved per phrase (`english` in `ms.save.v1`, old saves are
+  empty), from `speech/support.ts`. Microphone setting and anti-spam untouched.
+- **Four Seasons Town (debug only):** reachable only with `?debug=1` plus the debug panel's Seasons toggle
+  (`ms.debug.seasons`). Lazy chunk `src/seasons/`, separate save `ms.seasons.v1`, never touches `ms.save.v1`.
+  Phase 1 + a vertical slice: Cal's missions with one star, Sunny's weather drawings (particles, snow cover),
+  drawable mountain ridges, a four-step house designer with a 3D preview and opening door, seasonal trees
+  (bare in winter), the calendar unlock and a three-view season panorama. "Free weather" debug button.
+  **Deferred:** agriculture, the park, vendors, imports, NPC routines, festivals, 3D backpacks, rain/hail/firework
+  as recognised labels (the model has none; rain is a checked free drawing).
+- **Merge fix:** English practice recording skipped Seasons' own prompts (`SeasonsExpansion.asking` guard in
+  `Game.recordPractice`). Before it, the Seasons spec caught `wantFourSeasonsTown` / `itsDecember` counts leaking
+  into `ms.save.v1`.
+- Verified on merged main (MacBook, Apple A18 Pro ANGLE Metal, one worker): typecheck; 891 unit tests; Tier 1 69/71
+  (28.9 min). The two: seasons isolation (fixed above, then seasons.spec 3/3, english.spec 3/3) and townLife sparkles
+  (known race). On rerun, townLife's owner bench test also timed out once; 4/4 on repeat, 6 of 7 overall, so it's
+  intermittent (no owner code changed). Visuals judged: bike toolbar at four viewports; English builder, correction,
+  typing, Remember goal, hint (`.ai/en-shots2/` in the worktree); Seasons house/door, weather, panorama.
 
 ## Fix pass 2026-12-07 (DESIGN_DECISIONS "Plan review: one-click start, one-drawing bus, Bookstore 0/3…")
 User plan, accepted with changes. Bus by Codex via the router (worktree `../ms-y-bus`, branch `y-bus`, merged);
@@ -449,6 +475,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   has walked within talking range, so the talk opens without the waiting bubble the test polls for (the click
   works; the dialogue is up). Test race, not a game fault; fix by re-measuring the distance just before the click.
 - townLife.spec sparkles: "no stars while an activity runs" fails about 1 in 2 on the MacBook, also on f5313fd.
+- townLife.spec owner bench ("Penny sits on the bench") occasionally times out before an outing starts (1 in 7 on
+  merged main 2026-12-09).
 - town.spec "Taro is available before the store": the player sometimes stands 6 m from Taro (limit 4.5) before the
   click; seen in the 2026-12-05 Tier 1 and 1 in 15 on the pre-merge baseline. A walking Taro, not a regression.
 - Bike test ride: the ergonomics close-up crops the rider's head (posed evidence camera only; bike.spec checks framing).

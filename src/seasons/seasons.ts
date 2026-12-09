@@ -112,6 +112,13 @@ export class SeasonsExpansion {
 
   get active() { return this.outsideOriginal; }
   get inputLocked() { return this.busy; }
+  /** True while one of this expansion's own prompts is open: its practice must not reach `ms.save.v1`. */
+  asking = false;
+  private async ask(spec: AskSpec) {
+    this.asking = true;
+    try { return await this.g.ask(spec); }
+    finally { this.asking = false; }
+  }
   get area() { return this.stage === "travel" || (this.stage === "return" && !this.town) ? "seasonsTravel" : "seasons"; }
   get canWalk() { return this.stage === "town" && !this.busy; }
   get month() { return this.save.month; }
@@ -312,7 +319,7 @@ export class SeasonsExpansion {
       if (!this.save.firstJourneyDone) {
         await g.say("sato", DESTINATION.en, DESTINATION.ja);
         this.prompt = "destination";
-        await g.ask({ kind: "command", options: ["wantFourSeasonsTown"], question: { who: "sato", ...DESTINATION }, briefRetry: true });
+        await this.ask({ kind: "command", options: ["wantFourSeasonsTown"], question: { who: "sato", ...DESTINATION }, briefRetry: true });
         this.prompt = null;
       } else await this.recall(at);
       if (!await this.board(at)) return;
@@ -470,7 +477,7 @@ export class SeasonsExpansion {
   private async calQuestion(prompt: "month" | "season", en: string, ja: string, spec: Pick<AskSpec, "options" | "kind">) {
     await this.g.say("narrator", en, ja);
     this.prompt = prompt;
-    try { return await this.g.ask({ ...spec, question: { who: "narrator", en, ja } }); }
+    try { return await this.ask({ ...spec, question: { who: "narrator", en, ja } }); }
     finally { this.prompt = null; }
   }
 
@@ -723,7 +730,7 @@ export class SeasonsExpansion {
     await wait(3);
     this.talkView = conversationView(SUNNY.x + 0.2, SUNNY.z);
     await g.say("narrator", "How's the weather?", "どんな てんき？");
-    await g.ask({ kind: "command", options: [WEATHER_ANSWER[kind]], question: { who: "narrator", en: "How's the weather?", ja: "どんな てんき？" }, briefRetry: true });
+    await this.ask({ kind: "command", options: [WEATHER_ANSWER[kind]], question: { who: "narrator", en: "How's the weather?", ja: "どんな てんき？" }, briefRetry: true });
     await g.say("narrator", "That's right! Thank you!", "そうだね！ ありがとう！");
     delete g.ui.dataset.seasonsSunny;
     await this.finishMission("weather");

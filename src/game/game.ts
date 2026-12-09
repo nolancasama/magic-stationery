@@ -367,6 +367,8 @@ export class Game {
       japanese: () => this.save.settings.japanese,
       practice: (id) => this.save.english?.phrases[id],
       recordPractice: (id, support) => {
+        // Four Seasons Town keeps its own save; its prompts never count toward ms.save.v1.
+        if (this.seasons?.asking) return;
         const { phrases } = this.save.english ??= { phrases: {} };
         const record = phrases[id] ??= { full: 0, partial: 0, none: 0 };
         record[support] = Math.min(Number.MAX_SAFE_INTEGER, record[support] + 1);

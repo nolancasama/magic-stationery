@@ -1501,3 +1501,6 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
   hint sits below it and is shown for 3.5 s.
 - **Test drawings** (`src/seasons/testArt.ts`) are checked against the real model in `testArt.test.ts`, so the
   browser spec never depends on a drawing the model would refuse.
+- **Seasons prompts don't count toward English practice (merge fix, 2026-12-09):** the expansion's asks set
+  `SeasonsExpansion.asking`, and `Game.recordPractice` skips them, so `ms.save.v1` stays untouched by the debug
+  expansion. *Rejected:* a seasons-owned practice store. It isn't needed while Seasons stays debug-only.
