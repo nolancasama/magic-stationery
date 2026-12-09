@@ -35,6 +35,40 @@ describe("save", () => {
     expect(sanitize(null)).toEqual(defaults());
   });
 
+  it("defaults the English practice section in an old save", () => {
+    const m = new Mem();
+    m.setItem(KEY, JSON.stringify({ v: 1, started: true, store: { steps: ["pen"] }, settings: { mic: false } }));
+    const save = load(m);
+    expect(save.english).toEqual({ phrases: {} });
+    expect(save.started).toBe(true);
+    expect(save.store.steps).toEqual(["pen"]);
+    expect(save.settings.mic).toBe(false);
+  });
+
+  it("keeps only known English phrases and valid completion counts", () => {
+    const m = new Mem();
+    const save = sanitize({
+      v: 1,
+      english: { phrases: {
+        doYouHavePen: { full: 2, partial: 1, none: 4 },
+        doYouHavePencil: { full: "2", partial: -1, none: 1.5 },
+        hereYouAre: { full: Infinity, partial: 3 },
+        iLikeSoccer: [],
+        goodMorning: null,
+        unknownPhrase: { full: 5 },
+        constructor: { full: 42 }
+      } }
+    });
+    expect(save.english).toEqual({ phrases: {
+      doYouHavePen: { full: 2, partial: 1, none: 4 },
+      doYouHavePencil: { full: 0, partial: 0, none: 0 },
+      hereYouAre: { full: 0, partial: 3, none: 0 }
+    } });
+    expect(store(m, save)).toBe(true);
+    expect(load(m)).toEqual(save);
+    expect(sanitize({ v: 1, english: { phrases: [] } }).english).toEqual({ phrases: {} });
+  });
+
   it("drops invalid fields but keeps valid ones", () => {
     const s = sanitize({
       v: 1,

@@ -1446,3 +1446,17 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
   sidebar, no gameplay change).
   The layer Undo/Clear header remains above the drawing surface; its space is reserved on every stage so the
   canvas stays fixed. The frame example moves into the independently scrolling sidebar with preview and feedback.
+=======
+
+### English learning implementation
+
+- The builder checks complete written forms and the clear alternatives allowed by each phrase. The speech
+  recogniser keeps its existing accent, homophone and keyword rules. Choosing a meaning opens its builder.
+  A complete answer for any offered option still returns that phrase ID, so clock and possession scenes
+  keep their existing truth checks. The classroom can highlight its clock hands during a correction.
+- Practice counts the strongest support the child saw or heard for the completed phrase. Word tiles
+  count as partial support. A full model shown during a correction, requested as a hint, or played after
+  a speech miss counts as full support. Only a completed prompt updates the save.
+- On a repeated correction the builder moves the first model words into place and keeps the remaining
+  words available for repair. The counting prompt passes the item's singular and plural forms so the same
+  typed answer can be corrected in place.

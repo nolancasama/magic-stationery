@@ -131,7 +131,23 @@ async function askTime(g: Game, who: NpcId, truth: PhraseId, other: PhraseId, hi
       truth === "itsEightThirty"
         ? { en: "Try saying “eight thirty” together.", ja: "「エイト・サーティ」を つなげて いってみよう！", say: "Eight thirty. It's eight thirty." }
         : { en: "Look at the short hand, then say the time.", ja: "みじかい はりを みて、じかんを いおう！", say: PHRASES[truth].en };
-    const id = await g.ask({ kind: "choice", options, question: { who, en: "What time is it?" }, help: "とけいを みて こたえよう！ みじかい はりは なんじ？", hint: tip, hintNow: tries >= 1 });
+    const id = await g.ask({
+      kind: "choice", options, question: { who, en: "What time is it?" },
+      help: "とけいを みて こたえよう！ みじかい はりは なんじ？", hint: tip, hintNow: tries >= 1,
+      highlightClock: ([hour, minute]) => {
+        const shown = PHRASES[truth].time;
+        if (!shown || shown[0] !== hour || shown[1] !== minute) return;
+        const { hour: short, minute: long } = g.school.handObjects;
+        const hands = [short.children[0], long.children[0]] as THREE.Mesh[];
+        const materials = hands.map((mesh) => mesh.material);
+        const highlights = ["#ff4f92", "#316cff"].map((color) => new THREE.MeshBasicMaterial({ color }));
+        hands.forEach((mesh, i) => { mesh.material = highlights[i]; });
+        return () => {
+          hands.forEach((mesh, i) => { mesh.material = materials[i]; });
+          highlights.forEach((material) => material.dispose());
+        };
+      }
+    });
     if (id === truth) {
       g.player.emote("nod", 0.8);
       return;

@@ -164,22 +164,25 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; align-items: center;
 }
 .ask.hidden { display: none; }
+.ask [hidden] { display: none !important; }
 .ask .q { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 800; color: var(--ink-soft); }
 .ask .q .mini { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; background: #fff3d6; flex: none; }
 .ask .q .mini svg { width: 100%; height: 100%; }
 .ask .label { font-size: 14px; font-weight: 800; color: var(--pink); text-transform: uppercase; letter-spacing: .08em; }
 .ask .cards { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+.ask .speaking-support { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; }
+.speaking-support .label { grid-column: 1; grid-row: 1; }
+.speaking-support .cards { grid-column: 1 / -1; grid-row: 2; }
+.speaking-support .cards:empty { display: none; }
+.speaking-hint { grid-column: 2; grid-row: 1; }
+.ask-choice-word { display: block; color: var(--ink-soft); font-size: 16px; }
 .say-card {
   display: inline-flex; align-items: center; gap: 10px; padding: 10px 14px 10px 18px; border-radius: 18px; border: 3px solid #dfe3f5;
   background: #fff; font-size: 26px; font-weight: 800; color: var(--ink);
 }
-.say-card .listen { border: none; background: #eef0ff; border-radius: 12px; width: 38px; height: 38px; font-size: 18px; }
-.say-card.tappable { cursor: pointer; border-color: #ff9fc0; box-shadow: 0 4px 0 #ffc2d6; }
-.say-card.tappable:hover { background: #fff5f9; }
-.say-card.tappable:active { transform: translateY(3px); box-shadow: 0 1px 0 #ffc2d6; }
+.say-card .listen { border: none; background: #eef0ff; border-radius: 12px; width: 44px; height: 44px; font-size: 18px; }
+.say-card .ja { display: block; font-size: 15px; }
 .say-card.good { border-color: var(--mint); background: #e9fbf2; }
-.say-card.wrong { animation: shake .4s; }
-@keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 .mic-col { display: flex; flex-direction: column; align-items: center; gap: 6px; grid-row: 2 / span 2; grid-column: 2; }
 .mic {
   width: 92px; height: 92px; border-radius: 50%; border: none; font-size: 40px; color: #fff; position: relative;
@@ -201,6 +204,49 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .ask .status { grid-column: 1; font-size: 17px; font-weight: 700; color: var(--ink-soft); min-height: 24px; }
 .ask .status .ja { font-size: 14px; margin-left: 8px; }
 .ask .heard { font-size: 14px; color: #8a90b5; }
+
+/* ---------------------------------------------------------- sentence building */
+.ask[data-mode="tap"] { grid-template-columns: minmax(0, 1fr); max-height: calc(100dvh - 80px); overflow: auto; }
+.ask[data-mode="tap"] .heard:empty { display: none; }
+.sentence-builder-host { grid-column: 1 / -1; }
+.ask .speaking-hint, .sentence-builder-host button {
+  min-width: 44px; min-height: 44px; padding: 0 12px; border: 1px solid #dfe3f5; border-radius: 11px;
+  background: #eef0ff; color: var(--ink); font-size: 16px; font-weight: 800;
+}
+.ask .speaking-hint:hover, .sentence-builder-host button:enabled:hover { background: #e0e5fc; }
+.sentence-builder-host button:disabled { opacity: .42; }
+.sentence-meaning, .sentence-placed, .sentence-bank, .sentence-actions, .sentence-example {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.sentence-meaning { gap: 10px; }
+.sentence-choice { display: inline-flex; }
+.sentence-choice button[data-choice] { font-size: 20px; background: #fff5f9; border-color: #ff9fc0; border-radius: 12px 0 0 12px; }
+.sentence-choice .listen { border-radius: 0 12px 12px 0; }
+.sentence-fields { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.sentence-placed {
+  min-height: 60px; padding: 6px 8px; border: 2px dashed #aeb9e3; border-radius: 14px; background: #f8f9ff;
+}
+.sentence-bank { min-height: 44px; }
+.sentence-builder-host button[data-word] { font-size: 20px; }
+.sentence-bank button[data-word] { background: #fff; border-color: #b7c2e6; }
+.sentence-tile-group { display: inline-flex; align-items: center; gap: 1px; }
+.sentence-tile-group button:not([data-word]) { padding: 0; background: transparent; }
+.sentence-tile-group button[data-word] { background: #e2f7eb; border-color: #83ceaa; }
+.sentence-punctuation { font-size: 24px; font-weight: 800; }
+.sentence-footer .sentence-check { margin-left: auto; background: #ffe0ed; border-color: #e58cb1; font-size: 19px; }
+.sentence-fields input { width: 100%; min-height: 44px; border: 2px solid #aeb9e3; border-radius: 11px; padding: 7px 12px; background: #fff; color: var(--ink); font: inherit; font-size: 20px; }
+.sentence-builder .sentence-meaning-back { margin-top: 6px; }
+.sentence-correction, .sentence-reminder { border: 1px solid #edce78; border-radius: 14px; background: #fff8dc; color: #563f14; padding: 8px 12px; margin-bottom: 8px; }
+.sentence-correction { display: flex; gap: 12px; align-items: center; font-weight: 700; font-size: 18px; }
+.sentence-correction .ja, .sentence-feedback-action { font-size: 15px; }
+.sentence-example { margin: 4px 0; font-size: 21px; }
+.sentence-correction .sentence-correct-word { background: #ffdc6a; border: 2px solid #986119; color: #402709; font-size: inherit; }
+.sentence-correction .sentence-correct-word:hover { background: #ffcb31; }
+.sentence-clock { position: relative; flex: 0 0 104px; height: 104px; border: 2px solid #b38b47; border-radius: 50%; background: #fff; color: #513e1b; }
+.sentence-clock span { position: absolute; transform: translate(-50%, -50%); font-size: 12px; }
+.sentence-clock i { position: absolute; left: calc(50% - 2px); bottom: 50%; width: 4px; border-radius: 4px; transform-origin: bottom; }
+.sentence-clock .short { height: 25%; background: #d35174; }
+.sentence-clock .long { height: 36%; background: #4560b7; }
 
 /* ---------------------------------------------------------------- draw panel */
 .draw-veil { position: absolute; inset: 0; background: rgba(28, 20, 52, 0.55); display: grid; place-items: center; }

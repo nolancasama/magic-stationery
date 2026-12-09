@@ -1,24 +1,27 @@
 /**
  * The speaking prompt. Everything the student says goes through ask():
- *  - command: one target sentence ("Do you have a pen?"); in tap mode it is
- *    shown among plausible wrong sentences;
- *  - choice: several valid sentences ("Yes, I do." / "No, I don't."); the
- *    game decides afterwards whether the answer was true.
+ *  - command: one target sentence ("Do you have a pen?");
+ *  - choice: several possible sentences ("Yes, I do." / "No, I don't.").
+ *    In tap mode, pick a meaning first, then build the sentence. The game
+ *    decides afterwards whether the answer was true.
  *
  * Speech first, taps are a rescue (sibling-game lessons): one press = one
  * bounded session; a complete, unambiguous interim can be accepted at once; only heard
  * wrong/unclear speech is a miss. Miss 1 try again, miss 2 the sentence is read
- * aloud, miss 3 the cards become tappable. Permission/hardware errors, no
+ * aloud, miss 3 opens the sentence builder. Permission/hardware errors, no
  * recogniser, or the teacher's "mic off" switch go to taps at once. Silence
  * never counts; after two silent sessions the sentence is modelled once.
  */
 import { audio } from "../audio/audio.ts";
+import { choiceLabels, sentenceWords, type BuildContext, type CorrectionCategory } from "../speech/build.ts";
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import { endsWithPlease, isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
 import { HARD_ERRORS, recognition, type ListenHandle, type RecognitionTiming } from "../speech/recognition.ts";
+import { PHRASE_SUPPORT, speakingLevel, starter, type PhrasePractice, type SupportUsed } from "../speech/support.ts";
 import { tts } from "../speech/tts.ts";
 import { portraitOf, voiceOf, type Speaker } from "./dialogue.ts";
 import { h } from "./dom.ts";
+import { SentenceBuilder } from "./sentenceBuilder.ts";
 
 export interface AskSpec {
   kind: "command" | "choice";
@@ -28,6 +31,8 @@ export interface AskSpec {
   help?: string;
   /** Read the target aloud when the prompt opens (first time a phrase is met). */
   model?: boolean;
+  goal?: { en: string; ja: string };
+  frame?: string;
   /**
    * A gentle tip with a listen button ("Try saying 'eight thirty' together."),
    * shown after a miss, or at once when `hintNow` (a retry after a wrong answer).
@@ -36,7 +41,11 @@ export interface AskSpec {
   hintNow?: boolean;
   /** Optional conversation: one gentle speech retry, then taps. */
   briefRetry?: boolean;
+  /** Other scene answers for use in written feedback. */
   distractors?: PhraseId[];
+  countNoun?: BuildContext["countNoun"];
+  /** Highlight the scene clock if it shows this time, and return a function to clear the highlight. */
+  highlightClock?(time: [number, number]): (() => void) | undefined;
   signal?: AbortSignal;
 }
 
@@ -61,9 +70,12 @@ const NO_SPEECH_MS = 6500;
 export interface AskEnv {
   micAllowed(): boolean;
   japanese(): boolean;
+  practice?(id: PhraseId): PhrasePractice | undefined;
+  recordPractice?(id: PhraseId, support: SupportUsed): void;
 }
 
 type Mode = "speech" | "tap";
+const SUPPORT_WEIGHT: Record<SupportUsed, number> = { none: 0, partial: 1, full: 2 };
 
 type SpeechTiming = RecognitionTiming | "press" | "listening" | "listeningFallback" | "nudge" | "firstInterim" | "firstMatchingTranscript" | "firstMatchingInterim" | "final" | "judgeDone" | "accepted" | "promptResolved" | "npcLineStart" | "ttsCancel" | "ttsReady";
 export type SpeechTimings = Partial<Record<SpeechTiming, number>>;
@@ -157,6 +169,14 @@ export class AskPrompt {
   readonly el: HTMLDivElement;
   private q: HTMLDivElement;
   private cards: HTMLDivElement;
+  private supportPanel: HTMLDivElement;
+  private hintButton: HTMLButtonElement;
+  private builderHost: HTMLDivElement;
+  private builder: SentenceBuilder | null = null;
+  private hintStep = 0;
+  private choiceModelHelp = false;
+  private supportUsed = new Map<PhraseId, SupportUsed>();
+  private corrected = new Set<CorrectionCategory>();
   private mic: HTMLButtonElement;
   private meter: HTMLElement;
   private status: HTMLDivElement;
@@ -193,6 +213,9 @@ export class AskPrompt {
     this.q = h("div", { class: "q" });
     this.label = h("div", { class: "label" }, "Say it!");
     this.cards = h("div", { class: "cards" });
+    this.hintButton = h("button", { type: "button", class: "speaking-hint", "data-test": "speaking-hint", onclick: () => this.nextHint() }, "Hint");
+    this.supportPanel = h("div", { class: "speaking-support", "data-test": "speaking-support" }, this.label, this.cards, this.hintButton);
+    this.builderHost = h("div", { class: "sentence-builder-host", hidden: true });
     this.mic = h("button", { class: "mic", "aria-label": "Microphone", "data-test": "mic" }, "🎤");
     this.meter = h("i");
     this.status = h("div", { class: "status", role: "status" });
@@ -202,15 +225,17 @@ export class AskPrompt {
       "div",
       { class: "ask hidden" },
       this.q,
-      h("div", {}, this.label, this.cards),
+      this.supportPanel,
       h("div", { class: "mic-col" }, this.mic, h("div", { class: "meter" }, this.meter)),
       this.status,
       this.heard,
+      this.builderHost,
       this.hintEl
     );
     this.mic.addEventListener("click", () => this.press());
     window.addEventListener("keydown", (e) => {
-      if (e.key === " " && this.resolve && this.mode === "speech") {
+      const button = (e.target as HTMLElement | null)?.tagName === "BUTTON";
+      if (e.key === " " && this.resolve && this.mode === "speech" && (!button || e.target === this.mic)) {
         e.preventDefault();
         if (!e.repeat) this.press();
       }
@@ -234,6 +259,10 @@ export class AskPrompt {
     this.misses = 0;
     this.silent = 0;
     this.modelled = false;
+    this.hintStep = 0;
+    this.choiceModelHelp = false;
+    this.supportUsed.clear();
+    this.corrected.clear();
     this.heard.textContent = "";
     this.mode = this.speechUsable() ? "speech" : "tap";
     if (spec.question) {
@@ -244,7 +273,8 @@ export class AskPrompt {
       this.q.style.display = "";
     } else this.q.style.display = "none";
     this.el.classList.remove("hidden");
-    this.render();
+    if (this.mode === "speech") this.renderSupport();
+    else this.openBuilder();
     this.showHint(!!spec.hintNow);
     if (this.mode === "speech") {
       this.setStatus("Tap the mic and speak!", "マイクを おして、えいごで いってね！");
@@ -267,35 +297,111 @@ export class AskPrompt {
     return this.env.micAllowed() && recognition.supported && !this.blocked;
   }
 
-  /** Cards shown: in tap mode a command gets its distractors. */
-  private shown(): PhraseId[] {
-    const spec = this.spec as AskSpec;
-    if (spec.kind === "choice" || this.mode === "speech") return spec.options;
-    const target = spec.options[0];
-    const list = [target, ...(spec.distractors ?? PHRASES[target].distractors ?? [])].slice(0, 3);
-    // Rotate by a per-prompt counter so the right sentence is not always first.
-    const k = this.promptCount % list.length;
-    return [...list.slice(k), ...list.slice(0, k)];
+  private noteSupport(id: PhraseId, amount: SupportUsed) {
+    if (SUPPORT_WEIGHT[amount] > SUPPORT_WEIGHT[this.supportUsed.get(id) ?? "none"]) this.supportUsed.set(id, amount);
   }
 
-  private render() {
+  private modelButton(id: PhraseId) {
+    return h("button", {
+      type: "button", class: "listen", "aria-label": "Listen",
+      onclick: () => { audio.click(); this.noteSupport(id, "full"); void this.speakModel(PHRASES[id].en); }
+    }, "🔊");
+  }
+
+  private renderSupport() {
+    const spec = this.spec!;
     this.cards.innerHTML = "";
     const tap = this.mode === "tap";
-    this.label.textContent = tap ? "Tap and say it!" : "Say it!";
-    for (const id of this.shown()) {
+    this.el.setAttribute("data-mode", this.mode);
+    const choices = spec.options.map((id) => PHRASES[id]);
+    const labels = choiceLabels(choices);
+    const ids = this.builder ? [this.builder.state.target] : spec.options;
+    this.supportPanel.setAttribute("data-hint", String(this.hintStep));
+    this.hintButton.textContent = this.hintStep === 3 ? "🔊 Hint" : "Hint";
+    this.label.textContent = tap ? (this.builder ? "Build the sentence" : "") : "Say it!";
+    for (const [index, id] of ids.entries()) {
       const p = PHRASES[id];
-      const listen = h("button", { class: "listen", "aria-label": "Listen" }, "🔊");
-      listen.addEventListener("click", (e) => {
-        e.stopPropagation();
-        audio.click();
-        void this.speakModel(p.en);
-      });
-      const card = h("div", { class: "say-card" + (tap ? " tappable" : ""), "data-phrase": id }, p.en, listen);
-      if (tap) card.addEventListener("click", () => this.tap(id, card));
-      this.cards.appendChild(card);
+      const authored = PHRASE_SUPPORT[id];
+      const support = { goal: spec.goal ?? authored?.goal, frame: spec.frame ?? authored?.frame };
+      const level = speakingLevel(this.env.practice?.(id), support, spec.model);
+      if (index === 0) this.supportPanel.setAttribute("data-level", level);
+      const shown = this.hintStep >= 2 ? "full" : this.hintStep === 1 ? "partial"
+        : tap ? "none" : level === "learn" ? "full" : level === "practice" ? "partial" : "none";
+      if (tap && shown === "none") continue;
+      this.noteSupport(id, shown);
+      const text = shown === "full" ? p.en : shown === "partial" ? starter(p.en, support) : support.goal?.en;
+      const ja = shown === "none" && this.env.japanese() ? support.goal?.ja : undefined;
+      const listen = (shown === "full" && ((!tap && level === "learn") || this.hintStep >= 3)) || this.choiceModelHelp;
+      const choice = shown === "partial" && ids.length > 1 ? labels[index] : undefined;
+      this.cards.appendChild(h("div", { class: "say-card", "data-phrase": tap ? undefined : id, "data-level": level },
+        h("span", {}, choice ? h("span", { class: "ask-choice-word" }, choice) : null, text, ja ? h("span", { class: "ja" }, ja) : null),
+        listen ? this.modelButton(id) : null
+      ));
     }
     this.mic.style.display = tap ? "none" : "";
     this.meter.parentElement!.style.display = tap ? "none" : "";
+  }
+
+  private nextHint() {
+    if (!this.resolve || this.acceptTimer || this.builder?.state.correction) return;
+    audio.click();
+    this.hintStep = Math.min(3, this.hintStep + 1);
+    this.renderSupport();
+    const ids = this.builder ? [this.builder.state.target] : this.spec!.options;
+    if (this.hintStep === 3 && ids.length === 1) {
+      this.noteSupport(ids[0], "full");
+      void this.speakModel(PHRASES[ids[0]].en);
+    }
+  }
+
+  private openBuilder(id?: PhraseId) {
+    const spec = this.spec!;
+    const choices = spec.options.map((option) => PHRASES[option]);
+    this.builder?.dispose();
+    this.builder = null;
+    this.supportPanel.inert = this.hintEl.inert = false;
+    this.builderHost.hidden = false;
+    if (!id && spec.kind === "choice" && choices.length > 1) {
+      const labels = choiceLabels(choices);
+      const meaning = h("div", { class: "sentence-meaning", "data-test": "sentence-meaning" },
+        ...choices.map((phrase, index) => h("div", { class: "sentence-choice" },
+          h("button", {
+            type: "button", "data-choice": phrase.id,
+            onclick: () => { audio.click(); this.openBuilder(phrase.id); this.setTapStatus(); }
+          }, labels[index]),
+          this.modelButton(phrase.id)
+        ))
+      );
+      this.builderHost.replaceChildren(meaning);
+    } else {
+      const target = PHRASES[id ?? spec.options[0]];
+      const back = choices.length > 1 ? h("button", {
+        type: "button", class: "sentence-meaning-back", onclick: () => {
+          audio.click();
+          this.openBuilder();
+          this.setTapStatus();
+        }
+      }, "Change choice") : null;
+      this.builder = new SentenceBuilder({
+        target, choices, japanese: this.env.japanese(), corrected: this.corrected,
+        context: {
+          question: spec.question?.en,
+          countNoun: spec.countNoun,
+          sceneAlternatives: spec.distractors?.map((option) => PHRASES[option])
+        },
+        listen: (text) => { void this.speakModel(text); },
+        support: (phrase, amount) => this.noteSupport(phrase, amount),
+        accept: (phrase) => this.acceptBuild(phrase),
+        onCorrection: (open) => {
+          this.supportPanel.inert = this.hintEl.inert = open;
+          if (back) back.disabled = open;
+        },
+        highlightClock: spec.highlightClock
+      });
+      this.builderHost.replaceChildren(this.builder.el);
+      if (back) this.builder.el.appendChild(back);
+    }
+    this.renderSupport();
   }
 
   private setStatus(en: string, ja?: string) {
@@ -308,19 +414,25 @@ export class AskPrompt {
     const hint = this.spec?.hint;
     this.hintEl.classList.toggle("hidden", !on || !hint);
     if (!on || !hint) return;
+    const words = (text: string) => ` ${sentenceWords(text).join(" ").toLowerCase()} `;
+    const record = (text: string, fallback: SupportUsed) => {
+      for (const id of this.spec?.options ?? []) this.noteSupport(id, words(text).includes(words(PHRASES[id].en)) ? "full" : fallback);
+    };
+    record(hint.en, "partial");
     this.hintEl.innerHTML = "";
     const listen = h("button", { class: "listen", "aria-label": "Listen", "data-test": "ask-hint-listen" }, "🔊");
     listen.addEventListener("click", (e) => {
       e.stopPropagation();
       audio.click();
+      record(hint.say, "partial");
       void this.speakModel(hint.say);
     });
     this.hintEl.append(h("span", {}, "💡 ", hint.en), this.env.japanese() ? h("span", { class: "ja" }, hint.ja) : "", listen);
   }
 
   private setTapStatus() {
-    const why = !this.env.micAllowed() ? "" : !recognition.supported ? "マイクが つかえないので、" : this.blocked ? "マイクが つかえないので、" : "";
-    this.setStatus("Tap the sentence. Say it, too!", `${why}ただしい ぶんを タップしてね。こえにも だしてみよう！`);
+    if (this.builder) this.setStatus("Tap words to build your answer.", "ことばを タップして ぶんを つくろう！");
+    else this.setStatus("Choose your answer.", "こたえたい ことばを えらぼう！");
   }
 
   private async speakModel(text: string) {
@@ -346,28 +458,17 @@ export class AskPrompt {
     if (this.modelled || !this.spec) return;
     this.modelled = true;
     if (this.spec.options.length !== 1) {
+      this.choiceModelHelp = true;
+      this.renderSupport();
       this.setStatus("Tap 🔊 to listen. Then say it!", "🔊 で きいてから いってみよう！");
       return;
     }
+    this.noteSupport(this.spec.options[0], "full");
     await this.speakModel(PHRASES[this.spec.options[0]].en);
   }
 
-  private tap(id: PhraseId, card: HTMLElement) {
-    const spec = this.spec;
-    if (!spec || !this.resolve || this.mode !== "tap") return;
-    const ok = spec.kind === "choice" || id === spec.options[0];
-    if (!ok) {
-      audio.hmm();
-      card.classList.remove("wrong");
-      void card.offsetWidth;
-      card.classList.add("wrong");
-      if (spec.briefRetry) {
-        this.showHint(true);
-        this.setStatus("Good try! Let's say it together…", "いいね！ いっしょに いってみよう…");
-      } else this.setStatus("Hmm, not that one. Try again!", "ちがうみたい。もういちど！");
-      return;
-    }
-    card.classList.add("good");
+  private acceptBuild(id: PhraseId) {
+    if (!this.resolve || this.mode !== "tap") return;
     audio.sparkle(4);
     void tts.speak(PHRASES[id].en, voiceOf("player"));
     this.finish(id);
@@ -686,20 +787,22 @@ export class AskPrompt {
       this.setStatus("Try again! Listen first.", "もういちど！ まず きいてね。");
       this.modelled = false;
       void this.modelSentence();
-    } else {
-      this.mode = "tap";
-      this.render();
-      this.setStatus("Try again! Tap the sentence and say it.", "もういちど！ ぶんを タップして、いってみよう。");
-    }
+    } else this.forceTap();
   }
 
   /** Read-only copy of temporary speech diagnostics for the E2E hook surface. */
   speechAttempts() { return getSpeechAttempts(); }
 
+  /** Read-only state for the browser harness. */
+  englishState() {
+    if (!this.resolve || !this.spec) return null;
+    return { mode: this.mode, options: this.spec.options.slice(), builder: this.builder?.state ?? null, hint: this.hintStep };
+  }
+
   /** Test hook: feed a transcript as if the recogniser heard it. */
   simulate(transcript: string): boolean {
     const spec = this.spec;
-    if (!spec || !this.resolve || this.acceptTimer) return false;
+    if (!spec || !this.resolve || this.acceptTimer || this.builder?.state.correction) return false;
     const j = judgeSpeech([transcript], spec.options.map((id) => PHRASES[id]));
     if (j.kind === "match") {
       this.finish(j.id);
@@ -710,10 +813,10 @@ export class AskPrompt {
 
   /** Test hook: tap mode always reachable. */
   forceTap() {
-    if (!this.resolve || this.acceptTimer) return;
+    if (!this.resolve || this.acceptTimer || this.mode === "tap") return;
     if (this.sessionId) this.clearSession();
     this.mode = "tap";
-    this.render();
+    this.openBuilder();
     this.setTapStatus();
   }
 
@@ -724,9 +827,15 @@ export class AskPrompt {
     this.mic.disabled = false;
     const r = this.resolve;
     this.resolve = null;
+    this.builder?.dispose();
+    this.builder = null;
+    this.supportPanel.inert = this.hintEl.inert = false;
+    this.builderHost.hidden = true;
+    this.builderHost.replaceChildren();
     this.el.classList.add("hidden");
     if (r && id) {
       markSpeechTiming(this.timings, "promptResolved");
+      this.env.recordPractice?.(id, this.supportUsed.get(id) ?? "none");
       r(id);
     }
     this.timings = undefined;
