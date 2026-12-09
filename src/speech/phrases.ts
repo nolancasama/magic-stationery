@@ -23,6 +23,33 @@ type ToyPhraseId =
   | "stop";
 /** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
 type GraphicsPhraseId = "whatColourDoYouWant" | "youreWelcome";
+/** Four Seasons Town phrases, used by the debug expansion. */
+type SeasonsPhraseId =
+  | "wantFourSeasonsTown"
+  | "wantOriginalTown"
+  | "wantStationeryStore"
+  | "itsJanuary"
+  | "itsFebruary"
+  | "itsMarch"
+  | "itsApril"
+  | "itsMay"
+  | "itsJune"
+  | "itsJuly"
+  | "itsAugust"
+  | "itsSeptember"
+  | "itsOctober"
+  | "itsNovember"
+  | "itsDecember"
+  | "itsSpring"
+  | "itsSummer"
+  | "itsAutumn"
+  | "itsWinter"
+  | "itsSunny"
+  | "itsCloudy"
+  | "itsRainy"
+  | "itsSnowy"
+  | "itsStormy"
+  | "iSeeARainbow";
 
 export interface Phrase {
   id: PhraseId;
@@ -43,6 +70,7 @@ export interface Phrase {
 export type PhraseId =
   | ToyPhraseId
   | GraphicsPhraseId
+  | SeasonsPhraseId
   | "doYouHavePen"
   | "doYouHavePencil"
   | "yesIDo"
@@ -263,4 +291,38 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
   // (whatColourDoYouWant and youreWelcome are shared: defined in the toy-store block.)
   // ---- end graphics shop
+  // ---- Four Seasons Town
+  wantFourSeasonsTown: {
+    id: "wantFourSeasonsTown", en: "I want to go to Four Seasons Town.", ja: "しきの まちに いきたいです。",
+    keys: [WANT, ["season", "seasons", "season's"], ["town"]], distractors: ["wantOriginalTown", "wantStationeryStore"]
+  },
+  wantOriginalTown: { id: "wantOriginalTown", en: "I want to go home.", ja: "いえに かえりたいです。", keys: [WANT, ["home"]] },
+  wantStationeryStore: {
+    id: "wantStationeryStore", en: "I want to go to the Stationery Store.", ja: "ぶんぼうぐやに いきたいです。",
+    keys: [WANT, ["stationery", "stationary"], ["store", "shop"]]
+  },
+  // One calendar word answers the question too. Keep aliases distinct across answers.
+  itsJanuary: { id: "itsJanuary", en: "It's January.", ja: "1がつです。", keys: [["january", "jan"]], distractors: ["itsFebruary", "itsDecember"] },
+  itsFebruary: { id: "itsFebruary", en: "It's February.", ja: "2がつです。", keys: [["february", "feb", "febuary"]], distractors: ["itsJanuary", "itsMarch"] },
+  itsMarch: { id: "itsMarch", en: "It's March.", ja: "3がつです。", keys: [["march", "mar"]], distractors: ["itsFebruary", "itsApril"] },
+  itsApril: { id: "itsApril", en: "It's April.", ja: "4がつです。", keys: [["april", "apr"]], distractors: ["itsMarch", "itsMay"] },
+  itsMay: { id: "itsMay", en: "It's May.", ja: "5がつです。", keys: [["may"]], distractors: ["itsApril", "itsJune"] },
+  itsJune: { id: "itsJune", en: "It's June.", ja: "6がつです。", keys: [["june", "jun"]], distractors: ["itsMay", "itsJuly"] },
+  itsJuly: { id: "itsJuly", en: "It's July.", ja: "7がつです。", keys: [["july", "jul"]], distractors: ["itsJune", "itsAugust"] },
+  itsAugust: { id: "itsAugust", en: "It's August.", ja: "8がつです。", keys: [["august", "aug"]], distractors: ["itsJuly", "itsSeptember"] },
+  itsSeptember: { id: "itsSeptember", en: "It's September.", ja: "9がつです。", keys: [["september", "sep", "sept"]], distractors: ["itsAugust", "itsOctober"] },
+  itsOctober: { id: "itsOctober", en: "It's October.", ja: "10がつです。", keys: [["october", "oct"]], distractors: ["itsSeptember", "itsNovember"] },
+  itsNovember: { id: "itsNovember", en: "It's November.", ja: "11がつです。", keys: [["november", "nov"]], distractors: ["itsOctober", "itsDecember"] },
+  itsDecember: { id: "itsDecember", en: "It's December.", ja: "12がつです。", keys: [["december", "dec"]], distractors: ["itsNovember", "itsJanuary"] },
+  itsSpring: { id: "itsSpring", en: "It's spring.", ja: "はるです。", keys: [["spring", "springtime"]], distractors: ["itsSummer", "itsWinter"] },
+  itsSummer: { id: "itsSummer", en: "It's summer.", ja: "なつです。", keys: [["summer", "summertime", "sumer"]], distractors: ["itsSpring", "itsAutumn"] },
+  itsAutumn: { id: "itsAutumn", en: "It's autumn.", ja: "あきです。", keys: [["autumn", "autum", "fall"]], distractors: ["itsSummer", "itsWinter"] },
+  itsWinter: { id: "itsWinter", en: "It's winter.", ja: "ふゆです。", keys: [["winter", "wintertime"]], distractors: ["itsAutumn", "itsSpring"] },
+  itsSunny: { id: "itsSunny", en: "It's sunny.", ja: "はれです。", keys: [["sunny", "sunnie", "sonny", "sun"]], distractors: ["itsCloudy", "itsRainy"] },
+  itsCloudy: { id: "itsCloudy", en: "It's cloudy.", ja: "くもりです。", keys: [["cloudy", "cloudie", "clouds", "cloud"]], distractors: ["itsSunny", "itsSnowy"] },
+  itsRainy: { id: "itsRainy", en: "It's rainy.", ja: "あめです。", keys: [["rainy", "raining", "rain", "rainey"]], distractors: ["itsSunny", "itsSnowy"] },
+  itsSnowy: { id: "itsSnowy", en: "It's snowy.", ja: "ゆきです。", keys: [["snowy", "snowing", "snow", "snowie"]], distractors: ["itsRainy", "itsSunny"] },
+  itsStormy: { id: "itsStormy", en: "It's stormy.", ja: "あらしです。", keys: [["stormy", "storm", "thunder", "lightning"]], distractors: ["itsSunny", "itsCloudy"] },
+  iSeeARainbow: { id: "iSeeARainbow", en: "I see a rainbow!", ja: "にじが みえるよ！", keys: [["rainbow", "rain bow"]], distractors: ["itsCloudy", "itsSnowy"] }
+  // ---- end Four Seasons Town
 };

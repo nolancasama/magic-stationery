@@ -41,7 +41,7 @@ export type WordId =
 /** Postgame drawing checks (2026-12-04): recognised, then shown as the child's own art only. */
 export type PostgameWordId = "cat" | "rabbit" | "balloon" | "tree" | "bird" | "animal";
 /** Anything a drawing can be checked against. */
-export type TargetId = WordId | PostgameWordId;
+export type TargetId = WordId | PostgameWordId | "sun" | "cloud" | "snowflake" | "lightning" | "rainbow" | "mountain" | "house";
 
 export interface Word {
   id: TargetId;
@@ -104,7 +104,14 @@ export const WORDS: Record<TargetId, Word> = {
   tree: { id: "tree", en: "tree", plural: "trees", article: "a", ja: "き", accepts: { tree: 1, "palm tree": 0.7, bush: 0.6, broccoli: 0.5, mushroom: 0.3, leaf: 0.25, cactus: 0.2 } },
   bird: { id: "bird", en: "bird", plural: "birds", article: "a", ja: "とり", accepts: { bird: 1, duck: 0.7, owl: 0.6, parrot: 0.6, swan: 0.6, flamingo: 0.5, penguin: 0.4, airplane: 0.2 } },
   // The stuffed animal: any animal the model knows counts in full.
-  animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: Object.fromEntries(SPECIES.flatMap((s) => s.labels.map((label) => [label, 1]))) }
+  animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: Object.fromEntries(SPECIES.flatMap((s) => s.labels.map((label) => [label, 1]))) },
+  sun: { id: "sun", en: "sun", plural: "suns", article: "a", ja: "たいよう", accepts: { sun: 1 } },
+  cloud: { id: "cloud", en: "cloud", plural: "clouds", article: "a", ja: "くも", accepts: { cloud: 1 } },
+  snowflake: { id: "snowflake", en: "snowflake", plural: "snowflakes", article: "a", ja: "ゆきの けっしょう", accepts: { snowflake: 1 } },
+  lightning: { id: "lightning", en: "lightning bolt", plural: "lightning bolts", article: "a", ja: "いなずま", accepts: { lightning: 1 } },
+  rainbow: { id: "rainbow", en: "rainbow", plural: "rainbows", article: "a", ja: "にじ", accepts: { rainbow: 1 } },
+  mountain: { id: "mountain", en: "mountain", plural: "mountains", article: "a", ja: "やま", accepts: { mountain: 1 } },
+  house: { id: "house", en: "house", plural: "houses", article: "a", ja: "いえ", accepts: { house: 1 } }
 };
 
 /** Model labels that mean "not a real thing yet": plain shapes and scribbles. */

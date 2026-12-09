@@ -28,6 +28,15 @@ import {
 } from "./save.ts";
 import type { PlaceId } from "../world/areas/town.ts";
 
+export const SEASONS_DEBUG_KEY = "ms.debug.seasons";
+export const SEASONS_MONTH_KEY = "ms.debug.seasons.month";
+
+export function seasonsDebugEnabled(params: URLSearchParams, storage: Storage | null): boolean {
+  if (params.get("debug") !== "1") return false;
+  try { return storage?.getItem(SEASONS_DEBUG_KEY) === "1"; }
+  catch { return false; }
+}
+
 /** Enough tints for every display place (extra ones are ignored; drawings fall back to the example art). */
 const filled = (): SlotSave => ({ tints: Array(8).fill(null) });
 const fill = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, filled()]));

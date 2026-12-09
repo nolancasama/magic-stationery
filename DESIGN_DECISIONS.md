@@ -1418,6 +1418,28 @@ User plan (24 sections), reviewed by Claude. Accepted in concept; changed and sc
   Full NPC navigation through doors waits for the routines pass; this pass places the nav points on both sides.
 - **Season look** uses real material/colour sets per season, saved tree drawings and snow coverage, never a global
   filter (as in the plan).
+- **Generator geometry.** House layers share one canvas. The wall outline sets the three-metre scale, centred x,
+  ground at y=0 and the front facing +z. A doorway needs a clear 0.8 × 1.5 m rectangle inside the drawn outline,
+  with the sill within 0.25 m of the base. Window frames follow their own outlines. The house returns local waypoints
+  either side of the door and moves the drawn leaf with a hinge, slide or lift. Snow adds a thin cap to the roof.
+- **Seasonal rendering.** The ridge keeps the drawing's highest point and joins three depth layers in one mesh.
+  Season changes update vertex colours, including the descending winter snowline. The shared snow-cover shader
+  uses world-up normals so upward-facing surfaces whiten first. The particle engine keeps live particles in
+  fixed buffers and renders each field in one Points draw with sprite rotation and opacity on the GPU.
+- **Generator preview.** The screenshot script bundles the standalone page separately from the game entry. Its
+  read-only `seasonsGenPreview` getter reports rendered draw calls, door poses, and live particle counts.
+
+**Slice 1 implementation.** The first trip becomes available after the existing bus visit and restoration dialogue.
+The bus waits with the door open. First-time boarding asks for the destination and later trips recall the bus in
+one interaction at either stop. Both directions reuse the child's fitted bus mesh in a 7.5-second countryside scene.
+Magic Town stays in memory and resumes from its existing save and scenery. Four Seasons Town and the travel
+landscape release their scene resources when the player leaves them.
+
+Cal uses the local calendar month on a fresh save. Winter is December–February, spring March–May, summer June–August,
+and autumn September–November. This slice completes Cal's mission and points to Sunny's placeholder station.
+`completeMission(id)` unlocks calendar travel when the five required missions are done. The debug controls can also
+set the month, force the unlock, or open the scene directly. `window.__ms.state().seasons` exposes travel stage,
+prompt, targets, save progress and the default-view draw-call count for acceptance.
 
 ## 2026-12-09 — Plan review: English learning improvements + bicycle designer UI
 
@@ -1446,7 +1468,6 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
   sidebar, no gameplay change).
   The layer Undo/Clear header remains above the drawing surface; its space is reserved on every stage so the
   canvas stays fixed. The frame example moves into the independently scrolling sidebar with preview and feedback.
-=======
 
 ### English learning implementation
 
@@ -1460,3 +1481,23 @@ User plan (7 parts), reviewed by Claude. Accepted with these changes:
 - On a repeated correction the builder moves the first model words into place and keeps the remaining
   words available for repair. The counting prompt passes the item's singular and plural forms so the same
   typed answer can be corrected in place.
+
+### Four Seasons Town integration (2026-12-09, finished by Claude after Codex usage ran out)
+- **One bright star, in Cal's order:** Cal → Sunny (weather) → a mountain sign → a house lot → a tree spot →
+  Cal again once the calendar opens. Other signs and outlines still answer clicks; only the next one glows.
+- **Weather:** Sunny offers the six kinds in a menu, then the child draws it (`drawFor` strict for sun, cloud,
+  snowflake, lightning, rainbow; rain is a free drawing checked by `acceptRainDrawing`, because the model has no
+  rain label). Sunny then asks "How's the weather?" ("It's sunny / cloudy / rainy / snowy / stormy." or
+  "I see a rainbow!"). Snow is refused outside winter with a short explanation unless the debug panel's
+  "Free weather" is on. *Rejected:* weather chosen by recognising the drawing alone (one drawing can be a sun
+  or a balloon; the menu makes the English goal clear first).
+- **Winter trees** are free drawings checked by `bareWinterTree` (Quick Draw's "tree" expects leaves); the other
+  seasons use `drawFor("tree")` and then a colour check with a one-line seasonal hint before redrawing.
+- **Season change:** Cal's month question after the unlock; a new season pans over three views (about 6 s),
+  switching palette, ridges, saved trees and the default weather at the highest view. Snow only comes from
+  snowfall: it melts when the season changes or the weather stops.
+- **Bus hint banner:** raised above the town's place labels by a seasons-only CSS rule (the stylesheet is added
+  only when the expansion loads, so the classroom game's toast is untouched). The objective pill stays: the
+  hint sits below it and is shown for 3.5 s.
+- **Test drawings** (`src/seasons/testArt.ts`) are checked against the real model in `testArt.test.ts`, so the
+  browser spec never depends on a drawing the model would refuse.
