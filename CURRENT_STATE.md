@@ -34,8 +34,8 @@ partial on the standard tier and was redone on Sol.
   Only the character crossing the doorway passes, while stopped with the door fully open. Seasons: ~5 s after the
   original visit the bus drives back in (`purpose: "travel"`), opens, then shows the star; `takeTravelBus` hands it over.
 - **Verified** (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 1022/1022; bus + postgameTown + townLife +
-  english + seasons 18/19, then seasons 5/5 after a test-race fix (mountain rise now caught mid-way); Tier 1: see the
-  commit that pushed this. Rendered frames judged (`.ai/fs2-shots/`, local): travel bus parked, door open, before the
+  english + seasons 18/19, then seasons 5/5 after a test-race fix (mountain rise now caught mid-way); Tier 1 78/79
+  (34.7 min; the one, toyStore, hit ENOSPC on a disk briefly full, then passed alone). Rendered frames judged (`.ai/fs2-shots/`, local): travel bus parked, door open, before the
   star; follow-camera scale; avenue; rain line (first run: camera inside a tree -> fade added; speckle -> fade to 0;
   umbrellas raised); picnic; mountain skyline (dark base band -> foot normals fixed); snowfall; Kai with skis.
 - **Not verified:** Chromebook frame cost (default Seasons view 54–64 draw calls); real touchscreen; real children's
