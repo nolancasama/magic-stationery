@@ -29,7 +29,12 @@ and Claude finished it at the user's request.
   stars; Nori's small wind request exercises the foundation. Weather is requested, drawn once or reused, then
   selected with speech from a Seasons-only HUD chooser. Wind eases into particles and shared foliage sway;
   snow remains winter-only unless debug Free weather is on. Debug supports month, reset and story stages.
-  **Deferred:** full spring/winter stories and the remaining redesign slices (farm, park activities, vendors,
+  Winter A–B (2026-12-10): Kai's strict mountain drawing creates one permanent closed landform, rising in a
+  skyline cinematic, with seasonal vertex colours and instanced conifers. His snow wish draws/reuses a
+  snowflake; gradual shared cover whitens streets, grass, houses, trees and mountain, with snowfall at both
+  town and skyline. The child says “You can ski in winter”; Kai waits with skis at the north edge afterwards.
+  Legacy ridges remain farther back. January browser coverage is appended but not run for this order.
+  **Deferred:** full spring stories and the remaining redesign slices (farm, park activities, vendors,
   imports, festivals, ski resort and backpacks). HouseDesigner/generators stay available to future stories.
 - **Merge fix:** English practice recording skipped Seasons' own prompts (`SeasonsExpansion.asking` guard in
   `Game.recordPractice`). Before it, the Seasons spec caught `wantFourSeasonsTown` / `itsDecember` counts leaking

@@ -56,7 +56,8 @@ type SeasonsPhraseId =
   | "iWantSnow"
   | "iWantACloudyDay"
   | "iWantARainbow"
-  | "iWantAStorm";
+  | "iWantAStorm"
+  | "youCanSkiInWinter";
 
 export interface Phrase {
   id: PhraseId;
@@ -338,6 +339,12 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   iWantSnow: { id: "iWantSnow", en: "I want snow.", ja: "ゆきを ふらせてほしいです。", keys: [WANT, ["snow", "snowy", "snowing", "snowie"]], distractors: ["iWantRain", "iWantASunnyDay"] },
   iWantACloudyDay: { id: "iWantACloudyDay", en: "I want a cloudy day.", ja: "くもりの ひに してほしいです。", keys: [WANT, ["cloudy", "cloudie", "clouds", "cloud"]], distractors: ["iWantASunnyDay", "iWantSnow"] },
   iWantARainbow: { id: "iWantARainbow", en: "I want a rainbow.", ja: "にじを だしてほしいです。", keys: [WANT, ["rainbow", "rain bow"]], distractors: ["iWantACloudyDay", "iWantSnow"] },
-  iWantAStorm: { id: "iWantAStorm", en: "I want a storm.", ja: "あらしに してほしいです。", keys: [WANT, ["storm", "stormy", "thunder", "lightning"]], distractors: ["iWantASunnyDay", "iWantACloudyDay"] }
+  iWantAStorm: { id: "iWantAStorm", en: "I want a storm.", ja: "あらしに してほしいです。", keys: [WANT, ["storm", "stormy", "thunder", "lightning"]], distractors: ["iWantASunnyDay", "iWantACloudyDay"] },
+  youCanSkiInWinter: {
+    id: "youCanSkiInWinter", en: "You can ski in winter.", ja: "ふゆに スキーが できるよ。",
+    keys: [YOU, ["can", "kan"], ["ski", "skiing", "skis", "skee", "sky"], ["winter", "wintertime"]],
+    forbid: ["can't", "cant", "cannot", "not", "summer", "spring", "autumn", "fall"],
+    distractors: ["itsWinter", "iWantSnow"]
+  }
   // ---- end Four Seasons Town
 };

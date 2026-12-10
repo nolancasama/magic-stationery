@@ -3,9 +3,10 @@ import { renderArt, type Art } from "../draw/art.ts";
 import { Parts, type Col } from "../world/parts.ts";
 import { signTexture } from "../world/signs.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
+import { animSpeed } from "../world/tween.ts";
 import type { Season } from "./calendar.ts";
 import { buildHouse, checkHouse, type HouseModel, type HouseParts } from "./gen/house.ts";
-import { buildRidge, type Ridge } from "./gen/mountain.ts";
+import { buildMountain, buildRidge, type Ridge } from "./gen/mountain.ts";
 import { SEASON_PALETTE } from "./gen/season.ts";
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
@@ -55,7 +56,7 @@ export class SeasonsTown {
   readonly busStop = new THREE.Group();
   readonly weather: TownWeather;
   private readonly assets = new SceneAssets();
-  private readonly civicMaterial = this.assets.own(new THREE.MeshLambertMaterial({ vertexColors: true }));
+  private readonly civicMaterial = this.assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
   private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
   private readonly parkPaint = applySnowCover(this.colored());
   private readonly windTime = { value: 0 };
@@ -65,6 +66,7 @@ export class SeasonsTown {
   private readonly orchardPaint = applySnowCover(this.colored({ vertexColors: false }));
   private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ridges: (LandRidge | undefined)[] = [];
+  private winterMountain?: { art: Art; model: ReturnType<typeof buildMountain>; rise: number };
   private readonly houses: (LandHouse | undefined)[] = [];
   private readonly trees = L.TREE_SPOTS.map(() => new Map<Season, LandTree>());
   private season: Season = "spring";
@@ -108,11 +110,18 @@ export class SeasonsTown {
   private updateGeneratorSeason(snow: number) {
     this.generatorSnow = snow;
     for (const ridge of this.ridges) ridge?.model.setSeason(this.season, snow);
+    this.winterMountain?.model.setSeason(this.season, snow);
     for (const house of this.houses) house?.model.setSeason(this.season, snow);
   }
 
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
+    const mountain = this.winterMountain;
+    if (mountain && mountain.rise < 1) {
+      mountain.rise = Math.min(1, mountain.rise + dt * animSpeed() / 2.5);
+      const eased = mountain.rise * mountain.rise * (3 - 2 * mountain.rise);
+      mountain.model.group.position.y = -(1 - eased) * mountain.model.validation.height;
+    }
     this.windTime.value += dt;
     this.windStrength.value = this.wind;
     const wetness = this.weather.wetness;
@@ -134,6 +143,14 @@ export class SeasonsTown {
 
   syncDrawings(save: SeasonsSave, preview?: { index: number; model: HouseModel }) {
     for (let index = 0; index < L.RIDGES.length; index++) this.syncRidge(index, save.mountains[index]);
+    const mountain = save.creations["winter-mountain"];
+    if (mountain) this.installWinterMountain(mountain);
+    else if (this.winterMountain) {
+      this.winterMountain.model.group.removeFromParent();
+      this.winterMountain.model.dispose();
+      this.winterMountain = undefined;
+      this.weather.setMountainSnowArea(null);
+    }
     for (let index = 0; index < L.HOUSE_LOTS.length; index++) {
       this.syncHouse(index, save.houses[index], preview?.index === index ? preview.model : undefined);
     }
@@ -143,6 +160,26 @@ export class SeasonsTown {
     this.nav = new NavMap(L.BOUNDS, [...L.FIXED_OBSTACLES, ...obstacles], 0.28,
       trees.map(({ x, z }) => ({ x, z, rx: 0.33, rz: 0.33 })));
     this.weather.setSeasonalTrees(trees);
+  }
+
+  mountainView() { return L.MOUNTAIN_VIEW; }
+
+  /** Validate before publishing or saving; a bad drawing leaves the current mountain intact. */
+  installWinterMountain(art: Art, rising = false): boolean {
+    if (this.winterMountain?.art === art) return true;
+    const model = buildMountain(art, { ...L.WINTER_MOUNTAIN, seed: 81 });
+    if (!model.validation.ok) { model.dispose(); return false; }
+    this.winterMountain?.model.group.removeFromParent();
+    this.winterMountain?.model.dispose();
+    model.group.position.set(L.WINTER_MOUNTAIN.x, rising ? -model.validation.height : 0, L.WINTER_MOUNTAIN.z);
+    model.setSeason(this.season, this.generatorSnow);
+    this.root.add(model.group);
+    this.winterMountain = { art, model, rise: rising ? 0 : 1 };
+    this.weather.setMountainSnowArea(new THREE.Box3(
+      new THREE.Vector3(L.WINTER_MOUNTAIN.x - model.validation.width / 2, 0, L.WINTER_MOUNTAIN.z - L.WINTER_MOUNTAIN.depth / 2),
+      new THREE.Vector3(L.WINTER_MOUNTAIN.x + model.validation.width / 2, model.validation.height, L.WINTER_MOUNTAIN.z + L.WINTER_MOUNTAIN.depth / 2)
+    ));
+    return true;
   }
 
   private syncRidge(index: number, art: Art | null) {
@@ -187,8 +224,11 @@ export class SeasonsTown {
     model.group.name = `seasons-house-${index}`;
     model.group.position.set(x, 0, z);
     model.setSeason(this.season, this.generatorSnow);
-    const roof = model.group.getObjectByName("house-roof-front");
-    if (roof instanceof THREE.Mesh) applySnowCover(roof.material);
+    model.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        for (const material of Array.isArray(object.material) ? object.material : [object.material]) applySnowCover(material);
+      }
+    });
     this.root.add(model.group);
     const front = model.group.localToWorld(model.navFront.clone());
     const inside = model.group.localToWorld(model.navInside.clone());
@@ -253,6 +293,8 @@ export class SeasonsTown {
     const palette = SEASON_PALETTE[this.season];
     return {
       season: this.season, ground: palette.ground, wind: this.wind,
+      mountain: this.winterMountain ? { built: true, rise: this.winterMountain.rise,
+        ...this.winterMountain.model.validation } : { built: false, rise: 0 },
       ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], season: this.season, palette: palette.mountainLow })),
       houses: L.HOUSE_LOTS.map((_, index) => {
         const house = this.houses[index];
@@ -266,6 +308,7 @@ export class SeasonsTown {
   dispose() {
     this.weather.dispose();
     for (const ridge of this.ridges) ridge?.model.dispose();
+    this.winterMountain?.model.dispose();
     for (const house of this.houses) house?.model.dispose();
     for (const variants of this.trees) for (const tree of variants.values()) tree.assets.dispose();
     this.root.removeFromParent();
@@ -372,7 +415,7 @@ export class SeasonsTown {
       patch(street, L.rect(x, center(plaza).z, 0.055, plaza.maxZ - plaza.minZ - 0.35), 0.033, "#e5dbc3");
     }
 
-    this.parts(this.root, street);
+    this.parts(this.root, street, applySnowCover(this.colored())).name = "seasons-streets";
     const stop = new Parts();
     const { x, z } = L.BUS_SHELTER;
     stop.box(3.2, 0.15, 1.2, "#607a79", { p: [x, 1.82, z] });
@@ -484,7 +527,7 @@ export class SeasonsTown {
         p.box(0.35, 0.09, 1.06, i % 2 ? "#ebe2c9" : "#b99a80", { p: [x + offset - 0.875 + i * 0.35, 1.76, z - 0.02], r: [0.16, 0, 0] });
       }
     }
-    this.parts(this.root, p, this.colored());
+    this.parts(this.root, p, applySnowCover(this.colored()));
   }
 
 }

@@ -1695,3 +1695,20 @@ town only through the bus collision fix.
   follow framing, open calendar, wind drawing/chooser, legacy artwork and reload; it was not run. Draw-call savings
   follow from removing creator/station meshes; runtime draw-call and visual acceptance are not measured here.
 - Checks: `npm run typecheck` passed; `npm test` passed all 970 tests across 88 files (25.22 s). No browser run.
+
+### Implementation notes — Winter stories A–B (2026-12-10)
+
+- Kai is a winter-only guest resident near the north edge, with a waiting request star, a cap and a scarf
+  coloured from his Look. The existing story engine saves stages; only `creations["winter-mountain"]` stores
+  the new art. Completed Kai stands with a shared ski mesh and explains that the ski area is coming soon.
+- One closed terrain mesh preserves the drawing's crest and main peaks, with genuine front/back slopes,
+  an ink-profile fallback, size floors and finite/bounds/topology checks before progression. It rises over
+  2.5 seconds in the shared cinematic. Legacy `buildRidge` saves remain behind the new mountain.
+- Seasonal vertex colours and seeded instanced conifers reuse the same geometry all year. Snowfall reaches
+  both town and skyline; the shared snow shader now covers streets, pavement and house materials as well as
+  terrain/vegetation. Coverage builds over 42 seconds and melts on weather changes; seasons reset coverage.
+- Added the ski-in-winter phrase/matcher, geometry/profile/projection tests, weather accumulation tests and
+  a January end-to-end browser scenario using existing real-model-checked mountain/snowflake drawings.
+  Browser/visual acceptance and Chromebook performance are not measured in this order.
+- Validation: `npm run typecheck` passed; `npm test` passed 991 tests across 89 files (23.50 s).
+  No Playwright, browser, visual or performance suites were run; no evidence images were produced.

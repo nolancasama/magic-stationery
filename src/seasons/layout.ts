@@ -66,6 +66,13 @@ export const WIDE_VIEW: View = {
   look: new THREE.Vector3(-0.8, 3.3, -10)
 };
 
+/** One permanent story landform, in front of the legacy distant ridges. */
+export const WINTER_MOUNTAIN = { x: 0, z: -35, width: 38, height: 18, depth: 22 };
+export const MOUNTAIN_VIEW: View = {
+  pos: new THREE.Vector3(3, 12, 35),
+  look: new THREE.Vector3(0, 8, -29)
+};
+
 /** Keep the opening composition for central streets, and pan in the outer districts. */
 export function wideViewFor(x: number): View {
   const shift = x - THREE.MathUtils.clamp(x, -9, 9);
