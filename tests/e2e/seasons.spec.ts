@@ -22,6 +22,11 @@ const ready = (message: string) => ({ timeout: READY_TIMEOUT, message: `HARNESS_
 const state = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state());
 const bus = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.postgame.bus.state());
 const hud = (page: Page) => page.locator("[data-test=seasons-hud]");
+/** Evidence only: MS_SHOTS=<dir> saves rendered views for the visual review (functional assertions are unchanged). */
+async function shot(page: Page, name: string) {
+  const dir = process.env.MS_SHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/seasons-${name}.png` });
+}
 const BUS_ART = artFromDrawing({ strokes: [{ color: "#1565c0", width: 9,
   points: [[52, 55], [460, 55], [460, 282], [52, 282], [52, 55]] }] });
 const STALE_SAVE = { v: 1, visited: true, firstJourneyDone: true, month: 8, weather: "sun", calendarUnlocked: true, missions: ["cal"] };
@@ -121,6 +126,7 @@ test("bus entry, open calendar, resident wind request, speech chooser and reload
   await page.locator("[data-test=debug] .dbg-head").click();
   await atOriginalStop(page);
   await expect.poll(async () => !!(await state(page)).seasons?.star, ready("experimental bus star appears")).toBe(true);
+  await shot(page, "bus-returned");
   const busStar = (await state(page)).seasons!.star!;
   await page.mouse.click(busStar.x, busStar.y);
   await nextLine(page, "Where do you want to go?");
@@ -253,6 +259,8 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), mountainDrawing());
   await expect.poll(async () => (await state(page)).seasons?.camera, ready("the mountain rises in a cinematic")).toBe("cinematic");
   const risingMountain = (await state(page)).seasons!.town!.mountain;
+  await page.waitForTimeout(900); // evidence: let the landform rise partway
+  await shot(page, "mountain-rising");
   expect(risingMountain).toMatchObject({ built: true, ok: true });
   expect(risingMountain.rise).toBeLessThan(1);
   await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
@@ -281,9 +289,11 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   await expect(page.locator(".ask:not(.hidden)")).toContainText("Now I can ski! Thank you!", { timeout: READY_TIMEOUT });
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
     ready("snow accumulates gradually after it begins falling")).toBeGreaterThan(Math.max(0.5, firstSnow + 0.1));
+  await shot(page, "snow");
   await answer(page, "You can ski in winter.");
   await idle(page);
   await settledCamera(page);
+  await shot(page, "winter-follow");
   expect(await winterStory()).toMatchObject({ stage: "complete", done: true, marker: null });
   expect((await persistedSeasons(page)).weatherDrawings.snowflake).toBeTruthy();
   expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.engine.scene.getObjectByName("winter-skier-skis")?.visible)).toBe(true);
@@ -394,7 +404,11 @@ test("the spring hanami family grows an avenue, shelters from rain and shares th
         await expect(page.locator(".ask:not(.hidden)")).toBeHidden({ timeout: READY_TIMEOUT });
       }
       if (kind === "next") {
-        seenLines.push(await dialogue(page).locator(".en").innerText());
+        const line = await dialogue(page).locator(".en").innerText();
+        seenLines.push(line);
+        if (line.includes("Oh no!")) await shot(page, "hanami-rain");
+        if (line.includes("I want to see cherry blossoms")) await shot(page, "hanami-start");
+        if (line.includes("Let's have a picnic!")) await shot(page, "hanami-picnic");
         await dialogue(page).locator("[data-test=next]:not(.ghost)").click();
       }
     }
@@ -403,6 +417,8 @@ test("the spring hanami family grows an avenue, shelters from rain and shares th
 
   await clickRequest("hanami-child-a");
   await finishTurn(treeDrawing("#e91e63"), "I like cherry blossoms.", "rain");
+  await settledCamera(page);
+  await shot(page, "hanami-avenue");
   expect((await persistedSeasons(page)).creations["hanami-sakura"]).toBeTruthy();
   await clickRequest("hanami-parent");
   await finishTurn(null, "I want a sunny day.", "food", 0);
@@ -422,6 +438,8 @@ test("the spring hanami family grows an avenue, shelters from rain and shares th
   await clickRequest("hanami-parent");
   await finishTurn(null, "Yes, I do.", "complete");
   expect(await story()).toMatchObject({ stage: "complete", done: true, marker: null });
+  await settledCamera(page);
+  await shot(page, "hanami-after");
   for (const line of ["It's spring!", "I want to see cherry blossoms.", "I like cherry blossoms.",
     "Oh no! It's rainy. I want a sunny day!", "I'm hungry. I want a sandwich.", "I want strawberries.",
     "I'm thirsty. I want juice.", "I want a rice ball.", "Let's have a picnic!", "Thank you!",
