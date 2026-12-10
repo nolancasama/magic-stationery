@@ -29,7 +29,12 @@ and Claude finished it at the user's request.
   stars; Nori's small wind request exercises the foundation. Weather is requested, drawn once or reused, then
   selected with speech from a Seasons-only HUD chooser. Wind eases into particles and shared foliage sway;
   snow remains winter-only unless debug Free weather is on. Debug supports month, reset and story stages.
-  **Deferred:** full spring/winter stories and the remaining redesign slices (farm, park activities, vendors,
+  Spring A hanami is implemented: Mika, Aki and Yui request one cherry tree, a sunny day after rain, and four
+  picnic foods on separate marker turns. The child's tree becomes a permanent instanced avenue; the saved food
+  appears on a blanket, with sitting, petals and short family walks on dry spring days, umbrellas in rain.
+  Progress/art stay in the Seasons save; food reuse, cancellation and reload are covered by unit tests and an
+  authored browser playthrough (not run). Typecheck/unit validation is recorded in DESIGN_DECISIONS.
+  **Deferred:** winter stories and the remaining redesign slices (farm, park activities, vendors,
   imports, festivals, ski resort and backpacks). HouseDesigner/generators stay available to future stories.
 - **Merge fix:** English practice recording skipped Seasons' own prompts (`SeasonsExpansion.asking` guard in
   `Game.recordPractice`). Before it, the Seasons spec caught `wantFourSeasonsTown` / `itsDecember` counts leaking

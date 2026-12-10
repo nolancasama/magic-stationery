@@ -10,6 +10,7 @@ export class StoryEngine {
   private readonly unregister: (() => void)[] = [];
   private interacting: string | null = null;
   private syncing = false;
+  private busy = false;
 
   constructor(private readonly stories: readonly Story[], private readonly options: StoryEngineOptions) {
     for (const story of stories) {
@@ -43,6 +44,7 @@ export class StoryEngine {
       get season() { return o.season(); },
       get weather() { return o.weather(); },
       get progress() { return engine.progress(story.id); },
+      get busy() { return engine.busy || engine.interacting !== null; },
       resident: (id) => engine.resident(id),
       say: (speaker, en, ja) => o.say(speaker, en, ja),
       ask: (spec) => o.ask(spec),
@@ -132,10 +134,11 @@ export class StoryEngine {
   }
 
   update(dt: number, busy = false) {
+    this.busy = busy;
     for (const resident of this.residents.values()) {
       if (!resident.active) continue;
       const character = resident.character;
-      if (!busy && !this.interacting) {
+      if (!busy && !this.interacting && resident.def.stroll !== false) {
         resident.nextStroll -= dt;
         if (resident.nextStroll <= 0 && !character.moving) {
           resident.nextStroll = 7 + Math.random() * 6;

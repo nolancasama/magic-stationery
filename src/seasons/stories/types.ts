@@ -23,6 +23,8 @@ export interface ResidentDef {
   voice: Voice;
   home: { x: number; z: number; heading?: number };
   seasons?: readonly Season[];
+  /** False when a story owns this resident's sitting/walking routine. */
+  stroll?: boolean;
   /** A short objective shown while this resident has a waiting request. */
   request?: { en: string; ja: string };
 }
@@ -41,6 +43,8 @@ export interface StoryContext {
   readonly season: Season;
   readonly weather: Weather;
   readonly progress: StoryProgress;
+  /** Activity or conversation in progress; scenery may animate, idle routines should wait. */
+  readonly busy: boolean;
   resident(id: string): Character;
   say(speaker: Speaker, en: string, ja?: string): Promise<void>;
   ask(spec: AskSpec): Promise<PhraseId>;
