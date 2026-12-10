@@ -44,6 +44,7 @@ import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROL
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
 import { awayCount, chooseOuting, OWNER_LIFE, shouldReturn, type OwnerState, type Outing } from "./town/ownerLife.ts";
 import { sparkleSpots, TownSparkles } from "./town/sparkles.ts";
+import { bodyBlocked, routeAroundBus } from "./town/bus.ts";
 import { GLYPH_POLICY, glyphExample, glyphName, glyphNameJa, glyphScore, judgeGlyph, splitGlyphs, type GlyphVerdict } from "../recognition/glyphs.ts";
 import { Character, type Pose } from "../world/characters.ts";
 import { Effects } from "../world/effects.ts";
@@ -296,6 +297,8 @@ export class Game {
   private pickedIndex: number | undefined;
   private pickFlight: Slot | null = null;
   private readonly characters: Character[];
+  /** Read-only iteration includes any extra characters registered by a scene. */
+  townCharacters(): readonly Character[] { return this.characters; }
   private readonly obstruction: ObstructionFade;
   private entrance: { id: NpcId; phase: "door" | "follow" | "custom" } | null = null;
   /** How open each room's door is, so a group's next entrance never snaps it shut first. */
@@ -465,6 +468,8 @@ export class Game {
   /** Extra people a scene brings in (the Reading Time children): updated like the cast while added. */
   addExtra(c: Character) {
     if (!this.characters.includes(c)) this.characters.push(c);
+    c.obstacleCollide = (x, z, r) => this.area === "town" && c.root.parent === this.town.scene &&
+      !this.seasons?.active && bodyBlocked(c, x, z, r);
   }
 
   removeExtra(c: Character) {
@@ -1421,6 +1426,16 @@ export class Game {
     this.engine.focus({ x: lookX, y: f.up, z: lookZ + f.back }, { x: lookX, y: f.lookUp, z: lookZ }, snap);
   }
 
+  /** Compose town furniture navigation with the live bus body. */
+  private setTownNavigation(c: Character, owner = false) {
+    const inTown = () => this.area === "town" && c.root.parent === this.town.scene && !this.seasons?.active;
+    c.obstacleCollide = (x, z, r) => inTown() && bodyBlocked(c, x, z, r);
+    c.collide = (x, z, r) => bodyBlocked(c, x, z, r) ||
+      this.town.nav.collides(x, z, owner ? Math.min(r, this.town.nav.agentRadius - 0.06) : r);
+    c.router = (ax, az, bx, bz) => routeAroundBus(this.town.nav, c.radius, ax, az, bx, bz);
+    c.rerouteOnBlock = inTown;
+  }
+
   /** People out and about in restored districts (the town comes back to life). */
   private startStrollers() {
     this.stopStrollers();
@@ -1434,8 +1449,7 @@ export class Game {
       const spots = TOWN_STROLL[where];
       const n = (i * 2) % spots.length;
       this.town.scene.add(c.root);
-      c.collide = (x, z, r) => this.town.nav.collides(x, z, r);
-      c.router = (ax, az, bx, bz) => this.town.nav.route(ax, az, bx, bz);
+      this.setTownNavigation(c);
       c.place(spots[n].x, spots[n].z, Math.random() * Math.PI * 2);
       this.strollers.add(id);
       void this.stroll(id, spots, n, token);
@@ -1451,8 +1465,7 @@ export class Game {
       // Walls are checked at the radius the routes are planned for, less the 5 cm a waypoint counts
       // as reached within: a tall owner (Penny is 1.38x) would otherwise be refused at the very
       // corners the route turns round.
-      c.collide = (x, z, r) => this.town.nav.collides(x, z, Math.min(r, this.town.nav.agentRadius - 0.06));
-      c.router = (ax, az, bx, bz) => this.town.nav.route(ax, az, bx, bz);
+      this.setTownNavigation(c, true);
       c.place(station.x, station.z, 0);
       this.strollers.add(id);
       this.ownerHomes.set(id, station);
@@ -1949,8 +1962,13 @@ export class Game {
     this.player.carry(null);
     this.town.scene.add(this.player.root);
     this.ensurePen();
-    this.player.collide = (x, z, r) => this.town.nav.collides(x, z, r);
-    this.player.router = (ax, az, bx, bz) => this.town.nav.route(ax, az, bx, bz);
+    this.setTownNavigation(this.player);
+    // Everyone else keeps their own (often scripted) map collision; the bus body is solid for all of them.
+    for (const c of this.characters) {
+      if (c === this.player) continue;
+      c.obstacleCollide = (x, z, r) => this.area === "town" && c.root.parent === this.town.scene &&
+        !this.seasons?.active && bodyBlocked(c, x, z, r);
+    }
     // Streets are longer than rooms: walk a little faster in town.
     this.player.speed = 2.6;
     if (from) {
