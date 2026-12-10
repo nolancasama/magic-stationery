@@ -112,8 +112,13 @@ class HanamiLife {
     }
   }
 
+  private readonly seen: Vector3[] = [];
+
   update(dt: number) {
-    this.scenery.update(dt);
+    this.seen.length = 0;
+    this.seen.push(this.ctx.g.player.position);
+    for (const person of this.family) if (person.root?.parent && person.position) this.seen.push(person.position);
+    this.scenery.update(dt, this.ctx.g.engine.camPos, this.seen);
     if (this.closing > 0) {
       this.closing = Math.max(0, this.closing - dt);
       const width = Math.max(0.05, this.closing / 0.35);

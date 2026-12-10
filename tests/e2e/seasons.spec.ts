@@ -257,12 +257,14 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
     ready("the skier's strict mountain drawing opens")).toBe(true);
   // Both drawings are also checked against the real recognition model in testArt.test.ts.
   await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), mountainDrawing());
-  await expect.poll(async () => (await state(page)).seasons?.camera, ready("the mountain rises in a cinematic")).toBe("cinematic");
-  const risingMountain = (await state(page)).seasons!.town!.mountain;
-  await page.waitForTimeout(900); // evidence: let the landform rise partway
+  // The rise lasts under a second at speed=3: poll quickly and catch it part-way (it must animate, not appear).
+  await expect.poll(async () => {
+    const m = (await state(page)).seasons?.town?.mountain;
+    return !!m && "ok" in m && m.built && m.ok && m.rise > 0 && m.rise < 1;
+  }, { ...ready("the mountain is seen part-way through its rise"), intervals: [40] }).toBe(true);
+  expect((await state(page)).seasons?.camera).toBe("cinematic");
+  await page.waitForTimeout(1200); // evidence: the risen mountain in the skyline shot
   await shot(page, "mountain-rising");
-  expect(risingMountain).toMatchObject({ built: true, ok: true });
-  expect(risingMountain.rise).toBeLessThan(1);
   await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
   expect((await state(page)).seasons!.town!.mountain).toMatchObject({
     built: true, ok: true, rise: 1, height: expect.any(Number), width: expect.any(Number)

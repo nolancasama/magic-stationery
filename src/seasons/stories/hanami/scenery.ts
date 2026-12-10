@@ -12,6 +12,9 @@ export class HanamiScenery {
   private readonly placements = avenuePlacements();
   private readonly plane = new THREE.PlaneGeometry(1, 1);
   private readonly treePlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
+  /** Per-instance visibility (1 solid .. 0 gone) for trees between the camera and the people. */
+  private readonly fade = new THREE.InstancedBufferAttribute(new Float32Array(16).fill(1), 1);
+  private readonly fadeGoal = new Float32Array(8).fill(1);
   private readonly dummy = new THREE.Object3D();
   private readonly colour = new THREE.Color();
   private readonly textures = new Set<THREE.Texture>();
@@ -83,9 +86,10 @@ export class HanamiScenery {
 
   grow() { this.growth = 0; this.updateTrees(); }
 
-  update(dt: number) {
+  update(dt: number, camera?: THREE.Vector3, people: readonly THREE.Vector3[] = []) {
     this.time += dt;
     if (this.growth < 4) { this.growth += dt; this.updateTrees(); }
+    if (camera && this.trees) this.updateFade(dt, camera, people);
     if (!this.petals.visible) return;
     for (let i = 0; i < 48; i++) {
       this.petalY[i] -= dt * (0.22 + (i % 5) * 0.035);
@@ -150,12 +154,52 @@ export class HanamiScenery {
     this.treeHeight = Math.min(3.1, 3.5 / aspect);
     this.treeMap = this.texture(canvas);
     this.treeMaterial = new THREE.MeshLambertMaterial({ map: this.treeMap, alphaTest: 0.22, side: THREE.DoubleSide });
+    // Screen-door fade: one draw call and no transparency sorting (the camera must never sit inside a tree).
+    this.treeMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nattribute float instanceFade;\nvarying float vFade;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvFade = instanceFade;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying float vFade;")
+        .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
+          if (vFade < 0.995 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > vFade) discard;`);
+    };
+    if (!this.treePlane.getAttribute("instanceFade")) this.treePlane.setAttribute("instanceFade", this.fade);
     this.trees = new THREE.InstancedMesh(this.treePlane, this.treeMaterial, this.placements.length * 2);
     this.trees.name = "seasons-hanami-avenue";
     this.trees.frustumCulled = false;
     this.trees.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.root.add(this.trees);
     this.updateTrees();
+  }
+
+  /** Trees on the line from the camera to anyone in view dissolve, and come back when the line clears. */
+  private updateFade(dt: number, camera: THREE.Vector3, people: readonly THREE.Vector3[]) {
+    let changed = false;
+    const half = this.treeHeight * this.treeAspect * 0.5;
+    for (let i = 0; i < this.placements.length; i++) {
+      const p = this.placements[i];
+      let blocks = false;
+      for (const person of people) {
+        // Closest approach of the camera->head segment to the tree's crown centre, in the ground plane and in height.
+        const hx = person.x, hy = person.y + 1.0, hz = person.z;
+        const dx = hx - camera.x, dy = hy - camera.y, dz = hz - camera.z;
+        const len2 = dx * dx + dy * dy + dz * dz || 1;
+        const cy = this.treeHeight * 0.55;
+        const t = THREE.MathUtils.clamp(((p.x - camera.x) * dx + (cy - camera.y) * dy + (p.z - camera.z) * dz) / len2, 0, 1);
+        if (t > 0.96) continue; // the tree is at or behind the person
+        const qx = camera.x + dx * t - p.x, qy = camera.y + dy * t - cy, qz = camera.z + dz * t - p.z;
+        if (Math.hypot(qx, qz) < half + 0.35 && Math.abs(qy) < this.treeHeight * 0.6) { blocks = true; break; }
+      }
+      this.fadeGoal[i] = blocks ? 0.22 : 1;
+      for (let face = 0; face < 2; face++) {
+        const k = i * 2 + face;
+        const now = this.fade.getX(k);
+        const next = now + THREE.MathUtils.clamp(this.fadeGoal[i] - now, -dt * 3, dt * 3);
+        if (next !== now) { this.fade.setX(k, next); changed = true; }
+      }
+    }
+    if (changed) this.fade.needsUpdate = true;
   }
 
   private updateTrees() {

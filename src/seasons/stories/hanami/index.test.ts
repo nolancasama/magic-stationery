@@ -1,4 +1,4 @@
-import { Group, Scene } from "three";
+import { Group, Scene, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { artFromDrawing } from "../../../draw/art.ts";
 import type { Drawing } from "../../../draw/drawing.ts";
@@ -39,7 +39,8 @@ function fixture(stage = "start", food = 0) {
     setBase: vi.fn(), go: vi.fn(async () => true), faceTo: vi.fn(), sitAt: vi.fn(), emote: vi.fn()
   }));
   const g = { ui: {}, drawFor: vi.fn(async () => ({ drawing: drawing() })),
-    drawFree: vi.fn(async () => ({ drawing: drawing() })), markDrawingSaved: vi.fn() };
+    drawFree: vi.fn(async () => ({ drawing: drawing() })), markDrawingSaved: vi.fn(),
+    player: { position: new Vector3(5.6, 0, -4) }, engine: { camPos: new Vector3(5.6, 13.6, 7) } };
   const ctx: StoryContext = {
     g: g as unknown as Game, town: { scene: new Scene() } as SeasonsTown, save, progress,
     get season() { return state.season; }, get weather() { return state.weather; }, get busy() { return state.busy; },
