@@ -1,7 +1,7 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import type { Storage } from "../game/save.ts";
 import { currentMonth, isMonth, SEASONS, type Month, type Season } from "./calendar.ts";
-import { STORY_IDS } from "./stories/index.ts";
+import { SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
 import type { StoryProgress } from "./stories/types.ts";
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
