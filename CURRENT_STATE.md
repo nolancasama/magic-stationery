@@ -5,9 +5,44 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-09 English + bike UI + debug-only Four Seasons, merged with the drawing Finish-spam fix, pushed 2026-12-09):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-10 debug-only Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Four Seasons redesign 2026-12-10 (DESIGN_DECISIONS "Plan review: Four Seasons Town redesign")
+User plan (35 sections), accepted as the roadmap; this pass = Phases 1–2, spring A (hanami), winter A–B (mountain,
+snow) and the bus fixes. Four Codex slices via the router in worktrees `../ms-fs2{,-bus,-hanami,-winter}` (branches
+`fs2*`, merged into `fs2`, then `main`); merge, visual review and fixes by Claude. The hanami slice first came back
+partial on the standard tier and was redone on Sol.
+- **Town:** no outlines, signs, lots, grey materials or Sunny. Follow camera = original town `FOLLOW`; wide shots only
+  through `SeasonsExpansion.cinematic`. Calendar open from the start (Cal is a guest speaker).
+- **Story engine** `src/seasons/stories/` (`types.ts` API, `engine.ts`, registry `index.ts`, ids `ids.ts`, kept
+  dependency-free because the browser spec loads `save.ts` in Node). Residents = `Character`s with guest speakers
+  (`Speaker` `guest:<id>`, `registerGuestSpeaker` in `ui/dialogue.ts`), request stars, per-story saved stage/data,
+  permanent drawings in `save.creations`. Stories: `wind-wish` (Nori, wind), `hanami` (Mika/Aki/Yui), `winter-ski` (Kai).
+- **Weather:** residents request it; drawn once and reused (`requestWeather`); HUD chooser with spoken requests
+  ("I want a sunny day." etc.); new `wind` kind (free drawing + `acceptWindDrawing`); scripted `setWeather` for beats.
+- **Hanami:** one tree drawing -> 8-tree instanced avenue; rain, umbrellas, shelter; sun; four foods (sandwich,
+  strawberry, juice = cup/mug, rice ball = closed round/triangle rule); picnic; afterwards picnics on dry spring days.
+  Avenue trees between the camera and people dissolve (dithered per-instance fade, one draw call).
+- **Winter:** one mountain from the drawing (`gen/mountain.ts` `buildMountain`: closed solid, size floors by uniform
+  scale, ink fallback, geometry check) at z -35 (38 x 18 m), rising in a cinematic, seasonal vertex colours and 64
+  instanced conifers; snow wish -> gradual cover on town and mountain; Kai waits with skis (resort deferred).
+- **Bus (both towns; the only change visible without `?debug=1`):** `game/town/busBody.ts` footprint + swept check.
+  The body is solid for the player (`collide`) and every town character (`Character.obstacleCollide`). Strollers route
+  round a standing bus and retry a blocked route up to 3 times. The bus holds while its swept body would touch anyone.
+  Only the character crossing the doorway passes, while stopped with the door fully open. Seasons: ~5 s after the
+  original visit the bus drives back in (`purpose: "travel"`), opens, then shows the star; `takeTravelBus` hands it over.
+- **Verified** (NolanPC, GTX 1080 ANGLE D3D11, one worker): typecheck; unit 1022/1022; bus + postgameTown + townLife +
+  english + seasons 18/19, then seasons 5/5 after a test-race fix (mountain rise now caught mid-way); Tier 1: see the
+  commit that pushed this. Rendered frames judged (`.ai/fs2-shots/`, local): travel bus parked, door open, before the
+  star; follow-camera scale; avenue; rain line (first run: camera inside a tree -> fade added; speckle -> fade to 0;
+  umbrellas raised); picnic; mountain skyline (dark base band -> foot normals fixed); snowfall; Kai with skis.
+- **Not verified:** Chromebook frame cost (default Seasons view 54–64 draw calls); real touchscreen; real children's
+  drawings for wind / rice ball (rules unit-tested only); real microphone for the new phrases.
+- **Deferred (in order):** flower park, butterflies, kite with wind, Discovery Book (sourced facts), farm, clothing
+  store, ski resort + playable skiing/sledding, snowman, winter food, December, magical weather, imports, volumetric
+  backpacks, forgiving house fitting, wider town life. Summer/autumn have scenery only.
 
 ## Two plans 2026-12-09 (DESIGN_DECISIONS "Plan review: Four Seasons Town" and "Plan review: English learning improvements + bicycle designer UI")
 Worktrees `../ms-{bike-ui,en-learn,fs-gen,fs-town}` (branches merged into `main`). Bike UI, English and the
@@ -21,27 +56,7 @@ and Claude finished it at the user's request.
   empty), from `speech/support.ts`. Microphone setting and anti-spam untouched.
 - **Four Seasons Town (debug only):** reachable only with `?debug=1` plus the debug panel's Seasons toggle
   (`ms.debug.seasons`). Lazy chunk `src/seasons/`, separate save `ms.seasons.v1`, never touches `ms.save.v1`.
-  Redesign foundation (2026-12-10, Phases 1–2): ordinary coloured scenery, no creator outlines/signs/lots or
-  Sunny; old saved mountains, houses, trees and weather art still render. Exploration follows the player with
-  the original town camera; one input-locked cinematic helper handles month panoramas. Cal is a guest speaker
-  and the calendar is open immediately. Legacy missions/unlock fields remain save-compatible but do not gate play.
-  Resident stories have independent saved stages, guest portraits/voices, light strolling and tappable request
-  stars; Nori's small wind request exercises the foundation. Weather is requested, drawn once or reused, then
-  selected with speech from a Seasons-only HUD chooser. Wind eases into particles and shared foliage sway;
-  snow remains winter-only unless debug Free weather is on. Debug supports month, reset and story stages.
-  Winter A–B (2026-12-10): Kai's strict mountain drawing creates one permanent closed landform, rising in a
-  skyline cinematic, with seasonal vertex colours and instanced conifers. His snow wish draws/reuses a
-  snowflake; gradual shared cover whitens streets, grass, houses, trees and mountain, with snowfall at both
-  town and skyline. The child says “You can ski in winter”; Kai waits with skis at the north edge afterwards.
-  Legacy ridges remain farther back. January browser coverage is appended but not run for this order.
-  **Deferred:** full spring stories and the remaining redesign slices (farm, park activities, vendors,
-  Spring A hanami is implemented: Mika, Aki and Yui request one cherry tree, a sunny day after rain, and four
-  picnic foods on separate marker turns. The child's tree becomes a permanent instanced avenue; the saved food
-  appears on a blanket, with sitting, petals and short family walks on dry spring days, umbrellas in rain.
-  Progress/art stay in the Seasons save; food reuse, cancellation and reload are covered by unit tests and an
-  authored browser playthrough (not run). Typecheck/unit validation is recorded in DESIGN_DECISIONS.
-  **Deferred:** winter stories and the remaining redesign slices (farm, park activities, vendors,
-  imports, festivals, ski resort and backpacks). HouseDesigner/generators stay available to future stories.
+  Redesigned 2026-12-10: see "Four Seasons redesign 2026-12-10" above.
 - **Merge fix:** English practice recording skipped Seasons' own prompts (`SeasonsExpansion.asking` guard in
   `Game.recordPractice`). Before it, the Seasons spec caught `wantFourSeasonsTown` / `itsDecember` counts leaking
   into `ms.save.v1`.
