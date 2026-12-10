@@ -55,6 +55,24 @@ describe("ParticleField", () => {
     field.dispose();
   });
 
+  it("pushes petals and leaves sideways in wind without replacing their buffers", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    for (const kind of ["petals", "leaves"] as const) {
+      const calm = makeField(kind);
+      const windy = makeField(kind);
+      const position = windy.object.geometry.getAttribute("position");
+      windy.setWind(1);
+      calm.burst(new Vector3(0, 2, 0), 1);
+      windy.burst(new Vector3(0, 2, 0), 1);
+      calm.update(0.2);
+      windy.update(0.2);
+      expect(position.getX(0)).toBeGreaterThan(calm.object.geometry.getAttribute("position").getX(0) + 0.4);
+      expect(windy.object.geometry.getAttribute("position")).toBe(position);
+      calm.dispose();
+      windy.dispose();
+    }
+  });
+
   it("reverses hail at the floor once before clearing it", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.25);
     const field = makeField("hail");

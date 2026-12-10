@@ -64,6 +64,14 @@ export function rainDrawing(color = "#1e88e5"): Drawing {
   return { strokes };
 }
 
+/** Long open curls, for the rule-checked wind request (there is no wind model label). */
+export function windDrawing(color = "#1e88e5"): Drawing {
+  return { strokes: [70, 125, 180].map((y) => ({
+    color,
+    points: Array.from({ length: 33 }, (_, i) => [25 + i * 6, y + Math.sin(i / 32 * Math.PI * 2) * 19] as Pt)
+  })) };
+}
+
 export function mountainDrawing(color = "#43a047"): Drawing {
   return { strokes: [{ color, points: [
     ...line([10, 220], [90, 70]), ...line([90, 70], [130, 140]), ...line([130, 140], [180, 40]), ...line([180, 40], [250, 220])

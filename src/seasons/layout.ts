@@ -54,12 +54,11 @@ const RIVER_OBSTACLES: Rect[] = [
 ];
 export const FIXED_OBSTACLES = [
   ...RIVER_OBSTACLES, ...FIELDS, ORCHARD, GREENHOUSE, VENDOR,
-  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63),
-  rect(SUNNY.x, SUNNY.z - 0.58, 2.7, 1.95)
+  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63)
 ];
 
 export function seasonsNav(): NavMap {
-  return new NavMap(BOUNDS, FIXED_OBSTACLES, 0.28, TREE_SPOTS.map(({ x, z }) => ({ x, z, rx: 0.33, rz: 0.33 })));
+  return new NavMap(BOUNDS, FIXED_OBSTACLES, 0.28);
 }
 
 export const WIDE_VIEW: View = {

@@ -49,7 +49,14 @@ type SeasonsPhraseId =
   | "itsRainy"
   | "itsSnowy"
   | "itsStormy"
-  | "iSeeARainbow";
+  | "iSeeARainbow"
+  | "iWantASunnyDay"
+  | "iWantRain"
+  | "iWantAWindyDay"
+  | "iWantSnow"
+  | "iWantACloudyDay"
+  | "iWantARainbow"
+  | "iWantAStorm";
 
 export interface Phrase {
   id: PhraseId;
@@ -323,6 +330,14 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   itsRainy: { id: "itsRainy", en: "It's rainy.", ja: "あめです。", keys: [["rainy", "raining", "rain", "rainey"]], distractors: ["itsSunny", "itsSnowy"] },
   itsSnowy: { id: "itsSnowy", en: "It's snowy.", ja: "ゆきです。", keys: [["snowy", "snowing", "snow", "snowie"]], distractors: ["itsRainy", "itsSunny"] },
   itsStormy: { id: "itsStormy", en: "It's stormy.", ja: "あらしです。", keys: [["stormy", "storm", "thunder", "lightning"]], distractors: ["itsSunny", "itsCloudy"] },
-  iSeeARainbow: { id: "iSeeARainbow", en: "I see a rainbow!", ja: "にじが みえるよ！", keys: [["rainbow", "rain bow"]], distractors: ["itsCloudy", "itsSnowy"] }
+  iSeeARainbow: { id: "iSeeARainbow", en: "I see a rainbow!", ja: "にじが みえるよ！", keys: [["rainbow", "rain bow"]], distractors: ["itsCloudy", "itsSnowy"] },
+  // Request the weather with a drawing; keep the weather word essential.
+  iWantASunnyDay: { id: "iWantASunnyDay", en: "I want a sunny day.", ja: "はれの ひに してほしいです。", keys: [WANT, ["sunny", "sunnie", "sonny", "sun"]], distractors: ["iWantACloudyDay", "iWantRain"] },
+  iWantRain: { id: "iWantRain", en: "I want rain.", ja: "あめを ふらせてほしいです。", keys: [WANT, ["rain", "rainy", "raining", "rainey"]], distractors: ["iWantASunnyDay", "iWantSnow"] },
+  iWantAWindyDay: { id: "iWantAWindyDay", en: "I want a windy day.", ja: "かぜの ふく ひに してほしいです。", keys: [WANT, ["windy", "wind", "windie", "windi"]], distractors: ["iWantASunnyDay", "iWantRain"] },
+  iWantSnow: { id: "iWantSnow", en: "I want snow.", ja: "ゆきを ふらせてほしいです。", keys: [WANT, ["snow", "snowy", "snowing", "snowie"]], distractors: ["iWantRain", "iWantASunnyDay"] },
+  iWantACloudyDay: { id: "iWantACloudyDay", en: "I want a cloudy day.", ja: "くもりの ひに してほしいです。", keys: [WANT, ["cloudy", "cloudie", "clouds", "cloud"]], distractors: ["iWantASunnyDay", "iWantSnow"] },
+  iWantARainbow: { id: "iWantARainbow", en: "I want a rainbow.", ja: "にじを だしてほしいです。", keys: [WANT, ["rainbow", "rain bow"]], distractors: ["iWantACloudyDay", "iWantSnow"] },
+  iWantAStorm: { id: "iWantAStorm", en: "I want a storm.", ja: "あらしに してほしいです。", keys: [WANT, ["storm", "stormy", "thunder", "lightning"]], distractors: ["iWantASunnyDay", "iWantACloudyDay"] }
   // ---- end Four Seasons Town
 };

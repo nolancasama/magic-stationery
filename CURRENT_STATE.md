@@ -21,11 +21,16 @@ and Claude finished it at the user's request.
   empty), from `speech/support.ts`. Microphone setting and anti-spam untouched.
 - **Four Seasons Town (debug only):** reachable only with `?debug=1` plus the debug panel's Seasons toggle
   (`ms.debug.seasons`). Lazy chunk `src/seasons/`, separate save `ms.seasons.v1`, never touches `ms.save.v1`.
-  Phase 1 + a vertical slice: Cal's missions with one star, Sunny's weather drawings (particles, snow cover),
-  drawable mountain ridges, a four-step house designer with a 3D preview and opening door, seasonal trees
-  (bare in winter), the calendar unlock and a three-view season panorama. "Free weather" debug button.
-  **Deferred:** agriculture, the park, vendors, imports, NPC routines, festivals, 3D backpacks, rain/hail/firework
-  as recognised labels (the model has none; rain is a checked free drawing).
+  Redesign foundation (2026-12-10, Phases 1–2): ordinary coloured scenery, no creator outlines/signs/lots or
+  Sunny; old saved mountains, houses, trees and weather art still render. Exploration follows the player with
+  the original town camera; one input-locked cinematic helper handles month panoramas. Cal is a guest speaker
+  and the calendar is open immediately. Legacy missions/unlock fields remain save-compatible but do not gate play.
+  Resident stories have independent saved stages, guest portraits/voices, light strolling and tappable request
+  stars; Nori's small wind request exercises the foundation. Weather is requested, drawn once or reused, then
+  selected with speech from a Seasons-only HUD chooser. Wind eases into particles and shared foliage sway;
+  snow remains winter-only unless debug Free weather is on. Debug supports month, reset and story stages.
+  **Deferred:** full spring/winter stories and the remaining redesign slices (farm, park activities, vendors,
+  imports, festivals, ski resort and backpacks). HouseDesigner/generators stay available to future stories.
 - **Merge fix:** English practice recording skipped Seasons' own prompts (`SeasonsExpansion.asking` guard in
   `Game.recordPractice`). Before it, the Seasons spec caught `wantFourSeasonsTown` / `itsDecember` counts leaking
   into `ms.save.v1`.

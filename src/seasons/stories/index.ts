@@ -1,0 +1,27 @@
+import type { Story } from "./types.ts";
+
+/** A small foundation story; the longer seasonal stories register in this array later. */
+const windWish: Story = {
+  id: "wind-wish",
+  residents: [{
+    id: "nori", name: "Nori", voice: { pitch: 1.16, rate: 0.9 },
+    look: { skin: "#efc5a3", hair: "#493025", hairStyle: "short", shirt: "#69bca5", legs: "#536b9b", shoes: "#6a4b38", scale: 1.18 },
+    home: { x: 5.3, z: -6.95 }, seasons: ["spring", "winter"],
+    request: { en: "Nori wants a windy day!", ja: "ノリは かぜの ひが ほしいよ！" }
+  }],
+  available: () => true,
+  marker: (ctx) => ctx.progress.done ? null : "nori",
+  async run(ctx) {
+    if (ctx.progress.done) {
+      await ctx.say("guest:nori", "Thank you for the wind!", "かぜを ありがとう！");
+      return;
+    }
+    ctx.setStage("weather");
+    if (!await ctx.requestWeather("wind", { who: "guest:nori", en: "I want a windy day!", ja: "かぜの ひが ほしいな！" })) return;
+    await ctx.say("guest:nori", "Look at the leaves! Thank you!", "はっぱを みて！ ありがとう！");
+    ctx.complete();
+  }
+};
+
+export const STORIES: readonly Story[] = [windWish];
+export const STORY_IDS: readonly string[] = STORIES.map((story) => story.id);

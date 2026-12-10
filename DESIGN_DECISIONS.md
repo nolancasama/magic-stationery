@@ -1676,3 +1676,22 @@ town only through the bus collision fix.
   fact checked against a cited source before it ships, farm (§16), clothing store (§17), ski resort with skiing
   and sledding (§20–21), snowman (§22), winter food (§23), December (§24), magical weather (§25), imports (§26),
   volumetric backpacks (§27), forgiving house fitting (§28), wider town life (§29).
+
+### Implementation notes — Phases 1–2 foundation (2026-12-10)
+
+- Removed creator geometry, pads, signs, restoration shaders, Sunny and the station obstacle. Plain distant
+  hills and ordinary seasonal scenery remain; legacy saved creations rebuild at their original locations.
+- Seasons exploration reuses `FOLLOW` with look coordinates clamped to its own bounds. Conversation views stay;
+  the single `cinematic(views, hold)` helper locks input and eases back to follow. Month changes use it.
+- Cal uses the guest-speaker registry with a robot portrait. The first lesson remains, and subsequent month
+  changes need no unlock. Summer/autumn announce that stories are coming. Legacy mission fields only sanitize.
+- `stories/index.ts` is the registration point. Each story owns saved stage/done/data; the engine owns resident
+  lifecycle, navigation, requests and permanent sync hooks. Nori's small spring/winter wind wish is the sole demo;
+  the full hanami and mountain/snow stories belong to later orders. Debug can set a story stage.
+- Resident weather requests draw/reuse art and route speech through the Seasons asking guard. The HUD lists only
+  saved, season-allowed weather. Wind adds rule-checked open curves, eased strength, sideways particle drift and
+  shared shader sway; generator APIs remain compatible. No normal save fields or bus travel logic changed.
+- Validation for this order is typecheck and unit tests only. The Seasons browser spec now describes bus entry,
+  follow framing, open calendar, wind drawing/chooser, legacy artwork and reload; it was not run. Draw-call savings
+  follow from removing creator/station meshes; runtime draw-call and visual acceptance are not measured here.
+- Checks: `npm run typecheck` passed; `npm test` passed all 970 tests across 88 files (25.22 s). No browser run.
