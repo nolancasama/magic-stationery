@@ -22,4 +22,14 @@ describe("Seasons weather requests", () => {
     expect(matchesPhrase("I want wind", PHRASES.iWantAWindyDay)).toBe(true);
     expect(matchesPhrase("It's windy.", PHRASES.iWantAWindyDay)).toBe(false);
   });
+
+  it("requires the skiing action and winter for Kai's reply", () => {
+    const phrase = PHRASES.youCanSkiInWinter;
+    expect(matchesPhrase("You can ski in winter.", phrase)).toBe(true);
+    expect(matchesPhrase("You can skee in wintertime", phrase)).toBe(true);
+    for (const text of ["It's winter.", "You can ski.", "You can swim in winter.", "You can ski in summer.", "You can't ski in winter.", "You can not ski in winter."]) {
+      expect(matchesPhrase(text, phrase), text).toBe(false);
+    }
+    expect(phrase.distractors).toEqual(["itsWinter", "iWantSnow"]);
+  });
 });

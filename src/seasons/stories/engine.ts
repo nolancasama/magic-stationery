@@ -135,7 +135,7 @@ export class StoryEngine {
     for (const resident of this.residents.values()) {
       if (!resident.active) continue;
       const character = resident.character;
-      if (!busy && !this.interacting) {
+      if (!busy && !this.interacting && !character.holdPosition) {
         resident.nextStroll -= dt;
         if (resident.nextStroll <= 0 && !character.moving) {
           resident.nextStroll = 7 + Math.random() * 6;

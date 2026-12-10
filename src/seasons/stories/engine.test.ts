@@ -117,4 +117,14 @@ describe("Seasons resident story engine", () => {
     expect(f.story.update).toHaveBeenCalledOnce();
     f.engine.dispose();
   });
+
+  it("keeps a resident with a held position from starting a stroll", () => {
+    const f = fixture();
+    const resident = f.engine.resident("test");
+    resident.holdPosition = true;
+    f.engine.update(100);
+    expect(resident.go).not.toHaveBeenCalled();
+    expect(resident.update).toHaveBeenCalledWith(100);
+    f.engine.dispose();
+  });
 });

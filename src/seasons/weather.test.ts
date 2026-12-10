@@ -79,3 +79,48 @@ it("eases wind in and out through the normal weather transition", () => {
   geometry.dispose();
   material.dispose();
 });
+
+it("accumulates snow gradually across town and mountain, then melts with weather and resets with season", () => {
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog("#ffffff", 45, 172);
+  scene.add(new THREE.HemisphereLight(), new THREE.DirectionalLight());
+  const root = new THREE.Group();
+  const geometry = new THREE.SphereGeometry(1);
+  const material = new THREE.ShaderMaterial({ uniforms: {
+    horizon: { value: new THREE.Color() }, zenith: { value: new THREE.Color() }
+  } });
+  const dome = new THREE.Mesh(geometry, material);
+  dome.name = "seasons-sky-dome";
+  root.add(dome);
+  const weather = new TownWeather(scene, root);
+  try {
+    weather.setSeason("winter");
+    weather.setMountainSnowArea(new THREE.Box3(new THREE.Vector3(-19, 0, -46), new THREE.Vector3(19, 18, -24)));
+    weather.setWeather("snowflake", {});
+    expect(weather.state().snowCoverage).toBe(0);
+    for (let i = 0; i < 12; i++) weather.update(1);
+    const early = weather.state();
+    expect(early.snowCoverage).toBeGreaterThan(0.1);
+    expect(early.snowCoverage).toBeLessThan(0.4);
+    expect(early.snowParticles).toBeGreaterThan(0);
+    expect(early.mountainSnowParticles).toBeGreaterThan(0);
+    for (let i = 0; i < 34; i++) weather.update(1);
+    expect(weather.state().snowCoverage).toBe(1);
+    weather.setWeather("sun", {});
+    weather.update(2);
+    expect(weather.state().snowCoverage).toBeCloseTo(0.6);
+    weather.update(3);
+    expect(weather.state().snowCoverage).toBe(0);
+    weather.setWeather("snowflake", {});
+    weather.update(10);
+    expect(weather.state().snowCoverage).toBeGreaterThan(0);
+    weather.setSeason("spring");
+    expect(weather.state().snowCoverage).toBe(0);
+    weather.setMountainSnowArea(null);
+    expect(weather.state().mountainSnowParticles).toBe(0);
+  } finally {
+    weather.dispose();
+    geometry.dispose();
+    material.dispose();
+  }
+});

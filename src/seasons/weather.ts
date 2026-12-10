@@ -152,6 +152,8 @@ export class TownWeather {
   private readonly cloudAlpha = { previous: 0.88, current: 0.88 };
   private rain?: Precipitation;
   private snow?: Precipitation;
+  private mountainSnow?: ParticleField;
+  private mountainSnowArea?: THREE.Box3;
   private splashes?: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly splashLife: Splash[] = Array.from({ length: SPLASH_COUNT }, () => ({ x: 0, z: 0, age: 1, duration: 0.5 }));
   private readonly transform = new THREE.Object3D();
@@ -179,7 +181,7 @@ export class TownWeather {
   get wind() { return this.windMix; }
 
   setSeason(season: Season) {
-    if (season !== this.season && this.kind !== "snowflake") snowUniform.value = 0;
+    if (season !== this.season) snowUniform.value = 0;
     this.season = season;
     const palette = SEASON_PALETTE[season];
     this.clearHorizon.set(palette.sky);
@@ -214,6 +216,28 @@ export class TownWeather {
     this.syncSeasonalField();
   }
 
+  /** Separate fixed particle storage keeps town snowfall dense while reaching the skyline. */
+  setMountainSnowArea(bounds: THREE.Box3 | null) {
+    this.mountainSnow?.dispose();
+    this.mountainSnow = undefined;
+    this.mountainSnowArea = bounds?.clone();
+    this.syncMountainSnow();
+  }
+
+  private syncMountainSnow() {
+    if (!this.snow || !this.mountainSnowArea) return;
+    if (!this.mountainSnow) {
+      const area = this.mountainSnowArea.clone();
+      area.max.y += 5;
+      this.mountainSnow = new ParticleField({ kind: "snow", max: 480,
+        texture: this.snow.map ?? this.snow.fallback, area });
+      this.mountainSnow.object.name = "particles-mountain-snow";
+      this.mountainSnow.object.material.size = 2.1;
+      this.sky.add(this.mountainSnow.object);
+    }
+    this.mountainSnow.object.material.map = this.snow.map ?? this.snow.fallback;
+  }
+
   update(dt: number) {
     this.elapsed += dt;
     this.weatherAge += dt;
@@ -232,6 +256,11 @@ export class TownWeather {
       this.snow.field.object.material.opacity = this.snowMix;
       this.snow.field.update(dt);
     }
+    if (this.mountainSnow) {
+      this.mountainSnow.setRate(95 * this.snowMix);
+      this.mountainSnow.object.material.opacity = this.snowMix;
+      this.mountainSnow.update(dt);
+    }
     this.updateSeasonalField(dt);
   }
 
@@ -241,6 +270,7 @@ export class TownWeather {
       kind: this.kind,
       rainParticles: this.rain?.field.count ?? 0,
       snowParticles: this.snow?.field.count ?? 0,
+      mountainSnowParticles: this.mountainSnow?.count ?? 0,
       snowCoverage: snowUniform.value,
       wind: this.windMix,
       seasonalParticles: this.seasonal?.count ?? 0,
@@ -251,6 +281,7 @@ export class TownWeather {
   }
 
   dispose() {
+    this.mountainSnow?.dispose();
     for (const [id, card] of this.card) this.disposeCard(id, card);
     for (const effect of [this.rain, this.snow]) {
       effect?.field.dispose();
@@ -358,12 +389,16 @@ export class TownWeather {
       if (kind === "rain") this.rain = effect;
       else this.snow = effect;
     }
-    if (effect.source === art) return;
+    if (effect.source === art) {
+      if (kind === "snow") this.syncMountainSnow();
+      return;
+    }
     effect.source = art;
     effect.map?.dispose();
     const particleArt = art && kind === "rain" ? rainDropArt(art) : art;
     effect.map = particleArt ? artParticleTexture(particleArt) : undefined;
     effect.field.object.material.map = effect.map ?? effect.fallback;
+    if (kind === "snow") this.syncMountainSnow();
   }
 
   private updateSplashes(dt: number) {

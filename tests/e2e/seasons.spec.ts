@@ -6,7 +6,7 @@ import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
-import { bareTreeDrawing, houseLayers, mountainDrawing, sunDrawing, windDrawing } from "../../src/seasons/testArt.ts";
+import { bareTreeDrawing, houseLayers, mountainDrawing, snowflakeDrawing, sunDrawing, windDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
 type SeasonsState = ReturnType<NonNullable<Game["seasons"]>["state"]>;
@@ -226,4 +226,110 @@ test("legacy artwork still renders without creator lots and a saved weather draw
   await answer(page, "I want a sunny day.");
   await idle(page);
   expect((await state(page)).seasons?.weather).toBe("sun");
+});
+
+test("January's skier creates a permanent mountain, then snow gradually covers town and melts in spring", async ({ page }) => {
+  test.setTimeout(240_000);
+  const expansion = seasonsDefaults(1);
+  expansion.visited = expansion.firstJourneyDone = true;
+  await seed(page, true, expansion);
+  await idle(page);
+  const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
+  await page.evaluate(() => {
+    const { player } = (window as unknown as TestWindow).__ms.game;
+    player.stop(); player.place(-2, -14.2);
+  });
+  await settledCamera(page);
+  const winterStory = async () => (await state(page)).seasons!.stories.find((story) => story.id === "winter-ski")!;
+  await expect.poll(async () => !!(await winterStory()).star, ready("Kai's waiting winter request is in view")).toBe(true);
+  expect(await winterStory()).toMatchObject({ stage: "mountain", done: false, marker: "kai" });
+  const kai = (await winterStory()).star!;
+  await page.mouse.click(kai.x, kai.y);
+  await expect(page.locator(".ask:not(.hidden)")).toContainText("I want to go skiing, but there is no mountain!", { timeout: READY_TIMEOUT });
+  await answer(page, "Yes, let's!");
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
+    ready("the skier's strict mountain drawing opens")).toBe(true);
+  // Both drawings are also checked against the real recognition model in testArt.test.ts.
+  await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), mountainDrawing());
+  await expect.poll(async () => (await state(page)).seasons?.camera, ready("the mountain rises in a cinematic")).toBe("cinematic");
+  const risingMountain = (await state(page)).seasons!.town!.mountain;
+  expect(risingMountain).toMatchObject({ built: true, ok: true });
+  expect(risingMountain.rise).toBeLessThan(1);
+  await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
+  expect((await state(page)).seasons!.town!.mountain).toMatchObject({
+    built: true, ok: true, rise: 1, height: expect.any(Number), width: expect.any(Number)
+  });
+  const mountain = (await state(page)).seasons!.town!.mountain;
+  expect("height" in mountain && mountain.height).toBeGreaterThanOrEqual(16);
+  expect("width" in mountain && mountain.width).toBeGreaterThanOrEqual(34);
+  const mountainArt = (await persistedSeasons(page)).creations["winter-mountain"];
+  expect(mountainArt).toBeTruthy();
+  expect((await persistedSeasons(page)).mountains).toEqual([null, null, null]);
+  await answer(page, "You're welcome!");
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
+    ready("the snowflake drawing opens")).toBe(true);
+  await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), snowflakeDrawing());
+  await expect(page.locator(".ask:not(.hidden)")).toContainText("There is no snow. I want snow! I want to go skiing.", { timeout: READY_TIMEOUT });
+  await answer(page, "I want snow.");
+  await expect.poll(async () => (await state(page)).seasons?.camera, ready("the snowy mountain cinematic starts")).toBe("cinematic");
+  const firstSnow = (await state(page)).seasons!.weatherState!.snowCoverage;
+  expect(firstSnow).toBeLessThan(0.9);
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowParticles ?? 0,
+    ready("snow falls over the town")).toBeGreaterThan(0);
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.mountainSnowParticles ?? 0,
+    ready("snow also falls over the mountain")).toBeGreaterThan(0);
+  await expect(page.locator(".ask:not(.hidden)")).toContainText("Now I can ski! Thank you!", { timeout: READY_TIMEOUT });
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
+    ready("snow accumulates gradually after it begins falling")).toBeGreaterThan(Math.max(0.5, firstSnow + 0.1));
+  await answer(page, "You can ski in winter.");
+  await idle(page);
+  await settledCamera(page);
+  expect(await winterStory()).toMatchObject({ stage: "complete", done: true, marker: null });
+  expect((await persistedSeasons(page)).weatherDrawings.snowflake).toBeTruthy();
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.engine.scene.getObjectByName("winter-skier-skis")?.visible)).toBe(true);
+  const skier = await page.evaluate(() => {
+    const { engine } = (window as unknown as TestWindow).__ms.game;
+    const root = engine.scene.getObjectByName("seasons-resident-kai")!;
+    return engine.toScreen(root.position.clone().setY(1.1))!;
+  });
+  expect(skier.x).toBeGreaterThan(0);
+  expect(skier.x).toBeLessThan(1366);
+  expect(skier.y).toBeGreaterThan(0);
+  expect(skier.y).toBeLessThan(768);
+  await page.mouse.click(skier.x, skier.y);
+  await expect(page.locator(".ask:not(.hidden)")).toContainText("The ski area is coming soon!", { timeout: READY_TIMEOUT });
+  await answer(page, "Yes, let's!");
+  await idle(page);
+
+  await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(4));
+  await idle(page);
+  expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring", weather: "sun" });
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage,
+    ready("spring melts the temporary snow cover")).toBe(0);
+  expect((await persistedSeasons(page)).creations["winter-mountain"]).toEqual(mountainArt);
+  for (const month of [7, 10, 4]) {
+    await page.evaluate((month) => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(month), month);
+    expect((await state(page)).seasons!.town!.mountain).toMatchObject({ built: true, ok: true, rise: 1 });
+    expect((await persistedSeasons(page)).creations["winter-mountain"]).toEqual(mountainArt);
+  }
+
+  // Returning disposes the Seasons scene. Revisit must rebuild the same permanent creation.
+  await page.evaluate(() => { void (window as unknown as TestWindow).__ms.game.seasons!.returnToOriginal(); });
+  await expect.poll(async () => (await state(page)).seasons?.stage, ready("return to the original town finishes")).toBe("original");
+  await expect.poll(() => page.evaluate(() => {
+    const game = (window as unknown as TestWindow).__ms.game;
+    return game.canWalk && !game.seasons!.inputLocked;
+  }), ready("the original town accepts a new visit")).toBe(true);
+  await page.evaluate(() => { void (window as unknown as TestWindow).__ms.game.seasons!.debugGo(); });
+  await idle(page);
+  expect((await state(page)).seasons!.town!.mountain).toMatchObject({ built: true, ok: true, rise: 1 });
+  expect((await persistedSeasons(page)).creations["winter-mountain"]).toEqual(mountainArt);
+  expect((await state(page)).seasons?.stories.find((story) => story.id === "winter-ski")).toMatchObject({ done: true, marker: null });
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
+
+  await page.reload();
+  await idle(page);
+  expect((await state(page)).seasons!.town!.mountain).toMatchObject({ built: true, ok: true, rise: 1 });
+  expect((await persistedSeasons(page)).creations["winter-mountain"]).toEqual(mountainArt);
+  expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring" });
 });
