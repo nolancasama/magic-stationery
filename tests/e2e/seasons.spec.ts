@@ -6,7 +6,7 @@ import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
-import { bareTreeDrawing, houseLayers, mountainDrawing, snowflakeDrawing, sunDrawing, windDrawing } from "../../src/seasons/testArt.ts";
+import { bareTreeDrawing, houseLayers, juiceDrawing, mountainDrawing, riceBallDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing, windDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 
 type SeasonsState = ReturnType<NonNullable<Game["seasons"]>["state"]>;
@@ -332,4 +332,110 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect((await state(page)).seasons!.town!.mountain).toMatchObject({ built: true, ok: true, rise: 1 });
   expect((await persistedSeasons(page)).creations["winter-mountain"]).toEqual(mountainArt);
   expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring" });
+});
+
+test("the spring hanami family grows an avenue, shelters from rain and shares the child's picnic", async ({ page }) => {
+  test.setTimeout(300_000);
+  const expansion = seasonsDefaults(4);
+  expansion.visited = expansion.firstJourneyDone = true;
+  // Exercise the existing weather-art reuse branch during the scripted rain beat.
+  expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
+  await seed(page, true, expansion);
+  await idle(page);
+  const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
+  const seenLines: string[] = [];
+  const story = async () => (await state(page)).seasons!.stories.find((entry) => entry.id === "hanami")!;
+
+  async function clickRequest(marker: string) {
+    await idle(page);
+    await page.evaluate(() => {
+      const { player } = (window as unknown as TestWindow).__ms.game;
+      player.stop(); player.place(5.6, -10.2);
+    });
+    await settledCamera(page);
+    await expect.poll(async () => (await story())?.marker, ready(`hanami request belongs to ${marker}`)).toBe(marker);
+    await expect.poll(async () => !!(await story())?.star, ready("hanami request star is projected")).toBe(true);
+    const star = (await story()).star!;
+    await page.mouse.click(star.x, star.y);
+  }
+
+  // Drive the public dialogue/drawing surfaces, waiting on the next actual interaction.
+  async function finishTurn(drawing: Drawing | null, spoken: string, stage: string, food?: number) {
+    let drawn = false;
+    for (let step = 0; step < 30; step++) {
+      const interaction = async () => {
+        const current = await state(page);
+        const progress = (await persistedSeasons(page)).stories.hanami;
+        if (current.seasons?.activity === null && progress.stage === stage &&
+            (food === undefined || progress.data?.food === food)) return "done";
+        if (await page.locator("[data-test=seasons-weather-reuse]").isVisible()) return "reuse";
+        if (await page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen)) return "draw";
+        if (await page.locator(".ask:not(.hidden)").isVisible()) return "ask";
+        if (await dialogue(page).locator("[data-test=next]:not(.ghost)").isVisible()) return "next";
+        return "waiting";
+      };
+      await expect.poll(interaction, ready("hanami reaches its next interaction")).not.toBe("waiting");
+      const kind = await interaction();
+      if (kind === "done") {
+        expect(drawn).toBe(!!drawing);
+        return;
+      }
+      if (kind === "reuse") await page.locator("[data-test=seasons-weather-reuse]").click();
+      if (kind === "draw") {
+        expect(drawing, "this turn must request the expected food or tree").not.toBeNull();
+        expect(drawn, "the story only asks for one drawing per request").toBe(false);
+        await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing!);
+        drawn = true;
+        await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
+          ready("the submitted hanami drawing finishes celebrating and closes")).toBe(false);
+      }
+      if (kind === "ask") {
+        await answer(page, spoken);
+        await expect(page.locator(".ask:not(.hidden)")).toBeHidden({ timeout: READY_TIMEOUT });
+      }
+      if (kind === "next") {
+        seenLines.push(await dialogue(page).locator(".en").innerText());
+        await dialogue(page).locator("[data-test=next]:not(.ghost)").click();
+      }
+    }
+    throw new Error("Hanami did not return to exploration within its interaction budget");
+  }
+
+  await clickRequest("hanami-child-a");
+  await finishTurn(treeDrawing("#e91e63"), "I like cherry blossoms.", "rain");
+  expect((await persistedSeasons(page)).creations["hanami-sakura"]).toBeTruthy();
+  await clickRequest("hanami-parent");
+  await finishTurn(null, "I want a sunny day.", "food", 0);
+  expect((await state(page)).seasons?.weather).toBe("sun");
+
+  const foods = [
+    { resident: "hanami-child-a", id: "sandwich", drawing: sandwichDrawing() },
+    { resident: "hanami-child-b", id: "strawberry", drawing: strawberryDrawing() },
+    { resident: "hanami-parent", id: "juice", drawing: juiceDrawing() },
+    { resident: "hanami-child-b", id: "rice-ball", drawing: riceBallDrawing() }
+  ];
+  for (const [index, food] of foods.entries()) {
+    await clickRequest(food.resident);
+    await finishTurn(food.drawing, "Here you are.", index === 3 ? "picnic" : "food", index === 3 ? undefined : index + 1);
+    expect((await persistedSeasons(page)).creations[`hanami-${food.id}`]).toBeTruthy();
+  }
+  await clickRequest("hanami-parent");
+  await finishTurn(null, "Yes, I do.", "complete");
+  expect(await story()).toMatchObject({ stage: "complete", done: true, marker: null });
+  for (const line of ["It's spring!", "I want to see cherry blossoms.", "I like cherry blossoms.",
+    "Oh no! It's rainy. I want a sunny day!", "I'm hungry. I want a sandwich.", "I want strawberries.",
+    "I'm thirsty. I want juice.", "I want a rice ball.", "Let's have a picnic!", "Thank you!",
+    "I love spring!", "You can see cherry blossoms in spring."]) {
+    expect(seenLines.some((seen) => seen.includes(line)), line).toBe(true);
+  }
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
+  const completed = await persistedSeasons(page);
+  await page.reload();
+  await idle(page);
+  expect(await persistedSeasons(page)).toEqual(completed);
+  expect(await story()).toMatchObject({ done: true, marker: null });
+  expect(await page.evaluate(() => {
+    const scene = (window as unknown as TestWindow).__ms.game.engine.scene;
+    return !!scene.getObjectByName("seasons-hanami-avenue");
+  })).toBe(true);
 });

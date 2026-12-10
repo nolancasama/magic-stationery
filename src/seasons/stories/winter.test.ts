@@ -38,7 +38,7 @@ function fixture() {
   const town = { installWinterMountain: vi.fn(() => true), mountainView: vi.fn(() => view) };
   const ctx: StoryContext = {
     g: g as unknown as Game, town: town as unknown as SeasonsTown,
-    save, season: "winter", weather: "sun", progress,
+    save, season: "winter", weather: "sun", progress, busy: false,
     resident: vi.fn(() => kai), say: vi.fn(async () => {}),
     ask: vi.fn<StoryContext["ask"]>(async (spec) => spec.options[0]), persist: vi.fn(),
     setStage: vi.fn((stage) => { progress.stage = stage; }),

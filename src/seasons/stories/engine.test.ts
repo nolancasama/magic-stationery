@@ -127,4 +127,16 @@ describe("Seasons resident story engine", () => {
     expect(resident.update).toHaveBeenCalledWith(100);
     f.engine.dispose();
   });
+
+  it("leaves strolling to story-owned routines and exposes the activity lock", async () => {
+    const f = fixture();
+    f.story.residents[0].stroll = false;
+    await f.engine.run("test");
+    f.engine.update(20, true);
+    expect(f.contexts[0].busy).toBe(true);
+    f.engine.update(20, false);
+    expect(f.contexts[0].busy).toBe(false);
+    expect(f.engine.resident("test").go).not.toHaveBeenCalled();
+    f.engine.dispose();
+  });
 });

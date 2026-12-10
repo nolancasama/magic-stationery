@@ -1712,3 +1712,23 @@ town only through the bus collision fix.
   Browser/visual acceptance and Chromebook performance are not measured in this order.
 - Validation: `npm run typecheck` passed; `npm test` passed 991 tests across 89 files (23.50 s).
   No Playwright, browser, visual or performance suites were run; no evidence images were produced.
+### Implementation notes — Spring A: hanami (2026-12-10)
+
+- Registered Mika, Aki and Yui as spring-only named guest residents. Their saved story moves through blossoms,
+  rain, four separate food turns and picnic; the request star follows the waiting family member. Cancellation
+  preserves that turn, and saved tree/food drawings offer reuse or redraw. All learner answers use `ctx.ask`;
+  existing `hereYouAre` and `likeYes` phrases cover the new interactions without new phrase IDs.
+- One strict tree drawing plus the spring colour check creates eight seeded, staggered growing trees with a
+  blossom pop. The avenue uses one texture/material and 16 face instances; 48 pooled petals animate nearby.
+  Rain sends the umbrella-carrying family to the avenue edge; the existing sunny-weather request draws/reuses
+  the sun and clears wetness through the existing transition. Food targets add sandwich, strawberry and juice
+  (cup/mug); rice balls use a tested closed round/triangle rule. No model wine-glass label is present.
+- Story-owned scenery under `stories/hanami/` supplies the checker blanket, shared food geometry, repeated
+  strawberries, shared umbrella resources and full disposal. Completed spring picnics alternate sitting,
+  small emotes and short walks; wet weather sends the family to shelter. The saved avenue remains across
+  seasons with a cheap foliage tint, while the family and picnic are spring-only. The engine now exposes its
+  activity lock and permits story-owned strolling. No hooks or edits in `seasons.ts`, town or weather code.
+- Added stage/cancellation/reuse, geometry, resource-ownership and real-model drawing tests, plus a spring
+  hanami browser playthrough and reload/isolation assertions. Playwright and visual acceptance were not run.
+- Validation: `npm run typecheck` passed; `npm test` passed 996 tests across 91 files (17.53 s). No browser run
+  or screenshots; renderer and runtime visual/performance acceptance remain unmeasured.
