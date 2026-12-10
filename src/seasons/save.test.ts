@@ -22,7 +22,7 @@ describe("Four Seasons save", () => {
     expect(state).toEqual({
       v: 1, visited: false, firstJourneyDone: false, month: new Date().getMonth() + 1,
       weather: "sun", calendarUnlocked: false, missions: [], houses: [null, null, null, null],
-      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, crops: [], fireworks: [], festival: {}
+      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, creations: {}, crops: [], fireworks: [], festival: {}
     });
     expect(state.trees[0]).not.toBe(state.trees[1]);
     state.trees[0].spring = ART;
@@ -116,5 +116,14 @@ describe("Four Seasons save", () => {
     cyclic.self = cyclic;
     expect(sanitizeStories({ "wind-wish": { stage: "weather", done: false, data: cyclic } }))
       .toEqual({ "wind-wish": { stage: "weather", done: false } });
+  });
+});
+
+describe("story creations", () => {
+  it("keeps valid drawings under safe keys and drops the rest", async () => {
+    const { sanitizeCreations } = await import("./save.ts");
+    const art = { w: 40, h: 30, lw: 3, strokes: [{ c: "#000000", p: [0, 0, 20, 20, 40, 30] }] };
+    const out = sanitizeCreations({ "hanami-sakura": art, "Bad Key": art, "hanami-food": "nope", __proto__: art });
+    expect(Object.keys(out)).toEqual(["hanami-sakura"]);
   });
 });

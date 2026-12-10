@@ -31,6 +31,8 @@ export interface SeasonsSave {
   trees: Partial<Record<Season, Art>>[];
   weatherDrawings: Partial<Record<Weather, Art>>;
   stories: Record<string, StoryProgress>;
+  /** Permanent drawings made in stories (sakura, picnic food, the mountain...), keyed `story-thing`. */
+  creations: Record<string, Art>;
   crops: Art[];
   fireworks: Art[];
   festival: Partial<Record<Season, Art>>;
@@ -50,6 +52,7 @@ export function seasonsDefaults(month = currentMonth()): SeasonsSave {
     trees: [{}, {}, {}, {}],
     weatherDrawings: {},
     stories: {},
+    creations: {},
     crops: [],
     fireworks: [],
     festival: {}
@@ -102,6 +105,18 @@ function jsonData(raw: unknown, depth = 0): boolean {
   return entries.length <= 100 && entries.every(([key, value]) => key !== "__proto__" && key !== "constructor" && key !== "prototype" && jsonData(value, depth + 1));
 }
 
+const CREATION_KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+export function sanitizeCreations(raw: unknown): Record<string, Art> {
+  const creations: Record<string, Art> = {};
+  for (const [key, value] of Object.entries(object(raw)).slice(0, 60)) {
+    if (!CREATION_KEY.test(key)) continue;
+    const art = sanitizeArt(value);
+    if (art) creations[key] = art;
+  }
+  return creations;
+}
+
 export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
   const records = object(raw);
   const stories: Record<string, StoryProgress> = {};
@@ -135,6 +150,7 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.trees = artSlots(saved.trees, state.trees, (spot) => drawingsById(spot, SEASONS));
   state.weatherDrawings = drawingsById(saved.weatherDrawings, WEATHER_KINDS);
   state.stories = sanitizeStories(saved.stories);
+  state.creations = sanitizeCreations(saved.creations);
   state.crops = drawingList(saved.crops);
   state.fireworks = drawingList(saved.fireworks);
   state.festival = drawingsById(saved.festival, SEASONS);
