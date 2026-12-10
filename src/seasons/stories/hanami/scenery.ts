@@ -191,7 +191,7 @@ export class HanamiScenery {
         const qx = camera.x + dx * t - p.x, qy = camera.y + dy * t - cy, qz = camera.z + dz * t - p.z;
         if (Math.hypot(qx, qz) < half + 0.35 && Math.abs(qy) < this.treeHeight * 0.6) { blocks = true; break; }
       }
-      this.fadeGoal[i] = blocks ? 0.22 : 1;
+      this.fadeGoal[i] = blocks ? 0 : 1;
       for (let face = 0; face < 2; face++) {
         const k = i * 2 + face;
         const now = this.fade.getX(k);

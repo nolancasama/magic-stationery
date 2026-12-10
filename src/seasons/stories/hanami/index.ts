@@ -65,7 +65,7 @@ class HanamiLife {
         umbrella.scale.set(1, 1, 1);
         // Keep the canopy upright while the arm swings underneath it.
         person.hand.add(umbrella);
-        umbrella.position.set(0, 0.12, 0);
+        umbrella.position.set(0, 0.3, 0); // canopy above the head, not in front of the face (2026-12-10 review)
       }
     }
   }

@@ -374,6 +374,17 @@ export function buildMountain(art: Art, opts: MountainOptions): Mountain {
   geometry.setAttribute("color", colours);
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  // The feet are shared with the hidden floor, whose normals bent them downward into a dark band along the base:
+  // light each foot like the slope just above it (shading only; the closed topology is unchanged).
+  const normals = geometry.getAttribute("normal");
+  const last = ring.length - 1;
+  for (let column = 0; column < profile.length; column++) {
+    for (const [foot, slope] of [[0, 1], [last, last - 1]] as const) {
+      const f = column * ring.length + foot, s = column * ring.length + slope;
+      normals.setXYZ(f, normals.getX(s), normals.getY(s), normals.getZ(s));
+    }
+  }
+  normals.needsUpdate = true;
   const material = applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true }));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "winter-mountain-landform";
