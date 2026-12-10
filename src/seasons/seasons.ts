@@ -3,6 +3,7 @@ import { audio } from "../audio/audio.ts";
 import type { Game } from "../game/game.ts";
 import { SEASONS_MONTH_KEY } from "../game/debug.ts";
 import { DOOR_FROM_CENTRE } from "../game/town/busCycle.ts";
+import { cancelTravelBoarding, passThroughDoor, takeTravelBus, travelBusReady } from "../game/town/bus.ts";
 import { townDrawSpot, townView } from "../game/town/common.ts";
 import { shopMenu } from "../game/toys/shopMenu.ts";
 import { artFromDrawing } from "../draw/art.ts";
@@ -174,16 +175,20 @@ export class SeasonsExpansion {
   }
 
   /** Called from the original bus module only after its passenger/visit state is settled. */
+  clearOriginalBusHint() {
+    this.sparkle.hideAll();
+    this.doorProximity = false;
+  }
+
   updateOriginalBus(bus: DrawnBus, x: number, z: number, dt: number) {
-    this.originalBus = { bus, x, z };
     if (this.busy) return;
-    if (!this.save.firstJourneyDone && !this.g.scripting) this.park(this.originalBus);
+    this.originalBus = { bus, x, z };
     if (!this.g.seasonsBusReady) {
       this.sparkle.hideAll();
       return;
     }
     const door = bus.doorWorld();
-    const parked = !this.save.firstJourneyDone;
+    const parked = travelBusReady();
     const anchor = parked ? bus.root.position : MAGIC_BUS_SIGN;
     this.showStar(this.g.town.scene, anchor.x, anchor.z, parked ? bus.fit.height + 0.62 : 2.45, dt);
     const distance = this.g.player.position.distanceTo(door);
@@ -209,7 +214,7 @@ export class SeasonsExpansion {
   }
 
   hitsOriginalBus(x: number, y: number): boolean {
-    if (!this.originalBus || !this.g.seasonsBusReady || this.busy) return false;
+    if (!this.originalBus || !travelBusReady() || !this.g.seasonsBusReady || this.busy) return false;
     const { bus } = this.originalBus;
     const targets = this.star && this.sparkle.group.parent === this.g.town.scene ? [this.star] : [];
     if (bus.root.visible) targets.push(bus.root);
@@ -233,6 +238,7 @@ export class SeasonsExpansion {
 
   private async recall(at: ParkedBus) {
     const { bus } = at;
+    if (at === this.originalBus && travelBusReady()) return;
     bus.root.visible = true;
     let last = at.x + 11;
     await animate(1.7, (t) => {
@@ -246,7 +252,7 @@ export class SeasonsExpansion {
   private async board(at: ParkedBus): Promise<boolean> {
     const { g } = this;
     const { bus } = at;
-    this.park(at);
+    if (at !== this.originalBus) this.park(at);
     const door = bus.doorWorld();
     const player = g.player;
     const kerb = door.z + 0.57;
@@ -257,7 +263,10 @@ export class SeasonsExpansion {
     // The fitted doorway is a straight step across the kerb and onto the floor sill.
     const collide = player.collide;
     const driveCollide = player.driveCollide;
-    player.collide = null;
+    const original = at === this.originalBus;
+    if (original && !takeTravelBus()) return false;
+    const restoreDoor = at === this.originalBus ? passThroughDoor(player) : () => {};
+    if (at !== this.originalBus) player.collide = null;
     player.driveCollide = () => false;
     player.place(door.x, player.position.z, Math.PI);
     player.tuckArms = true;
@@ -267,10 +276,12 @@ export class SeasonsExpansion {
     try {
       await player.walkTo(door.x, door.z - 0.43);
     } finally {
+      restoreDoor();
       updateHeight();
       player.tuckArms = false;
       player.collide = collide;
       player.driveCollide = driveCollide;
+      if (original && player.position.z > door.z - 0.25) cancelTravelBoarding();
     }
     if (player.position.z > door.z - 0.25) return false;
     player.root.visible = false;
@@ -287,7 +298,7 @@ export class SeasonsExpansion {
 
   private async rideFromOriginal() {
     const at = this.originalBus;
-    if (!at || !this.g.seasonsBusReady || this.busy) return;
+    if (!at || !travelBusReady() || !this.g.seasonsBusReady || this.busy) return;
     const { g } = this;
     this.setBusy(true);
     this.stage = "boarding";
@@ -308,7 +319,6 @@ export class SeasonsExpansion {
       g.player.root.visible = true;
       if (!this.active) {
         this.stage = "original";
-        if (this.save.firstJourneyDone) at.bus.root.visible = false;
       }
       this.setBusy(false);
     }

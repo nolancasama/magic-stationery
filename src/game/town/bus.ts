@@ -14,8 +14,11 @@ import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide } from "../../wor
 import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/seats.ts";
 import { wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
+import type { Character } from "../../world/characters.ts";
+import { NavMap, type Rect } from "../../world/nav.ts";
+import { busFootprint, rectIntersectsCircle, sweptBusIntersectsCircle, doorPassage } from "./busBody.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
-import { BUS_END_X, BUS_START_X, BUS_STOP_X, BUS_WIDTH, busRootX, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle } from "./busCycle.ts";
+import { BUS_END_X, BUS_START_X, BUS_STOP_X, BUS_WIDTH, DOOR_FROM_CENTRE, canPass, doorX, newBusCycle, startBus, stepBus, type BusCycle, type BusPurpose } from "./busCycle.ts";
 import { DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH, checkBus, busSilhouette, legacyBusFit, savedBusFit, savedChassisBusFit, type BusFit } from "./busFit.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
 import { BUS_KERB_Z, townTraffic } from "./traffic.ts";
@@ -38,6 +41,57 @@ let visitDone: (() => void) | null = null;
 let idleIn = 4;
 let token = 0;
 let designStage: "body" | "preview" | null = null;
+let travelIn = 5;
+let travelTaken = false;
+let doorwayCharacter: Character | null = null;
+const body: Rect = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+const proposed = newBusCycle();
+const boardingCycle = newBusCycle();
+
+/** Current posed body, including during Seasons' departure animation. */
+function footprint(): Rect | null {
+  if (!bus?.root.visible) return null;
+  return busFootprint(bus.fit, bus.root.position.x + bus.fit.door.x - DOOR_FROM_CENTRE, bus.root.position.z, body);
+}
+
+export function bodyBlocked(c: Character, x: number, z: number, radius: number): boolean {
+  const rect = footprint();
+  if (!rect || !bus) return false;
+  if (c === doorwayCharacter && doorPassage(travelTaken ? boardingCycle : cycle, bus.root.position.x + bus.fit.door.x, bus.fit.door.w, x, radius)) return false;
+  return rectIntersectsCircle(rect, x, z, radius);
+}
+
+/** A route-time nav copy composes the live body without changing the town's static map. */
+export function routeAroundBus(nav: NavMap, radius: number, ax: number, az: number, bx: number, bz: number): [number, number][] {
+  const rect = footprint();
+  if (!rect) return nav.route(ax, az, bx, bz);
+  return new NavMap(nav.bounds, [...nav.obstacles, { ...rect }], Math.max(nav.agentRadius, radius) + 0.06, nav.ovals).route(ax, az, bx, bz);
+}
+
+/** Authorize only this character's straight doorway crossing; map collision stays intact. */
+export function passThroughDoor(c: Character): () => void {
+  doorwayCharacter = c;
+  return () => { if (doorwayCharacter === c) doorwayCharacter = null; };
+}
+
+export function travelBusReady(): boolean { return cycle.purpose === "travel" && canPass(cycle) && !travelTaken; }
+
+/** Seasons takes ownership for boarding; retain the stopped pose for its doorway crossing. */
+export function takeTravelBus(): boolean {
+  if (!travelBusReady()) return false;
+  Object.assign(boardingCycle, cycle);
+  Object.assign(cycle, newBusCycle());
+  travelTaken = true;
+  townTraffic.release("bus");
+  return true;
+}
+
+/** A refused crossing leaves the open bus available for another approach. */
+export function cancelTravelBoarding(): void {
+  if (!travelTaken || !reserveTraffic()) return;
+  Object.assign(cycle, boardingCycle);
+  travelTaken = false;
+}
 
 // Aimed at the middle of the stopped bus from the left and above, so its nose, tail and both wheels stay in
 // frame at 1366x768 and the house on the near corner no longer hides the rear (2026-12-08).
@@ -68,7 +122,6 @@ function satoSeat(g: Game) {
 function seat(g: Game) {
   const c = g.cast.sato;
   c.tuckArms = false;
-  c.collide = null;
   g.town.scene.add(c.root);
   reserveSeat("busStop", "sato");
   const p = satoSeat(g);
@@ -80,13 +133,21 @@ async function sitDown(g: Game, my: number) {
   const c = g.cast.sato;
   const p = satoSeat(g);
   const anchor = seatById("busStop")!;
-  await c.walkTo(p.x + anchor.facing.x * 0.14, p.z + anchor.facing.z * 0.14);
+  await benchWalk(c, p.x + anchor.facing.x * 0.14, p.z + anchor.facing.z * 0.14);
   if (my !== token) return false;
   c.faceTo(p.faceX, p.faceZ);
   await wait(0.35);
   if (my !== token) return false;
   seat(g);
   return true;
+}
+
+/** The bench approach ignores its furniture, but always retains the vehicle body. */
+async function benchWalk(c: Character, x: number, z: number) {
+  const collide = c.collide;
+  c.collide = (px, pz, r) => bodyBlocked(c, px, pz, r);
+  try { await c.walkTo(x, z); }
+  finally { c.collide = collide; }
 }
 
 function hidePassenger(g: Game) {
@@ -117,12 +178,16 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
     c.place(door.x, c.position.z, heading);
     c.tuckArms = true;
     crossing = true;
+    const restoreDoor = passThroughDoor(c);
     setPassengerHeight(g);
     const drive = c.driveCollide;
     c.driveCollide = () => false;
     try {
       await c.walkTo(door.x, to);
     } finally {
+      restoreDoor();
+      crossing = false;
+      c.tuckArms = false;
       c.driveCollide = drive;
     }
     if (my !== token) return;
@@ -132,6 +197,7 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
   exchange = "walking";
   if (purpose === "drop") {
     g.town.scene.add(c.root);
+    // No map collision on the walk from the doorway to the bench; the bus body stays solid via obstacleCollide.
     c.collide = null;
     c.setBase("idle");
     c.place(door.x, passable ? inside : kerb, 0);
@@ -141,7 +207,7 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
     if (passable) await cross(kerb, 0);
     if (my !== token) return;
     c.position.y = 0;
-    await c.walkTo(BENCH_FRONT.x, BENCH_FRONT.z);
+    await c.go(BENCH_FRONT.x, BENCH_FRONT.z);
     if (my !== token) return;
     if (!await sitDown(g, my)) return;
     exchange = "done";
@@ -152,9 +218,9 @@ async function passengerExchange(g: Game, purpose: "drop" | "pick") {
     releaseSeat("sato");
     await wait(0.45);
     if (my !== token) return;
-    await c.walkTo(BENCH_FRONT.x, BENCH_FRONT.z);
+    await benchWalk(c, BENCH_FRONT.x, BENCH_FRONT.z);
     if (my !== token) return;
-    await c.walkTo(door.x, kerb);
+    await c.go(door.x, kerb);
     if (my !== token) return;
     if (passable) await cross(inside, Math.PI);
     if (my !== token) return;
@@ -171,7 +237,7 @@ function setPassengerHeight(g: Game) {
   c.position.y = bus!.fit.door.bottom * THREE.MathUtils.clamp((BUS_KERB_Z + 0.4 - z) / 0.28, 0, 1);
 }
 
-function startVisit(g: Game, purpose: "drop" | "pick"): boolean {
+function startVisit(g: Game, purpose: BusPurpose): boolean {
   if (cycle.phase !== "gone") return false;
   const visiting = ensureBus(g);
   if (!visiting || !reserveTraffic()) return false;
@@ -184,6 +250,7 @@ function startVisit(g: Game, purpose: "drop" | "pick"): boolean {
 }
 
 function endVisit() {
+  travelIn = 5;
   townTraffic.release("bus");
   if (bus) bus.root.visible = false;
   crossing = false;
@@ -195,6 +262,10 @@ function endVisit() {
 
 /** Leaving town (or a reset) never leaves half a visit behind: the logical state stands. */
 function snap(g: Game) {
+  g.seasons?.clearOriginalBusHint();
+  travelIn = 5;
+  travelTaken = false;
+  doorwayCharacter = null;
   token++;
   if (cycle.phase !== "gone") Object.assign(cycle, newBusCycle());
   townTraffic.release("bus");
@@ -319,7 +390,7 @@ export function townUpdate(g: Game, dt: number): void {
   if (cycle.phase === "gone") {
     // Experimental travel takes over only once the original visit is fully finished.
     if (pg.restored && g.seasons) {
-      g.seasons.updateOriginalBus(bus, BUS_STOP_X, BUS_Z, dt);
+      if (!travelTaken && (travelIn -= dt) <= 0) startVisit(g, "travel");
       return;
     }
     if (!pg.restored || g.scripting) return;
@@ -345,22 +416,35 @@ export function townUpdate(g: Game, dt: number): void {
     return;
   }
   const before = cycle.x;
-  if (cycle.phase === "exchange" && exchange === "idle" && canPass(cycle)) void passengerExchange(g, cycle.purpose);
+  if (cycle.phase === "exchange" && canPass(cycle)) {
+    if (cycle.purpose === "travel") {
+      g.seasons?.updateOriginalBus(bus, BUS_STOP_X, BUS_Z, dt);
+      return;
+    }
+    if (exchange === "idle") void passengerExchange(g, cycle.purpose);
+  }
   if (crossing) setPassengerHeight(g);
-  // Never drive through people: wait while anyone stands in the lane just ahead of the front.
-  if ((cycle.phase === "arriving" || cycle.phase === "leaving") && laneBlocked(g)) return;
+  // Check the complete body sweep before advancing the cycle's clock or pose.
+  if (cycle.phase === "arriving" || cycle.phase === "leaving") {
+    Object.assign(proposed, cycle);
+    stepBus(proposed, dt, false);
+    // stepBus resets x when gone: use the final outward step for its swept check.
+    const step = proposed.phase === "gone" ? -Math.max(cycle.speed, 8.4) * dt : proposed.x - cycle.x;
+    const rect = footprint()!;
+    const speed = Math.max(cycle.speed, proposed.speed);
+    const ahead = 1.5 + speed * speed / (2 * 2.2);
+    if (pedestriansBlocked(g, rect, step, ahead)) { cycle.speed = 0; return; }
+  }
   stepBus(cycle, dt, exchange === "done");
   if ((cycle.phase as string) === "gone") { endVisit(); return; }
   bus.pose(cycle.x, BUS_Z, cycle.door, Math.abs(cycle.x - before));
 }
 
-function laneBlocked(g: Game): boolean {
-  if (!bus) return false;
-  const front = busRootX(cycle.x, bus.fit.door.x) - bus.fit.width / 2;
-  const people = [g.player, ...Object.values(g.cast)];
-  return people.some((c) => c !== g.cast.sato && c.root.parent === g.town.scene &&
-    c.position.x < front + 0.3 && c.position.x > front - 3.2 &&
-    Math.abs(c.position.z - BUS_Z) < BUS_WIDTH / 2 + 0.4);
+function pedestriansBlocked(g: Game, rect: Rect, step: number, ahead: number): boolean {
+  for (const c of g.townCharacters()) {
+    if (c.root.parent === g.town.scene && c.root.visible && sweptBusIntersectsCircle(rect, step, ahead, c.position.x, c.position.z, c.radius)) return true;
+  }
+  return false;
 }
 
 export function townPickables(g: Game): THREE.Object3D[] {
