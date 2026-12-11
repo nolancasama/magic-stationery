@@ -59,7 +59,8 @@ type SeasonsPhraseId =
   | "iWantACloudyDay"
   | "iWantARainbow"
   | "iWantAStorm"
-  | "youCanSkiInWinter";
+  | "youCanSkiInWinter"
+  | "letsBuildAHouse";
 
 export interface Phrase {
   id: PhraseId;
@@ -306,6 +307,10 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   // (whatColourDoYouWant and youreWelcome are shared: defined in the toy-store block.)
   // ---- end graphics shop
   // ---- Four Seasons Town
+  letsBuildAHouse: {
+    id: "letsBuildAHouse", en: "Let's build a house!", ja: "いえを たてよう！",
+    keys: [["build", "built", "bild"], ["house", "houses", "home"]]
+  },
   wantFourSeasonsTown: {
     id: "wantFourSeasonsTown", en: "I want to go to Four Seasons Town.", ja: "しきの まちに いきたいです。",
     keys: [WANT, ["season", "seasons", "season's"], ["town"]], distractors: ["wantOriginalTown", "wantStationeryStore"]

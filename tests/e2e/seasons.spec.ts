@@ -6,6 +6,7 @@ import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
+import { HOUSE_LOTS } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
 import { ARRIVAL } from "../../src/seasons/layout.ts";
 import { bareTreeDrawing, houseLayers, juiceDrawing, mountainDrawing, riceBallDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing, windDrawing } from "../../src/seasons/testArt.ts";
@@ -408,7 +409,7 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });
 
-test("legacy artwork still renders without creator lots and a saved weather drawing is available", async ({ page }) => {
+test("legacy artwork still renders beside vacant lots and a saved weather drawing is available", async ({ page }) => {
   const expansion = seasonsDefaults(12);
   expansion.visited = expansion.firstJourneyDone = true;
   expansion.mountains[0] = artFromDrawing(mountainDrawing());
@@ -430,6 +431,109 @@ test("legacy artwork still renders without creator lots and a saved weather draw
   await answer(page, "I want a sunny day.");
   await idle(page);
   expect((await state(page)).seasons?.weather).toBe("sun");
+});
+
+test.describe("optional residential lots", () => {
+  test.use({ hasTouch: true });
+
+  test("tap the sale sign, build and move in, keep the house through winter and cancel renovation", async ({ page }) => {
+    test.setTimeout(240_000);
+    const expansion = seasonsDefaults(4);
+    expansion.visited = expansion.firstJourneyDone = true;
+    expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
+    await seed(page, true, expansion);
+    await idle(page);
+    const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
+    const plot = HOUSE_LOTS[0];
+    const lot = async () => (await state(page)).seasons!.town!.houses[0];
+    const designer = async () => (await state(page)).seasons!.houseDesigner;
+    async function faceLot() {
+      await page.evaluate(({ minX, maxX, maxZ }) => {
+        const { player } = (window as unknown as TestWindow).__ms.game;
+        player.stop(); player.place((minX + maxX) / 2, maxZ + 3.1);
+      }, plot);
+      await settledCamera(page);
+      await expect.poll(async () => (await state(page)).seasons?.houseTargets[0], ready("the lot target is in view")).toBeTruthy();
+      return (await state(page)).seasons!.houseTargets[0]!;
+    }
+
+    const sale = await faceLot();
+    expect(await lot()).toMatchObject({ built: false, sign: true, resident: { phase: "waiting" } });
+    expect(await page.evaluate(() => {
+      const { engine } = (window as unknown as TestWindow).__ms.game;
+      return { sign: engine.scene.getObjectByName("seasons-land-for-sale-0")?.visible,
+        house: !!engine.scene.getObjectByName("seasons-house-0") };
+    })).toEqual({ sign: true, house: false });
+    await shot(page, "house-sale-lot");
+    await page.touchscreen.tap(sale.x, sale.y);
+    await expect.poll(async () => (await state(page)).seasons?.activity, ready("tapping the sale sign starts the approach")).toBe("house-lot-1");
+    await expect(dialogue(page).locator(".en"), ready("the prospective resident speaks at the sign")).toContainText("I want a house.");
+    await nextLine(page, "I want a house.");
+    await expect(page.locator(".ask:not(.hidden)"), ready("the house request opens the Seasons speaking prompt"))
+      .toContainText("Can you build a house?");
+    await answer(page, "Let's build a house!");
+
+    for (const [index, [part, drawing]] of Object.entries(houseLayers({ openRoof: true })).entries()) {
+      await expect.poll(async () => (await designer())?.step, ready(`the ${part} drawing stage opens`)).toBe(part);
+      await expect(page.locator("[data-test=draw-canvas]"), ready(`the ${part} canvas is ready`)).toBeVisible();
+      expect((await designer())!.guideLayers).toBe(index);
+      await shot(page, `house-${part}`);
+      await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
+    }
+
+    const preview = page.locator("[data-test=seasons-house-preview]");
+    await expect(preview, ready("the open roof and other layers reach the 3D preview")).toBeVisible();
+    const angle = (await designer())!.angle;
+    await preview.press("ArrowRight");
+    await expect.poll(async () => (await designer())?.angle).toBeGreaterThan(angle);
+    await shot(page, "house-preview");
+    await page.locator("[data-test=seasons-house-build]").click();
+    await expect.poll(async () => (await lot()).built, ready("the confirmed model appears on the lot")).toBe(true);
+    expect((await lot()).sign).toBe(false);
+    const savedHouse = (await persistedSeasons(page)).houses[0];
+    expect(savedHouse?.parts.roof).toBeTruthy();
+    await expect.poll(async () => {
+      const { door, resident } = await lot();
+      return door > 0 && (resident.phase === "at-door" || resident.phase === "entering");
+    }, { ...ready("the resident reaches the opening door"), intervals: [50] }).toBe(true);
+    await shot(page, "house-resident-at-door");
+    await expect.poll(async () => (await lot()).resident, ready("the resident completes both door crossings"))
+      .toMatchObject({ entries: 1, exits: 1, phase: "outside" });
+    await idle(page);
+    expect(await lot()).toMatchObject({ built: true, rise: 1, snow: 0, glow: false, windowsOpen: true });
+    await faceLot();
+    await shot(page, "house-spring");
+
+    await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(12));
+    await expect(hud(page), ready("December is active")).toContainText("December");
+    await page.locator("[data-test=seasons-weather-btn]").click();
+    await page.locator("[data-test=seasons-weather-snowflake]").click();
+    await answer(page, "I want snow.");
+    await idle(page);
+    await expect.poll(async () => (await lot()).snow, ready("snow is accumulating on the house")).toBeGreaterThanOrEqual(0.1875);
+    expect(await lot()).toMatchObject({ built: true, sign: false, glow: true, windowsOpen: false });
+    expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.engine.scene
+      .getObjectByName("seasons-house-0")?.getObjectByName("house-roof-snow")?.visible)).toBe(true);
+    await faceLot();
+    await shot(page, "house-winter-glow");
+
+    await page.reload();
+    await idle(page);
+    expect((await persistedSeasons(page)).houses[0]).toEqual(savedHouse);
+    expect(await lot()).toMatchObject({ built: true, sign: false, glow: true });
+    const built = await faceLot();
+    await page.mouse.click(built.x, built.y);
+    const change = page.locator("[data-test=seasons-house-change]");
+    await expect(change, ready("approaching the built lot offers renovation")).toBeVisible();
+    await change.click();
+    await expect(preview, ready("renovation starts from the saved house")).toBeVisible();
+    expect((await lot()).built).toBe(true);
+    await page.locator("[data-test=toy-menu-done]").click();
+    await idle(page);
+    expect((await persistedSeasons(page)).houses[0]).toEqual(savedHouse);
+    expect(await lot()).toMatchObject({ built: true, sign: false });
+    expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
+  });
 });
 
 test("January's skier creates a permanent mountain, then snow gradually covers town and melts in spring", async ({ page }) => {
