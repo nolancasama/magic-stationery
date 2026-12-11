@@ -37,7 +37,7 @@ Still debug-only. Branch `fs4` (worktree `../ms-fs4`; slices `../ms-fs4-{ground,
   holds in winter, melts elsewhere, saved per season. Time of day is set only by `debugSetTimeOfDay` (no panel control yet).
 - **Districts** `gen/districts.ts` (park, farm + greenhouse + orchard, vendor noren, festival perimeter), `gen/river.ts` canal.
 - **Verified** (MacBook, A18 Pro, 1 worker): typecheck; unit 1073/1073; `seasons-views` 166 shots judged against
-  `../ms-fs4-shots/.ai/fs4-before` (local); draw calls flat (follow 67–94); seasons spec (see git log for the run).
+  `../ms-fs4-shots/.ai/fs4-before` (local); draw calls flat (follow 67–94); seasons spec 8/8 (4.2 min).
 - **Deferred:** yard kit, time-of-day panel control, birds/insects, frozen canal.
 
 ## Four Seasons construction + seasonal persistence 2026-12-11 (DESIGN_DECISIONS "Plan review: Four Seasons construction, seasonal persistence, environment")
