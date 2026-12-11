@@ -17,7 +17,8 @@ import { BUS_SIGN as MAGIC_BUS_SIGN, FOLLOW } from "../world/areas/townLayout.ts
 import type { DrawnBus } from "../world/town/bus.ts";
 import { animate, ease, wait } from "../world/tween.ts";
 import { CalendarRobot } from "./cal.ts";
-import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month } from "./calendar.ts";
+import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
+import { isTimeOfDay } from "./gen/timeOfDay.ts";
 import { ARRIVAL, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, TOWN_VIEW } from "./layout.ts";
 import { firstVisitMonth, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
@@ -167,6 +168,15 @@ export class SeasonsExpansion {
   }
 
   debugFreeWeather(on: boolean) { this.freeWeather = on; }
+  /** Lighting preset for stories and the debug panel (2026-12-11): morning, day, goldenHour, night. */
+  debugSetTimeOfDay(time: string) { if (isTimeOfDay(time)) this.town?.weather.setTimeOfDay(time); }
+
+  /** Ground snow belongs to its season (2026-12-11): kept in the per-season save bucket. */
+  private keepSeasonSnow(season: Season) {
+    if (!this.town) return;
+    const slot = this.save.seasonal[season] ?? {};
+    this.save.seasonal[season] = { ...slot, data: { ...slot.data, snow: this.town.weather.seasonalSnowCoverage } };
+  }
   get freeWeatherOn() { return this.freeWeather; }
 
   /** Debug screenshot camera; null returns control to the normal camera. */
@@ -197,9 +207,14 @@ export class SeasonsExpansion {
 
   private applyMonth(month: Month) {
     if (month !== this.save.month) this.tracks?.clear();
-    this.save.month = month;
+    const previous = seasonOfMonth(this.save.month);
     const season = seasonOfMonth(month);
+    const changing = month !== this.save.month && previous !== season;
+    if (changing) this.keepSeasonSnow(previous);
+    this.save.month = month;
     this.town?.setSeason(season);
+    const stored = Number(this.save.seasonal[season]?.data?.snow ?? 0);
+    this.town?.weather.restoreSnowCoverage(Number.isFinite(stored) ? stored : 0, !changing);
     this.cal?.setMonth(month);
     const weather = this.save.weather;
     const date = `${month} ${monthName(month)} · ${seasonName(season)}`;
@@ -521,6 +536,8 @@ export class SeasonsExpansion {
   private disposeTown() {
     if (!this.town) return;
     const { g } = this;
+    this.keepSeasonSnow(seasonOfMonth(this.save.month));
+    this.persist();
     this.tracks?.dispose();
     this.tracks = null;
     g.hud.setVisible(false);
