@@ -28,7 +28,11 @@ it, Claude finished it while Codex was at its usage limit. Not pushed: waiting f
 - **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit 1082 incl. 9 alphabet tests (all
   targets exist in the real sketch/glyph models); `alphabetBook.spec` 2/2 (1.6 min); screenshots judged
   (`.ai/abc-shots/`, local): card, draw prompt, finished page, Reading Time, browse buttons, chooser, golden book.
-  Tier 1 running at the time of writing (log `.ai/e2e-abc-tier1.log`).
+  Tier 1 84/86 (37.1 min); the two were known intermittents (market `enter:fallback:penny`, town Taro) and
+  passed alone (market + town 6/6).
+- **Letter sounds rejected by the user (2026-12-11):** synthetic consonants sound robotic. Free redistributable
+  phonics recordings were not found. Options offered: the user records the 26 sounds (recording page), a Premium
+  Mac voice, or release with the sound button hidden (missing clips hide it). Undecided.
 - **Not verified:** a human listening pass over the 26 clips (`open scripts/phonics-listen.html`); real children's
   drawings for the free words; real microphone for the word phrases; Chromebook cost of the page textures.
 - **Known look:** one word page per spread, so the right-hand page is blank in Reading Time and browsing.
