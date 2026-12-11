@@ -4,13 +4,20 @@ import { sampleBikeDesign } from "../../src/game/bike/samples.ts";
 import { completePlace } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
+import { TEST_RIDE } from "../../src/game/bike/testView.ts";
+import { NORTH_LANE_Z, SOUTH_LANE_Z } from "../../src/game/town/traffic.ts";
 import { BIKES } from "../../src/world/areas/townLayout.ts";
 
 type Api = typeof window.__ms & { game: Game };
-type BikeState = { riding: string | null; parked: boolean; facing: number; lastTest: { bumpiness: number; feedback: string } | null };
+type BikeState = {
+  riding: string | null; x: number; parked: boolean; facing: number;
+  front: { x: number; z: number; ax: number; az: number } | null;
+  lastTest: { bumpiness: number; feedback: string } | null;
+};
+type Recovery = { stepped: number; placed: number; log: string[]; aside: number; yielding: number; blocker: string | null; blockedFor: number };
 const precondition = (m: string) => `HARNESS_PRECONDITION_FAILED - ${m}`;
 
-async function start(page: Page, festival: boolean, keep = false) {
+async function start(page: Page, festival: boolean, keep = false, edit?: (save: ReturnType<typeof defaults>) => void) {
   if (!keep) {
     const save = defaults();
     save.started = true;
@@ -19,6 +26,7 @@ async function start(page: Page, festival: boolean, keep = false) {
     if (!festival) save.gym.steps = save.gym.steps.filter((s) => s !== "festival");
     else if (!save.gym.steps.includes("festival")) save.gym.steps.push("festival");
     save.postgame.bike.design = festival ? sampleBikeDesign("oval") : null;
+    edit?.(save);
     await page.addInitScript((save) => { if (!sessionStorage.getItem("seeded")) { localStorage.setItem("ms.save.v1", JSON.stringify(save)); sessionStorage.setItem("seeded", "1"); } }, save);
   }
   await page.goto("/?e2e=1&speed=3");
@@ -245,4 +253,219 @@ test("an incomplete saved bicycle cannot be test-ridden and shows what to fix", 
   await expect(problems).toContainText("ハンドルを もっと うえに！");
   await expect(designer).toHaveAttribute("data-seat", `${design.seat.x.toFixed(2)},${design.seat.y.toFixed(2)}`);
   await expect(designer).toHaveAttribute("data-bars", `${design.bars.x.toFixed(2)},${design.bars.y.toFixed(2)}`);
+});
+
+// ------------------------------------------------------------ people on the bike's way (2026-12-10)
+// Before: a child stopped in the lane by the activity (or anyone standing still) held the bike
+// for ever. Now they step aside; the bike still never rides through anyone.
+
+const recovery = (page: Page) => page.evaluate(() => {
+  const a = window.__ms as unknown as Api & { postgame: { bike: { recovery(g: Game): Recovery } } };
+  return a.postgame.bike.recovery(a.game);
+});
+
+/** From now, every frame: anyone inside the moving bike and rider (must stay empty). */
+async function watchOverlap(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { overlaps: string[]; overlapFrames: number };
+    const a = window.__ms as unknown as Api & { postgame: { bike: { overlap(g: Game): string[] } } };
+    w.overlaps = [];
+    w.overlapFrames = 0;
+    const tick = () => {
+      const o = a.postgame.bike.overlap(a.game);
+      w.overlapFrames++;
+      if (o.length) w.overlaps.push(o.join(","));
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+}
+const overlaps = (page: Page) => page.evaluate(() => {
+  const w = window as unknown as { overlaps: string[]; overlapFrames: number };
+  return { hits: w.overlaps, frames: w.overlapFrames };
+});
+
+/** Stand someone (or the player) at (x, z). */
+async function put(page: Page, who: string, x: number, z: number) {
+  await page.evaluate(({ who, x, z }) => {
+    const g = (window.__ms as unknown as Api).game;
+    const c = who === "player" ? g.player : g.cast[who as keyof typeof g.cast];
+    c.place(x, z, 0);
+  }, { who, x, z });
+}
+
+/** Where people are, and whether they stand on walkable ground. */
+const where = (page: Page, ids: string[]) => page.evaluate((ids) => {
+  const g = (window.__ms as unknown as Api).game;
+  return ids.map((id) => {
+    const c = id === "player" ? g.player : g.cast[id as keyof typeof g.cast];
+    return { id, x: c.position.x, z: c.position.z, free: !g.town.nav.collides(c.position.x, c.position.z, 0.25) };
+  });
+}, ids);
+
+// On a failure: the recovery log, the bike, and where everyone stands (evidence for diagnosis).
+test.afterEach(async ({ page }, info) => {
+  if (info.status === info.expectedStatus || page.isClosed()) return;
+  const dump = await page.evaluate(() => {
+    const a = window.__ms as unknown as Api & { postgame: { bike: { recovery(g: Game): unknown; state(): unknown } } };
+    const g = a.game;
+    return {
+      recovery: a.postgame.bike.recovery(g), bike: a.postgame.bike.state(),
+      people: [g.player, ...Object.values(g.cast)].filter((c) => c.root.parent === g.town?.scene)
+        .map((c) => [Object.entries(g.cast).find(([, o]) => o === c)?.[0] ?? "player", +c.position.x.toFixed(2), +c.position.z.toFixed(2), c.moving, c.walkEnd])
+    };
+  }).catch((e: unknown) => String(e));
+  await info.attach("bike-dump.json", { body: JSON.stringify(dump, null, 1), contentType: "application/json" });
+  console.log("DUMP", JSON.stringify(dump));
+});
+
+/** Wait for the ride to end; on failure, say who held it up. */
+async function rideEnds(page: Page, timeout: number, message: string) {
+  try {
+    await expect.poll(async () => (await bike(page)).riding, { timeout, message }).toBeNull();
+  } catch (e) {
+    console.log("RECOVERY", JSON.stringify(await recovery(page)), JSON.stringify(await bike(page)));
+    throw e;
+  }
+}
+
+const bikeCount = (page: Page) => page.evaluate(() => {
+  const g = (window.__ms as unknown as Api).game;
+  let n = 0;
+  g.town.scene.traverse((o) => { if ((o.name === "child-bike" || o.name === "test-bike") && o.visible) n++; });
+  return n;
+});
+const activeSpot = (page: Page) => page.evaluate(() => !!(window.__ms as unknown as Api).game.townSpotState.active);
+const shots = async (page: Page, name: string) => {
+  if (!process.env.MS_SHOTS) return;
+  await mkdir(process.env.MS_SHOTS, { recursive: true });
+  await page.screenshot({ path: `${process.env.MS_SHOTS}/${name}.png` });
+};
+
+test("children standing in the test lane step aside, Hana rides it through, and someone stepping in midway is moved", async ({ page }) => {
+  test.setTimeout(300_000);
+  const sx = TEST_RIDE.startX, z = TEST_RIDE.z;
+  await start(page, true);
+  await standByBike(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt), { message: precondition("bike prompt") }).toBe("bike");
+  await page.keyboard.press("Space");
+  await expect.poll(() => activeSpot(page), { message: precondition("bike activity on") }).toBe(true);
+  // The activity holds strollers where they stand. Ken mid-lane (the regression), Yui right in
+  // front of the bike's start, the player at the far end of the lane.
+  await put(page, "ken", sx + 4, z);
+  await put(page, "yui", sx + 1.4, z);
+  await put(page, "player", sx + 8, z + 0.2);
+  await playUntil(page, () => page.locator("[data-test=bike-test-ride]").isVisible(), ["bike-next"]);
+  // Taro is walking across the road as the ride is asked for.
+  await page.evaluate(({ x }) => {
+    const g = (window.__ms as unknown as Api).game;
+    g.cast.taro.place(x, 9.6, 0);
+    void g.cast.taro.go(x, 5.4);
+  }, { x: sx + 6 });
+  await watchRide(page);
+  await watchOverlap(page);
+  await page.locator("[data-test=bike-test-ride]").click();
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 30_000, message: "Hana gets on despite the people in the lane" }).toBe("test");
+  await shots(page, "bike-lane-cleared");
+  await playUntil(page, async () => (await bike(page)).lastTest !== null);
+  expect((await bike(page)).lastTest!.feedback).toBe("It's bumpy!");
+  await playUntil(page, () => page.locator("[data-test=bike-again]").isVisible());
+  const first = await overlaps(page);
+  expect(first.frames, "the ride was watched frame by frame").toBeGreaterThan(30);
+  expect(first.hits, "nobody inside the bike").toEqual([]);
+  await expectClearRide(page);
+  const strip = await page.evaluate(() => (window.__ms as unknown as { postgame: { bike: { testStrip: { minX: number; maxX: number; minZ: number; maxZ: number } } } }).postgame.bike.testStrip);
+  const people = await where(page, ["ken", "yui", "taro", "player"]);
+  for (const p of people) {
+    expect(p.free, `${p.id} stands on walkable ground`).toBe(true);
+    expect(p.x > strip.minX && p.x < strip.maxX && p.z > strip.minZ && p.z < strip.maxZ, `${p.id} is off the road strip`).toBe(false);
+  }
+  for (const a of people) for (const b of people) if (a !== b) expect(Math.hypot(a.x - b.x, a.z - b.z), `${a.id} and ${b.id} apart`).toBeGreaterThan(0.5);
+  const log = (await recovery(page)).log.join("\n");
+  for (const id of ["ken", "yui", "taro", "player"]) expect(log).toContain(`${id}:`);
+
+  // Ride Again; midway Ken steps right in front of the wheel (the bike waits, he moves) and Yui onto the lane ahead.
+  const before = await recovery(page);
+  await watchRide(page);
+  await watchOverlap(page);
+  await page.locator("[data-test=bike-again]").click();
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 20_000 }).toBe("test");
+  await expect.poll(async () => (await bike(page)).x, { timeout: 20_000 }).toBeGreaterThan(2.5);
+  const f = (await bike(page)).front!;
+  await put(page, "ken", f.x + 1.0, z);
+  await put(page, "yui", f.x + 3.2, z);
+  if (process.env.MS_SHOTS) {
+    // Evidence: the bike waiting for Ken, then riding on once he has stepped aside.
+    await expect.poll(async () => (await recovery(page)).blocker, { timeout: 5_000 }).toBe("ken");
+    await shots(page, "bike-midway-blocked");
+    const stoppedAt = (await bike(page)).x;
+    await expect.poll(async () => (await bike(page)).x, { timeout: 20_000 }).toBeGreaterThan(stoppedAt + 1.5);
+    await shots(page, "bike-midway-resumed");
+  }
+  await rideEnds(page, 40_000, "the ride finishes");
+  await playUntil(page, () => page.locator("[data-test=bike-again]").isVisible());
+  await expectClearRide(page);
+  expect((await overlaps(page)).hits).toEqual([]);
+  const after = await recovery(page);
+  expect(after.stepped).toBeGreaterThanOrEqual(before.stepped + 2);
+  expect(after.log.slice(before.log.length).join("\n")).toContain("ken:");
+
+  // Finish works as before, nobody is left held, and the children stroll again.
+  await playUntil(page, async () => (await levels(page)).bike === 1 && !(await activeSpot(page)), ["bike-finish"]);
+  expect(await recovery(page)).toMatchObject({ aside: 0, yielding: 0 });
+  const [ken] = await where(page, ["ken"]);
+  try {
+    await expect.poll(async () => { const [k] = await where(page, ["ken"]); return Math.hypot(k.x - ken.x, k.z - ken.z); },
+      { timeout: 30_000, message: "Ken strolls again" }).toBeGreaterThan(0.5);
+  } catch (e) {
+    console.log("KEN", JSON.stringify(await page.evaluate(() => {
+      const g = (window.__ms as unknown as Api).game;
+      const k = g.cast.ken as unknown as { moving: boolean; walkEnd: string; target: { x: number; z: number } | null; stepBlocker(dx: number, dz: number): string | null; position: { x: number; z: number } };
+      const t = k.target;
+      const d = t ? Math.hypot(t.x - k.position.x, t.z - k.position.z) || 1 : 1;
+      const people = [g.player, ...Object.values(g.cast)].filter((c) => c.root.parent === g.town.scene).map((c) => [Object.entries(g.cast).find(([, o]) => o === c)?.[0] ?? "player", +c.position.x.toFixed(2), +c.position.z.toFixed(2), c.moving]);
+      return { at: [k.position.x, k.position.z], moving: k.moving, walkEnd: k.walkEnd, target: t, blocker: t ? k.stepBlocker((t.x - k.position.x) / d * 0.05, (t.z - k.position.z) / d * 0.05) : null,
+        yield: g.bikeYield.size, active: g.townSpotState.active, scripting: g.scripting, people };
+    })), JSON.stringify((await recovery(page)).log));
+    throw e;
+  }
+});
+
+test("Hana's town ride gets past people standing on its way, parks, and leaving town mid-ride leaves nothing held", async ({ page }) => {
+  test.setTimeout(300_000);
+  await start(page, true, false, (s) => { s.postgame.bike.restored = true; });
+  expect((await bike(page)).parked).toBe(true);
+  // Before the ride (at test speed the bike outruns a poll): the player idles on the north lane,
+  // Penny stands still further on, Ken on the way back.
+  await put(page, "player", 3, NORTH_LANE_Z);
+  await put(page, "penny", 8, NORTH_LANE_Z);
+  await put(page, "ken", 9, SOUTH_LANE_Z);
+  await watchOverlap(page);
+  await page.evaluate(() => (window.__ms as unknown as { postgame: { bike: { rideSoon(): void } } }).postgame.bike.rideSoon());
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 20_000 }).toBe("town");
+  expect(await bikeCount(page)).toBe(1);
+  await rideEnds(page, 120_000, "Hana finishes the loop");
+  expect(await bike(page)).toMatchObject({ parked: true, facing: -1 });
+  expect(await bikeCount(page)).toBe(1);
+  const seen = await overlaps(page);
+  expect(seen.frames).toBeGreaterThan(30);
+  expect(seen.hits).toEqual([]);
+  const r = await recovery(page);
+  expect(r.log.join("\n")).toContain("player:");
+  expect(r.log.join("\n")).toContain("penny:");
+  expect(r).toMatchObject({ aside: 0, yielding: 0 });
+  for (const p of await where(page, ["player", "penny"])) expect(p.free, `${p.id} on walkable ground`).toBe(true);
+
+  // A second ride: Mrs. Neko (no routine of her own, so she stays put) stands just out of the stall on
+  // its way, and the town is left while she is moved.
+  await put(page, "neko", -2.6, 5.25);
+  await page.evaluate(() => (window.__ms as unknown as { postgame: { bike: { rideSoon(): void } } }).postgame.bike.rideSoon());
+  await expect.poll(async () => (await bike(page)).riding, { timeout: 30_000 }).toBe("town");
+  await expect.poll(async () => (await recovery(page)).log.slice(r.log.length).join("\n"), { timeout: 10_000 }).toContain("neko:");
+  await page.evaluate(() => (window.__ms as unknown as Api).game.enterRoom("books", true));
+  expect((await bike(page)).riding).toBeNull();
+  expect(await recovery(page)).toMatchObject({ aside: 0, yielding: 0 });
+  await page.evaluate(() => (window.__ms as unknown as Api).game.enterTown("books"));
+  expect((await bike(page)).parked).toBe(true);
+  expect(await bikeCount(page)).toBe(1);
 });
