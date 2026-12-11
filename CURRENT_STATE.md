@@ -22,6 +22,11 @@ feedback unchanged. Helpers: `src/game/bike/clearance.ts` (unit tested). Debug: 
   strolling again. (2) Town loop past the idle player, a standing Penny and Ken, then a second ride left mid-block
   by entering the Bookstore. Every frame checks nobody is inside the bike. Both shown to fail on known-bad code
   (deadlock; bike ignoring people: 155 overlap frames).
+- Merged with the 2026-12-10 solid-bus main and verified 2026-12-11 (MacBook, Apple A18 Pro ANGLE Metal, one
+  worker): typecheck; unit 1026/1026; bike + bus + townLife 14/14; Tier 1 78/81 (32.9 min). The three: seasons
+  camera (then passed), town Taro talk (Known Issues; then passed), townLife tappable stars (test race: read the
+  star list before the next frame; now polls, townLife 10/10 with --repeat-each=2). On the rerun seasons' non-debug
+  bus visit once saw the bus already "gone" (timing race at speed 3; passed in Tier 1).
 - Not verified: Chromebook frame cost, real classroom crowding.
 
 ## Four Seasons redesign 2026-12-10 (DESIGN_DECISIONS "Plan review: Four Seasons Town redesign")

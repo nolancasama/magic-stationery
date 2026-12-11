@@ -241,7 +241,8 @@ test.describe("tappable stars", () => {
       expect(walking.active, `${s.id}: the tap starts its activity`).toBe(s.id);
       expect(walking.approach, `${s.id}: the player walks there`).toBe(s.id);
       // While walking, only the tapped star is shown.
-      expect(await page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown)).toEqual([s.id]);
+      // (The sparkles update on the next frame after the tap, so give it a moment.)
+      await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown), { timeout: 2_000 }).toEqual([s.id]);
       // Arrival: the approach ends within reach and the activity runs (no second tap).
       let arrived = Infinity;
       await expect.poll(async () => {
