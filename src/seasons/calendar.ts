@@ -38,6 +38,11 @@ export function seasonMonthNames(season: Season): string {
 }
 
 export const monthPhrase = (month: Month) => `its${monthName(month)}` as const;
+export const travelMonthPhrase = (month: Month) => `wantToGoTo${monthName(month)}` as const;
 export const seasonPhrase = (season: Season) => `its${seasonName(season)}` as const;
 export const MONTH_PHRASES = MONTHS.map(monthPhrase);
 export const SEASON_PHRASES = SEASONS.map(seasonPhrase);
+
+export function monthsInSeasons(seasons: readonly Season[]): Month[] {
+  return MONTHS.filter((month) => seasons.includes(seasonOfMonth(month)));
+}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
 import {
-  completeMission, FIRST_SEASON_MISSIONS, loadSeasonsSave, resetSeasonsSave, sanitizeSeasonsSave,
-  SEASONS_SAVE_KEY, seasonsDefaults, sanitizeStories, writeSeasonsSave
+  completeMission, firstVisitMonth, FIRST_SEASON_MISSIONS, loadSeasonsSave, rememberSeasonWeather, resetSeasonsSave, sanitizeSeasonsSave,
+  SEASONS_SAVE_KEY, seasonsDefaults, sanitizeStories, weatherForMonth, writeSeasonsSave
 } from "./save.ts";
 
 const ART: Art = { w: 12, h: 8, lw: 2, strokes: [{ c: "#314159", p: [1, 2, 8, 6], w: 3 }] };
@@ -21,7 +21,8 @@ describe("Four Seasons save", () => {
     const state = seasonsDefaults();
     expect(state).toEqual({
       v: 1, visited: false, firstJourneyDone: false, month: new Date().getMonth() + 1,
-      weather: "sun", calendarUnlocked: false, missions: [], houses: [null, null, null, null],
+      weather: "sun", seasonal: {}, monthly: {}, teacher: { allowedSeasons: ["spring", "summer", "autumn", "winter"] },
+      calendarUnlocked: false, missions: [], houses: [null, null, null, null],
       mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, creations: {}, crops: [], fireworks: [], festival: {}
     });
     expect(state.trees[0]).not.toBe(state.trees[1]);
@@ -37,6 +38,7 @@ describe("Four Seasons save", () => {
 
     const state = { ...seasonsDefaults(6), visited: true, firstJourneyDone: true };
     state.houses[1] = { parts: { roof: ART }, params: { depth: 4 } };
+    rememberSeasonWeather(state);
     expect(writeSeasonsSave(state, storage)).toBe(true);
     expect(loadSeasonsSave(storage, 12)).toEqual(state);
     expect(resetSeasonsSave(storage)).toBe(true);
@@ -74,6 +76,56 @@ describe("Four Seasons save", () => {
       storage.setItem(SEASONS_SAVE_KEY, text);
       expect(loadSeasonsSave(storage, 4)).toEqual(seasonsDefaults(4));
     }
+  });
+
+  it("migrates the 2026-12-10 weather field into the saved month's season and keeps the old progress", () => {
+    const state = sanitizeSeasonsSave({
+      v: 1, visited: true, month: 4, weather: "rain", calendarUnlocked: true,
+      stories: { hanami: { stage: "rain", done: false } }, creations: { "winter-mountain": ART },
+      weatherDrawings: { rain: ART }
+    });
+    expect(state.seasonal).toEqual({ spring: { weather: "rain", visited: true } });
+    expect(state).toMatchObject({
+      month: 4, weather: "rain", calendarUnlocked: true,
+      stories: { hanami: { stage: "rain", done: false } }, creations: { "winter-mountain": ART },
+      weatherDrawings: { rain: ART }
+    });
+  });
+
+  it("restores weather independently when crossing seasons and reloading", () => {
+    const storage = storageFixture();
+    const state = sanitizeSeasonsSave({ v: 1, visited: true, month: 4, weather: "rain" });
+    expect(weatherForMonth(state, 1)).toBe("cloud");
+    expect(weatherForMonth(state, 8)).toBe("sun");
+    expect(weatherForMonth(state, 10)).toBe("sun");
+    state.month = 1;
+    state.weather = "snowflake";
+    rememberSeasonWeather(state);
+    state.month = 4;
+    state.weather = weatherForMonth(state, 4);
+    expect(state.weather).toBe("rain");
+    writeSeasonsSave(state, storage);
+    const reloaded = loadSeasonsSave(storage);
+    expect(weatherForMonth(reloaded, 5)).toBe("rain");
+    expect(weatherForMonth(reloaded, 12)).toBe("snowflake");
+    expect(reloaded.seasonal).toEqual({
+      spring: { weather: "rain", visited: true },
+      winter: { weather: "snowflake", visited: true }
+    });
+  });
+
+  it("sanitizes period data and chooses a valid first visit month", () => {
+    const state = sanitizeSeasonsSave({
+      v: 1, month: 6, teacher: { allowedSeasons: ["winter", "winter", "bad"], startingMonth: 4 },
+      seasonal: { spring: { weather: "hail", visited: "yes", data: { visits: 2 } }, bad: { visited: true } },
+      monthly: { 1: { data: { ready: true } }, 2: { data: [] }, 13: { data: { bad: true } } }
+    });
+    expect(state.seasonal).toEqual({ spring: { data: { visits: 2 } } });
+    expect(state.monthly).toEqual({ 1: { data: { ready: true } } });
+    expect(state.teacher).toEqual({ allowedSeasons: ["winter"] });
+    expect(firstVisitMonth(6, state.teacher)).toBe(1);
+    expect(firstVisitMonth(6, { ...state.teacher, startingMonth: 12 })).toBe(12);
+    expect(sanitizeSeasonsSave({ v: 1, teacher: { allowedSeasons: [] } }).teacher).toEqual(seasonsDefaults().teacher);
   });
 
   it("records each mission once and unlocks when the first season is complete", () => {

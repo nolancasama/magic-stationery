@@ -1,8 +1,9 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import type { Storage } from "../game/save.ts";
-import { currentMonth, isMonth, SEASONS, type Month, type Season } from "./calendar.ts";
+import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth, type Month, type Season } from "./calendar.ts";
 import { SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
 import type { StoryProgress } from "./stories/types.ts";
+import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
 export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow", "wind"] as const;
@@ -18,12 +19,24 @@ export interface HouseDesign {
   params: Partial<Record<typeof HOUSE_PARAMS[number], number>>;
 }
 
+export interface CalendarSettings {
+  allowedSeasons: Season[];
+  startingMonth?: Month;
+}
+
+type PeriodData = { data?: Record<string, unknown> };
+type SeasonalData = PeriodData & { weather?: Weather; visited?: boolean };
+
 export interface SeasonsSave {
   v: 1;
   visited: boolean;
   firstJourneyDone: boolean;
+  calendarLessonDone?: boolean;
   month: Month;
   weather: Weather;
+  seasonal: Partial<Record<Season, SeasonalData>>;
+  monthly: Partial<Record<Month, PeriodData>>;
+  teacher: CalendarSettings;
   calendarUnlocked: boolean;
   missions: MissionId[];
   houses: (HouseDesign | null)[];
@@ -45,6 +58,9 @@ export function seasonsDefaults(month = currentMonth()): SeasonsSave {
     firstJourneyDone: false,
     month,
     weather: "sun",
+    seasonal: {},
+    monthly: {},
+    teacher: { allowedSeasons: [...SEASONS] },
     calendarUnlocked: false,
     missions: [],
     houses: [null, null, null, null],
@@ -105,6 +121,43 @@ function jsonData(raw: unknown, depth = 0): boolean {
   return entries.length <= 100 && entries.every(([key, value]) => key !== "__proto__" && key !== "constructor" && key !== "prototype" && jsonData(value, depth + 1));
 }
 
+function sanitizeData(raw: unknown): PeriodData {
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && jsonData(raw)) {
+    return { data: JSON.parse(JSON.stringify(raw)) as Record<string, unknown> };
+  }
+  return {};
+}
+
+export function sanitizeCalendarSettings(raw: unknown): CalendarSettings {
+  const saved = object(raw);
+  const selected = Array.isArray(saved.allowedSeasons) ? saved.allowedSeasons : [];
+  const seasons = SEASONS.filter((season) => selected.includes(season));
+  const allowedSeasons = seasons.length ? seasons : [...SEASONS];
+  const startingMonth = saved.startingMonth;
+  return isMonth(startingMonth) && allowedSeasons.includes(seasonOfMonth(startingMonth))
+    ? { allowedSeasons, startingMonth }
+    : { allowedSeasons };
+}
+
+export function firstVisitMonth(month: Month, teacher: CalendarSettings): Month {
+  const allowed = monthsInSeasons(teacher.allowedSeasons);
+  return teacher.startingMonth ?? (allowed.includes(month) ? month : allowed[0]);
+}
+
+export function rememberSeasonWeather(state: SeasonsSave) {
+  const season = seasonOfMonth(state.month);
+  state.seasonal[season] = { ...state.seasonal[season], weather: state.weather, visited: true };
+}
+
+export function weatherForMonth(state: SeasonsSave, month: Month, freeWeather = false): Weather {
+  const season = seasonOfMonth(month);
+  const remembered = state.seasonal[season]?.weather;
+  if (remembered && weatherAllowed(remembered, season, freeWeather)) return remembered;
+  // Keep the winter story's first snowfall available until the child has made snow art.
+  if (season === "winter" && state.weatherDrawings.snowflake && weatherAllowed("snowflake", season, freeWeather)) return "snowflake";
+  return season === "winter" ? defaultWeather(season) : "sun";
+}
+
 const CREATION_KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export function sanitizeCreations(raw: unknown): Record<string, Art> {
@@ -123,11 +176,7 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
   for (const id of STORY_IDS) {
     const saved = object(records[id]);
     if (typeof saved.stage !== "string" || !saved.stage.trim() || saved.stage.length > 80 || typeof saved.done !== "boolean") continue;
-    const progress: StoryProgress = { stage: saved.stage, done: saved.done };
-    if (saved.data !== undefined && !Array.isArray(saved.data) && saved.data !== null && typeof saved.data === "object" && jsonData(saved.data)) {
-      progress.data = JSON.parse(JSON.stringify(saved.data)) as Record<string, unknown>;
-    }
-    stories[id] = progress;
+    stories[id] = { stage: saved.stage, done: saved.done, ...sanitizeData(saved.data) };
   }
   return stories;
 }
@@ -139,9 +188,31 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
 
   state.firstJourneyDone = saved.firstJourneyDone === true;
   state.visited = saved.visited === true || state.firstJourneyDone;
+  if (typeof saved.calendarLessonDone === "boolean") state.calendarLessonDone = saved.calendarLessonDone;
   if (isMonth(saved.month)) state.month = saved.month;
   const weather = WEATHER_KINDS.find((kind) => kind === saved.weather);
   if (weather) state.weather = weather;
+  const seasonal = object(saved.seasonal);
+  for (const season of SEASONS) {
+    const slot = object(seasonal[season]);
+    const entry: SeasonalData = sanitizeData(slot.data);
+    const kind = WEATHER_KINDS.find((value) => value === slot.weather);
+    if (kind) entry.weather = kind;
+    if (typeof slot.visited === "boolean") entry.visited = slot.visited;
+    if (Object.keys(entry).length) state.seasonal[season] = entry;
+  }
+  const currentSeason = seasonOfMonth(state.month);
+  const currentSlot = state.seasonal[currentSeason];
+  if (!currentSlot?.weather && weather && (state.visited || !Object.hasOwn(saved, "seasonal"))) {
+    state.seasonal[currentSeason] = { ...currentSlot, weather, visited: currentSlot?.visited ?? state.visited };
+  }
+  state.weather = state.seasonal[currentSeason]?.weather ?? state.weather;
+  const monthly = object(saved.monthly);
+  for (const month of MONTHS) {
+    const entry = sanitizeData(object(monthly[month]).data);
+    if (entry.data) state.monthly[month] = entry;
+  }
+  state.teacher = sanitizeCalendarSettings(saved.teacher);
   const missions = Array.isArray(saved.missions) ? saved.missions : [];
   state.missions = FIRST_SEASON_MISSIONS.filter((id) => missions.includes(id));
   state.calendarUnlocked = saved.calendarUnlocked === true || FIRST_SEASON_MISSIONS.every((id) => state.missions.includes(id));
