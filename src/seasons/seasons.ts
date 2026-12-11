@@ -89,6 +89,7 @@ export class SeasonsExpansion {
   private freeWeather = false;
   private activity: string | null = null;
   private panorama = false;
+  private debugCamera: View | null = null;
   private objectiveText: string | null | undefined;
 
   constructor(private readonly g: Game) {
@@ -167,6 +168,12 @@ export class SeasonsExpansion {
 
   debugFreeWeather(on: boolean) { this.freeWeather = on; }
   get freeWeatherOn() { return this.freeWeather; }
+
+  /** Debug screenshot camera; null returns control to the normal camera. */
+  debugView(pos: [number, number, number] | null, look?: [number, number, number]) {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
+    this.debugCamera = pos && look ? { pos: new THREE.Vector3(...pos), look: new THREE.Vector3(...look) } : null;
+  }
 
   private persist() {
     if (this.save.visited) rememberSeasonWeather(this.save);
@@ -655,7 +662,7 @@ export class SeasonsExpansion {
     this.stories?.update(dt, this.busy);
     this.tracks?.update(dt, seasonOfMonth(this.save.month) === "winter" ? snowUniform.value : 0, town.weather.snowfall, g.player.position,
       [g.player, ...(this.stories?.activeCharacters() ?? [])], this.originalBus?.bus ?? null);
-    if (!this.panorama && !g.draw.isOpen) g.focus(this.talkView ?? this.restingView());
+    if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? this.talkView ?? this.restingView());
     if (!this.busy) {
       if (this.requests.group.parent !== town.scene) town.scene.add(this.requests.group);
       this.requests.update(dt, (this.stories?.markerRequests() ?? []).map((request) => ({
