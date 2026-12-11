@@ -1813,3 +1813,23 @@ town only through the bus collision fix.
   outside in summer. The entrance demonstration and daily routine derive from the built lot and weather.
 - The Seasons debug state exposes lot occupancy, fitting UI stage, door progress and resident crossing counts.
   The Seasons browser spec captures the build and seasonal views with `MS_SHOTS` during controller acceptance.
+
+## Plan review: Four Seasons aesthetic and environmental redesign (2026-12-11)
+
+### Implementation notes — slice B districts and river
+
+- Deferred: the per-house yard kit (path, wall gap, mailbox) was not built in this pass; it needs the fitted
+  door positions from `lots.ts` and belongs with the houses work.
+- The two existing vendor counters gain trays, lanterns, planters and a bench. The stall's noren panels are fixed
+  along the top and sway at the hem using the town wind uniforms. The farm has raised soil rows, season-tinted
+  seedlings, irrigation, equipment and a small shed. The pipe-frame greenhouse suggests milky film with
+  opaque depth-writing geometry.
+- Park paths curve near the lawn edges and leave room for the sakura avenue and open-air activities. The festival
+  square has perimeter posts and a notice board. `setFestivalDecor(kind | null)` stores the selected set for future
+  stories and defaults to `null`. The selection is readable at `window.__ms.state().seasons.town.festivalDecor`.
+- The canal uses stonework, grassy slopes and instanced bank detail beside a lower, darker water plane.
+  The shader scrolls its flow and ripple pattern downstream. The two deck rectangles and the river's
+  navigation obstacles are defined by the existing layout. The railing detail stays at the deck edges.
+- Snow coverage uses the common upward-face shader on solid scenery. Static district geometry shares one
+  civic mesh, with separate batches for season tint, wind, the canal surface and instanced details as needed.
+  The controller's `seasons-views` matrix measures the per-view draw-call delta against the before-shots.

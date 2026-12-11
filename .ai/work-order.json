@@ -1,0 +1,31 @@
+{
+  "task": "Four Seasons Town aesthetic pass, slice B (districts and river). Read .ai/fs4-plan-review.md first (budget, creativity guard) and look at the before-shots in /Users/homeaccount/Projects/ms-fs4-shots/.ai/fs4-before/ (sheet-*.png).",
+  "requirements": [
+    "Residential: a yard kit placed around each BUILT house relative to its fitted footprint and door (from lots.ts / the house model): entrance path from the road to the door, low hedge or stone wall with a gap at the path, mailbox, two potted plants, outdoor AC unit on a side wall, laundry pole; instanced/shared across houses, never on the door route or blocking navigation to the door (add the few solid pieces as small nav obstacles only if needed and keep the door reachable: unit-test reachability). Empty lots: natural grass and a small entrance gap from the road beside the existing 売地 sign; nothing else. The house itself is never replaced or restyled.",
+    "Shopping/vendor area: dress only what exists (the vendor stall area, bus stop, any shop fronts): noren curtains (cloth quads using the shared wind uniform for sway), small awnings, planters, a bench, a couple of lanterns, a signboard. No new enterable-looking buildings, no clothing or food stalls.",
+    "Agriculture: raised soil beds with clear rows and only small seedling sprouts (season-tinted), small irrigation channels, vegetable crates (empty or with simple generic produce boxes), a watering can and tool rack, a small farm shed, and a recognisable Japanese pipe-frame greenhouse (curved or pitched hoops, semi-opaque stylised film, no expensive transparency sorting: one material, depthWrite on, low opacity look via colour).",
+    "Park: slightly curved walking paths, wooden benches, small bushes, an open lawn kept free for kites/snowmen/gatherings and the sakura avenue; no fountain, no flowerbeds with species (player creation), no trees that block residents.",
+    "Festival square: keep the centre open; a subtle perimeter (low stones/posts, a notice board, lantern posts) and a `setFestivalDecor(kind | null)` hook for later seasonal decorations (no decorations shown now).",
+    "River/bridges: keep the straight playable channel and bridge rects exactly (nav/collision unchanged: unit-test); make it a countryside canal: stone-lined banks with slightly irregular top edge, grassy bank slopes, instanced reeds and river stones, a scrolling flow + ripple shader in one consistent direction (lightweight: UV scroll + noise), more detailed bridge railings. Outside the playable bounds the river may curve. Water must not look walkable (darker, lower than banks).",
+    "Snow-aware materials (applySnowCover) for all new upward-facing props; budget at most +6 draw calls on any seasons-views viewpoint (merge static props per material, instance repeats).",
+    "Record 'Implementation notes — slice B districts and river' under 'Plan review: Four Seasons aesthetic and environmental redesign (2026-12-11)' in DESIGN_DECISIONS.md (create the heading if absent; self-contained subsection)."
+  ],
+  "constraints": [
+    "File ownership: you own new modules (e.g. src/seasons/gen/yard.ts, river.ts, districts.ts) and the river/park/agriculture/vendor/festival builders in src/seasons/town.ts plus lots.ts yard placement. Do NOT edit ground/streets/edges or contact shadows (slice A), gen/season.ts / tree.ts / mountain.ts / hanami scenery (slice C), weather.ts / sky / particles / time of day (slice D), or house fitting. Keep any seasons.ts hunk to a 1-3 line hook.",
+    "Debug-only; original town unchanged. No new libraries, no shadow maps, no new dynamic lights.",
+    "Edit source with structured edit tools; on the first quoting/escaping failure in a shell edit, stop using the shell for that change.",
+    "Do not commit."
+  ],
+  "startingPoints": ["src/seasons/town.ts (buildRiver, buildPark, buildAgriculture, buildVendor)", "src/seasons/lots.ts", "src/seasons/layout.ts", "src/seasons/gen/snowCover.ts", ".ai/fs4-plan-review.md"],
+  "validation": ["npm run typecheck"],
+  "behavioralAcceptance": { "required": true, "owner": "controller", "commands": ["node tests/support/test-lock.mjs -- \"npm run build && node scripts/seasons-views.mjs .ai/after\"", "npm run e2e -- tests/e2e/seasons.spec.ts"] },
+  "category": "visual-3d",
+  "complexity": "medium",
+  "bounded": true,
+  "exploration": "local",
+  "risk": "low",
+  "designAmbiguity": "some",
+  "expectedCost": "large",
+  "composition": "mixed",
+  "sliceOf": "fs4"
+}
