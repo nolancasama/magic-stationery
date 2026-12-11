@@ -688,6 +688,10 @@ export class Game {
   /** Movement keys held (WASD and arrows). */
   private keys = new Set<"f" | "b" | "l" | "r">();
 
+  get canInteractInSeasons(): boolean {
+    return !!this.seasons?.canInteract && this.doorShortcutAllowed();
+  }
+
   /** Free walking is allowed whenever clicking the floor would be. */
   get canWalk(): boolean {
     if (this.seasons?.active) return this.seasons.canWalk && this.doorShortcutAllowed();

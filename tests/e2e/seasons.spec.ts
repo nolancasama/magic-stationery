@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { BufferAttribute, Mesh, Points } from "three";
 import { artFromDrawing } from "../../src/draw/art.ts";
 import type { Drawing } from "../../src/draw/drawing.ts";
 import { presetSave } from "../../src/game/debug.ts";
@@ -6,8 +7,10 @@ import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
+import { ARRIVAL } from "../../src/seasons/layout.ts";
 import { bareTreeDrawing, houseLayers, juiceDrawing, mountainDrawing, riceBallDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing, windDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
+import { answerSentence, sentenceChoice, sentenceOption } from "./englishHelpers.ts";
 
 type SeasonsState = ReturnType<NonNullable<Game["seasons"]>["state"]>;
 type TestWindow = Omit<Window, "__ms"> & {
@@ -73,20 +76,30 @@ async function settledCamera(page: Page) {
 }
 const dialogue = (page: Page) => page.locator(".dialogue:not(.hidden)");
 async function nextLine(page: Page, line: string) {
-  await expect(dialogue(page).locator(".en")).toContainText(line, { timeout: READY_TIMEOUT });
-  await dialogue(page).locator("[data-test=next]:not(.ghost)").click();
+  await expect(dialogue(page).locator(".en"), ready(`the dialogue reaches “${line}”`).message).toContainText(line, { timeout: READY_TIMEOUT });
+  const next = dialogue(page).locator("[data-test=next]:not(.ghost)");
+  await expect(next, ready("the dialogue can advance").message).toBeVisible({ timeout: READY_TIMEOUT });
+  await next.click();
 }
 async function answer(page: Page, text: string) {
-  await expect(page.locator(".ask:not(.hidden)")).toBeVisible({ timeout: READY_TIMEOUT });
+  await expect(page.locator(".ask:not(.hidden)"), ready("the speaking prompt is open").message).toBeVisible({ timeout: READY_TIMEOUT });
   expect(await page.evaluate((text) => (window as unknown as TestWindow).__ms.say(text), text)).toBe(true);
 }
-async function idle(page: Page) {
+async function idle(page: Page, camera: "follow" | "townView" = "follow") {
   await expect.poll(async () => {
     const s = (await state(page)).seasons;
-    return s?.stage === "town" && s.camera === "follow" && s.activity === null;
+    return s?.stage === "town" && s.camera === camera && s.activity === null;
   }, ready("Seasons exploration resumes")).toBe(true);
 }
 const persistedSeasons = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "null") as SeasonsSave);
+
+async function openCalTravel(page: Page) {
+  await expect.poll(async () => !!(await state(page)).seasons?.cal, ready("Cal is in view")).toBe(true);
+  await settledCamera(page);
+  const cal = (await state(page)).seasons!.cal!;
+  await page.mouse.click(cal.x, cal.y);
+  await nextLine(page, "What month do you want to go to?");
+}
 
 test("a non-debug load ignores the stale flag, scene URL and save, and the regular bus visit still runs", async ({ page }) => {
   const requests = seasonsRequests(page);
@@ -113,6 +126,7 @@ test("a non-debug load ignores the stale flag, scene URL and save, and the regul
 
   expect((await state(page)).seasons).toBeNull();
   await expect(hud(page)).toHaveCount(0);
+  await expect(page.locator("[data-test=seasons-town-view]")).toHaveCount(0);
   expect(await persistedSeasons(page)).toEqual(STALE_SAVE);
   expect(requests).toEqual([]);
 });
@@ -230,8 +244,8 @@ test("bus entry, open calendar, resident wind request, speech chooser and reload
   // The calendar works immediately, with no mission or unlock state.
   const cal = (await state(page)).seasons!.cal!;
   await page.mouse.click(cal.x, cal.y);
-  await nextLine(page, "What month is it?");
-  await answer(page, "It's April.");
+  await nextLine(page, "What month do you want to go to?");
+  await answer(page, "I want to go to April.");
   await nextLine(page, "What season is it?");
   await answer(page, "It's spring.");
   await nextLine(page, "That's right! Let's go to April!");
@@ -278,6 +292,120 @@ test("bus entry, open calendar, resident wind request, speech chooser and reload
   expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "wind", camera: "follow" });
   expect(await persistedSeasons(page)).toEqual(saved);
   await expect(page.locator("[data-test=seasons-weather-btn]")).toBeEnabled();
+});
+
+test("teacher settings govern Cal's travel and Town View returns after conversations and month changes", async ({ page }) => {
+  test.setTimeout(180_000);
+  const expansion = seasonsDefaults(12);
+  expansion.teacher = { allowedSeasons: ["spring", "summer", "winter"], startingMonth: 4 };
+  expansion.creations["winter-mountain"] = artFromDrawing(mountainDrawing());
+  expansion.seasonal.winter = { weather: "snowflake", visited: true };
+  expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
+  await seed(page, true, expansion);
+  const debugHeader = page.locator(".dbg-head");
+  await debugHeader.click();
+  await nextLine(page, "Hello! Welcome to Four Seasons Town!");
+  await nextLine(page, "What month is it?");
+  await answerSentence(page, "itsApril");
+  await nextLine(page, "What season is it?");
+  await answerSentence(page, "itsSpring");
+  await nextLine(page, "That's right! Let's go to April!");
+  await idle(page);
+  const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
+  expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring", weather: "sun" });
+
+  await debugHeader.click();
+  await page.locator("[data-test=seasons-allow-summer]").uncheck();
+  await expect(page.locator("[data-test=seasons-starting-month]")).toHaveValue("4");
+  expect((await persistedSeasons(page)).teacher).toEqual({ allowedSeasons: ["spring", "winter"], startingMonth: 4 });
+  await debugHeader.click();
+
+  const view = page.locator("[data-test=seasons-town-view]");
+  await expect(view).toContainText("Town View");
+  await expect(view).toContainText("まちを みる");
+  await view.click();
+  await idle(page, "townView");
+  await settledCamera(page);
+  await expect(view).toContainText("Return to Player");
+  await expect(view).toContainText("もどる");
+  await expect(view).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await state(page)).seasons?.town?.mountain, ready("the saved mountain is built in spring"))
+    .toMatchObject({ built: true, ok: true, rise: 1 });
+
+  for (const [width, height] of [[1366, 768], [1280, 720], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    const framing = await page.evaluate(() => {
+      const { engine } = (window as unknown as TestWindow).__ms.game;
+      const { camera } = engine;
+      const horizon = camera.getWorldDirection(camera.position.clone()).setY(0).normalize()
+        .multiplyScalar(100).add(camera.position).project(camera);
+      const mountain = engine.scene.getObjectByName("winter-mountain-landform") as Mesh;
+      mountain.geometry.computeBoundingBox();
+      const peak = mountain.geometry.boundingBox!.getCenter(camera.position.clone());
+      peak.y = mountain.geometry.boundingBox!.max.y;
+      mountain.localToWorld(peak).project(camera);
+      return { skyFraction: (1 - horizon.y) / 2, mountainInFrame: Math.max(Math.abs(peak.x), Math.abs(peak.y), Math.abs(peak.z)) < 1 };
+    });
+    expect(framing.skyFraction).toBeGreaterThan(0.5);
+    expect(framing.mountainInFrame).toBe(true);
+    const bounds = await view.boundingBox();
+    expect(bounds, ready("Town View control is visible")).not.toBeNull();
+    expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    expect(bounds!.width).toBeGreaterThanOrEqual(44);
+    expect(bounds!.x).toBeGreaterThan(width / 2);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+    for (const control of ["settings", "seasons-hud", "seasons-weather-btn"]) {
+      const other = await page.locator(`[data-test=${control}]`).boundingBox();
+      expect(other, ready(`${control} is visible`)).not.toBeNull();
+      expect(bounds!.x >= other!.x + other!.width || other!.x >= bounds!.x + bounds!.width ||
+        bounds!.y >= other!.y + other!.height || other!.y >= bounds!.y + bounds!.height).toBe(true);
+    }
+    if (width === 1366) await shot(page, "town-view-button-1366");
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await shot(page, "town-view-spring-sun");
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.canWalk)).toBe(false);
+
+  await openCalTravel(page);
+  await expect.poll(async () => (await state(page)).seasons?.camera, ready("Cal takes over the camera")).toBe("conversation");
+  await expect(sentenceOption(page, "wantToGoToJanuary"), ready("January appears in the tap fallback")).toBeVisible();
+  await expect(sentenceChoice(page)).toHaveCount(6);
+  await expect(sentenceChoice(page, "wantToGoToJuly")).toHaveCount(0);
+  await answer(page, "I want to go to July.");
+  await nextLine(page, "That season is closed today.");
+  await idle(page, "townView");
+  expect((await state(page)).seasons?.month).toBe(4);
+
+  await openCalTravel(page);
+  await expect(page.locator("[data-test=mic]")).toBeHidden();
+  await answerSentence(page, "wantToGoToJanuary");
+  await nextLine(page, "What season is it?");
+  await answerSentence(page, "itsSpring");
+  await nextLine(page, "Winter is December, January and February. Try again!");
+  await nextLine(page, "What season is it?");
+  await expect(sentenceOption(page, "itsWinter"), ready("Cal offers the right answer after the correction")).toBeVisible();
+  await expect(sentenceChoice(page)).toHaveCount(0);
+  await answerSentence(page, "itsWinter");
+  await nextLine(page, "That's right! Let's go to January!");
+  await expect.poll(async () => (await state(page)).seasons?.camera, ready("January's travel cinematic starts")).toBe("cinematic");
+  await idle(page, "townView");
+  await settledCamera(page);
+  expect((await state(page)).seasons).toMatchObject({ month: 1, season: "winter", weather: "snowflake" });
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.mountainSnowParticles ?? 0,
+    ready("snow particles reach the mountain in Town View")).toBeGreaterThan(0);
+  const snowVersion = () => page.evaluate(() => {
+    const { engine } = (window as unknown as TestWindow).__ms.game;
+    const snow = engine.scene.getObjectByName("particles-mountain-snow") as Points;
+    return (snow.geometry.getAttribute("position") as BufferAttribute).version;
+  });
+  const firstSnowFrame = await snowVersion();
+  await expect.poll(snowVersion).toBeGreaterThan(firstSnowFrame);
+  await shot(page, "town-view-winter-snow");
+  await view.click();
+  await idle(page);
+  await settledCamera(page);
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.canWalk)).toBe(true);
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });
 
 test("legacy artwork still renders without creator lots and a saved weather drawing is available", async ({ page }) => {
@@ -423,6 +551,7 @@ test("the spring hanami family grows an avenue, shelters from rain and shares th
   // Exercise the existing weather-art reuse branch during the scripted rain beat.
   expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
   await seed(page, true, expansion);
+  await page.locator(".dbg-head").click();
   await idle(page);
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
   const seenLines: string[] = [];
@@ -492,6 +621,33 @@ test("the spring hanami family grows an avenue, shelters from rain and shares th
   await settledCamera(page);
   await shot(page, "hanami-avenue");
   expect((await persistedSeasons(page)).creations["hanami-sakura"]).toBeTruthy();
+
+  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: "hanami-parent" });
+  expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "rain" });
+  await page.evaluate(({ x, z }) => {
+    const { player } = (window as unknown as TestWindow).__ms.game;
+    player.stop(); player.place(x, z);
+  }, ARRIVAL);
+  await openCalTravel(page);
+  await answerSentence(page, "wantToGoToJanuary");
+  await nextLine(page, "What season is it?");
+  await answerSentence(page, "itsWinter");
+  await nextLine(page, "That's right! Let's go to January!");
+  await idle(page);
+  expect((await state(page)).seasons).toMatchObject({ month: 1, weather: "cloud" });
+  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: null });
+  await openCalTravel(page);
+  await answerSentence(page, "wantToGoToApril");
+  await nextLine(page, "What season is it?");
+  await answerSentence(page, "itsSpring");
+  await nextLine(page, "That's right! Let's go to April!");
+  await idle(page);
+  expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "rain" });
+  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: "hanami-parent" });
+  expect((await persistedSeasons(page)).seasonal).toMatchObject({
+    spring: { weather: "rain", visited: true }, winter: { weather: "cloud", visited: true }
+  });
+
   await clickRequest("hanami-parent");
   await finishTurn(null, "I want a sunny day.", "food", 0);
   expect((await state(page)).seasons?.weather).toBe("sun");

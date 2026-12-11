@@ -11,6 +11,7 @@ import { ROOM_PLACES } from "../game/game.ts";
 import { debugUnlock, placeProgress } from "../game/save.ts";
 import { animSpeed, setAnimSpeed } from "../world/tween.ts";
 import { getSpeechAttempts, summarizeSpeechAttempts } from "./ask.ts";
+import { isMonth, MONTHS, monthName, monthsInSeasons, SEASONS, seasonName } from "../seasons/calendar.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
 const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore" };
@@ -105,11 +106,7 @@ export function installDebugPanel(game: Game) {
   if (seasons) {
     const month = document.createElement("select");
     month.dataset.test = "seasons-month";
-    const names = new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" });
-    for (let i = 1; i <= 12; i++) {
-      const name = names.format(Date.UTC(2026, i - 1, 1));
-      month.add(new Option(`${i} ${name}`, String(i)));
-    }
+    for (const value of MONTHS) month.add(new Option(`${value} ${monthName(value)}`, String(value)));
     month.value = String(seasons.month);
     month.setAttribute("aria-label", "Set Four Seasons Town month");
     month.addEventListener("change", () => {
@@ -158,7 +155,44 @@ export function installDebugPanel(game: Game) {
         if (!Array.from(storyId.options).some((option) => option.value === story.id)) storyId.add(new Option(story.id, story.id));
       }
     });
-    panel.append(month, reset, go, free, storyId, storyStage, setStage, seasonsInfo);
+    const restriction = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Allowed seasons";
+    restriction.append(legend);
+    const start = document.createElement("select");
+    start.dataset.test = "seasons-starting-month";
+    const startLabel = document.createElement("label");
+    startLabel.append("Starting month ", start);
+    const checkboxes = SEASONS.map((season) => {
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.test = `seasons-allow-${season}`;
+      const label = document.createElement("label");
+      label.append(checkbox, seasonName(season), " ");
+      restriction.append(label);
+      return checkbox;
+    });
+    restriction.append(document.createElement("br"), startLabel);
+    const refreshRestriction = () => {
+      const { allowedSeasons, startingMonth } = seasons.calendarSettings;
+      checkboxes.forEach((checkbox, index) => {
+        checkbox.checked = allowedSeasons.includes(SEASONS[index]);
+        checkbox.disabled = checkbox.checked && allowedSeasons.length === 1;
+      });
+      start.replaceChildren(new Option("Automatic", ""),
+        ...monthsInSeasons(allowedSeasons).map((value) => new Option(monthName(value), String(value))));
+      start.value = startingMonth === undefined ? "" : String(startingMonth);
+    };
+    restriction.addEventListener("change", () => {
+      const startingMonth = Number(start.value);
+      seasons.debugConfigureCalendar({
+        allowedSeasons: SEASONS.filter((_, index) => checkboxes[index].checked),
+        startingMonth: isMonth(startingMonth) ? startingMonth : undefined
+      });
+      refreshRestriction();
+    });
+    refreshRestriction();
+    panel.append(month, restriction, reset, go, free, storyId, storyStage, setStage, seasonsInfo);
   }
 
   section("Jump to a stage (replaces the save)");

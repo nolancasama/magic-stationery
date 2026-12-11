@@ -1740,3 +1740,25 @@ town only through the bus collision fix.
   hanami browser playthrough and reload/isolation assertions. Playwright and visual acceptance were not run.
 - Validation: `npm run typecheck` passed; `npm test` passed 996 tests across 91 files (17.53 s). No browser run
   or screenshots; renderer and runtime visual/performance acceptance remain unmeasured.
+
+## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
+
+### Implementation notes — world, calendar, camera
+
+- Cal keeps the first calendar lesson. Subsequent conversations use “I want to go to [month]” and a season question
+  through the Seasons speaking guard. After a wrong season, Cal explains which months belong to the right
+  season and offers that answer for practice. Closed months are omitted from the sentence choices. Cal can
+  still recognise a spoken request for one and explain that the season is closed.
+- The debug panel saves allowed seasons and an optional starting month in `ms.seasons.v1`. At least one season
+  stays open. If a restriction closes the selected starting month, the setting returns to Automatic, which
+  uses the suggested month if it is open or the earliest open month otherwise. Reset retains teacher settings.
+- The save keeps seasonal weather and visit flags, plus optional JSON data by season and month. Legacy weather
+  seeds the saved month's season. Spring, summer and autumn start sunny. Winter starts cloudy until a snowflake
+  drawing is available. A season's remembered weather takes precedence over its default; story beats can
+  change it. Artwork and story progress remain global, so seasonal residents can resume their saved stages
+  and the winter mountain remains visible throughout the year.
+- Town View uses a slightly upward oblique camera with the whole playable town in frame. It pauses manual
+  walking and leaves weather, residents and HUD interactions active. Conversation, drawing and cinematic
+  views are temporary. The selected view is remembered for the current session, including a bus revisit.
+  The E2E harness reads the active view, visible story markers and progress, available months and weather
+  from `window.__ms.state().seasons`.

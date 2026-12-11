@@ -6,6 +6,7 @@
  * Adjacent words are also tried joined, so "have a pen" heard as "happen" and
  * "for you" heard as "foryou" still count.
  */
+import type { travelMonthPhrase } from "../seasons/calendar.ts";
 
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
 type ToyPhraseId =
@@ -25,6 +26,7 @@ type ToyPhraseId =
 type GraphicsPhraseId = "whatColourDoYouWant" | "youreWelcome";
 /** Four Seasons Town phrases, used by the debug expansion. */
 type SeasonsPhraseId =
+  | ReturnType<typeof travelMonthPhrase>
   | "wantFourSeasonsTown"
   | "wantOriginalTown"
   | "wantStationeryStore"
@@ -177,6 +179,10 @@ const TURN = ["turn", "turns", "turned", "turning", "tern", "torn", "term", "tan
 const STOP = ["stop", "stops", "stopped", "stopping", "stap", "s top", "stomp", "stock", "stuff", "stab", "stub", "shop", "top", "spot"];
 const PLAY = ["play","plays", "played", "pray", "pre", "plate", "blay", "player", "lets play", "let's play"];
 
+function travelMonth(id: ReturnType<typeof travelMonthPhrase>, month: string, number: number, aliases: string[] = []): Phrase {
+  return { id, en: `I want to go to ${month}.`, ja: `${number}がつに いきたいです。`, keys: [WANT, [month.toLowerCase(), ...aliases]] };
+}
+
 export const PHRASES: Record<PhraseId, Phrase> = {
   doYouHavePen: {
     id: "doYouHavePen",
@@ -322,6 +328,18 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   itsOctober: { id: "itsOctober", en: "It's October.", ja: "10がつです。", keys: [["october", "oct"]], distractors: ["itsSeptember", "itsNovember"] },
   itsNovember: { id: "itsNovember", en: "It's November.", ja: "11がつです。", keys: [["november", "nov"]], distractors: ["itsOctober", "itsDecember"] },
   itsDecember: { id: "itsDecember", en: "It's December.", ja: "12がつです。", keys: [["december", "dec"]], distractors: ["itsNovember", "itsJanuary"] },
+  wantToGoToJanuary: travelMonth("wantToGoToJanuary", "January", 1, ["jan"]),
+  wantToGoToFebruary: travelMonth("wantToGoToFebruary", "February", 2, ["feb", "febuary"]),
+  wantToGoToMarch: travelMonth("wantToGoToMarch", "March", 3, ["mar"]),
+  wantToGoToApril: travelMonth("wantToGoToApril", "April", 4, ["apr"]),
+  wantToGoToMay: travelMonth("wantToGoToMay", "May", 5),
+  wantToGoToJune: travelMonth("wantToGoToJune", "June", 6, ["jun"]),
+  wantToGoToJuly: travelMonth("wantToGoToJuly", "July", 7, ["jul"]),
+  wantToGoToAugust: travelMonth("wantToGoToAugust", "August", 8, ["aug"]),
+  wantToGoToSeptember: travelMonth("wantToGoToSeptember", "September", 9, ["sep", "sept"]),
+  wantToGoToOctober: travelMonth("wantToGoToOctober", "October", 10, ["oct"]),
+  wantToGoToNovember: travelMonth("wantToGoToNovember", "November", 11, ["nov"]),
+  wantToGoToDecember: travelMonth("wantToGoToDecember", "December", 12, ["dec"]),
   itsSpring: { id: "itsSpring", en: "It's spring.", ja: "はるです。", keys: [["spring", "springtime"]], distractors: ["itsSummer", "itsWinter"] },
   itsSummer: { id: "itsSummer", en: "It's summer.", ja: "なつです。", keys: [["summer", "summertime", "sumer"]], distractors: ["itsSpring", "itsAutumn"] },
   itsAutumn: { id: "itsAutumn", en: "It's autumn.", ja: "あきです。", keys: [["autumn", "autum", "fall"]], distractors: ["itsSummer", "itsWinter"] },
