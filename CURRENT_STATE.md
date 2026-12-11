@@ -5,7 +5,7 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-10 debug-only Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-11 debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
@@ -28,6 +28,27 @@ feedback unchanged. Helpers: `src/game/bike/clearance.ts` (unit tested). Debug: 
   star list before the next frame; now polls, townLife 10/10 with --repeat-each=2). On the rerun seasons' non-debug
   bus visit once saw the bus already "gone" (timing race at speed 3; passed in Tier 1).
 - Not verified: Chromebook frame cost, real classroom crowding.
+
+## Four Seasons look pass 2026-12-11 (DESIGN_DECISIONS "Plan review: Four Seasons aesthetic and environmental redesign")
+Still debug-only. Branch `fs4` (worktree `../ms-fs4`; slices `../ms-fs4-{ground,seasonal,weather,districts}`), merged into `main`.
+- **Ground** `gen/ground.ts` (vertex-colour terrain + outer hills), `gen/decor.ts`, `gen/contactShadows.ts`.
+- **Season look** `gen/season.ts` (palette + lighting), `gen/seasonDecor.ts`, seasonal sakura avenue (`tree.ts`).
+- **Weather/time** `gen/sky.ts`, `gen/puddles.ts`, `gen/ambient.ts`, `gen/timeOfDay.ts`; `SnowCover` accumulates,
+  holds in winter, melts elsewhere, saved per season. Time of day is set only by `debugSetTimeOfDay` (no panel control yet).
+- **Districts** `gen/districts.ts` (park, farm + greenhouse + orchard, vendor noren, festival perimeter), `gen/river.ts` canal.
+- **Verified** (MacBook, A18 Pro, 1 worker): typecheck; unit 1073/1073; `seasons-views` 166 shots judged against
+  `../ms-fs4-shots/.ai/fs4-before` (local); draw calls flat (follow 67–94); seasons spec (see git log for the run).
+- **Deferred:** yard kit, time-of-day panel control, birds/insects, frozen canal.
+
+## Four Seasons construction + seasonal persistence 2026-12-11 (DESIGN_DECISIONS "Plan review: Four Seasons construction, seasonal persistence, environment")
+Still debug-only. Branch `fs3` (worktrees `../ms-fs3-{world,houses,tracks}`), merged into `main`.
+- **Houses:** `lots.ts`, `stories/houses.ts`, `gen/houseFit.ts`; four lots, sale signs, staged drawing flow, resident.
+- **Seasons/calendar:** per-season save data (`seasonal`, `monthly`, `teacher`); Cal month phrases; debug teacher
+  settings (allowed seasons, starting month). **Town View** button. **Snow tracks** (`gen/tracks.ts`, 900 records).
+- **View harness:** `scripts/seasons-views.mjs <outDir>` renders the viewpoint matrix with draw calls (see AGENTS.md).
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit tests; Tier 1 84/84 (35.6 min);
+  frames judged (`.ai/fs3-shots/`, local): sale lots, resident at door, footprints, winter Town View.
+- **Not verified:** Chromebook frame cost; real children's house drawings; real microphone for month phrases.
 
 ## Four Seasons redesign 2026-12-10 (DESIGN_DECISIONS "Plan review: Four Seasons Town redesign")
 User plan (35 sections), accepted as the roadmap; this pass = Phases 1–2, spring A (hanami), winter A–B (mountain,

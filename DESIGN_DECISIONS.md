@@ -1616,14 +1616,6 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
 - Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
   image diffs on every pen move (canvas work and memory cost on school Chromebooks).
 
-## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
-
-### Implementation notes — snow tracks
-
-- Seasons owns one atlas and instanced mesh with a fixed 900-record recycling buffer; nothing is saved or allocated by the ordinary town. Snow cover gates emission and melting, while elapsed time and the weather's eased snowfall intensity fade marks. Month changes, reset and town disposal clear them.
-- Movement distance drives alternating character prints; the Seasons bus samples its fitted axle and wheel-side positions every half metre. Water is excluded except at bridges, and ground patch heights keep the marks close to the surface. Emission beyond 30 metres from the player is skipped.
-- Future cat, bicycle, ski and sled systems can call `SnowTracks.emit` with their world contact position, movement heading, scale or tyre width, and foot side where applicable. Ski and runner marks use paired strips; no future entity is instantiated here.
-
 ## 2026-12-10 — Plan review: bicycle test ride blocked by NPCs (user plan; Claude directly)
 
 Accepted with changes. **Cause:** `runTownActivity` stops every stroller where it stands, and `strollPaused`
@@ -1777,6 +1769,13 @@ town only through the bus collision fix.
 
 ## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
 
+Accepted with changes. Four Seasons stays debug-only (`?debug=1` + toggle; save `ms.seasons.v1`). Built: four
+house lots with For Sale signs and a drawn-house flow (walls, roof, windows, door, resident at the door), per-season
+persistence (`seasonal`, `monthly`, `teacher` in the save), Cal's "I want to go to [month]" practice with teacher
+settings for allowed seasons and starting month, a Town View button, and snow footprints and bus tracks. Rejected:
+exposing the town to ordinary players before approval. The yard kit for built houses, and real children's
+drawings for houses, remain unverified or deferred.
+
 ### Implementation notes — world, calendar, camera
 
 - Cal keeps the first calendar lesson. Subsequent conversations use “I want to go to [month]” and a season question
@@ -1814,7 +1813,67 @@ town only through the bus collision fix.
 - The Seasons debug state exposes lot occupancy, fitting UI stage, door progress and resident crossing counts.
   The Seasons browser spec captures the build and seasonal views with `MS_SHOTS` during controller acceptance.
 
+### Implementation notes — snow tracks
+
+- Seasons owns one atlas and instanced mesh with a fixed 900-record recycling buffer; nothing is saved or allocated by the ordinary town. Snow cover gates emission and melting, while elapsed time and the weather's eased snowfall intensity fade marks. Month changes, reset and town disposal clear them.
+- Movement distance drives alternating character prints; the Seasons bus samples its fitted axle and wheel-side positions every half metre. Water is excluded except at bridges, and ground patch heights keep the marks close to the surface. Emission beyond 30 metres from the player is skipped.
+- Future cat, bicycle, ski and sled systems can call `SnowTracks.emit` with their world contact position, movement heading, scale or tyre width, and foot side where applicable. Ski and runner marks use paired strips; no future entity is instantiated here.
+
 ## Plan review: Four Seasons aesthetic and environmental redesign (2026-12-11)
+
+User plan (24 sections), reviewed by Claude. Accepted with changes. Debug-only like the rest of Four Seasons.
+Builds on the 2026-12-11 construction/persistence pass (houses + signs, Town View, per-season state, snow tracks).
+
+### Budget and evidence (applies to every slice)
+- Draw calls in the default Seasons view: baseline 54–64 (2026-12-10). Ceiling after this whole pass: 80. Each slice
+  reports its own delta from `scripts/seasons-views.mjs` report.json; a slice may add at most +6 to any viewpoint.
+- Static scenery: merge into a few batched meshes per material (vertex colours), instancing for repeats, shared
+  small canvas textures (<= 256 px), no new dynamic lights, no shadow maps. Shaders reuse the shared wind/snow
+  uniforms (`gen/snowCover.ts`, weather wind).
+- Before/after evidence: `scripts/seasons-views.mjs` contact sheets (empty and built presets).
+
+### Player creativity guard (§19) — sharpened
+Premade scenery must never pre-empt something the child is meant to draw. So: no generic sakura, no flower-park
+beds with flower species, no butterflies, no clothing/food stalls, no generic houses, no crops that look like the
+child's future crop drawings (soil beds, rows, irrigation and seedlings only), no decorative mountain. Generic
+background trees (non-sakura), grass, wildflower specks in the lawn, bushes, rocks, reeds, benches, lanterns,
+streetlights are fine.
+
+### Changes to the plan
+- §4 shopping: the clothing store and food vendor do not exist yet (deferred). Dress only the stores that exist
+  (vendor stall area, the bus stop, any existing shop fronts) with noren, awnings, planters, benches; no fake
+  enterable buildings.
+- §4 residential: lots/signs are already built (2026-12-11). Add the yard dressing for built houses (hedge or low
+  stone wall, entrance path from the road, mailbox, potted plants, AC unit, laundry pole) as an instanced kit placed
+  relative to each house's fitted footprint and door; never on the doorway route.
+- §5 river: keep the existing straight playable river and bridges (navigation/collision must not change); make it
+  read as a canal with stone-lined banks, reeds, stones, a scrolling flow shader, ripples; curves only outside the
+  playable bounds.
+- §8/§9 trees: seasonal tree separation of the child's sakura drawing by colour (trunk/branch browns vs blossom
+  colours), blossom -> summer leaves -> autumn mixes -> bare winter branches (existing `bareWinterTree` keeps
+  working), per-instance colour variation; fallback when colours do not separate: keep the silhouette and recolour
+  only the canopy region above the trunk line.
+- §13 snow: separate precipitation from ground cover (accumulation rises while snowing, holds in cold winter
+  weather, melts gradually in warm weather / other seasons, gameplay-fast); cover only upward faces (normal.y).
+- §14 tracks: built 2026-12-11; verify only. Puddle splashes / snow puffs / leaf scatter / breath are optional
+  polish, last.
+- §16 time of day: four presets (morning, day default, golden hour, night) as lighting + sky + emissive presets,
+  set by stories/debug only; no cycle. Night uses emissive windows/streetlights/lanterns, at most 2 real lights.
+- §18 ambient life: birds by the river, an insect or two, residents on benches, sheltering in rain (houses
+  already), reuse existing behaviours. No butterflies (player creation), no weather clothing (clothing store).
+- §24 viewpoints: the harness covers them; the human-facing review uses the contact sheets.
+
+### Slices (router-dispatched, separate worktrees, file ownership)
+- A Ground & composition: terrain variation, borders, bushes/rocks, worn paths, roadside shoulders, kerbs,
+  drainage channels, outer hills (decor only), contact-shadow decals for everything listed in §7.
+- B Districts & river: residential yard kit, shopping dressing, agriculture (raised beds, rows, irrigation,
+  shed, Japanese pipe-frame greenhouse), park (curved paths, benches, open lawn), festival square perimeter
+  (seasonal decorations hook), river/bridges.
+- C Seasonal look: palettes per season (sky, sun colour, ground, foliage), tree transformation, background hills
+  seasonal, mountain colours/base band, seasonal ground decor (petals, leaves, clover).
+- D Weather & time: sky gradients/clouds layers, rain wetness/puddles with gradual drying, snow persistence model,
+  wind coverage (grass, flowers, flags, noren, laundry), time-of-day presets, ambient birds/insects.
+- Integration, evidence and Chromebook draw-call check: controller.
 
 ### Implementation notes — slice B districts and river
 
@@ -1833,3 +1892,15 @@ town only through the bus collision fix.
 - Snow coverage uses the common upward-face shader on solid scenery. Static district geometry shares one
   civic mesh, with separate batches for season tint, wind, the canal surface and instanced details as needed.
   The controller's `seasons-views` matrix measures the per-view draw-call delta against the before-shots.
+
+### Outcome (integration, 2026-12-11)
+
+- Slices A (ground, contact shadows, outer hills), C (season palettes and lighting, distant hills, sakura avenue
+  turning through the seasons, seasonal ground decor), D (sky, puddles and wetness, snow that accumulates, holds
+  and melts, four time-of-day presets via `debugSetTimeOfDay`) and B (districts, canal) were merged on `fs4`.
+  Codex reached its usage limit mid-pass; Claude finished the slices at the user's request.
+- Draw calls (`seasons-views`, A18 Pro): default follow view 66–99 before vs 67–94 after on the same frames; other
+  views within about ±9 apart from frames where walking residents happened to be in view. The 54–64 baseline in
+  the budget predated the houses pass and is superseded.
+- Deferred: the residential yard kit; a debug-panel time-of-day control; birds and insects (§18); frozen canal in
+  winter; splash/puff/leaf effects.
