@@ -1921,11 +1921,14 @@ The three storybooks, their saves, rendering, Reading Time and the Bookstore's s
   V van (car/bus), violin (guitar), vase · W watermelon, whale, window · X box (square), fox, six (digit 6) ·
   Y yo-yo (circle), yacht (sailboat), yak · Z zebra, zipper, zoo. Words from the plan with no recognition support,
   or that clashed (fox is the X word), were replaced. Q is taught as "qu" /kw/. X pages read "X is in box."
-- **Letter sounds are offline clips, never browser TTS.** `scripts/phonics-audio.mjs` renders each phoneme from IPA
-  with AVSpeechSynthesizer (`scripts/phonics-ipa.swift`) into `public/audio/phonics/<letter>.m4a` (0.06–0.48 s,
-  under 8 kB each, loaded one at a time). `say`'s `[[inpt PHON]]` was tried first: macOS 26 ignores it and reads
-  the symbols aloud. A missing clip hides the sound button. **A human must listen to every clip before release**
-  (`scripts/phonics-listen.html`).
+- **Letter sounds are recorded clips, never browser TTS.** They come from Open Letter Sounds
+  (https://github.com/purplecomputerorg/openlettersounds, `sounds/en-us/marin`, CC0 1.0, every clip reviewed by a
+  person): short vowels, hard C/G, Q /kw/, X /ks/, stops without an added vowel, held continuants.
+  `scripts/phonics-audio.mjs <folder>` pads each with 150 ms of silence in front (Safari dropped the start of short
+  clips) and converts it to `public/audio/phonics/<letter>.m4a` (244 kB in all, loaded one at a time). The user
+  listened in Safari and Chrome and accepted them. Rejected: macOS `say` phoneme mode (ignored on macOS 26) and
+  AVSpeechSynthesizer IPA clips (consonants robotic; looping and doubling them sounded worse). A missing clip hides
+  the sound button.
 - **Flow.** Letter card (name and sound replay at no cost, three illustrated words with the letter highlighted and
   a speaker each) → say the whole word (existing ask, credible-speech gate and mic-off tap path unchanged; never an
   isolated phoneme) → draw it (shared `drawFor` loop with a `GuidedDrawingTarget`; non-strict; free words use the

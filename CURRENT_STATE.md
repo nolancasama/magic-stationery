@@ -5,13 +5,13 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-11 debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
-## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book") — not yet on main
+## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book") — live on main
 Worktree `../ms-abc-book`, branch `abc-book` (commit 05d09b6, main merged in). Codex started it, the user paused
-it, Claude finished it while Codex was at its usage limit. Not pushed: waiting for Tier 1 and the listening check.
+it, Claude finished it while Codex was at its usage limit. Merged into main and pushed 2026-12-11.
 - **What:** the Bookstore chooser gains "My Alphabet Book" (n/26) → volume chooser A–G, H–N, O–T, U–Z (any order,
   "3/7" progress) + golden A–Z book after all four. Per letter: card with name + sound replays, three words with the
   letter highlighted and a speaker each → say the word (existing ask; mic-off tap path) → draw it → page saved at
@@ -23,17 +23,14 @@ it, Claude finished it while Codex was at its usage limit. Not pushed: waiting f
   `DrawSpec.reference` / `promptJa`; `judgeWord` in `recognition/policy.ts`; 78 `abc:<word>` phrases in
   `speech/phrases.ts`; `alphabetBookSlots` + upper ledge in `world/areas/bookstore.ts`; save
   `postgame.bookstore.alphabet` (old saves get defaults).
-- **Letter sounds:** `scripts/phonics-audio.mjs` renders IPA with AVSpeechSynthesizer (`scripts/phonics-ipa.swift`)
-  into `public/audio/phonics/*.m4a` (0.06–0.48 s, < 8 kB). `say`'s `[[inpt PHON]]` is ignored on macOS 26.
+- **Letter sounds:** Open Letter Sounds clips (CC0, purplecomputerorg/openlettersounds), padded and converted by
+  `scripts/phonics-audio.mjs <folder>` into `public/audio/phonics/*.m4a`. User listened and accepted (2026-12-11).
 - **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit 1082 incl. 9 alphabet tests (all
   targets exist in the real sketch/glyph models); `alphabetBook.spec` 2/2 (1.6 min); screenshots judged
   (`.ai/abc-shots/`, local): card, draw prompt, finished page, Reading Time, browse buttons, chooser, golden book.
   Tier 1 84/86 (37.1 min); the two were known intermittents (market `enter:fallback:penny`, town Taro) and
   passed alone (market + town 6/6).
-- **Letter sounds rejected by the user (2026-12-11):** synthetic consonants sound robotic. Free redistributable
-  phonics recordings were not found. Options offered: the user records the 26 sounds (recording page), a Premium
-  Mac voice, or release with the sound button hidden (missing clips hide it). Undecided.
-- **Not verified:** a human listening pass over the 26 clips (`open scripts/phonics-listen.html`); real children's
+- **Not verified:** real children's
   drawings for the free words; real microphone for the word phrases; Chromebook cost of the page textures.
 - **Known look:** one word page per spread, so the right-hand page is blank in Reading Time and browsing.
 
@@ -694,9 +691,8 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
-- (2026-12-11) Alphabet Book: read the Tier 1 result; the user listens to the 26 letter sounds
-  (`open scripts/phonics-listen.html` in `../ms-abc-book`); fix any clip (IPA map in `scripts/phonics-audio.mjs`,
-  rerun it); then merge `abc-book` into main and push.
+- (2026-12-11) Alphabet Book on a Chromebook: make one volume with a finger and the microphone; check the letter sound
+  plays on the first tap.
 - (2026-12-11) Four Seasons follow-ups (debug-only): residential yard kit, time-of-day debug-panel control, birds and
   insects, frozen canal in winter.
 - (2026-12-09) On a Chromebook: on an unrecognised drawing, press Finish 10 times (no help button, calm bubble).
