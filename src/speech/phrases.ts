@@ -7,6 +7,7 @@
  * "for you" heard as "foryou" still count.
  */
 import type { travelMonthPhrase } from "../seasons/calendar.ts";
+import { ALPHABET_LETTERS } from "../game/alphabet/letters.ts";
 
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
 type ToyPhraseId =
@@ -24,6 +25,9 @@ type ToyPhraseId =
   | "stop";
 /** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
 type GraphicsPhraseId = "whatColourDoYouWant" | "youreWelcome";
+/** My Alphabet Book: one phrase per word choice ("apple"), whole words only. */
+export type AlphabetPhraseId = `abc:${string}`;
+export const alphabetPhraseId = (word: string): AlphabetPhraseId => `abc:${word}`;
 /** Four Seasons Town phrases, used by the debug expansion. */
 type SeasonsPhraseId =
   | ReturnType<typeof travelMonthPhrase>
@@ -82,6 +86,7 @@ export type PhraseId =
   | ToyPhraseId
   | GraphicsPhraseId
   | SeasonsPhraseId
+  | AlphabetPhraseId
   | "doYouHavePen"
   | "doYouHavePencil"
   | "yesIDo"
@@ -179,6 +184,19 @@ const WALK = ["walk", "walks", "walked", "walking", "wok", "work", "woke", "wak"
 const TURN = ["turn", "turns", "turned", "turning", "tern", "torn", "term", "tan", "tarn", "ton", "tone", "town", "learn", "earn", "burn", "fern", "churn"];
 const STOP = ["stop", "stops", "stopped", "stopping", "stap", "s top", "stomp", "stock", "stuff", "stab", "stub", "shop", "top", "spot"];
 const PLAY = ["play","plays", "played", "pray", "pre", "plate", "blay", "player", "lets play", "let's play"];
+
+function alphabetPhrases(): Record<AlphabetPhraseId, Phrase> {
+  const out: Record<AlphabetPhraseId, Phrase> = {};
+  for (const letter of ALPHABET_LETTERS) {
+    for (const choice of letter.choices) {
+      const id = alphabetPhraseId(choice.word);
+      const plain = choice.word.replace(/-/g, "");
+      const forms = new Set([plain, `${plain}s`, `${plain}es`, plain.replace(/s$/, "")]);
+      out[id] = { id, en: choice.word, ja: choice.ja, keys: [[...forms]] };
+    }
+  }
+  return out;
+}
 
 function travelMonth(id: ReturnType<typeof travelMonthPhrase>, month: string, number: number, aliases: string[] = []): Phrase {
   return { id, en: `I want to go to ${month}.`, ja: `${number}がつに いきたいです。`, keys: [WANT, [month.toLowerCase(), ...aliases]] };
@@ -368,6 +386,7 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     keys: [YOU, ["can", "kan"], ["ski", "skiing", "skis", "skee", "sky"], ["winter", "wintertime"]],
     forbid: ["can't", "cant", "cannot", "not", "summer", "spring", "autumn", "fall"],
     distractors: ["itsWinter", "iWantSnow"]
-  }
+  },
   // ---- end Four Seasons Town
+  ...alphabetPhrases()
 };

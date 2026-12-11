@@ -1,21 +1,22 @@
-// Run with Node on a Mac with a local US English voice that supports MacinTalk
-// phoneme input. PHONICS_VOICE can select a different installed voice.
+// Run with Node on macOS. Each phoneme is rendered offline from IPA with AVSpeechSynthesizer
+// (scripts/phonics-ipa.swift); `say`'s [[inpt PHON]] mode is ignored on macOS 26.
+// PHONICS_VOICE can name an installed voice identifier (default: the system en-US voice).
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/SpeechSynthesisProgrammingGuide/Phonemes/Phonemes.html
+// IPA per letter: short vowels, stops without an added vowel, Q as /kw/, X as /ks/.
 const phonemes = {
-  a: "AE", b: "b", c: "k", d: "d", e: "EH", f: "f", g: "g",
-  h: "h", i: "IH", j: "J", k: "k", l: "l", m: "m", n: "n",
-  o: "AA", p: "p", q: "kw", r: "r", s: "s", t: "t", u: "UX",
-  v: "v", w: "w", x: "ks", y: "y", z: "z",
+  a: "æ", b: "b", c: "k", d: "d", e: "ɛ", f: "f", g: "g",
+  h: "h", i: "ɪ", j: "dʒ", k: "k", l: "l", m: "m", n: "n",
+  o: "ɑ", p: "p", q: "kw", r: "r", s: "s", t: "t", u: "ʌ",
+  v: "v", w: "w", x: "ks", y: "j", z: "z",
 };
 
 const sampleRate = 22050;
-const voice = process.env.PHONICS_VOICE ?? "Fred";
+const voice = process.env.PHONICS_VOICE ?? "";
 const out = fileURLToPath(new URL("../public/audio/phonics/", import.meta.url));
 
 /** Trim silence in afconvert's mono 16-bit WAV, keeping 25 ms at each edge. */
@@ -37,7 +38,7 @@ function trimWave(path, letter) {
       first = Math.min(first, sample);
       last = sample + 2;
     }
-    if (first >= last) throw new Error(`say produced no audible samples for ${letter.toUpperCase()} (voice: ${voice})`);
+    if (first >= last) throw new Error(`the voice produced no audible samples for ${letter.toUpperCase()} (voice: ${voice})`);
 
     const margin = Math.round(sampleRate * 0.025) * 2;
     const kept = wave.subarray(Math.max(start, first - margin), Math.min(end, last + margin));
@@ -54,11 +55,13 @@ if (process.platform !== "darwin") throw new Error("Generating phonics clips req
 
 const work = mkdtempSync(join(tmpdir(), "ms-phonics-"));
 try {
+  const renderer = join(work, "phonics-ipa");
+  execFileSync("swiftc", ["-O", "-o", renderer, fileURLToPath(new URL("./phonics-ipa.swift", import.meta.url))]);
   for (const [letter, phoneme] of Object.entries(phonemes)) {
-    const raw = join(work, `${letter}.aiff`);
+    const raw = join(work, `${letter}.caf`);
     const wave = join(work, `${letter}.wav`);
     const clip = join(work, `${letter}.m4a`);
-    execFileSync("say", ["-v", voice, "-o", raw, `[[inpt PHON]] ${phoneme} [[inpt TEXT]]`]);
+    execFileSync(renderer, [phoneme, raw, ...(voice ? [voice] : [])]);
     execFileSync("afconvert", ["-f", "WAVE", "-d", `LEI16@${sampleRate}`, "-c", "1", raw, wave]);
     trimWave(wave, letter);
     execFileSync("afconvert", ["-f", "m4af", "-d", "aac ", "-c", "1", "-b", "48000", "--no-filler", wave, clip]);

@@ -27,6 +27,10 @@ export interface DrawSpec {
   /** Report the help level reached by a voluntary Hint press. */
   onHint?: (level: number) => void;
   example: Drawing | null;
+  /** Emoji/glyph shown by Hint when there is no example drawing (word picture books). */
+  reference?: string;
+  /** Replaces the default Japanese title ("「X」を かこう！"). */
+  promptJa?: string;
   /** Star the crayon the customer asked for (after a wrong colour). */
   starColor?: string | null;
   /** Start with this crayon selected. */
@@ -316,7 +320,7 @@ export class DrawPanel {
       : cw
         ? `Draw a <span style="color:${cw.hex}">${cw.en}</span> <span class="word">${spec.word}</span>!`
         : `Draw ${spec.wordWithArticle.replace(spec.word, `<span class="word">${spec.word}</span>`)}!`;
-    this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : `「${spec.ja}」を かこう！`) : "";
+    this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : spec.promptJa ?? `「${spec.ja}」を かこう！`) : "";
     this.veil.classList.remove("hidden");
     const paper = spec.paper;
     this.wrap.style.background = paper ? paper.color : "";
@@ -762,8 +766,20 @@ export class DrawPanel {
   setHelp(level: number) {
     this.help = Math.max(this.help, Math.min(2, level));
     const ex = this.spec?.example;
-    this.example.classList.toggle("hidden", this.help < 1 || !ex);
+    const ref = ex ? undefined : this.spec?.reference;
+    this.example.classList.toggle("hidden", this.help < 1 || (!ex && !ref));
     if (ex && this.help >= 1) renderDrawing(ex, { size: 300, color: "#5a4fcf", lineWidth: 9, pad: 28 }, this.exampleCanvas);
+    else if (ref && this.help >= 1) {
+      const c = this.exampleCanvas;
+      c.width = c.height = 300;
+      const g = c.getContext("2d")!;
+      g.clearRect(0, 0, 300, 300);
+      g.font = "190px system-ui, 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillStyle = "#5a4fcf";
+      g.fillText(ref, 150, 162);
+    }
     this.drawStencil();
   }
 

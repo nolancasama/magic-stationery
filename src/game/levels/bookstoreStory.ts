@@ -20,10 +20,12 @@ import type { Game } from "../game.ts";
 import { storyProgressDefaults, type StoryArtId, type StoryId } from "../postgame.ts";
 import { BookBrowser } from "../story/browse.ts";
 import { childStoryBook, spreadOf } from "../story/bookTextures.ts";
-import { renderTitlePage, STORY_PAGE_SIZE } from "../story/compose.ts";
+import { renderPictureBookCover, renderTitlePage, STORY_PAGE_SIZE } from "../story/compose.ts";
+import { COMPLETE_ALPHABET } from "../alphabet/letters.ts";
 import { defaultPage, type Story } from "../story/lostBalloon.ts";
 import { STORIES, storyById } from "../story/registry.ts";
 import { shopMenu } from "../toys/shopMenu.ts";
+import { alphabetActivity, showAlphabetShelf } from "../alphabet/alphabetBook.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const L = bookstoreLayout;
@@ -44,12 +46,12 @@ let debugGame: Game | null = null;
 function store(g: Game, story: Story) {
   return g.save.postgame.bookstore.stories[story.id] ??= storyProgressDefaults();
 }
-function save(g: Game) {
+export function save(g: Game) {
   if (g.persist()) g.markDrawingSaved();
   else g.hud.say("We couldn't save. You can keep going!", "ほぞん できなかったよ。");
 }
 
-function workSpot(area: BookstoreArea): Spot {
+export function workSpot(area: BookstoreArea): Spot {
   const s = L.workSeat;
   return { id: "bookWork", hotspot: new THREE.Mesh(), marker: v(s.x, 1.3, s.z - 0.8), stand: { x: s.x + 0.7, z: s.z }, view: area.views.work };
 }
@@ -142,7 +144,7 @@ function ensureKids(): Character[] {
   return kids;
 }
 
-function showShelfBook(g: Game, area: BookstoreArea) {
+export function showShelfBook(g: Game, area: BookstoreArea) {
   for (const book of shelfBooks.values()) { book.root.removeFromParent(); book.dispose(); }
   shelfBooks.clear();
   for (const [index, story] of STORIES.entries()) {
@@ -157,6 +159,7 @@ function showShelfBook(g: Game, area: BookstoreArea) {
     root.rotation.set(Math.PI / 2 - 0.18, 0, 0);
     area.scene.add(root);
   }
+  showAlphabetShelf(g, area);
 }
 
 async function turn(book: StoryBook, reader: Character, sheet: number, forward = true, seconds = 1.15) {
@@ -177,14 +180,24 @@ async function turn(book: StoryBook, reader: Character, sheet: number, forward =
   reader.reachTarget = null;
 }
 
-/** Reading Time: the children gather, Ms. Shiori reads the child's own book aloud. */
-async function readingTime(g: Game, area: BookstoreArea, story: Story) {
-  if (readingNow) return;
+export interface ReadAloudPage {
+  spread: number;
+  en: string;
+  ja?: string;
+  /** A child's reaction after the line. */
+  react?: { en: string; ja: string; emote: "surprised" | "point" };
+  /** Played together with the line (the bird flying off the last page). */
+  during?: () => Promise<unknown>;
+}
+
+/** Reading Time: the children gather and Ms. Shiori reads the child's own book aloud. */
+export async function readAloud(g: Game, area: BookstoreArea, book: StoryBook, title: readonly [string, string],
+  pages: readonly ReadAloudPage[], praise: readonly [string, string], after?: () => Promise<void>) {
+  if (readingNow) { book.dispose(); return; }
   readingNow = true;
   phase = "reading";
   const reader = g.cast.shiori;
   const children = ensureKids();
-  const book = childStoryBook(store(g, story), 0.36, story);
   readingBook = book;
   try {
     await g.say("shiori", "It's reading time!", "よみきかせの じかんだよ！");
@@ -223,23 +236,17 @@ async function readingTime(g: Game, area: BookstoreArea, story: Story) {
     area.scene.add(book.root);
     g.focus(READ_VIEW);
     await animate(0.9, (k) => book.openCover(ease.inOut(k)));
-    await g.say("shiori", story.title, story.titleJa);
+    await g.say("shiori", title[0], title[1]);
     let shown = 0;
-    for (let i = 0; i < story.pages.length; i++) {
-      const spread = spreadOf(i, story);
-      while (shown < spread) { await turn(book, reader, shown); shown++; }
+    for (const [i, page] of pages.entries()) {
+      while (shown < page.spread) { await turn(book, reader, shown); shown++; }
       readingPage = i + 1;
-      const scene = story.pages[i];
-      if (story.id === "catAndBird.v1" && i === story.pages.length - 1) {
-        try {
-          await Promise.all([g.say("shiori", scene.sentence, scene.guidance), animate(2.5, (t) => { birdFlight = t; book.setBirdFlight(t); })]);
-        } finally { birdFlight = null; book.setBirdFlight(null); }
-      } else await g.say("shiori", scene.sentence, scene.guidance);
-      const react = story.id === "lostBalloon.v1" && i === 2 ? ["Oh no!", "あっ！"] : i === 3 ? ["Look!", "みて！"] : null;
-      if (react) {
+      if (page.during) await Promise.all([g.say("shiori", page.en, page.ja), page.during()]);
+      else await g.say("shiori", page.en, page.ja);
+      if (page.react) {
         const c = children[i % children.length];
-        c.emote(i === 2 ? "surprised" : "point", 1.4);
-        g.hud.say(react[0], react[1], 1400);
+        c.emote(page.react.emote, 1.4);
+        g.hud.say(page.react.en, page.react.ja, 1400);
         await wait(0.9);
       }
     }
@@ -250,19 +257,10 @@ async function readingTime(g: Game, area: BookstoreArea, story: Story) {
     audio.fanfare();
     g.hud.say("I like this book!", "この えほん だいすき！", 1800);
     await g.say("shiori", "What a wonderful book!", "すてきな えほんだね！");
-    g.hud.say("We love your story!", "おはなし だいすき！", 1800);
+    g.hud.say(praise[0], praise[1], 1800);
     await wait(1.2);
     await g.say("shiori", "Thank you!", "ありがとう！");
-    if (!g.save.postgame.bookstore.restored) {
-      g.save.postgame.bookstore.restored = true;
-      save(g);
-      g.dialogue.hide();
-      g.updateRoomHud();
-      g.focus(area.views.overview);
-      audio.magic();
-      await area.restore();
-      g.hud.say("The Bookstore is full of colour again!", "ほんやさんに いろが もどったよ！", 2600);
-    }
+    await after?.();
   } finally {
     reader.reachTarget = null;
     reader.reachHand = "right";
@@ -285,10 +283,34 @@ async function readingTime(g: Game, area: BookstoreArea, story: Story) {
   }
 }
 
-/** Look through the book: the same 3D book, turned by the child. */
-async function browse(g: Game, area: BookstoreArea, story: Story) {
-  phase = "browsing";
+async function readingTime(g: Game, area: BookstoreArea, story: Story) {
+  if (readingNow) return;
+  const last = story.pages.length - 1;
   const book = childStoryBook(store(g, story), 0.36, story);
+  const pages = story.pages.map((scene, i): ReadAloudPage => ({
+    spread: spreadOf(i, story), en: scene.sentence, ja: scene.guidance,
+    react: story.id === "lostBalloon.v1" && i === 2 ? { en: "Oh no!", ja: "あっ！", emote: "surprised" }
+      : i === 3 ? { en: "Look!", ja: "みて！", emote: "point" } : undefined,
+    during: story.id === "catAndBird.v1" && i === last
+      ? () => animate(2.5, (t) => { birdFlight = t; book.setBirdFlight(t); }).finally(() => { birdFlight = null; book.setBirdFlight(null); })
+      : undefined
+  }));
+  await readAloud(g, area, book, [story.title, story.titleJa], pages, ["We love your story!", "おはなし だいすき！"], async () => {
+    if (g.save.postgame.bookstore.restored) return;
+    g.save.postgame.bookstore.restored = true;
+    save(g);
+    g.dialogue.hide();
+    g.updateRoomHud();
+    g.focus(area.views.overview);
+    audio.magic();
+    await area.restore();
+    g.hud.say("The Bookstore is full of colour again!", "ほんやさんに いろが もどったよ！", 2600);
+  });
+}
+
+/** Look through the book: the same 3D book, turned by the child. */
+export async function browseBook(g: Game, area: BookstoreArea, book: StoryBook, pageControls?: (spread: number) => HTMLElement | null) {
+  phase = "browsing";
   book.root.position.set(STAND.x, STAND.y, STAND.z);
   book.root.rotation.set(0.62, 0, 0);
   area.scene.add(book.root);
@@ -296,7 +318,7 @@ async function browse(g: Game, area: BookstoreArea, story: Story) {
   try {
     await new Promise<void>((done) => {
       // The browser opens the cover itself; Close turns back and shuts it, then hands back.
-      const browser: BookBrowser = new BookBrowser({ book, container: g.ui, canvas: g.engine.renderer.domElement, onClose: () => { browser.dispose(); done(); } });
+      const browser: BookBrowser = new BookBrowser({ book, container: g.ui, canvas: g.engine.renderer.domElement, pageControls, onClose: () => { browser.dispose(); done(); } });
       browsing = browser;
     });
   } finally {
@@ -305,6 +327,10 @@ async function browse(g: Game, area: BookstoreArea, story: Story) {
     book.dispose();
     g.focus(area.views.overview);
   }
+}
+
+function browse(g: Game, area: BookstoreArea, story: Story) {
+  return browseBook(g, area, childStoryBook(store(g, story), 0.36, story));
 }
 
 export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<void> {
@@ -316,7 +342,14 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
       g.focus(area.views.display);
       selectedStory = null;
       phase = "chooser";
-      const id = await shopMenu<StoryId>(g.ui, ["Choose a story", "おはなしを えらぼう"], STORIES.map((story) => {
+      const alphabet = g.save.postgame.bookstore.alphabet;
+      const letters = Object.keys(alphabet.pages).length;
+      const alphabetCover = document.createElement("canvas");
+      alphabetCover.width = 116;
+      alphabetCover.height = 155;
+      renderPictureBookCover(alphabetCover.getContext("2d")!, { ...COMPLETE_ALPHABET, title: "My Alphabet Book", titleJa: "ABCの えほん" },
+        { ...STORY_PAGE_SIZE, scale: alphabetCover.width / STORY_PAGE_SIZE.w });
+      const id = await shopMenu<StoryId | "alphabet">(g.ui, ["Choose a story", "おはなしを えらぼう"], [...STORIES.map((story) => {
         const progress = g.save.postgame.bookstore.stories[story.id];
         const started = !!progress && (Object.keys(progress.art).length > 0 || progress.pages.some((p) => p.done));
         const status = progress?.finished ? ["Finished", "できた！"] : started ? ["In progress", "つづきから"] : ["Start", "はじめる"];
@@ -328,8 +361,13 @@ export async function bookstoreActivity(g: Game, area: BookstoreArea): Promise<v
           { ...STORY_PAGE_SIZE, scale: cover.width / STORY_PAGE_SIZE.w });
         return { value: story.id, test: `book-story-${story.id}`, picture: cover, swatch: story.coverColor ?? "#36766a",
           label: [`${story.title} — ${status[0]}`, `${story.titleJa}　${status[1]}`] as const };
-      }), { cancel: ["Back to the room", "へやに もどる"] });
+      }), { value: "alphabet" as const, test: "book-alphabet", picture: alphabetCover, swatch: COMPLETE_ALPHABET.coverColor,
+        label: [`My Alphabet Book — ${letters}/26`, `ABCの えほん　${letters}/26`] as const }], { cancel: ["Back to the room", "へやに もどる"] });
       if (!id) return;
+      if (id === "alphabet") {
+        if (await alphabetActivity(g, area) === "room") return;
+        continue;
+      }
       selectedStory = id;
       const story = storyById(id);
       const bs = store(g, story);

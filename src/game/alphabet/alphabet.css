@@ -1,0 +1,14 @@
+.abc-card { width: min(820px, calc(100vw - 32px)); }
+.abc-letter { font-size: clamp(64px, 12vh, 104px); font-weight: 900; line-height: 1; letter-spacing: .04em; color: #b43b27; }
+.abc-sounds { display: flex; gap: 10px; justify-content: center; margin: 10px 0 14px; }
+.abc-card h2 { margin-bottom: 12px; }
+.abc-choices { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.abc-choice-card { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.toy-menu button.abc-choice { min-width: 170px; min-height: 150px; padding: 8px 12px; }
+.abc-picture { display: block; font-size: 56px; line-height: 1.15; }
+.abc-word { display: block; font-size: 26px; }
+.abc-word b { color: #b43b27; }
+.toy-menu button.abc-speaker, .abc-browse-buttons button { min-width: 64px; min-height: 46px; font-size: 16px; }
+.abc-browse-buttons { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.toy-menu > canvas.abc-pop { width: 260px; border-radius: 10px; box-shadow: 0 4px 14px #0003; animation: abc-pop .55s cubic-bezier(.3, 1.5, .5, 1) both; }
+@keyframes abc-pop { from { transform: scale(.35); opacity: 0; } to { transform: scale(1); opacity: 1; } }

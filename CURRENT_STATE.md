@@ -9,6 +9,13 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
+## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book")
+Worktree `../ms-abc-book`, branch `abc-book`. Started by Codex, paused, finished by Claude (Codex usage limit).
+- Bookstore chooser gains "My Alphabet Book" → four volumes + golden A–Z book; code in `src/game/alphabet/`.
+- Letter sounds: offline IPA clips in `public/audio/phonics/` from `scripts/phonics-audio.mjs` (macOS).
+- **Not verified:** a human listening pass over the 26 clips (`scripts/phonics-listen.html`); real children's drawings
+  for free words; real microphone for the 78 word phrases; Chromebook cost of the alphabet page textures.
+
 ## Bike blocked by NPCs fix 2026-12-10 (DESIGN_DECISIONS "Plan review: bicycle test ride blocked by NPCs")
 User plan, accepted with changes; Claude directly. A child stopped in the lane by the activity held the test ride
 for ever. Now the lane and the camera's side of the road are cleared onto the north pavement before Hana gets on.

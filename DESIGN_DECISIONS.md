@@ -1904,3 +1904,40 @@ streetlights are fine.
   the budget predated the houses pass and is superseded.
 - Deferred: the residential yard kit; a debug-panel time-of-day control; birds and insects (§18); frozen canal in
   winter; splash/puff/leaf effects.
+
+## Plan review: My Alphabet Book (2026-12-11)
+
+Accepted with changes. A fourth Bookstore entry, "My Alphabet Book", opens a volume chooser (A–G 7, H–N 7,
+O–T 6, U–Z 6, any order; progress such as "A–G 3/7" on each cover). Finishing all four unlocks a golden A–Z book.
+The three storybooks, their saves, rendering, Reading Time and the Bookstore's story-based restoration and
+0/3 counter are unchanged.
+
+- **Word list.** Each word has recognition support or uses the forgiving minimum-ink path: A apple, alligator
+  (crocodile), ant · B ball, bear, banana · C cat, car, cake · D dog, duck, donut · E egg, elephant, envelope ·
+  F fish, frog, flower · G grapes, guitar, goat · H hat, house, horse · I insect (bee/butterfly), igloo, ink ·
+  J juice (cup/mug), jet (airplane), jellyfish · K kangaroo, key, kite · L lion, leaf, lollipop · M monkey, moon, mouse ·
+  N nest, nose, nine (digit 9) · O octopus, ostrich, ox · P pig, pen, penguin · Q queen, quilt, quail ·
+  R rabbit, rainbow, robot · S sun, snake, sandwich · T tiger, turtle (sea turtle), table · U umbrella, up, underwear ·
+  V van (car/bus), violin (guitar), vase · W watermelon, whale, window · X box (square), fox, six (digit 6) ·
+  Y yo-yo (circle), yacht (sailboat), yak · Z zebra, zipper, zoo. Words from the plan with no recognition support,
+  or that clashed (fox is the X word), were replaced. Q is taught as "qu" /kw/. X pages read "X is in box."
+- **Letter sounds are offline clips, never browser TTS.** `scripts/phonics-audio.mjs` renders each phoneme from IPA
+  with AVSpeechSynthesizer (`scripts/phonics-ipa.swift`) into `public/audio/phonics/<letter>.m4a` (0.06–0.48 s,
+  under 8 kB each, loaded one at a time). `say`'s `[[inpt PHON]]` was tried first: macOS 26 ignores it and reads
+  the symbols aloud. A missing clip hides the sound button. **A human must listen to every clip before release**
+  (`scripts/phonics-listen.html`).
+- **Flow.** Letter card (name and sound replay at no cost, three illustrated words with the letter highlighted and
+  a speaker each) → say the whole word (existing ask, credible-speech gate and mic-off tap path unchanged; never an
+  isolated phoneme) → draw it (shared `drawFor` loop with a `GuidedDrawingTarget`; non-strict; free words use the
+  minimum-ink rule while the Finish-spam detector and Finish with Help still apply; Hint shows the word's picture
+  when there is no example drawing) → the page is saved at once → it pops in and is read aloud → Next / Stop.
+  Change a page replaces the old art only when the new drawing is accepted.
+- **Save.** `postgame.bookstore.alphabet` `{ pages: { [letter]: { word, art } }, completeCelebrated }`, sanitized on
+  load (unknown letters/words and invalid art dropped); old saves get defaults. Volume progress and the unlock are
+  derived from the pages, with no stored counters.
+- **Books.** One word page per spread (`childPictureBook`), finished volumes and the golden book on the display's
+  new upper ledge (`alphabetBookSlots`), Reading Time through the shared `readAloud` (extracted from the story
+  Reading Time without behaviour change), browse with letter name / sound / word / sentence buttons.
+- **Extensibility.** `WordPictureBook` / `WordPicturePage` in `alphabet/letters.ts`; a later picture book is a data
+  file plus registration. Not built.
+- Rejected: four separate chooser entries (crowds the story chooser); TTS letter sounds; stored volume counters.
