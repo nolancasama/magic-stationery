@@ -9,12 +9,29 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
-## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book")
-Worktree `../ms-abc-book`, branch `abc-book`. Started by Codex, paused, finished by Claude (Codex usage limit).
-- Bookstore chooser gains "My Alphabet Book" → four volumes + golden A–Z book; code in `src/game/alphabet/`.
-- Letter sounds: offline IPA clips in `public/audio/phonics/` from `scripts/phonics-audio.mjs` (macOS).
-- **Not verified:** a human listening pass over the 26 clips (`scripts/phonics-listen.html`); real children's drawings
-  for free words; real microphone for the 78 word phrases; Chromebook cost of the alphabet page textures.
+## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book") — not yet on main
+Worktree `../ms-abc-book`, branch `abc-book` (commit 05d09b6, main merged in). Codex started it, the user paused
+it, Claude finished it while Codex was at its usage limit. Not pushed: waiting for Tier 1 and the listening check.
+- **What:** the Bookstore chooser gains "My Alphabet Book" (n/26) → volume chooser A–G, H–N, O–T, U–Z (any order,
+  "3/7" progress) + golden A–Z book after all four. Per letter: card with name + sound replays, three words with the
+  letter highlighted and a speaker each → say the word (existing ask; mic-off tap path) → draw it → page saved at
+  once, pops in, read aloud → Next / Stop. Finished volumes: celebration, upper display ledge, Reading Time;
+  shelf menu Read again / Browse (letter name, sound, word, sentence buttons) / Change a page.
+- **Code:** `src/game/alphabet/` (`letters.ts` data + `WordPictureBook` types, `progress.ts` save/derived progress,
+  `phonics.ts` lazy clip loader, `alphabetBook.ts` flow + `alphabetDebug`). Shared changes: `readAloud` / `browseBook`
+  extracted in `bookstoreStory.ts` (story behaviour unchanged); `GuidedDrawingTarget` in `Game.drawFor`;
+  `DrawSpec.reference` / `promptJa`; `judgeWord` in `recognition/policy.ts`; 78 `abc:<word>` phrases in
+  `speech/phrases.ts`; `alphabetBookSlots` + upper ledge in `world/areas/bookstore.ts`; save
+  `postgame.bookstore.alphabet` (old saves get defaults).
+- **Letter sounds:** `scripts/phonics-audio.mjs` renders IPA with AVSpeechSynthesizer (`scripts/phonics-ipa.swift`)
+  into `public/audio/phonics/*.m4a` (0.06–0.48 s, < 8 kB). `say`'s `[[inpt PHON]]` is ignored on macOS 26.
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit 1082 incl. 9 alphabet tests (all
+  targets exist in the real sketch/glyph models); `alphabetBook.spec` 2/2 (1.6 min); screenshots judged
+  (`.ai/abc-shots/`, local): card, draw prompt, finished page, Reading Time, browse buttons, chooser, golden book.
+  Tier 1 running at the time of writing (log `.ai/e2e-abc-tier1.log`).
+- **Not verified:** a human listening pass over the 26 clips (`open scripts/phonics-listen.html`); real children's
+  drawings for the free words; real microphone for the word phrases; Chromebook cost of the page textures.
+- **Known look:** one word page per spread, so the right-hand page is blank in Reading Time and browsing.
 
 ## Bike blocked by NPCs fix 2026-12-10 (DESIGN_DECISIONS "Plan review: bicycle test ride blocked by NPCs")
 User plan, accepted with changes; Claude directly. A child stopped in the lane by the activity held the test ride
@@ -673,6 +690,11 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-11) Alphabet Book: read the Tier 1 result; the user listens to the 26 letter sounds
+  (`open scripts/phonics-listen.html` in `../ms-abc-book`); fix any clip (IPA map in `scripts/phonics-audio.mjs`,
+  rerun it); then merge `abc-book` into main and push.
+- (2026-12-11) Four Seasons follow-ups (debug-only): residential yard kit, time-of-day debug-panel control, birds and
+  insects, frozen canal in winter.
 - (2026-12-09) On a Chromebook: on an unrecognised drawing, press Finish 10 times (no help button, calm bubble).
   Then genuinely change the drawing twice (help button appears), and use "Finish with Help". Repeat with
   a two-character number and with a finger on the touchscreen.
