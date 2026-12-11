@@ -9,6 +9,7 @@ import { HOUSE_LOTS } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
 import { bareTreeDrawing, houseLayers, juiceDrawing, mountainDrawing, riceBallDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing, windDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
+import { followsPlayer } from "../support/seasonsCamera.ts";
 
 type SeasonsState = ReturnType<NonNullable<Game["seasons"]>["state"]>;
 type TestWindow = Omit<Window, "__ms"> & {
@@ -254,9 +255,25 @@ test.describe("optional residential lots", () => {
         const { player } = (window as unknown as TestWindow).__ms.game;
         player.stop(); player.place((minX + maxX) / 2, maxZ + 3.1);
       }, plot);
+      // The follow goal is updated on the next frame after place(), so the previous
+      // goal can still look settled immediately after teleporting the player.
+      await expect.poll(async () => {
+        const goal = await page.evaluate(() => {
+          const { engine } = (window as unknown as TestWindow).__ms.game;
+          return { x: engine.goalLook.x, z: engine.goalLook.z };
+        });
+        return followsPlayer(goal, { x: (plot.minX + plot.maxX) / 2, z: plot.maxZ + 3.1 });
+      },
+      ready("the follow camera targets the player at the lot")).toBe(true);
       await settledCamera(page);
       await expect.poll(async () => (await state(page)).seasons?.houseTargets[0], ready("the lot target is in view")).toBeTruthy();
-      return (await state(page)).seasons!.houseTargets[0]!;
+      const target = (await state(page)).seasons!.houseTargets[0]!;
+      if (!(await lot()).built) await expect.poll(() => page.evaluate(({ x, y }) => {
+        const { engine } = (window as unknown as TestWindow).__ms.game;
+        const root = engine.scene.getObjectByName("seasons-land-for-sale-0");
+        return !!root && document.elementFromPoint(x, y) === engine.canvas && !!engine.pick(x, y, [root]);
+      }, target), ready("the lot target reaches the sign on the scene canvas")).toBe(true);
+      return target;
     }
 
     const sale = await faceLot();
