@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
 import {
   completeMission, FIRST_SEASON_MISSIONS, loadSeasonsSave, resetSeasonsSave, sanitizeSeasonsSave,
-  SEASONS_SAVE_KEY, seasonsDefaults, writeSeasonsSave
+  SEASONS_SAVE_KEY, seasonsDefaults, sanitizeStories, writeSeasonsSave
 } from "./save.ts";
 
 const ART: Art = { w: 12, h: 8, lw: 2, strokes: [{ c: "#314159", p: [1, 2, 8, 6], w: 3 }] };
@@ -22,7 +22,7 @@ describe("Four Seasons save", () => {
     expect(state).toEqual({
       v: 1, visited: false, firstJourneyDone: false, month: new Date().getMonth() + 1,
       weather: "sun", calendarUnlocked: false, missions: [], houses: [null, null, null, null],
-      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, crops: [], fireworks: [], festival: {}
+      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, creations: {}, crops: [], fireworks: [], festival: {}
     });
     expect(state.trees[0]).not.toBe(state.trees[1]);
     state.trees[0].spring = ART;
@@ -88,5 +88,42 @@ describe("Four Seasons save", () => {
     expect(state.calendarUnlocked).toBe(true);
     expect(sanitizeSeasonsSave({ ...state, calendarUnlocked: false }).calendarUnlocked).toBe(true);
     expect(sanitizeSeasonsSave({ ...seasonsDefaults(12), calendarUnlocked: true }).calendarUnlocked).toBe(true);
+  });
+
+  it("keeps wind art and small registered story progress across reload", () => {
+    const data = { visits: 2, food: ["juice", "sandwich"], picnic: { ready: true }, extra: null };
+    const state = sanitizeSeasonsSave({ ...seasonsDefaults(3), weather: "wind", weatherDrawings: { wind: ART }, stories: {
+      "wind-wish": { stage: "weather", done: false, data, unknown: "discard" },
+      "unknown-story": { stage: "complete", done: true }
+    } });
+    expect(state.weather).toBe("wind");
+    expect(state.weatherDrawings).toEqual({ wind: ART });
+    expect(state.stories).toEqual({ "wind-wish": { stage: "weather", done: false, data } });
+    expect(state.stories["wind-wish"].data).not.toBe(data);
+    expect(sanitizeSeasonsSave(state)).toEqual(state);
+  });
+
+  it("drops invalid story shapes and malformed JSON data", () => {
+    for (const raw of [null, [], 1, { "wind-wish": [] }, { "wind-wish": { stage: "", done: false } },
+      { "wind-wish": { stage: "weather", done: "yes" } }, { "wind-wish": { stage: "x".repeat(81), done: false } }]) {
+      expect(sanitizeStories(raw)).toEqual({});
+    }
+    for (const data of [[], null, { score: Infinity }, { value: undefined }, new Date()]) {
+      expect(sanitizeStories({ "wind-wish": { stage: "weather", done: false, data } }))
+        .toEqual({ "wind-wish": { stage: "weather", done: false } });
+    }
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(sanitizeStories({ "wind-wish": { stage: "weather", done: false, data: cyclic } }))
+      .toEqual({ "wind-wish": { stage: "weather", done: false } });
+  });
+});
+
+describe("story creations", () => {
+  it("keeps valid drawings under safe keys and drops the rest", async () => {
+    const { sanitizeCreations } = await import("./save.ts");
+    const art = { w: 40, h: 30, lw: 3, strokes: [{ c: "#000000", p: [0, 0, 20, 20, 40, 30] }] };
+    const out = sanitizeCreations({ "hanami-sakura": art, "Bad Key": art, "hanami-food": "nope", __proto__: art });
+    expect(Object.keys(out)).toEqual(["hanami-sakura"]);
   });
 });

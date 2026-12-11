@@ -10,7 +10,10 @@ import type { Look } from "../world/characters.ts";
 import type { Voice } from "../speech/tts.ts";
 import type { SaveData } from "./save.ts";
 
-export type CastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "shiori" | "neko" | "sato" | "hana" | "player" | "pen";
+export type CoreCastId = "penny" | "mori" | "oka" | "green" | "kato" | "ken" | "yui" | "taro" | "tomo" | "iro" | "shiori" | "neko" | "sato" | "hana" | "player" | "pen";
+/** Scene guests share character lookup ids; their metadata lives in dialogue's registry. */
+export type GuestCastId = `guest:${string}`;
+export type CastId = CoreCastId | GuestCastId;
 
 export interface CastMember {
   id: CastId;

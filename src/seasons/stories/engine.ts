@@ -1,0 +1,189 @@
+import { Mesh, type BufferGeometry, type Object3D } from "three";
+import { registerGuestSpeaker } from "../../ui/dialogue.ts";
+import { Character } from "../../world/characters.ts";
+import type { ResidentInstance, Story, StoryContext, StoryEngineOptions, StoryMarker, StoryProgress } from "./types.ts";
+
+/** Handles resident lifecycle and story progress; the expansion owns the activity/input lock. */
+export class StoryEngine {
+  private readonly residents = new Map<string, ResidentInstance>();
+  private readonly contexts = new Map<string, StoryContext>();
+  private readonly unregister: (() => void)[] = [];
+  private interacting: string | null = null;
+  private syncing = false;
+  private busy = false;
+
+  constructor(private readonly stories: readonly Story[], private readonly options: StoryEngineOptions) {
+    for (const story of stories) {
+      if (this.contexts.has(story.id)) throw new Error(`Duplicate Seasons story: ${story.id}`);
+      this.contexts.set(story.id, this.context(story));
+      for (const def of story.residents) {
+        if (this.residents.has(def.id)) throw new Error(`Duplicate Seasons resident: ${def.id}`);
+        const character = new Character(def.look);
+        character.root.name = `seasons-resident-${def.id}`;
+        character.place(def.home.x, def.home.z, def.home.heading);
+        character.collide = (x, z, r) => options.town.nav.collides(x, z, r);
+        character.router = (ax, az, bx, bz) => options.town.nav.route(ax, az, bx, bz);
+        character.speed = 0.65;
+        this.unregister.push(registerGuestSpeaker(def.id, { name: def.name, look: def.look, voice: def.voice }));
+        this.residents.set(def.id, { def, character, story, root: character.root, nextStroll: 4 + this.residents.size, active: false });
+      }
+    }
+    this.sync();
+  }
+
+  private progress(storyId: string): StoryProgress {
+    return this.options.save().stories[storyId] ??= { stage: "start", done: false };
+  }
+
+  private context(story: Story): StoryContext {
+    const engine = this;
+    const o = this.options;
+    return {
+      g: o.g, town: o.town,
+      get save() { return o.save(); },
+      get season() { return o.season(); },
+      get weather() { return o.weather(); },
+      get progress() { return engine.progress(story.id); },
+      get busy() { return engine.busy || engine.interacting !== null; },
+      resident: (id) => engine.resident(id),
+      say: (speaker, en, ja) => o.say(speaker, en, ja),
+      ask: (spec) => o.ask(spec),
+      setStage(stage, data) {
+        const progress = engine.progress(story.id);
+        progress.stage = stage;
+        if (data !== undefined) progress.data = data;
+        o.persist();
+        engine.sync();
+      },
+      complete() {
+        const progress = engine.progress(story.id);
+        progress.done = true;
+        progress.stage = "complete";
+        o.persist();
+        engine.sync();
+      },
+      persist: () => o.persist(),
+      requestWeather: (kind, request) => o.requestWeather(kind, request),
+      cinematic: (views, hold) => o.cinematic(views, hold),
+      setWeather: (kind) => o.setWeather(kind)
+    };
+  }
+
+  resident(id: string): Character {
+    const resident = this.residents.get(id);
+    if (!resident) throw new Error(`Unknown Seasons resident: ${id}`);
+    return resident.character;
+  }
+
+  roots(): Object3D[] {
+    return [...this.residents.values()].filter((resident) => resident.active).map((resident) => resident.root);
+  }
+
+  hit(object: Object3D): string | null {
+    for (let node: Object3D | null = object; node; node = node.parent) {
+      for (const [id, resident] of this.residents) if (resident.active && node === resident.root) return id;
+    }
+    return null;
+  }
+
+  sync() {
+    if (this.syncing) return;
+    this.syncing = true;
+    try {
+      // A sync hook may initialize its stage. Refresh residents after all hooks have run.
+      for (const story of this.stories) story.sync?.(this.contexts.get(story.id)!);
+      for (const story of this.stories) {
+        const ctx = this.contexts.get(story.id)!;
+        const available = story.available(ctx);
+        for (const def of story.residents) {
+          const resident = this.residents.get(def.id)!;
+          const active = available && (!def.seasons || def.seasons.includes(ctx.season));
+          if (active && !resident.active) this.options.town.scene.add(resident.root);
+          if (!active && resident.active) { resident.character.stop(); resident.root.removeFromParent(); }
+          resident.active = active;
+        }
+      }
+    } finally { this.syncing = false; }
+  }
+
+  markerRequests(): StoryMarker[] {
+    const markers: StoryMarker[] = [];
+    for (const story of this.stories) {
+      const ctx = this.contexts.get(story.id)!;
+      if (!story.available(ctx)) continue;
+      const id = story.marker(ctx);
+      const resident = id ? this.residents.get(id) : null;
+      if (!resident?.active || resident.story !== story) continue;
+      markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character, name: resident.def.name, request: resident.def.request });
+    }
+    return markers;
+  }
+
+  async run(residentId: string) {
+    const resident = this.residents.get(residentId);
+    if (!resident?.active || this.interacting) return;
+    this.interacting = residentId;
+    resident.character.stop();
+    resident.character.holdPosition = true;
+    try { await resident.story.run(this.contexts.get(resident.story.id)!, residentId); }
+    finally {
+      resident.character.holdPosition = false;
+      this.interacting = null;
+      this.sync();
+    }
+  }
+
+  update(dt: number, busy = false) {
+    this.busy = busy;
+    for (const resident of this.residents.values()) {
+      if (!resident.active) continue;
+      const character = resident.character;
+      if (!busy && !this.interacting && !character.holdPosition && resident.def.stroll !== false) {
+        resident.nextStroll -= dt;
+        if (resident.nextStroll <= 0 && !character.moving) {
+          resident.nextStroll = 7 + Math.random() * 6;
+          const angle = Math.random() * Math.PI * 2;
+          const x = resident.def.home.x + Math.cos(angle) * 0.65;
+          const z = resident.def.home.z + Math.sin(angle) * 0.65;
+          if (!this.options.town.nav.collides(x, z, character.radius)) void character.go(x, z);
+        }
+      }
+      character.update(dt);
+    }
+    for (const story of this.stories) {
+      const ctx = this.contexts.get(story.id)!;
+      if (story.available(ctx)) story.update?.(ctx, dt);
+    }
+  }
+
+  debugSetStage(storyId: string, stage: string, data?: Record<string, unknown>): boolean {
+    if (!this.contexts.has(storyId) || !stage.trim() || stage.length > 80 || this.interacting) return false;
+    this.options.save().stories[storyId] = { stage, done: stage === "complete", ...(data === undefined ? {} : { data }) };
+    this.options.persist();
+    this.sync();
+    return true;
+  }
+
+  state() {
+    return this.stories.map((story) => {
+      const ctx = this.contexts.get(story.id)!;
+      const marker = story.available(ctx) ? story.marker(ctx) : null;
+      const resident = marker ? this.residents.get(marker) : null;
+      return { id: story.id, stage: ctx.progress.stage, done: ctx.progress.done, marker: resident?.active && resident.story === story ? marker : null };
+    });
+  }
+
+  dispose() {
+    for (const story of this.stories) story.dispose?.(this.contexts.get(story.id)!);
+    for (const resident of this.residents.values()) {
+      resident.character.stop();
+      resident.root.removeFromParent();
+      const geometries = new Set<BufferGeometry>();
+      resident.character.model.traverse((object) => { if (object instanceof Mesh) geometries.add(object.geometry); });
+      geometries.forEach((geometry) => geometry.dispose());
+    }
+    for (const unregister of this.unregister) unregister();
+    this.residents.clear();
+    this.contexts.clear();
+  }
+}

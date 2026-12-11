@@ -12,7 +12,7 @@ const SNOW_ACCUMULATION = 42;
 const SPLASH_COUNT = 56;
 
 type WeatherDrawings = Partial<Record<Weather, Art>>;
-type SkyDrawing = "cloud" | "sun" | "rainbow" | "lightning";
+type SkyDrawing = "cloud" | "sun" | "rainbow" | "lightning" | "wind";
 type TreePosition = Pick<THREE.Vector3, "x" | "y" | "z">;
 
 export function defaultWeather(season: Season): Weather {
@@ -49,6 +49,28 @@ export function acceptRainDrawing(art: Art, label?: string): boolean {
     return Math.hypot(p.at(-2)! - p[0], p.at(-1)! - p[1]) >= strokeLength(stroke) * 0.94;
   }
   return dropStrokes(art).length >= 3;
+}
+
+/** Wind has no model label: ask for a few long, open curves or swirls. */
+export function acceptWindDrawing(art: Art): boolean {
+  if (Math.max(art.w, art.h) < 50) return false;
+  let curves = 0;
+  for (const stroke of art.strokes) {
+    const { p } = stroke;
+    if (p.length < 8) continue;
+    const length = strokeLength(stroke);
+    const dx = p[p.length - 2] - p[0], dy = p[p.length - 1] - p[1];
+    const chord = Math.hypot(dx, dy);
+    if (length < 50 || chord < 12 || chord > length * 0.98) continue;
+    let minX = Infinity, maxX = -Infinity, bend = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      minX = Math.min(minX, p[i]);
+      maxX = Math.max(maxX, p[i]);
+      bend = Math.max(bend, Math.abs(dx * (p[i + 1] - p[1]) - dy * (p[i] - p[0])) / chord);
+    }
+    if (maxX - minX >= 35 && bend >= 5 && length <= (maxX - minX) * 4) curves++;
+  }
+  return curves >= 2;
 }
 
 function rainDropArt(art: Art): Art | null {
@@ -108,9 +130,11 @@ export class TownWeather {
   private flash = 0;
   private rainMix = 0;
   private snowMix = 0;
+  private windMix = 0;
   private darkness = 0;
   private startRain = 0;
   private startSnow = 0;
+  private startWind = 0;
   private startDarkness = 0;
   private readonly sky = new THREE.Group();
   private readonly card = new Map<SkyDrawing, SkyCard>();
@@ -128,6 +152,8 @@ export class TownWeather {
   private readonly cloudAlpha = { previous: 0.88, current: 0.88 };
   private rain?: Precipitation;
   private snow?: Precipitation;
+  private mountainSnow?: ParticleField;
+  private mountainSnowArea?: THREE.Box3;
   private splashes?: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly splashLife: Splash[] = Array.from({ length: SPLASH_COUNT }, () => ({ x: 0, z: 0, age: 1, duration: 0.5 }));
   private readonly transform = new THREE.Object3D();
@@ -152,9 +178,10 @@ export class TownWeather {
   }
 
   get wetness() { return this.rainMix; }
+  get wind() { return this.windMix; }
 
   setSeason(season: Season) {
-    if (season !== this.season && this.kind !== "snowflake") snowUniform.value = 0;
+    if (season !== this.season) snowUniform.value = 0;
     this.season = season;
     const palette = SEASON_PALETTE[season];
     this.clearHorizon.set(palette.sky);
@@ -168,9 +195,10 @@ export class TownWeather {
     this.weatherAge = immediate ? WEATHER_TRANSITION : 0;
     this.startRain = this.rainMix;
     this.startSnow = this.snowMix;
+    this.startWind = this.windMix;
     this.startDarkness = this.darkness;
     this.cloudAlpha.previous = this.cloudAlpha.current;
-    for (const id of ["cloud", "sun", "rainbow", "lightning"] as const) {
+    for (const id of ["cloud", "sun", "rainbow", "lightning", "wind"] as const) {
       const art = drawings[id];
       const existing = this.card.get(id);
       const previousAlpha = existing?.material.opacity ?? 0;
@@ -186,6 +214,28 @@ export class TownWeather {
   setSeasonalTrees(positions: readonly TreePosition[]) {
     this.trees = positions;
     this.syncSeasonalField();
+  }
+
+  /** Separate fixed particle storage keeps town snowfall dense while reaching the skyline. */
+  setMountainSnowArea(bounds: THREE.Box3 | null) {
+    this.mountainSnow?.dispose();
+    this.mountainSnow = undefined;
+    this.mountainSnowArea = bounds?.clone();
+    this.syncMountainSnow();
+  }
+
+  private syncMountainSnow() {
+    if (!this.snow || !this.mountainSnowArea) return;
+    if (!this.mountainSnow) {
+      const area = this.mountainSnowArea.clone();
+      area.max.y += 5;
+      this.mountainSnow = new ParticleField({ kind: "snow", max: 480,
+        texture: this.snow.map ?? this.snow.fallback, area });
+      this.mountainSnow.object.name = "particles-mountain-snow";
+      this.mountainSnow.object.material.size = 2.1;
+      this.sky.add(this.mountainSnow.object);
+    }
+    this.mountainSnow.object.material.map = this.snow.map ?? this.snow.fallback;
   }
 
   update(dt: number) {
@@ -206,6 +256,11 @@ export class TownWeather {
       this.snow.field.object.material.opacity = this.snowMix;
       this.snow.field.update(dt);
     }
+    if (this.mountainSnow) {
+      this.mountainSnow.setRate(95 * this.snowMix);
+      this.mountainSnow.object.material.opacity = this.snowMix;
+      this.mountainSnow.update(dt);
+    }
     this.updateSeasonalField(dt);
   }
 
@@ -215,7 +270,9 @@ export class TownWeather {
       kind: this.kind,
       rainParticles: this.rain?.field.count ?? 0,
       snowParticles: this.snow?.field.count ?? 0,
+      mountainSnowParticles: this.mountainSnow?.count ?? 0,
       snowCoverage: snowUniform.value,
+      wind: this.windMix,
       seasonalParticles: this.seasonal?.count ?? 0,
       transition: clamp01(this.weatherAge / WEATHER_TRANSITION),
       flash: this.flash,
@@ -224,6 +281,7 @@ export class TownWeather {
   }
 
   dispose() {
+    this.mountainSnow?.dispose();
     for (const [id, card] of this.card) this.disposeCard(id, card);
     for (const effect of [this.rain, this.snow]) {
       effect?.field.dispose();
@@ -242,6 +300,7 @@ export class TownWeather {
     const raining = this.kind === "rain" || this.kind === "lightning";
     this.rainMix = THREE.MathUtils.lerp(this.startRain, raining ? 1 : 0, blend);
     this.snowMix = THREE.MathUtils.lerp(this.startSnow, this.kind === "snowflake" ? 1 : 0, blend);
+    this.windMix = THREE.MathUtils.lerp(this.startWind, this.kind === "wind" ? 1 : 0, blend);
     const dark = this.kind === "lightning" ? 1 : raining ? 0.8 : this.kind === "snowflake" ? 0.43 : this.kind === "cloud" ? 0.25 : 0;
     this.darkness = THREE.MathUtils.lerp(this.startDarkness, dark, blend);
     const flashAge = (this.weatherAge - 2.2) % 9;
@@ -268,7 +327,7 @@ export class TownWeather {
       const alpha = THREE.MathUtils.lerp(this.startAlpha.get(id) ?? 0, target, blend);
       card.material.opacity = id === "lightning" ? alpha * this.flash : alpha;
       if (id === "cloud") card.material.color.copy(this.cloudTint);
-      this.moveClouds(card.clouds, card.material.opacity, id === "cloud");
+      this.moveClouds(card.clouds, card.material.opacity, id === "cloud" || id === "wind");
     }
   }
 
@@ -295,7 +354,7 @@ export class TownWeather {
     }
     const map = canvasTexture(canvas);
     const material = new THREE.SpriteMaterial({ map, opacity: 0, transparent: true, depthWrite: false, fog: false });
-    const placements = id === "cloud" ? CLOUDS : id === "rainbow" ? [[0, 17, -106, Math.min(100, aspect * 29)]] :
+    const placements = id === "cloud" ? CLOUDS : id === "wind" ? [[0, 15, -72, Math.min(42, aspect * 15)]] : id === "rainbow" ? [[0, 17, -106, Math.min(100, aspect * 29)]] :
       id === "sun" ? [[-37, 27, -100, Math.min(19, aspect * 19)]] : [[28, 15.5, -91, Math.min(32, aspect * 28)]];
     const clouds = placements.map(([x, y, z, width]) => {
       const sprite = new THREE.Sprite(material);
@@ -330,12 +389,16 @@ export class TownWeather {
       if (kind === "rain") this.rain = effect;
       else this.snow = effect;
     }
-    if (effect.source === art) return;
+    if (effect.source === art) {
+      if (kind === "snow") this.syncMountainSnow();
+      return;
+    }
     effect.source = art;
     effect.map?.dispose();
     const particleArt = art && kind === "rain" ? rainDropArt(art) : art;
     effect.map = particleArt ? artParticleTexture(particleArt) : undefined;
     effect.field.object.material.map = effect.map ?? effect.fallback;
+    if (kind === "snow") this.syncMountainSnow();
   }
 
   private updateSplashes(dt: number) {
@@ -385,12 +448,13 @@ export class TownWeather {
 
   private updateSeasonalField(dt: number) {
     if (!this.seasonal || !this.trees.length) return;
-    this.seasonalCarry += dt * Math.min(35, this.trees.length * 9);
+    this.seasonalCarry += dt * Math.min(35, this.trees.length * 9) * (1 + this.windMix * 0.7);
     for (; this.seasonalCarry >= 1; this.seasonalCarry--) {
       const tree = this.trees[this.nextTree++ % this.trees.length];
       this.emitter.set(tree.x + (Math.random() - 0.5) * 1.7, tree.y + Math.random() * 0.9, tree.z + (Math.random() - 0.5) * 1.4);
       this.seasonal.burst(this.emitter, 1);
     }
+    this.seasonal.setWind(this.windMix);
     this.seasonal.update(dt);
   }
 }

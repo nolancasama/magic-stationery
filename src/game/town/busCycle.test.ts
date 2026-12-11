@@ -8,6 +8,20 @@ function run(c: ReturnType<typeof newBusCycle>, seconds: number, exchanged = tru
 }
 
 describe("bus cycle", () => {
+  it("brings a travel visit through arrival and opening, then holds without an exchange", () => {
+    const c = newBusCycle();
+    startBus(c, "travel");
+    expect(c.x).toBe(BUS_START_X);
+    expect(c.phase).toBe("arriving");
+    run(c, 2, false, 0.1);
+    expect(c.x).toBeGreaterThan(BUS_STOP_X);
+    expect(c.speed).toBeLessThan(7);
+    run(c, 30, false, 0.1);
+    expect(c.purpose).toBe("travel");
+    expect(c.phase).toBe("exchange");
+    expect(c.x).toBe(BUS_STOP_X);
+    expect(canPass(c)).toBe(true);
+  });
   it("comes from +x, only moves -x, stops exactly at the stop and leaves out of town", () => {
     const c = newBusCycle();
     expect(startBus(c, "drop")).toBe(true);

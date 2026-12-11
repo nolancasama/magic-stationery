@@ -116,16 +116,9 @@ export function installDebugPanel(game: Game) {
       seasons.debugSetMonth(Number(month.value));
       month.value = String(seasons.month);
     });
-    const unlock = button("Unlock calendar", () => {
-      seasons.debugUnlockCalendar();
-      unlock.disabled = seasons.calendarUnlocked;
-    });
-    unlock.dataset.test = "seasons-unlock";
-    unlock.disabled = seasons.calendarUnlocked;
     const reset = button("Reset Four Seasons save", () => {
       seasons.debugReset();
       month.value = String(seasons.month);
-      unlock.disabled = seasons.calendarUnlocked;
     });
     reset.dataset.test = "seasons-reset";
     const go = button("Go to Four Seasons Town", () => {
@@ -149,7 +142,23 @@ export function installDebugPanel(game: Game) {
       free.classList.toggle("on", seasons.freeWeatherOn);
     });
     free.dataset.test = "seasons-free-weather";
-    panel.append(month, unlock, reset, go, free, seasonsInfo);
+    const storyId = document.createElement("select");
+    storyId.dataset.test = "seasons-story";
+    for (const story of seasons.state().stories) storyId.add(new Option(story.id, story.id));
+    const storyStage = document.createElement("input");
+    storyStage.dataset.test = "seasons-story-stage";
+    storyStage.placeholder = "Story stage";
+    storyStage.value = "start";
+    storyStage.setAttribute("aria-label", "Set Seasons story stage");
+    const setStage = button("Set story stage", () => seasons.debugSetStoryStage(storyId.value, storyStage.value));
+    setStage.dataset.test = "seasons-set-story-stage";
+    // Residents are created on entry; populate the list then if the panel opened in Magic Town.
+    storyId.addEventListener("focus", () => {
+      for (const story of seasons.state().stories) {
+        if (!Array.from(storyId.options).some((option) => option.value === story.id)) storyId.add(new Option(story.id, story.id));
+      }
+    });
+    panel.append(month, reset, go, free, storyId, storyStage, setStage, seasonsInfo);
   }
 
   section("Jump to a stage (replaces the save)");
@@ -210,7 +219,7 @@ export function installDebugPanel(game: Game) {
     ].join("\n");
     if (seasons) {
       const state = seasons.state();
-      seasonsInfo.textContent = `Stage: ${state.stage}\nDefault view draw calls: ${state.defaultDrawCalls ?? "—"}`;
+      seasonsInfo.textContent = `Stage: ${state.stage}\nCamera: ${state.camera}\nDefault view draw calls: ${state.defaultDrawCalls ?? "—"}\n${state.stories.map((story) => `${story.id}: ${story.stage}${story.done ? " (done)" : ""} · ${story.marker ?? "—"}`).join("\n")}`;
     }
     const attempts = getSpeechAttempts();
     speechInfo.textContent = [

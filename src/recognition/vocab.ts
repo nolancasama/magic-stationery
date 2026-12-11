@@ -41,7 +41,7 @@ export type WordId =
 /** Postgame drawing checks (2026-12-04): recognised, then shown as the child's own art only. */
 export type PostgameWordId = "cat" | "rabbit" | "balloon" | "tree" | "bird" | "animal";
 /** Anything a drawing can be checked against. */
-export type TargetId = WordId | PostgameWordId | "sun" | "cloud" | "snowflake" | "lightning" | "rainbow" | "mountain" | "house";
+export type TargetId = WordId | PostgameWordId | "sun" | "cloud" | "snowflake" | "lightning" | "rainbow" | "mountain" | "house" | "sandwich" | "strawberry" | "juice";
 
 export interface Word {
   id: TargetId;
@@ -111,7 +111,11 @@ export const WORDS: Record<TargetId, Word> = {
   lightning: { id: "lightning", en: "lightning bolt", plural: "lightning bolts", article: "a", ja: "いなずま", accepts: { lightning: 1 } },
   rainbow: { id: "rainbow", en: "rainbow", plural: "rainbows", article: "a", ja: "にじ", accepts: { rainbow: 1 } },
   mountain: { id: "mountain", en: "mountain", plural: "mountains", article: "a", ja: "やま", accepts: { mountain: 1 } },
-  house: { id: "house", en: "house", plural: "houses", article: "a", ja: "いえ", accepts: { house: 1 } }
+  house: { id: "house", en: "house", plural: "houses", article: "a", ja: "いえ", accepts: { house: 1 } },
+  // Four Seasons picnic: juice is the child's glass or mug of juice.
+  sandwich: { id: "sandwich", en: "sandwich", plural: "sandwiches", article: "a", ja: "サンドイッチ", accepts: { sandwich: 1 } },
+  strawberry: { id: "strawberry", en: "strawberry", plural: "strawberries", article: "a", ja: "いちご", accepts: { strawberry: 1 } },
+  juice: { id: "juice", en: "juice", plural: "juice", article: "a", ja: "ジュース", accepts: { cup: 1, mug: 0.8 } }
 };
 
 /** Model labels that mean "not a real thing yet": plain shapes and scribbles. */
@@ -152,5 +156,5 @@ export function withArticle(label: string): string {
 
 export function wordWithArticle(id: TargetId): string {
   const w = WORDS[id];
-  return id === "scissors" || id === "bamboo" || id === "milk" ? w.en : `${w.article} ${w.en}`;
+  return id === "scissors" || id === "bamboo" || id === "milk" || id === "juice" ? w.en : `${w.article} ${w.en}`;
 }

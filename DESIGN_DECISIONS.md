@@ -1616,6 +1616,123 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
 - Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
   image diffs on every pen move (canvas work and memory cost on school Chromebooks).
 
+## 2026-12-10 — Plan review: Four Seasons Town redesign (living town, resident wishes; debug-only)
+
+User plan (35 sections, 7 phases), reviewed by Claude. **Accepted as the roadmap.** The direction replaces outlines
+and a compulsory checklist with residents' wishes. This pass delivers Phases 1–2, spring story A (hanami) and winter
+stories A–B without the ski resort. Everything else is deferred, in the order listed below. Seasons stays reachable
+only with `?debug=1` and the Seasons toggle, with its own save `ms.seasons.v1`. Pushing to `main` changes the original
+town only through the bus collision fix.
+
+- **No outlines, signs, desaturation or Sunny.** Mountain, house and tree outlines, creator signs and the
+  `unrestored` grey materials are removed. The park, fields, orchard, greenhouse and vendor stalls are ordinary
+  coloured scenery. Sunny the Weather Robot and the weather station are removed. Saved creations from the old flow
+  (ridges, houses, trees, weather drawings) still load and render, so old saves keep their work. Fountains: none.
+- **Camera = the original town's follow camera** (`townLayout.FOLLOW`: up 13.6, back 13.6, look-ahead 2.2), clamped
+  to the Seasons bounds. Wide shots only through one `cinematic()` helper. It eases to each view, holds, then eases
+  back to the follow camera, and is used for the sakura bloom, sun/rain changes, the mountain rising and snowfall.
+  *Rejected:* keeping a zoomed-out default (the characters are too small at 1366×768).
+- **Calendar always open.** Cal stays as the month/season teacher and changes the month whenever asked. Spring and
+  winter carry stories this pass. Summer and autumn are reachable scenery whose residents say their stories are
+  coming. `missions` / `calendarUnlocked` stay in the save for compatibility and are no longer read.
+- **Resident stories.** A small engine (`src/seasons/stories/`). Each story declares residents, prerequisites,
+  the resident showing a request star, an async `run` per interaction and an optional `update` for after-story life.
+  Progress is saved per story (`stage`, `done`, small JSON data). Stories are code, not a DSL. Several can be active.
+  Residents are `Character`s with their own names and portraits through a guest-speaker registry in the dialogue
+  (`Speaker` gains `guest:<id>`). *Rejected:* the CSS name override used for Cal and Sunny, which can't scale to a cast.
+- **Weather by request, drawn once.** A resident asks; if the child has drawn that weather before, the saved
+  drawing is reused (with an optional "Draw it again"); otherwise the draw panel opens there. A HUD weather button
+  lists the weather already drawn. Choosing one asks the child to say the request ("I want a sunny day." /
+  "I want rain." / "I want a windy day." / "I want snow."), through Seasons' own `ask`, so practice never reaches
+  `ms.save.v1`. **Wind is new.** The model has no wind label, so like rain it is a free drawing checked by a rule
+  (long curving strokes). Wind pushes petals and leaves sideways, sways the drawn trees and the grass, and is the
+  hook for kites later. Snow stays winter-only unless debug "Free weather" is on. Stories may set weather for a beat;
+  afterwards the child's choice stands.
+- **Draw once, reproduce many:** one sakura drawing becomes an avenue of 6–8 billboard trees with seeded size, lean
+  and blossom timing. One mountain drawing becomes one large landform.
+- **Hanami (spring A):** a family (parent and two children) can't see cherry blossoms. The child draws one tree,
+  checked with `drawFor("tree")` plus the spring colour check, and it becomes the avenue, which blooms with falling
+  petals. Rain interrupts: umbrellas and shelter, "Oh no! It's rainy. I want a sunny day!", then the sun is drawn or
+  reused, puddles dry and the family comes back. Food: sandwich (model label), strawberries (model label), juice
+  (cup/mug labels) and rice ball (free drawing checked as a round/triangular closed shape, because the model has no
+  onigiri). Then the picnic: blanket, the child's food drawings, sitting and eating, petals and a short cinematic.
+  Afterwards the family picnics on spring days that are not rainy. Strawberries come from the farm once the farm
+  exists (deferred).
+- **Mountain and snow (winter A–B):** a skier ("I want to go skiing, but there is no mountain!") asks for one
+  mountain. It is generated from the drawing as one solid, clearly visible landform. It keeps the drawing's
+  silhouette, is no lower than a fixed share of the skyline from the town, and sits where scenery cannot hide it.
+  The geometry is checked before the story moves on. A silhouette failure falls back to the drawing's main peaks
+  (never an outline or an invisible ridge). It rises in a cinematic and is permanent across seasons, with seasonal
+  vertex colours and snow from the shared snow cover. Then "There is no snow. I want snow!": snowfall (drawn or
+  reused) accumulates visibly on roads, grass, roofs, trees and the mountain. *Deferred:* the ski resort, playable
+  skiing and sledding (next winter pass).
+- **Bus (both towns).** The original visit finishes untouched. About five seconds after the bus has gone, the same
+  bus drives back in from the right through the normal arriving state, stops, opens the door, and only then is the
+  Four Seasons star shown. No `park()` teleport. The bus is a solid moving obstacle for the player and NPCs, with bounds
+  from the fitted body. It stops when its swept body path would touch a person and resumes when clear, with the traffic
+  reservation kept. Only a character boarding or alighting may pass the door, and only while the bus is stopped
+  with the door fully open. People blocked by a standing bus route round it or wait, never forever.
+- **Deferred, in order:** flower park (§12), butterflies (§14), kite with wind (§15), Discovery Book (§13), with every
+  fact checked against a cited source before it ships, farm (§16), clothing store (§17), ski resort with skiing
+  and sledding (§20–21), snowman (§22), winter food (§23), December (§24), magical weather (§25), imports (§26),
+  volumetric backpacks (§27), forgiving house fitting (§28), wider town life (§29).
+
+### Implementation notes — Phases 1–2 foundation (2026-12-10)
+
+- Removed creator geometry, pads, signs, restoration shaders, Sunny and the station obstacle. Plain distant
+  hills and ordinary seasonal scenery remain; legacy saved creations rebuild at their original locations.
+- Seasons exploration reuses `FOLLOW` with look coordinates clamped to its own bounds. Conversation views stay;
+  the single `cinematic(views, hold)` helper locks input and eases back to follow. Month changes use it.
+- Cal uses the guest-speaker registry with a robot portrait. The first lesson remains, and subsequent month
+  changes need no unlock. Summer/autumn announce that stories are coming. Legacy mission fields only sanitize.
+- `stories/index.ts` is the registration point. Each story owns saved stage/done/data; the engine owns resident
+  lifecycle, navigation, requests and permanent sync hooks. Nori's small spring/winter wind wish is the sole demo;
+  the full hanami and mountain/snow stories belong to later orders. Debug can set a story stage.
+- Resident weather requests draw/reuse art and route speech through the Seasons asking guard. The HUD lists only
+  saved, season-allowed weather. Wind adds rule-checked open curves, eased strength, sideways particle drift and
+  shared shader sway; generator APIs remain compatible. No normal save fields or bus travel logic changed.
+- Validation for this order is typecheck and unit tests only. The Seasons browser spec now describes bus entry,
+  follow framing, open calendar, wind drawing/chooser, legacy artwork and reload; it was not run. Draw-call savings
+  follow from removing creator/station meshes; runtime draw-call and visual acceptance are not measured here.
+- Checks: `npm run typecheck` passed; `npm test` passed all 970 tests across 88 files (25.22 s). No browser run.
+
+### Implementation notes — Winter stories A–B (2026-12-10)
+
+- Kai is a winter-only guest resident near the north edge, with a waiting request star, a cap and a scarf
+  coloured from his Look. The existing story engine saves stages; only `creations["winter-mountain"]` stores
+  the new art. Completed Kai stands with a shared ski mesh and explains that the ski area is coming soon.
+- One closed terrain mesh preserves the drawing's crest and main peaks, with genuine front/back slopes,
+  an ink-profile fallback, size floors and finite/bounds/topology checks before progression. It rises over
+  2.5 seconds in the shared cinematic. Legacy `buildRidge` saves remain behind the new mountain.
+- Seasonal vertex colours and seeded instanced conifers reuse the same geometry all year. Snowfall reaches
+  both town and skyline; the shared snow shader now covers streets, pavement and house materials as well as
+  terrain/vegetation. Coverage builds over 42 seconds and melts on weather changes; seasons reset coverage.
+- Added the ski-in-winter phrase/matcher, geometry/profile/projection tests, weather accumulation tests and
+  a January end-to-end browser scenario using existing real-model-checked mountain/snowflake drawings.
+  Browser/visual acceptance and Chromebook performance are not measured in this order.
+- Validation: `npm run typecheck` passed; `npm test` passed 991 tests across 89 files (23.50 s).
+  No Playwright, browser, visual or performance suites were run; no evidence images were produced.
+### Implementation notes — Spring A: hanami (2026-12-10)
+
+- Registered Mika, Aki and Yui as spring-only named guest residents. Their saved story moves through blossoms,
+  rain, four separate food turns and picnic; the request star follows the waiting family member. Cancellation
+  preserves that turn, and saved tree/food drawings offer reuse or redraw. All learner answers use `ctx.ask`;
+  existing `hereYouAre` and `likeYes` phrases cover the new interactions without new phrase IDs.
+- One strict tree drawing plus the spring colour check creates eight seeded, staggered growing trees with a
+  blossom pop. The avenue uses one texture/material and 16 face instances; 48 pooled petals animate nearby.
+  Rain sends the umbrella-carrying family to the avenue edge; the existing sunny-weather request draws/reuses
+  the sun and clears wetness through the existing transition. Food targets add sandwich, strawberry and juice
+  (cup/mug); rice balls use a tested closed round/triangle rule. No model wine-glass label is present.
+- Story-owned scenery under `stories/hanami/` supplies the checker blanket, shared food geometry, repeated
+  strawberries, shared umbrella resources and full disposal. Completed spring picnics alternate sitting,
+  small emotes and short walks; wet weather sends the family to shelter. The saved avenue remains across
+  seasons with a cheap foliage tint, while the family and picnic are spring-only. The engine now exposes its
+  activity lock and permits story-owned strolling. No hooks or edits in `seasons.ts`, town or weather code.
+- Added stage/cancellation/reuse, geometry, resource-ownership and real-model drawing tests, plus a spring
+  hanami browser playthrough and reload/isolation assertions. Playwright and visual acceptance were not run.
+- Validation: `npm run typecheck` passed; `npm test` passed 996 tests across 91 files (17.53 s). No browser run
+  or screenshots; renderer and runtime visual/performance acceptance remain unmeasured.
+
 ## 2026-12-10 — Plan review: bicycle test ride blocked by NPCs (user plan; Claude directly)
 
 Accepted with changes. **Cause:** `runTownActivity` stops every stroller where it stands, and `strollPaused`
