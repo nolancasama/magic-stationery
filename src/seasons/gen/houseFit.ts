@@ -1,5 +1,5 @@
 import type { Art } from "../../draw/art.ts";
-import { silhouette } from "../../draw/silhouette.ts";
+import { polygonArea, silhouette } from "../../draw/silhouette.ts";
 import type { Point } from "../../recognition/strokes.ts";
 
 export interface HouseParts {
@@ -13,7 +13,6 @@ export interface HouseParts {
 export interface HouseCheckOptions {
   minDoorWidth?: number;
   minDoorHeight?: number;
-  maxDoorSill?: number;
 }
 
 export interface ProfileBounds {
@@ -23,26 +22,28 @@ export interface ProfileBounds {
   top: number;
 }
 
-export interface WindowFit extends ProfileBounds {
-  /** The opening in house-local metres, with +y up. */
+interface FittedOutline extends ProfileBounds {
+  /** The fitted shape in house-local metres, with +y up. */
   outline: Point[];
-  wall: number;
+  toCanvas(x: number, y: number): Point;
 }
+
+export type WindowFit = FittedOutline;
 
 export interface DoorFit extends WindowFit {
   clearance: ProfileBounds;
-  /** Small vertical separation from the wall base when the drawn contours touch. */
-  sillAdjustment: number;
   mechanism: "hinge" | "slide" | "lift";
   /** Left or right when looking at the drawing. */
   hinge: "left" | "right";
 }
 
 const feedback = {
-  noWalls: ["Draw the walls first!", "まず、かべを かいてね！"],
-  doorTooSmall: ["It's too small!", "ちいさすぎるよ！"],
-  doorNotReachable: ["I can't reach the door!", "ドアに とどかないよ！"],
-  doorOutsideWall: ["I can't go inside!", "なかに はいれないよ！"]
+  noWalls: ["Draw a bigger shape for the walls!", "かべを もっと おおきな かたちに かこう！"],
+  roofTooSmall: ["The roof is too small to see. Draw it bigger!", "やねが ちいさくて みえないよ。もっと おおきく かこう！"],
+  doorTooSmall: ["The door is too small to see. Draw it bigger!", "ドアが ちいさくて みえないよ。もっと おおきく かこう！"],
+  windowsTooSmall: ["The windows are too small to see. Draw them bigger!", "まどが ちいさくて みえないよ。もっと おおきく かこう！"],
+  doorOutsideWall: ["Draw walls with room for a door!", "ドアが はいる かべを かこう！"],
+  windowsOutsideWall: ["Draw walls with room for the windows!", "まどが はいる かべを かこう！"]
 } as const;
 
 export interface HouseProblem {
@@ -59,9 +60,13 @@ export interface HouseCheck {
 }
 
 const WALL_HEIGHT = 3;
+const MIN_WALL_WIDTH = 2.7;
+const MAX_WALL_WIDTH = 4.25;
+const ROOF_OVERHANG = 0.18;
 const MIN_DOOR_WIDTH = 0.8;
 const MIN_DOOR_HEIGHT = 1.5;
-const MAX_DOOR_SILL = 0.25;
+// A small reveal below the leaf keeps the cut-out separate from the facade's outer path.
+const DOOR_SILL = 0.045;
 const SAMPLE_STEP = 0.025;
 const EPSILON = 1e-7;
 
@@ -105,11 +110,6 @@ export function strictlyInside(outline: Point[], outer: Point[]) {
   return contains(outer, ...outline[0]) && !contoursMeet(outline, outer);
 }
 
-function overlaps(one: WindowFit, two: WindowFit) {
-  if (one.wall !== two.wall || one.right < two.left || two.right < one.left || one.top < two.bottom || two.top < one.bottom) return false;
-  return contains(one.outline, ...two.outline[0]) || contains(two.outline, ...one.outline[0]) || contoursMeet(one.outline, two.outline);
-}
-
 /** Intervals where none of the outline's edges cross the requested width. */
 function clearStrip(outline: Point[], left: number, right: number, height: number): ProfileBounds | undefined {
   const edges: { low: number; high: number }[] = [];
@@ -147,83 +147,256 @@ function clearDoor(outline: Point[], profile: ProfileBounds, width: number, heig
   return undefined;
 }
 
-function assignOpening(outline: Point[], walls: Point[][]): WindowFit | undefined {
-  const wall = walls.findIndex((candidate) => strictlyInside(outline, candidate));
-  return wall < 0 ? undefined : { ...bounds([outline]), outline, wall };
+const clamp = (value: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, value));
+const width = (box: ProfileBounds) => box.right - box.left;
+const height = (box: ProfileBounds) => box.top - box.bottom;
+const midX = (box: ProfileBounds) => (box.left + box.right) / 2;
+const midY = (box: ProfileBounds) => (box.bottom + box.top) / 2;
+const span = (box: ProfileBounds) => Math.max(width(box), height(box));
+const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+function points(flat: number[]) {
+  const path: Point[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) path.push([flat[i], flat[i + 1]]);
+  return path;
 }
 
-function fitDoor(outline: Point[], walls: Point[][], opts: HouseCheckOptions, problems: HouseProblem[]): DoorFit | undefined {
-  const profile = bounds([outline]);
-  const reject = (code: HouseProblem["code"]) => {
-    const [en, ja] = feedback[code];
-    problems.push({ code, en, ja });
-    return undefined;
-  };
-  const clear = clearDoor(outline, profile, opts.minDoorWidth ?? MIN_DOOR_WIDTH, opts.minDoorHeight ?? MIN_DOOR_HEIGHT);
-  if (!clear) return reject("doorTooSmall");
-  if (profile.bottom > (opts.maxDoorSill ?? MAX_DOOR_SILL)) return reject("doorNotReachable");
+function visible(box: ProfileBounds, art: Art) {
+  // Inspect the actual marks, since a thick pen can give even a tap a large silhouette.
+  return span(box) >= Math.max(3, Math.max(art.w, art.h) * 0.018);
+}
 
-  let opening = assignOpening(outline, walls);
-  let sillAdjustment = 0;
-  // Give a flush sill enough separation for triangulation. The original leaf shape stays intact.
-  if (!opening && Math.abs(profile.bottom) <= 0.045) {
-    for (const lift of [0.015, 0.03, 0.045, 0.06]) {
-      opening = assignOpening(outline.map(([x, y]) => [x, y + lift]), walls);
-      if (opening) { sillAdjustment = lift; break; }
+function movingStrokes(art: Art): Art {
+  return { ...art, strokes: art.strokes.filter(({ p }) => span(bounds([points(p)])) > 0.5) };
+}
+
+/** Bridge nearby stroke ends on a temporary tracing layer. The texture and save keep the original ink. */
+function closeGaps(art: Art, box: ProfileBounds, closeBase: boolean): Art {
+  const gap = span(box) * 0.055;
+  const ends = art.strokes.flatMap(({ p, c, w }) => {
+    if (p.length < 4) return [];
+    const first: Point = [p[0], p[1]], last: Point = [p[p.length - 2], p[p.length - 1]];
+    return distance(first, last) <= 0.5 ? [] : [{ point: first, c, w }, { point: last, c, w }];
+  });
+  const bridges: Art["strokes"] = [];
+  const joined = new Set<number>();
+  for (const [index, from] of ends.entries()) {
+    if (joined.has(index)) continue;
+    let nearest = -1, reach = gap;
+    for (let j = index + 1; j < ends.length; j++) {
+      if (joined.has(j)) continue;
+      const separation = distance(from.point, ends[j].point);
+      if (separation <= reach) { reach = separation; nearest = j; }
+    }
+    if (nearest < 0) continue;
+    bridges.push({ c: from.c, w: from.w, p: [...from.point, ...ends[nearest].point] });
+    joined.add(index);
+    joined.add(nearest);
+  }
+  if (closeBase && height(box) > gap) {
+    // A pitched roof without an eave line (or a three-sided door) still encloses a face.
+    const lowEnds = ends.filter(({ point }, index) => !joined.has(index) && point[1] >= box.top - height(box) * 0.3)
+      .sort((a, b) => a.point[0] - b.point[0]);
+    const left = lowEnds[0], right = lowEnds.at(-1);
+    if (left && right && right.point[0] - left.point[0] > width(box) * 0.6) {
+      bridges.push({ c: left.c, w: left.w, p: [...left.point, left.point[0], box.top, right.point[0], box.top, ...right.point] });
     }
   }
-  if (!opening) return reject("doorOutsideWall");
+  return bridges.length ? { ...art, strokes: [...art.strokes, ...bridges] } : art;
+}
 
-  const width = profile.right - profile.left, height = profile.top - profile.bottom;
-  const wall = bounds([walls[opening.wall]]);
+function tracePart(art: Art, closeBase = false) {
+  const traced = movingStrokes(art);
+  const box = bounds(traced.strokes.map(({ p }) => points(p)));
+  if (!visible(box, art)) return;
+  return silhouette(closeGaps(traced, box, closeBase))?.outlines[0];
+}
+
+function traceWindows(art: Art) {
+  // Trace independently closed loops separately so overlapping windows can be pulled apart.
+  const loops = art.strokes.filter(({ p }) => {
+    const path = points(p), box = bounds([path]);
+    return path.length > 2 && visible(box, art) &&
+      distance(path[0], path[path.length - 1]) < span(box) * 0.22 &&
+      polygonArea(path) >= width(box) * height(box) * 0.15 && height(box) > 1 && width(box) > 1;
+  });
+  const separate = loops.map((loop) => tracePart({ ...art, strokes: [loop] })).filter((outline) => outline !== undefined);
+  if (separate.length >= 2) return separate.sort((a, b) => polygonArea(b) - polygonArea(a)).slice(0, 2);
+  const traced = movingStrokes(art);
+  const box = bounds(traced.strokes.map(({ p }) => points(p)));
+  if (!visible(box, art)) return [];
+  return silhouette(closeGaps(traced, box, false), { preservePieces: true })?.outlines.slice(0, 2) ?? [];
+}
+
+/** Each corrected component retains its own inverse transform for the unmodified art texture. */
+function fitOutline(outline: Point[], target: ProfileBounds): FittedOutline {
+  const source = bounds([outline]);
+  const sx = width(target) / width(source), sy = height(target) / height(source);
   return {
-    ...opening,
-    clearance: { ...clear, bottom: clear.bottom + sillAdjustment, top: clear.top + sillAdjustment },
-    sillAdjustment,
-    mechanism: height > width * 1.18 ? "hinge" : width > height * 1.35 ? "lift" : "slide",
-    hinge: opening.left - wall.left <= wall.right - opening.right ? "left" : "right"
+    ...target,
+    outline: outline.map(([x, y]) => [target.left + (x - source.left) * sx, target.bottom + (source.top - y) * sy]),
+    toCanvas: (x, y) => [source.left + (x - target.left) / sx, source.top - (y - target.bottom) / sy]
   };
+}
+
+/** Extend the fitted upper silhouette down to one continuous eave across the facade. */
+function seatRoof(roof: FittedOutline) {
+  const contour = roof.outline;
+  const columns = [...new Set(contour.map(([x]) => x))].sort((a, b) => a - b);
+  const upper = columns.map((x): Point => {
+    let y = roof.bottom;
+    for (let i = 0, j = contour.length - 1; i < contour.length; j = i++) {
+      const [x0, y0] = contour[j], [x1, y1] = contour[i];
+      if (x < Math.min(x0, x1) || x > Math.max(x0, x1)) continue;
+      y = Math.max(y, x0 === x1 ? Math.max(y0, y1) : y0 + (y1 - y0) * (x - x0) / (x1 - x0));
+    }
+    return [x, y];
+  });
+  if (upper[0][1] > roof.bottom) upper.unshift([roof.left, roof.bottom]);
+  if (upper[upper.length - 1][1] > roof.bottom) upper.push([roof.right, roof.bottom]);
+  roof.outline = upper;
+}
+
+/** Widen only a narrow facade or opening that cannot contain a standing character. Keep its side contours. */
+function supportProfile(outline: Point[], halfWidth: (y: number) => number, extraLevels: number[] = []): Point[] {
+  const box = bounds([outline]);
+  const xs = (y: number) => {
+    const crossings: number[] = [];
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+      const [x0, y0] = outline[j], [x1, y1] = outline[i];
+      if (y < Math.min(y0, y1) || y > Math.max(y0, y1)) continue;
+      if (y0 === y1) crossings.push(x0, x1);
+      else crossings.push(x0 + (x1 - x0) * (y - y0) / (y1 - y0));
+    }
+    return [Math.min(midX(box) - halfWidth(y), ...crossings), Math.max(midX(box) + halfWidth(y), ...crossings)];
+  };
+  const levels = [...new Set([...extraLevels, ...outline.map(([, y]) => y)])].sort((a, b) => a - b);
+  const sides = levels.map((y) => ({ y, sides: xs(y) }));
+  return [
+    ...sides.map(({ y, sides: [x] }): Point => [x, y]),
+    ...sides.reverse().map(({ y, sides: [, x] }): Point => [x, y])
+  ].filter(([x, y], i, path) => i === 0 || x !== path[i - 1][0] || y !== path[i - 1][1]);
+}
+
+function fitDoor(source: Point[], wall: Point[], drawn: ProfileBounds, opts: HouseCheckOptions): DoorFit | undefined {
+  const frame = bounds([wall]);
+  const clearanceW = opts.minDoorWidth ?? MIN_DOOR_WIDTH, clearanceH = opts.minDoorHeight ?? MIN_DOOR_HEIGHT;
+  const maxW = Math.min(width(frame) - 0.16, Math.max(width(frame) * 0.63, clearanceW + 0.16));
+  const maxH = height(frame) - 0.23;
+  if (maxW < clearanceW || maxH < clearanceH) return;
+  const initialW = clamp(width(drawn), clearanceW + 0.12, maxW);
+  const initialH = clamp(height(drawn), clearanceH + 0.14, maxH);
+  const centres = [midX(drawn), ...Array.from({ length: 21 }, (_, i) => frame.left + width(frame) * i / 20)]
+    .sort((a, b) => Math.abs(a - midX(drawn)) - Math.abs(b - midX(drawn)));
+  for (const scale of [0, 0.3, 0.6, 1, 1.1]) {
+    const w = initialW + (maxW - initialW) * Math.min(1, scale), h = initialH + (maxH - initialH) * Math.min(1, scale);
+    const leaf = fitOutline(source, { left: -w / 2, right: w / 2, bottom: DOOR_SILL, top: DOOR_SILL + h });
+    if (scale > 1) {
+      const top = DOOR_SILL + h;
+      const shoulder = Math.min(top, DOOR_SILL + clearanceH + 0.035);
+      leaf.outline = supportProfile(leaf.outline, (y) =>
+        (clearanceW / 2 + 0.02) * clamp((top - y) / Math.max(EPSILON, top - shoulder), 0, 1), [shoulder]);
+    }
+    const clear = clearDoor(leaf.outline, bounds([leaf.outline]), clearanceW, clearanceH);
+    if (!clear || clear.bottom > DOOR_SILL + 0.2) continue;
+    for (const proposed of centres) {
+      const x = clamp(proposed, frame.left + w / 2 + 0.045, frame.right - w / 2 - 0.045);
+      const outline = leaf.outline.map(([px, y]): Point => [px + x, y]);
+      if (!strictlyInside(outline, wall)) continue;
+      const opening = bounds([outline]);
+      const ratio = height(drawn) / width(drawn);
+      return {
+        ...opening, outline,
+        toCanvas: (px, y) => leaf.toCanvas(px - x, y),
+        clearance: { ...clear, left: clear.left + x, right: clear.right + x },
+        mechanism: ratio > 1.18 ? "hinge" : ratio < 1 / 1.35 ? "lift" : "slide",
+        hinge: opening.left - frame.left <= frame.right - opening.right ? "left" : "right"
+      };
+    }
+  }
+}
+
+function fitWindows(sources: Point[][], wall: Point[], door: DoorFit | undefined, fromCanvas: HouseProfile["fromCanvas"]) {
+  const frame = bounds([wall]);
+  const windows: WindowFit[] = [];
+  for (const source of sources) {
+    const drawn = bounds([source.map(([x, y]) => fromCanvas(x, y))]);
+    const x = midX(drawn), y = midY(drawn);
+    const candidates: Point[] = [[x, y]];
+    for (let py = 0.24; py < frame.top; py += 0.19) {
+      for (let px = frame.left + 0.24; px < frame.right; px += 0.19) candidates.push([px, py]);
+    }
+    candidates.sort((a, b) => (a[0] - x) ** 2 + (a[1] - y) ** 2 - (b[0] - x) ** 2 - (b[1] - y) ** 2);
+    const occupied = door ? [door, ...windows] : windows;
+    let window: WindowFit | undefined;
+    for (const scale of [1, 0.8, 0.6, 0.42, 0.28]) {
+      const w = clamp(width(drawn), 0.32, 1.15) * scale, h = clamp(height(drawn), 0.32, 1) * scale;
+      for (const [cx, cy] of candidates) {
+        // A small gap leaves room for the frame even after moving a window close to another opening.
+        const target = { left: cx - w / 2, right: cx + w / 2, bottom: cy - h / 2, top: cy + h / 2 };
+        if (occupied.some((opening) => target.left < opening.right + 0.07 && target.right > opening.left - 0.07 &&
+          target.top > opening.bottom - 0.07 && target.bottom < opening.top + 0.07)) continue;
+        const fit = fitOutline(source, target);
+        if (strictlyInside(fit.outline, wall)) { window = fit; break; }
+      }
+      if (window) { windows.push(window); break; }
+    }
+  }
+  return windows;
 }
 
 export interface HouseProfile {
   walls: Point[][];
+  roof?: FittedOutline;
   fromCanvas(x: number, y: number): Point;
   toCanvas(x: number, y: number): Point;
   check: HouseCheck;
 }
 
 export function houseProfile(parts: HouseParts, opts: HouseCheckOptions = {}): HouseProfile | null {
-  const wall = silhouette(parts.walls);
+  const wall = tracePart(parts.walls);
   if (!wall) return null;
-  const frame = bounds(wall.outlines);
-  if (frame.top <= frame.bottom || frame.right <= frame.left) return null;
-  const scale = WALL_HEIGHT / (frame.top - frame.bottom);
-  const centre = (frame.left + frame.right) / 2;
-  const fromCanvas = (x: number, y: number): Point => [(x - centre) * scale, (frame.top - y) * scale];
-  const toCanvas = (x: number, y: number): Point => [x / scale + centre, frame.top - y / scale];
-  const walls = wall.outlines.map((outline) => outline.map(([x, y]) => fromCanvas(x, y)));
+  const frame = bounds([wall]);
+  const scaleY = WALL_HEIGHT / height(frame);
+  const wallWidth = clamp(width(frame) * scaleY, MIN_WALL_WIDTH, MAX_WALL_WIDTH);
+  const scaleX = wallWidth / width(frame);
+  const fromCanvas = (x: number, y: number): Point => [(x - midX(frame)) * scaleX, (frame.top - y) * scaleY];
+  const toCanvas = (x: number, y: number): Point => [x / scaleX + midX(frame), frame.top - y / scaleY];
+  let facade = wall.map(([x, y]) => fromCanvas(x, y));
   const problems: HouseProblem[] = [];
-  const windows: WindowFit[] = [];
-  let door: DoorFit | undefined;
-  if (parts.door) {
-    const shape = silhouette(parts.door);
-    if (!shape) {
-      const [en, ja] = feedback.doorTooSmall;
-      problems.push({ code: "doorTooSmall", en, ja });
-    } else {
-      door = fitDoor(shape.outlines[0].map(([x, y]) => fromCanvas(x, y)), walls, opts, problems);
-    }
+  const roofSource = parts.roof && tracePart(parts.roof, true);
+  const doorSource = parts.door && tracePart(parts.door, true);
+  const windowSources = parts.windows ? traceWindows(parts.windows) : [];
+  const doorSize = doorSource ? bounds([doorSource.map(([x, y]) => fromCanvas(x, y))]) : undefined;
+  let door = doorSource && doorSize ? fitDoor(doorSource, facade, doorSize, opts) : undefined;
+  let windows = fitWindows(windowSources, facade, door, fromCanvas);
+  if ((doorSource && !door) || windows.length < windowSources.length) {
+    // A strong taper may leave no room for the openings. Widen the silhouette around a central core.
+    facade = supportProfile(facade, () => wallWidth * 0.44);
+    door = doorSource && doorSize ? fitDoor(doorSource, facade, doorSize, opts) : undefined;
+    windows = fitWindows(windowSources, facade, door, fromCanvas);
   }
-  if (parts.windows) {
-    for (const contour of silhouette(parts.windows, { preservePieces: true })?.outlines ?? []) {
-      const window = assignOpening(contour.map(([x, y]) => fromCanvas(x, y)), walls);
-      if (window && (!door || !overlaps(window, door)) && !windows.some((placed) => overlaps(window, placed))) windows.push(window);
-    }
+  let roof: FittedOutline | undefined;
+  if (roofSource) {
+    const drawn = bounds([roofSource.map(([x, y]) => fromCanvas(x, y))]);
+    const half = wallWidth / 2 + ROOF_OVERHANG;
+    roof = fitOutline(roofSource, {
+      left: -half, right: half, bottom: WALL_HEIGHT, top: WALL_HEIGHT + clamp(height(drawn), 0.15, 2.25)
+    });
+    seatRoof(roof);
   }
-  return { walls, fromCanvas, toCanvas, check: { ok: !problems.length, problems, door, windows } };
+  if (parts.roof && !roof) problems.push(problem("roofTooSmall"));
+  if (parts.door && !door) problems.push(problem(doorSource ? "doorOutsideWall" : "doorTooSmall"));
+  if (parts.windows && !windowSources.length) problems.push(problem("windowsTooSmall"));
+  if (windows.length < windowSources.length) problems.push(problem("windowsOutsideWall"));
+  return { walls: [facade], roof, fromCanvas, toCanvas, check: { ok: !problems.length, problems, door, windows } };
+}
+
+function problem(code: HouseProblem["code"]): HouseProblem {
+  const [en, ja] = feedback[code];
+  return { code, en, ja };
 }
 
 export function checkHouse(parts: HouseParts, opts?: HouseCheckOptions): HouseCheck {
-  const [en, ja] = feedback.noWalls;
-  return houseProfile(parts, opts)?.check ?? { ok: false, problems: [{ code: "noWalls", en, ja }], windows: [] };
+  return houseProfile(parts, opts)?.check ?? { ok: false, problems: [problem("noWalls")], windows: [] };
 }

@@ -1732,3 +1732,22 @@ town only through the bus collision fix.
   hanami browser playthrough and reload/isolation assertions. Playwright and visual acceptance were not run.
 - Validation: `npm run typecheck` passed; `npm test` passed 996 tests across 91 files (17.53 s). No browser run
   or screenshots; renderer and runtime visual/performance acceptance remain unmeasured.
+
+## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
+
+### Implementation notes — houses
+
+- The four residential lots use one shared **売地 / Land for Sale** sign texture and material. Each vacant sign
+  occupies a small navigation obstacle. Clicking or tapping it starts an optional guest-resident story in any
+  month. The speaking prompt uses Seasons' `ask`; confirming writes the four drawings to `ms.seasons.v1` and
+  marks that lot's story complete. The new house grows in place while the resident demonstrates the door.
+- The fitter closes short gaps, traces irregular walls, and scales the facade to the lot. It seats the roof
+  on the wall top, places a character-sized door at the base, and finds room for the drawn windows. Each
+  fitted part maps back to its original artwork. The saved design stays art-only and existing houses use the
+  same fitter on load. Renovation starts with the saved preview, and the live house is replaced on confirmation.
+- The roof keeps the existing snow cover. One instanced garden mesh draws spring flowers, summer shrubs and
+  autumn foliage and fallen leaves. The existing window rig opens on sunny spring days and warms its glass
+  in winter and precipitation. Residents cross the actual doorway before hiding indoors and spend longer
+  outside in summer. The entrance demonstration and daily routine derive from the built lot and weather.
+- The Seasons debug state exposes lot occupancy, fitting UI stage, door progress and resident crossing counts.
+  The Seasons browser spec captures the build and seasonal views with `MS_SHOTS` during controller acceptance.

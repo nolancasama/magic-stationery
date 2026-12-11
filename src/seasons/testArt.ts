@@ -146,12 +146,14 @@ export function riceBallDrawing(): Drawing {
 }
 
 /** A house drawn in four layers on one 0-255 page (walls, roof, door, windows). */
-export function houseLayers(): Record<"walls" | "roof" | "door" | "windows", Drawing> {
+export function houseLayers({ openRoof = false } = {}): Record<"walls" | "roof" | "door" | "windows", Drawing> {
   const box = (x0: number, y0: number, x1: number, y1: number): Pt[] =>
     [...line([x0, y0], [x1, y0]), ...line([x1, y0], [x1, y1]), ...line([x1, y1], [x0, y1]), ...line([x0, y1], [x0, y0])];
+  const roof = [...line([50, 122], [128, 52]), ...line([128, 52], [206, 122])];
+  if (!openRoof) roof.push(...line([206, 122], [50, 122]));
   return {
     walls: { strokes: [{ color: "#fb8c00", points: box(60, 120, 196, 240) }] },
-    roof: { strokes: [{ color: "#e53935", points: [...line([50, 122], [128, 52]), ...line([128, 52], [206, 122]), ...line([206, 122], [50, 122])] }] },
+    roof: { strokes: [{ color: "#e53935", points: roof }] },
     door: { strokes: [{ color: "#6d4c41", points: [...line([110, 240], [110, 172]), ...line([110, 172], [146, 172]), ...line([146, 172], [146, 240])] }] },
     windows: { strokes: [{ color: "#1e88e5", points: box(72, 140, 98, 166) }, { color: "#1e88e5", points: box(158, 140, 184, 166) }] }
   };

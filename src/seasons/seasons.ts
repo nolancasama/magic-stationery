@@ -361,7 +361,7 @@ export class SeasonsExpansion {
       this.outsideOriginal = true;
       this.stage = "arrival";
       this.defaultDrawCalls = null;
-      const town = this.town = new SeasonsTown();
+      const town = this.town = new SeasonsTown(g);
       this.cal = new CalendarRobot(this.save.month);
       town.scene.add(this.cal.root, g.player.root);
       g.player.root.visible = true;
@@ -584,7 +584,7 @@ export class SeasonsExpansion {
     if (!this.active) return this.hitsOriginalBus(x, y);
     if (!this.canWalk || !this.town || !this.cal) return false;
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
-      [this.cal.root, this.town.busStop, ...(this.stories?.roots() ?? [])]);
+      [this.cal.root, this.town.busStop, ...this.town.lots.roots(), ...(this.stories?.roots() ?? [])]);
   }
 
   click(x: number, y: number) {
@@ -596,20 +596,21 @@ export class SeasonsExpansion {
       return;
     }
     const star = this.requestAt(x, y);
-    const picked = g.engine.pick(x, y, this.stories?.roots() ?? []);
-    const id = star ?? (picked ? this.stories?.hit(picked.object) : null);
+    const picked = star ? null : g.engine.pick(x, y, [...town.lots.roots(), ...(this.stories?.roots() ?? [])]);
+    const lot = picked ? town.lots.hit(picked.object) : null;
+    const id = star ?? lot?.storyId ?? (picked ? this.stories?.hit(picked.object) : null);
     if (id && this.stories) {
       this.requests.pulse(id);
       void this.runActivity(id, async () => {
         const resident = this.stories!.resident(id);
-        resident.stop();
-        const p = resident.position;
+        if (!lot) resident.stop();
+        const p = lot?.approach ?? resident.position;
         if (Math.hypot(g.player.position.x - p.x, g.player.position.z - p.z) > 2) {
           if (!await g.player.go(p.x + 1.1, p.z + 0.8)) return;
         }
         g.player.faceTo(p.x, p.z);
         resident.faceTo(g.player.position.x, g.player.position.z);
-        this.talkView = conversationView(p.x + 0.4, p.z);
+        this.talkView = lot ? townView(lot, { up: 4.5, back: 8.7, lookUp: 1.65 }) : conversationView(p.x + 0.4, p.z);
         await this.stories!.run(id);
       });
       return;
@@ -761,6 +762,8 @@ export class SeasonsExpansion {
         return { ...story, star: resident ? project(resident.position.clone().setY(2.7)) : null };
       }),
       town: this.town?.state() ?? null,
+      houseTargets: this.town?.lots.slots.map((lot) => this.canWalk ? project(lot.pickPoint()) : null) ?? [],
+      houseDesigner: this.town?.lots.designer.state() ?? null,
       weatherState: this.town?.weather.state() ?? null,
       saved: {
         mountains: this.save.mountains.map((art) => !!art),

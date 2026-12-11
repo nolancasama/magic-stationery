@@ -1,30 +1,23 @@
 import * as THREE from "three";
 import { renderArt, type Art } from "../draw/art.ts";
+import type { Game } from "../game/game.ts";
 import { Parts, type Col } from "../world/parts.ts";
 import { signTexture } from "../world/signs.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 import { animSpeed } from "../world/tween.ts";
 import type { Season } from "./calendar.ts";
-import { buildHouse, checkHouse, type HouseModel, type HouseParts } from "./gen/house.ts";
+import type { HouseModel } from "./gen/house.ts";
 import { buildMountain, buildRidge, type Ridge } from "./gen/mountain.ts";
 import { SEASON_PALETTE } from "./gen/season.ts";
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
-import type { HouseDesign, SeasonsSave } from "./save.ts";
+import { HouseLots } from "./lots.ts";
+import type { SeasonsSave } from "./save.ts";
 import { addSky, countryScene, SceneAssets } from "./scenery.ts";
 import { TownWeather } from "./weather.ts";
 
 interface LandRidge { art: Art; model: Ridge }
 interface LandTree { art: Art; group: THREE.Group; assets: SceneAssets }
-interface LandHouse {
-  design: HouseDesign;
-  model: HouseModel;
-  front: THREE.Vector3;
-  inside: THREE.Vector3;
-  obstacles: Rect[];
-  door: number;
-  nearDoor: boolean;
-}
 
 const DRY_SPECULAR = new THREE.Color("#101010");
 const WET_SPECULAR = new THREE.Color("#777e89");
@@ -55,6 +48,7 @@ export class SeasonsTown {
   readonly ground: THREE.Mesh;
   readonly busStop = new THREE.Group();
   readonly weather: TownWeather;
+  readonly lots: HouseLots;
   private readonly assets = new SceneAssets();
   private readonly civicMaterial = this.assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
   private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
@@ -67,18 +61,18 @@ export class SeasonsTown {
   private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ridges: (LandRidge | undefined)[] = [];
   private winterMountain?: { art: Art; model: ReturnType<typeof buildMountain>; rise: number };
-  private readonly houses: (LandHouse | undefined)[] = [];
   private readonly trees = L.TREE_SPOTS.map(() => new Map<Season, LandTree>());
   private season: Season = "spring";
   private generatorSnow = 0;
 
-  constructor() {
+  constructor(g: Game) {
     this.root.name = "four-seasons-town";
     this.scene.add(this.root);
     addSky(this.root, this.assets, [
       [-57, 20, -86, 38], [-24, 22, -94, 23], [16, 28, -107, 36], [51, 19, -77, 30]
     ]);
     this.weather = new TownWeather(this.scene, this.root);
+    this.lots = new HouseLots(g, this.root, this.assets);
     this.ground = this.parts(this.root, new Parts().box(
       L.TERRAIN.maxX - L.TERRAIN.minX, 0.1, L.TERRAIN.maxZ - L.TERRAIN.minZ, "#ffffff",
       { p: [0, -0.05, center(L.TERRAIN).z] }
@@ -111,7 +105,7 @@ export class SeasonsTown {
     this.generatorSnow = snow;
     for (const ridge of this.ridges) ridge?.model.setSeason(this.season, snow);
     this.winterMountain?.model.setSeason(this.season, snow);
-    for (const house of this.houses) house?.model.setSeason(this.season, snow);
+    this.lots.setSeason(this.season, snow);
   }
 
   update(dt: number, player: THREE.Vector3) {
@@ -130,15 +124,7 @@ export class SeasonsTown {
     this.groundPaint.shininess = 18 + wetness * 35;
     const snow = Math.floor(snowUniform.value * 32) / 32;
     if (snow !== this.generatorSnow) this.updateGeneratorSeason(snow);
-    for (const house of this.houses) {
-      if (!house?.model.door) continue;
-      const distance = Math.hypot(player.x - house.front.x, player.z - (house.front.z + house.inside.z) / 2);
-      house.nearDoor = distance < (house.nearDoor ? 1.67 : 1.3);
-      const next = THREE.MathUtils.clamp(house.door + (house.nearDoor ? 1 : -1) * dt * 2.4, 0, 1);
-      if (next === house.door) continue;
-      house.door = next;
-      house.model.door.open(next * next * (3 - 2 * next));
-    }
+    this.lots.update(dt, player, this.weather.currentKind, wetness);
   }
 
   syncDrawings(save: SeasonsSave, preview?: { index: number; model: HouseModel }) {
@@ -151,12 +137,10 @@ export class SeasonsTown {
       this.winterMountain = undefined;
       this.weather.setMountainSnowArea(null);
     }
-    for (let index = 0; index < L.HOUSE_LOTS.length; index++) {
-      this.syncHouse(index, save.houses[index], preview?.index === index ? preview.model : undefined);
-    }
+    this.lots.sync(save.houses, preview);
     for (let index = 0; index < L.TREE_SPOTS.length; index++) this.syncTree(index, save.trees[index]);
     const trees = L.TREE_SPOTS.filter((_, index) => this.trees[index].has(this.season)).map((spot) => ({ ...spot, y: 2 }));
-    const obstacles = this.houses.flatMap((house) => house?.obstacles ?? []);
+    const obstacles = this.lots.obstacles();
     this.nav = new NavMap(L.BOUNDS, [...L.FIXED_OBSTACLES, ...obstacles], 0.28,
       trees.map(({ x, z }) => ({ x, z, rx: 0.33, rz: 0.33 })));
     this.weather.setSeasonalTrees(trees);
@@ -204,49 +188,6 @@ export class SeasonsTown {
     this.root.add(model.group);
     return true;
   }
-
-  private syncHouse(index: number, design: HouseDesign | null, preview?: HouseModel) {
-    const active = this.houses[index];
-    if (active && active.design === design && !preview) return true;
-    active?.model.group.removeFromParent();
-    active?.model.dispose();
-    this.houses[index] = undefined;
-    const saved = design?.parts;
-    if (!design || !saved?.walls) return false;
-    const parts: HouseParts = { walls: saved.walls, roof: saved.roof ?? null, door: saved.door ?? null, windows: saved.windows ?? null };
-    const fit = checkHouse(parts).door;
-    if (!fit) {
-      preview?.dispose();
-      return false;
-    }
-    const model = preview ?? buildHouse(parts);
-    const { x, z } = center(L.HOUSE_LOTS[index]);
-    model.group.name = `seasons-house-${index}`;
-    model.group.position.set(x, 0, z);
-    model.setSeason(this.season, this.generatorSnow);
-    model.group.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        for (const material of Array.isArray(object.material) ? object.material : [object.material]) applySnowCover(material);
-      }
-    });
-    this.root.add(model.group);
-    const front = model.group.localToWorld(model.navFront.clone());
-    const inside = model.group.localToWorld(model.navInside.clone());
-    const { w, d } = model.size;
-    const left = x - w / 2, right = x + w / 2, back = z - d / 2, face = z + d / 2;
-    const wall = 0.1;
-    const obstacles = [
-      { minX: left, maxX: left + wall, minZ: back, maxZ: face },
-      { minX: right - wall, maxX: right, minZ: back, maxZ: face },
-      { minX: left, maxX: right, minZ: back, maxZ: back + wall },
-      { minX: left, maxX: x + fit.clearance.left, minZ: face - wall, maxZ: face },
-      { minX: x + fit.clearance.right, maxX: right, minZ: face - wall, maxZ: face }
-    ];
-    this.houses[index] = { design, model, front, inside, obstacles, door: 0, nearDoor: false };
-    return true;
-  }
-
-  houseApproaches() { return L.HOUSE_LOTS.map((_, index) => this.houses[index]?.front ?? null); }
 
   private syncTree(index: number, appearances: SeasonsSave["trees"][number]) {
     const variants = this.trees[index];
@@ -296,11 +237,7 @@ export class SeasonsTown {
       mountain: this.winterMountain ? { built: true, rise: this.winterMountain.rise,
         ...this.winterMountain.model.validation } : { built: false, rise: 0 },
       ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], season: this.season, palette: palette.mountainLow })),
-      houses: L.HOUSE_LOTS.map((_, index) => {
-        const house = this.houses[index];
-        return { built: !!house, door: house?.door ?? 0,
-          navFront: house?.front.toArray() ?? null, navInside: house?.inside.toArray() ?? null };
-      }),
+      houses: this.lots.state(),
       trees: this.trees.map((variants) => ({ built: variants.has(this.season), season: this.season }))
     };
   }
@@ -309,7 +246,7 @@ export class SeasonsTown {
     this.weather.dispose();
     for (const ridge of this.ridges) ridge?.model.dispose();
     this.winterMountain?.model.dispose();
-    for (const house of this.houses) house?.model.dispose();
+    this.lots.dispose();
     for (const variants of this.trees) for (const tree of variants.values()) tree.assets.dispose();
     this.root.removeFromParent();
     this.root.clear();

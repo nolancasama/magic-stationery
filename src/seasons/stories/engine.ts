@@ -76,12 +76,13 @@ export class StoryEngine {
   }
 
   roots(): Object3D[] {
-    return [...this.residents.values()].filter((resident) => resident.active).map((resident) => resident.root);
+    return [...this.residents.values()].filter((resident) => resident.active && !resident.def.interactFromScenery)
+      .map((resident) => resident.root);
   }
 
   hit(object: Object3D): string | null {
     for (let node: Object3D | null = object; node; node = node.parent) {
-      for (const [id, resident] of this.residents) if (resident.active && node === resident.root) return id;
+      for (const [id, resident] of this.residents) if (resident.active && !resident.def.interactFromScenery && node === resident.root) return id;
     }
     return null;
   }
@@ -123,8 +124,10 @@ export class StoryEngine {
     const resident = this.residents.get(residentId);
     if (!resident?.active || this.interacting) return;
     this.interacting = residentId;
-    resident.character.stop();
-    resident.character.holdPosition = true;
+    if (!resident.def.interactFromScenery) {
+      resident.character.stop();
+      resident.character.holdPosition = true;
+    }
     try { await resident.story.run(this.contexts.get(resident.story.id)!, residentId); }
     finally {
       resident.character.holdPosition = false;
@@ -138,6 +141,7 @@ export class StoryEngine {
     for (const resident of this.residents.values()) {
       if (!resident.active) continue;
       const character = resident.character;
+      if (resident.def.interactFromScenery && !character.root.visible) continue;
       if (!busy && !this.interacting && !character.holdPosition && resident.def.stroll !== false) {
         resident.nextStroll -= dt;
         if (resident.nextStroll <= 0 && !character.moving) {
@@ -169,7 +173,9 @@ export class StoryEngine {
       const ctx = this.contexts.get(story.id)!;
       const marker = story.available(ctx) ? story.marker(ctx) : null;
       const resident = marker ? this.residents.get(marker) : null;
-      return { id: story.id, stage: ctx.progress.stage, done: ctx.progress.done, marker: resident?.active && resident.story === story ? marker : null };
+      const progress = this.options.save().stories[story.id];
+      return { id: story.id, stage: progress?.stage ?? "start", done: progress?.done ?? false,
+        marker: resident?.active && resident.story === story ? marker : null };
     });
   }
 

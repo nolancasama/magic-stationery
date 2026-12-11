@@ -1,6 +1,7 @@
 import type { Story } from "./types.ts";
 import { winterSki } from "./winter.ts";
 import { hanami } from "./hanami/index.ts";
+import { houseStories } from "./houses.ts";
 
 /** A small foundation story; the longer seasonal stories register in this array later. */
 const windWish: Story = {
@@ -25,5 +26,5 @@ const windWish: Story = {
   }
 };
 
-export const STORIES: readonly Story[] = [windWish, hanami, winterSki];
+export const STORIES: readonly Story[] = [windWish, hanami, winterSki, ...houseStories];
 export const STORY_IDS: readonly string[] = STORIES.map((story) => story.id);
