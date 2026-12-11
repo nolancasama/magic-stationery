@@ -1,9 +1,11 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import type { Storage } from "../game/save.ts";
 import { currentMonth, isMonth, SEASONS, type Month, type Season } from "./calendar.ts";
+import { SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
+import type { StoryProgress } from "./stories/types.ts";
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
-export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow"] as const;
+export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow", "wind"] as const;
 export type Weather = typeof WEATHER_KINDS[number];
 
 export const FIRST_SEASON_MISSIONS = ["cal", "weather", "mountain", "house", "tree"] as const;
@@ -28,6 +30,9 @@ export interface SeasonsSave {
   mountains: (Art | null)[];
   trees: Partial<Record<Season, Art>>[];
   weatherDrawings: Partial<Record<Weather, Art>>;
+  stories: Record<string, StoryProgress>;
+  /** Permanent drawings made in stories (sakura, picnic food, the mountain...), keyed `story-thing`. */
+  creations: Record<string, Art>;
   crops: Art[];
   fireworks: Art[];
   festival: Partial<Record<Season, Art>>;
@@ -46,6 +51,8 @@ export function seasonsDefaults(month = currentMonth()): SeasonsSave {
     mountains: [null, null, null],
     trees: [{}, {}, {}, {}],
     weatherDrawings: {},
+    stories: {},
+    creations: {},
     crops: [],
     fireworks: [],
     festival: {}
@@ -87,6 +94,44 @@ function artSlots<T>(raw: unknown, defaults: readonly T[], sanitize: (slot: unkn
   return Array.isArray(raw) ? defaults.map((_, index) => sanitize(raw[index])) : [...defaults];
 }
 
+/** Story data is small JSON only; reject a malformed payload rather than retaining live objects. */
+function jsonData(raw: unknown, depth = 0): boolean {
+  if (depth > 6) return false;
+  if (raw === null || typeof raw === "string" || typeof raw === "boolean") return true;
+  if (typeof raw === "number") return Number.isFinite(raw);
+  if (Array.isArray(raw)) return raw.length <= 100 && raw.every((value) => jsonData(value, depth + 1));
+  if (!raw || typeof raw !== "object" || Object.getPrototypeOf(raw) !== Object.prototype) return false;
+  const entries = Object.entries(raw);
+  return entries.length <= 100 && entries.every(([key, value]) => key !== "__proto__" && key !== "constructor" && key !== "prototype" && jsonData(value, depth + 1));
+}
+
+const CREATION_KEY = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+export function sanitizeCreations(raw: unknown): Record<string, Art> {
+  const creations: Record<string, Art> = {};
+  for (const [key, value] of Object.entries(object(raw)).slice(0, 60)) {
+    if (!CREATION_KEY.test(key)) continue;
+    const art = sanitizeArt(value);
+    if (art) creations[key] = art;
+  }
+  return creations;
+}
+
+export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
+  const records = object(raw);
+  const stories: Record<string, StoryProgress> = {};
+  for (const id of STORY_IDS) {
+    const saved = object(records[id]);
+    if (typeof saved.stage !== "string" || !saved.stage.trim() || saved.stage.length > 80 || typeof saved.done !== "boolean") continue;
+    const progress: StoryProgress = { stage: saved.stage, done: saved.done };
+    if (saved.data !== undefined && !Array.isArray(saved.data) && saved.data !== null && typeof saved.data === "object" && jsonData(saved.data)) {
+      progress.data = JSON.parse(JSON.stringify(saved.data)) as Record<string, unknown>;
+    }
+    stories[id] = progress;
+  }
+  return stories;
+}
+
 export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): SeasonsSave {
   const saved = object(raw);
   const state = seasonsDefaults(month);
@@ -104,6 +149,8 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.mountains = artSlots(saved.mountains, state.mountains, sanitizeArt);
   state.trees = artSlots(saved.trees, state.trees, (spot) => drawingsById(spot, SEASONS));
   state.weatherDrawings = drawingsById(saved.weatherDrawings, WEATHER_KINDS);
+  state.stories = sanitizeStories(saved.stories);
+  state.creations = sanitizeCreations(saved.creations);
   state.crops = drawingList(saved.crops);
   state.fireworks = drawingList(saved.fireworks);
   state.festival = drawingsById(saved.festival, SEASONS);

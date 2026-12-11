@@ -42,6 +42,12 @@ describe("Four Seasons Town layout", () => {
     expect(nav.collides((RIVER.minX + RIVER.maxX) / 2, 0, 0.28)).toBe(true);
   });
 
+  it("leaves the old weather station and undrawn tree spots walkable", () => {
+    const nav = seasonsNav();
+    expect(nav.collides(8.1, -14.7, 0.28)).toBe(false);
+    for (const { x, z } of TREE_SPOTS) expect(nav.collides(x, z, 0.28)).toBe(false);
+  });
+
   it("projects 30–40% sky at the default camera and keeps its orientation when panning", () => {
     expect(skyFraction()).toBeGreaterThan(0.3);
     expect(skyFraction()).toBeLessThan(0.4);

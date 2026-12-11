@@ -120,6 +120,7 @@ export class ParticleField {
   private live = 0;
   private rate = 0;
   private carry = 0;
+  private wind = 0;
   private colorsDirty = false;
   private disposed = false;
 
@@ -156,6 +157,11 @@ export class ParticleField {
   setRate(perSecond: number): void {
     this.rate = Number.isFinite(perSecond) ? Math.max(0, perSecond) : 0;
     if (!this.rate) this.carry = 0;
+  }
+
+  /** Optional wind keeps the original generator API and fixed particle buffers. */
+  setWind(strength: number): void {
+    this.wind = Number.isFinite(strength) ? THREE.MathUtils.clamp(strength, 0, 1) : 0;
   }
 
   burst(at: THREE.Vector3, count: number, colors?: string[]): void {
@@ -243,9 +249,11 @@ export class ParticleField {
       y = ground;
       v[at + 1] = 1.45;
     }
-    const wave = this.phase[i] + age * (motion.flutter || 1.7);
-    const x = this.positions.getX(i) + (v[at] + Math.sin(wave) * motion.drift) * dt;
-    const z = this.positions.getZ(i) + (v[at + 2] + Math.cos(wave) * motion.drift * 0.55) * dt;
+    const wind = this.kind === "petals" || this.kind === "leaves" ? this.wind : 0;
+    const speed = 1 + wind * 1.6;
+    const wave = this.phase[i] + age * (motion.flutter || 1.7) * speed;
+    const x = this.positions.getX(i) + (v[at] * speed + Math.sin(wave) * motion.drift * speed + wind * 4.2) * dt;
+    const z = this.positions.getZ(i) + (v[at + 2] + Math.cos(wave) * motion.drift * 0.55) * speed * dt;
     this.positions.setXYZ(i, x, y, z);
     this.paint(i, age);
     return true;

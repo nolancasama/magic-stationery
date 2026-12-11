@@ -20,7 +20,7 @@ const DOOR_T = 0.8;
 const ACCEL = 2.2;
 
 export type BusPhase = "gone" | "arriving" | "doorOpening" | "exchange" | "doorClosing" | "leaving";
-export type BusPurpose = "drop" | "pick";
+export type BusPurpose = "drop" | "pick" | "travel";
 
 export interface BusCycle {
   phase: BusPhase;

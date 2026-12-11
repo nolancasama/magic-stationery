@@ -400,6 +400,9 @@ export class Character {
     return this.basePose === "sit" || this.pose === "sit";
   }
   collide: Collide | null = null;
+  /** Area-owned moving obstacles, retained during scripted furniture approaches. */
+  obstacleCollide: Collide | null = null;
+  rerouteOnBlock: (() => boolean) | null = null;
   readonly radius: number;
   onStep: (() => void) | null = null;
   private lastStep = 0;
@@ -643,12 +646,19 @@ export class Character {
   /** Walk along a planned route; a newer go() cancels an older one. */
   async go(x: number, z: number): Promise<boolean> {
     const token = ++this.routeToken;
-    const pts = this.router ? this.router(this.position.x, this.position.z, x, z) : [[x, z] as [number, number]];
-    for (const [px, pz] of pts) {
+    const retry = this.rerouteOnBlock?.() ?? false;
+    for (let attempt = 0; attempt < (retry ? 3 : 1); attempt++) {
+      const pts = this.router ? this.router(this.position.x, this.position.z, x, z) : [[x, z] as [number, number]];
+      let blocked = false;
+      for (const [px, pz] of pts) {
+        if (token !== this.routeToken) return false;
+        await this.walkTo(px, pz);
+        if (retry && (this.walkEnd.startsWith("blocked:") || this.walkEnd === "stall")) { blocked = true; break; }
+      }
       if (token !== this.routeToken) return false;
-      await this.walkTo(px, pz);
+      if (!blocked) return true;
     }
-    return token === this.routeToken;
+    return false;
   }
 
   /**
@@ -785,13 +795,13 @@ export class Character {
 
   private stepBlocked(dx: number, dz: number, keyboard: boolean): boolean {
     const x = this.position.x + dx, z = this.position.z + dz;
-    return !!this.collide?.(x, z, this.radius) || (keyboard && !!this.driveCollide?.(x, z, this.radius)) || this.peopleBlockStep(dx, dz);
+    return !!this.obstacleCollide?.(x, z, this.radius) || !!this.collide?.(x, z, this.radius) || (keyboard && !!this.driveCollide?.(x, z, this.radius)) || this.peopleBlockStep(dx, dz);
   }
 
   /** Debug: what refuses a step of (dx, dz) — "wall", a person's position, or null. */
   stepBlocker(dx: number, dz: number): string | null {
     const x = this.position.x + dx, z = this.position.z + dz;
-    if (this.collide?.(x, z, this.radius)) return "wall";
+    if (this.obstacleCollide?.(x, z, this.radius) || this.collide?.(x, z, this.radius)) return "wall";
     if (!this.peopleBlockStep(dx, dz)) return null;
     const o = liveCharacters.find((other) => this.sharesSpace(other) && other !== this &&
       Math.hypot(other.position.x - x, other.position.z - z) < this.radius + other.radius + 0.1);

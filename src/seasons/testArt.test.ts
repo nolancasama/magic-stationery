@@ -7,7 +7,8 @@ import { parseModel } from "../recognition/model.ts";
 import { judge } from "../recognition/policy.ts";
 import { Recognizer } from "../recognition/recognizer.ts";
 import type { TargetId } from "../recognition/vocab.ts";
-import { bareTreeDrawing, cloudDrawing, mountainDrawing, rainDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "./testArt.ts";
+import { bareTreeDrawing, cloudDrawing, juiceDrawing, mountainDrawing, rainDrawing, riceBallDrawing, sandwichDrawing, snowflakeDrawing, strawberryDrawing, sunDrawing, treeDrawing } from "./testArt.ts";
+import { isRiceBall } from "./stories/hanamiGeometry.ts";
 import { bareWinterTree, treeColourFits } from "./tree.ts";
 import { acceptRainDrawing } from "./weather.ts";
 
@@ -18,7 +19,8 @@ describe.skipIf(!fs.existsSync(file))("Four Seasons test drawings", () => {
   const rec = new Recognizer(parseModel(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)));
   const cases: [TargetId, ReturnType<typeof sunDrawing>][] = [
     ["sun", sunDrawing()], ["cloud", cloudDrawing()], ["snowflake", snowflakeDrawing()],
-    ["mountain", mountainDrawing()], ["tree", treeDrawing("#e91e63")], ["tree", treeDrawing("#43a047")], ["tree", treeDrawing("#fb8c00")]
+    ["mountain", mountainDrawing()], ["tree", treeDrawing("#e91e63")], ["tree", treeDrawing("#43a047")], ["tree", treeDrawing("#fb8c00")],
+    ["sandwich", sandwichDrawing()], ["strawberry", strawberryDrawing()], ["juice", juiceDrawing()]
   ];
   for (const [word, drawing] of cases) {
     it(`the ${word} test drawing is accepted at the first strict try`, () => {
@@ -29,6 +31,7 @@ describe.skipIf(!fs.existsSync(file))("Four Seasons test drawings", () => {
   }
 
   it("the rain and seasonal tree drawings pass their contextual checks", () => {
+    expect(isRiceBall(artFromDrawing(riceBallDrawing()))).toBe(true);
     expect(acceptRainDrawing(artFromDrawing(rainDrawing()))).toBe(true);
     expect(treeColourFits(artFromDrawing(treeDrawing("#e91e63")), "spring")).toBe(true);
     expect(treeColourFits(artFromDrawing(treeDrawing("#43a047")), "summer")).toBe(true);

@@ -54,17 +54,23 @@ const RIVER_OBSTACLES: Rect[] = [
 ];
 export const FIXED_OBSTACLES = [
   ...RIVER_OBSTACLES, ...FIELDS, ORCHARD, GREENHOUSE, VENDOR,
-  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63),
-  rect(SUNNY.x, SUNNY.z - 0.58, 2.7, 1.95)
+  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63)
 ];
 
 export function seasonsNav(): NavMap {
-  return new NavMap(BOUNDS, FIXED_OBSTACLES, 0.28, TREE_SPOTS.map(({ x, z }) => ({ x, z, rx: 0.33, rz: 0.33 })));
+  return new NavMap(BOUNDS, FIXED_OBSTACLES, 0.28);
 }
 
 export const WIDE_VIEW: View = {
   pos: new THREE.Vector3(3, 10.5, 35),
   look: new THREE.Vector3(-0.8, 3.3, -10)
+};
+
+/** One permanent story landform, in front of the legacy distant ridges. */
+export const WINTER_MOUNTAIN = { x: 0, z: -35, width: 38, height: 18, depth: 22 };
+export const MOUNTAIN_VIEW: View = {
+  pos: new THREE.Vector3(3, 12, 35),
+  look: new THREE.Vector3(0, 8, -29)
 };
 
 /** Keep the opening composition for central streets, and pan in the outer districts. */

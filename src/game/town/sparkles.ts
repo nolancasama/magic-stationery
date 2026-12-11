@@ -48,8 +48,8 @@ const PULSE = 0.45;
  * The star under a screen point: the one whose target square holds the point, nearest centre
  * first (so two close stars split the overlap). Pure, for unit tests.
  */
-export function hitStar(stars: readonly { id: TownSpotId; x: number; y: number; half: number }[], px: number, py: number): TownSpotId | null {
-  let best: TownSpotId | null = null;
+export function hitStar<Id extends string>(stars: readonly { id: Id; x: number; y: number; half: number }[], px: number, py: number): Id | null {
+  let best: Id | null = null;
   let bestD = Infinity;
   for (const s of stars) {
     const half = Math.max(STAR_HIT_HALF, s.half);
@@ -89,12 +89,12 @@ function starTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-export class TownSparkles {
+export class TownSparkles<Id extends string = TownSpotId> {
   readonly group = new THREE.Group();
   private readonly material: THREE.SpriteMaterial;
-  private readonly sprites = new Map<TownSpotId, THREE.Sprite>();
+  private readonly sprites = new Map<Id, THREE.Sprite>();
   private time = 0;
-  private pulseId: TownSpotId | null = null;
+  private pulseId: Id | null = null;
   private pulseAt = -Infinity;
   private readonly edge = new THREE.Vector3();
 
@@ -104,7 +104,7 @@ export class TownSparkles {
   }
 
   /** The sparkling spots right now (tests). */
-  get shown(): TownSpotId[] {
+  get shown(): Id[] {
     return [...this.sprites].filter(([, s]) => s.visible).map(([id]) => id);
   }
 
@@ -112,7 +112,7 @@ export class TownSparkles {
    * Place a star over each spot in `spots` (anchor x, z and the prompt height), hide the rest.
    * `player` controls how clear each one is.
    */
-  update(dt: number, spots: { id: TownSpotId; x: number; z: number; height: number }[], player: { x: number; z: number }) {
+  update(dt: number, spots: { id: Id; x: number; z: number; height: number }[], player: { x: number; z: number }) {
     this.time += dt;
     const wanted = new Set(spots.map((s) => s.id));
     for (const [id, sprite] of this.sprites) if (!wanted.has(id)) sprite.visible = false;
@@ -141,7 +141,7 @@ export class TownSparkles {
   }
 
   /** Acknowledge a tap on a star (a short swell; the star stays shown while the player walks there). */
-  pulse(id: TownSpotId) {
+  pulse(id: Id) {
     this.pulseId = id;
     this.pulseAt = this.time;
   }
@@ -151,9 +151,9 @@ export class TownSparkles {
    * target follows the star as the camera moves. `project` is the engine's toScreen; `up` the
    * camera's world up, used to measure the drawn star's size on screen.
    */
-  pick(px: number, py: number, project: (p: THREE.Vector3) => { x: number; y: number } | null, up: THREE.Vector3): TownSpotId | null {
+  pick(px: number, py: number, project: (p: THREE.Vector3) => { x: number; y: number } | null, up: THREE.Vector3): Id | null {
     if (!this.group.parent) return null;
-    const stars: { id: TownSpotId; x: number; y: number; half: number }[] = [];
+    const stars: { id: Id; x: number; y: number; half: number }[] = [];
     for (const [id, sprite] of this.sprites) {
       if (!sprite.visible) continue;
       const c = project(sprite.position);

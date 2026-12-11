@@ -64,6 +64,14 @@ export function rainDrawing(color = "#1e88e5"): Drawing {
   return { strokes };
 }
 
+/** Long open curls, for the rule-checked wind request (there is no wind model label). */
+export function windDrawing(color = "#1e88e5"): Drawing {
+  return { strokes: [70, 125, 180].map((y) => ({
+    color,
+    points: Array.from({ length: 33 }, (_, i) => [25 + i * 6, y + Math.sin(i / 32 * Math.PI * 2) * 19] as Pt)
+  })) };
+}
+
 export function mountainDrawing(color = "#43a047"): Drawing {
   return { strokes: [{ color, points: [
     ...line([10, 220], [90, 70]), ...line([90, 70], [130, 140]), ...line([130, 140], [180, 40]), ...line([180, 40], [250, 220])
@@ -95,6 +103,45 @@ export function bareTreeDrawing(color = "#5d4037"): Drawing {
     { color, points: line([128, 120], [100, 40], 6) },
     { color, points: line([128, 115], [160, 30], 6) },
     { color, points: line([84, 118], [50, 90], 4) }
+  ] };
+}
+
+/** Two triangular bread slices with a filling line. */
+export function sandwichDrawing(): Drawing {
+  return { strokes: [
+    { color: "#8d6e63", points: [...line([30, 170], [155, 35]), ...line([155, 35], [225, 170]), ...line([225, 170], [30, 170])] },
+    { color: "#8d6e63", points: [...line([30, 170], [30, 195]), ...line([30, 195], [225, 195]), ...line([225, 195], [225, 170])] },
+    { color: "#43a047", points: line([35, 183], [220, 183], 12) }
+  ] };
+}
+
+/** Pointed berry with a leafy crown and seed marks. */
+export function strawberryDrawing(): Drawing {
+  const body: Pt[] = [];
+  for (let i = 0; i <= 36; i++) {
+    const t = i / 36 * Math.PI * 2;
+    body.push([128 + Math.sin(t) * (56 + Math.cos(t) * 22), 135 - Math.cos(t) * 88]);
+  }
+  return { strokes: [
+    { color: "#e53935", points: body },
+    { color: "#43a047", points: [[90, 60], [112, 65], [114, 30], [130, 60], [150, 35], [148, 67], [171, 58]] },
+    ...[[110, 96], [143, 100], [95, 133], [128, 140], [156, 137], [115, 172], [140, 178]].map(([x, y]) => ({ color: "#e53935", points: line([x, y], [x - 2, y + 6], 2) }))
+  ] };
+}
+
+/** A handled cup, also used for the child's picnic juice. */
+export function juiceDrawing(): Drawing {
+  return { strokes: [
+    { color: "#fb8c00", points: [...line([45, 65], [55, 205]), ...line([55, 205], [170, 205]), ...line([170, 205], [185, 65]), ...line([185, 65], [45, 65])] },
+    { color: "#fb8c00", points: [[183, 90], [220, 90], [235, 110], [235, 145], [215, 165], [175, 165]] }
+  ] };
+}
+
+/** A closed triangular onigiri with a small seaweed rectangle. */
+export function riceBallDrawing(): Drawing {
+  return { strokes: [
+    { color: "#222222", points: [...line([128, 35], [35, 210]), ...line([35, 210], [220, 210]), ...line([220, 210], [128, 35])] },
+    { color: "#222222", points: [[100, 210], [100, 155], [150, 155], [150, 210]] }
   ] };
 }
 

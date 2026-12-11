@@ -3,12 +3,38 @@
  * help line. The "next" button appears once the line has been spoken.
  */
 import { audio } from "../audio/audio.ts";
-import { CAST, NARRATOR_VOICE, PEN_VOICE, type CastId } from "../game/cast.ts";
+import { CAST, NARRATOR_VOICE, PEN_VOICE, type CastId, type GuestCastId } from "../game/cast.ts";
 import { tts, type Voice } from "../speech/tts.ts";
-import { portraitSvg } from "../world/characters.ts";
+import { portraitSvg, type Look } from "../world/characters.ts";
 import { h, nextPress } from "./dom.ts";
 
 export type Speaker = CastId | "narrator";
+
+export interface GuestSpeaker {
+  name: string;
+  look: Look;
+  voice: Voice;
+  /** Optional portrait markup or emoji for guests such as Cal. */
+  portrait?: string;
+}
+
+const guestSpeakers = new Map<string, GuestSpeaker>();
+
+/** Register a scene's guest and release it when that scene is disposed. */
+export function registerGuestSpeaker(id: string, guest: GuestSpeaker): () => void {
+  guestSpeakers.set(id, guest);
+  return () => {
+    if (guestSpeakers.get(id) === guest) guestSpeakers.delete(id);
+  };
+}
+
+function guestOf(who: Speaker): GuestSpeaker | undefined {
+  return who.startsWith("guest:") ? guestSpeakers.get(who.slice(6)) : undefined;
+}
+
+function isGuest(who: Speaker): who is GuestCastId {
+  return who.startsWith("guest:");
+}
 
 const PEN_PORTRAIT = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="pg" cx="50%" cy="40%"><stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="#ffe08a"/></radialGradient></defs><rect width="100" height="100" fill="url(#pg)"/><g transform="rotate(35 50 50)"><rect x="42" y="22" width="16" height="56" rx="6" fill="#3f51b5"/><rect x="42" y="30" width="16" height="5" fill="#f4c542"/><rect x="42" y="66" width="16" height="5" fill="#f4c542"/><path d="M42 78 L58 78 L50 92Z" fill="#f4c542"/><circle cx="46.5" cy="48" r="3" fill="#fff"/><circle cx="53.5" cy="48" r="3" fill="#fff"/><circle cx="46.5" cy="48.6" r="1.6" fill="#222"/><circle cx="53.5" cy="48.6" r="1.6" fill="#222"/><path d="M46 54 Q50 58 54 54" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></g><path d="M50 6 L54 16 L64 16 L56 22 L59 32 L50 26 L41 32 L44 22 L36 16 L46 16Z" fill="#ffd54f" stroke="#e0a800" stroke-width="1.5"/></svg>`;
 const NARRATOR_PORTRAIT = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><rect width="100" height="100" fill="#efe9ff"/><path d="M50 18 L58 40 L82 40 L62 54 L70 78 L50 63 L30 78 L38 54 L18 40 L42 40Z" fill="#b69cff"/></svg>`;
@@ -16,18 +42,24 @@ const NARRATOR_PORTRAIT = `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2
 export function voiceOf(who: Speaker): Voice {
   if (who === "pen") return PEN_VOICE;
   if (who === "narrator") return NARRATOR_VOICE;
+  if (isGuest(who)) return guestOf(who)?.voice ?? NARRATOR_VOICE;
   return CAST[who].voice;
 }
 
 export function portraitOf(who: Speaker): string {
   if (who === "pen") return PEN_PORTRAIT;
   if (who === "narrator") return NARRATOR_PORTRAIT;
+  if (isGuest(who)) {
+    const guest = guestOf(who);
+    return guest ? guest.portrait ?? portraitSvg(guest.look) : NARRATOR_PORTRAIT;
+  }
   return portraitSvg(CAST[who].look);
 }
 
 export function nameOf(who: Speaker): string {
   if (who === "pen") return "Magic Pen";
   if (who === "narrator") return "";
+  if (isGuest(who)) return guestOf(who)?.name ?? "";
   return CAST[who].name;
 }
 

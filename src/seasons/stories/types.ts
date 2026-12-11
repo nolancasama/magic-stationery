@@ -1,0 +1,100 @@
+import type { Object3D } from "three";
+import type { Game } from "../../game/game.ts";
+import type { PhraseId } from "../../speech/phrases.ts";
+import type { Voice } from "../../speech/tts.ts";
+import type { AskSpec } from "../../ui/ask.ts";
+import type { Speaker } from "../../ui/dialogue.ts";
+import type { View } from "../../world/areas/room.ts";
+import type { Character, Look } from "../../world/characters.ts";
+import type { Season } from "../calendar.ts";
+import type { SeasonsSave, Weather } from "../save.ts";
+import type { SeasonsTown } from "../town.ts";
+
+export interface StoryProgress {
+  stage: string;
+  done: boolean;
+  data?: Record<string, unknown>;
+}
+
+export interface ResidentDef {
+  id: string;
+  name: string;
+  look: Look;
+  voice: Voice;
+  home: { x: number; z: number; heading?: number };
+  seasons?: readonly Season[];
+  /** False when a story owns this resident's sitting/walking routine. */
+  stroll?: boolean;
+  /** A short objective shown while this resident has a waiting request. */
+  request?: { en: string; ja: string };
+}
+
+export interface WeatherRequest {
+  who?: Speaker;
+  en: string;
+  ja?: string;
+}
+
+/** A fresh context is bound to one story; shared world values remain live getters. */
+export interface StoryContext {
+  readonly g: Game;
+  readonly town: SeasonsTown;
+  readonly save: SeasonsSave;
+  readonly season: Season;
+  readonly weather: Weather;
+  readonly progress: StoryProgress;
+  /** Activity or conversation in progress; scenery may animate, idle routines should wait. */
+  readonly busy: boolean;
+  resident(id: string): Character;
+  say(speaker: Speaker, en: string, ja?: string): Promise<void>;
+  ask(spec: AskSpec): Promise<PhraseId>;
+  setStage(stage: string, data?: Record<string, unknown>): void;
+  complete(): void;
+  persist(): void;
+  requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
+  cinematic(views: View[], hold: number): Promise<void>;
+  /** Scripted weather for a story beat (no drawing; uses the child's saved drawing when there is one). */
+  setWeather(kind: Weather): void;
+}
+
+export interface Story {
+  id: string;
+  residents: readonly ResidentDef[];
+  available(ctx: StoryContext): boolean;
+  marker(ctx: StoryContext): string | null;
+  run(ctx: StoryContext, residentId: string): Promise<void>;
+  update?(ctx: StoryContext, dt: number): void;
+  sync?(ctx: StoryContext): void;
+  dispose?(ctx: StoryContext): void;
+}
+
+export interface StoryMarker {
+  storyId: string;
+  residentId: string;
+  character: Character;
+  name: string;
+  request?: { en: string; ja: string };
+}
+
+export interface StoryEngineOptions {
+  g: Game;
+  town: SeasonsTown;
+  save(): SeasonsSave;
+  season(): Season;
+  weather(): Weather;
+  say(speaker: Speaker, en: string, ja?: string): Promise<void>;
+  ask(spec: AskSpec): Promise<PhraseId>;
+  persist(): void;
+  requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
+  cinematic(views: View[], hold: number): Promise<void>;
+  setWeather(kind: Weather): void;
+}
+
+export interface ResidentInstance {
+  def: ResidentDef;
+  character: Character;
+  story: Story;
+  nextStroll: number;
+  active: boolean;
+  root: Object3D;
+}
