@@ -106,15 +106,18 @@ it("accumulates snow gradually across town and mountain, then melts with weather
     expect(early.mountainSnowParticles).toBeGreaterThan(0);
     for (let i = 0; i < 34; i++) weather.update(1);
     expect(weather.state().snowCoverage).toBe(1);
+    // 2026-12-11: a sunny winter day keeps the snow on the ground; it is not tied to the falling snow.
     weather.setWeather("sun", {});
-    weather.update(2);
-    expect(weather.state().snowCoverage).toBeCloseTo(0.6);
-    weather.update(3);
-    expect(weather.state().snowCoverage).toBe(0);
-    weather.setWeather("snowflake", {});
-    weather.update(10);
-    expect(weather.state().snowCoverage).toBeGreaterThan(0);
+    for (let i = 0; i < 20; i++) weather.update(1);
+    expect(weather.state().snowCoverage).toBe(1);
+    // Another season: the snow carried over melts gradually (never an instant switch), and is gone in under a minute.
     weather.setSeason("spring");
+    expect(weather.state().snowCoverage).toBe(1);
+    weather.update(10);
+    const melting = weather.state().snowCoverage;
+    expect(melting).toBeGreaterThan(0.5);
+    expect(melting).toBeLessThan(1);
+    for (let i = 0; i < 40; i++) weather.update(1);
     expect(weather.state().snowCoverage).toBe(0);
     weather.setMountainSnowArea(null);
     expect(weather.state().mountainSnowParticles).toBe(0);

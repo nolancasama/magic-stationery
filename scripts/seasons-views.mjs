@@ -100,9 +100,10 @@ try {
     s.debugSetStoryStage("winter-ski", "complete");
     s.debugSetStoryStage("hanami", "rain");
   });
-  const hasTime = await page.evaluate(() => typeof window.__ms.game.seasons.setTimeOfDay === "function" || typeof window.__ms.game.seasons.debugSetTimeOfDay === "function");
-  // The current build has no time-of-day setter; avoid guessing its supported values.
-  const notes = hasTime ? ["A time-of-day setter exists; no supported values are declared by the harness."] : ["Time-of-day setter unavailable; time matrix skipped."];
+  const hasTime = await page.evaluate(() => typeof window.__ms.game.seasons.debugSetTimeOfDay === "function");
+  // Time of day (2026-12-11): an extra row per season, sunny weather, at the entrance, the follow camera and Town View.
+  const TIMES = ["morning", "goldenHour", "night"], TIME_VIEWS = ["entrance", "follow", "townView"];
+  const notes = hasTime ? [`Time-of-day rows: ${TIMES.join(", ")} at ${TIME_VIEWS.join(", ")} (sun).`] : ["Time-of-day setter unavailable; time matrix skipped."];
   const shots = [];
   await page.addStyleTag({ content: `#ui { visibility: hidden !important; } #ui.show-town-view [data-test=seasons-town-view] { visibility: visible !important; } .dbg { visibility: hidden !important; }` });
   for (const season of seasons) {
@@ -131,6 +132,32 @@ try {
         if (view === "townView") await page.locator("[data-test=seasons-town-view]").click();
       }
     }
+    if (!hasTime || !weathers.includes("sun")) continue;
+    await page.evaluate((kind) => window.__ms.game.seasons.setScriptedWeather(kind), WEATHER.sun);
+    await ready((kind) => { const s = window.__ms.state().seasons; return s?.weatherState?.kind === kind && s.weatherState.transition >= 1; }, WEATHER.sun);
+    for (const time of TIMES) {
+      await page.evaluate((time) => window.__ms.game.seasons.debugSetTimeOfDay(time), time);
+      await page.waitForTimeout(400); // the lighting preset eases in over a few frames
+      for (const view of views.filter((v) => TIME_VIEWS.includes(v))) {
+        await page.evaluate(({ view, pair }) => {
+          const { game } = window.__ms;
+          game.seasons.debugView(pair?.pos ?? null, pair?.look);
+          if (view === "follow") { game.player.stop(); game.player.place(-4.95, 8.65, -Math.PI / 2); }
+          document.querySelector("#ui").classList.toggle("show-town-view", view === "townView");
+        }, { view, pair: VIEWS[view] });
+        if (view === "townView") {
+          await page.locator("[data-test=seasons-town-view]").click();
+          await ready(() => window.__ms.state().seasons?.camera === "townView");
+        }
+        await ready(() => { const e = window.__ms.game.engine; return e.camPos.distanceTo(e.goalPos) < 0.05 && e.camLook.distanceTo(e.goalLook) < 0.05; });
+        const file = `${view}-${season}-sun-${time}.png`;
+        await page.screenshot({ path: join(out, file) });
+        const stats = await page.evaluate(() => window.__ms.game.engine.stats());
+        shots.push({ file, view, season, weather: "sun", time, drawCalls: stats.calls, triangles: stats.triangles, renderer });
+        if (view === "townView") await page.locator("[data-test=seasons-town-view]").click();
+      }
+    }
+    await page.evaluate(() => window.__ms.game.seasons.debugSetTimeOfDay("day"));
   }
   if (errors.length) throw new Error(errors.join("\n"));
   await writeFile(join(out, "report.json"), JSON.stringify({ preset, renderer, notes, shots }, null, 2));
