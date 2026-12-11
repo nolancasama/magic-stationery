@@ -699,6 +699,10 @@ export class Game {
   /** Movement keys held (WASD and arrows). */
   private keys = new Set<"f" | "b" | "l" | "r">();
 
+  get canInteractInSeasons(): boolean {
+    return !!this.seasons?.canInteract && this.doorShortcutAllowed();
+  }
+
   /** Free walking is allowed whenever clicking the floor would be. */
   get canWalk(): boolean {
     if (this.seasons?.active) return this.seasons.canWalk && this.doorShortcutAllowed();
@@ -1137,6 +1141,11 @@ export class Game {
   /** The map view of the town is up (every place in view; clicking one goes straight there). */
   townMap = false;
   private quickTravel = false;
+  /**
+   * Townsfolk standing aside for Hana's bike (2026-12-10, `town/bike.ts`): their stroll or outing
+   * waits, as for a conversation, until the bike has passed. Never left set after a ride.
+   */
+  readonly bikeYield = new Set<Character>();
   /** Townsfolk strolling now (stopped on leaving the town). */
   private strollers = new Set<NpcId>();
   private strollToken = 0;
@@ -1309,7 +1318,7 @@ export class Game {
 
   /** A stroller is stopped for a conversation (Taro: his guide talk; others: an optional talk). */
   private strollPaused(id: NpcId): boolean {
-    return !!this.townActivity || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id);
+    return !!this.townActivity || this.bikeYield.has(this.cast[id]) || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id);
   }
 
   private updateTaroBubble() {

@@ -15,6 +15,9 @@ import { BIKE_RUN_DISTANCE, createBikeSim, sample, type RideMetrics } from "../b
 import { seatRider } from "../bike/rider.ts";
 import { TEST_RIDE, testRideView } from "../bike/testView.ts";
 import { bendFactor, bikeRoute, PARK_CENTRE, parkingHub } from "../bike/townRoute.ts";
+import { PAVEMENT, STREET } from "../../world/areas/townLayout.ts";
+import type { Character } from "../../world/characters.ts";
+import { asideSpot, distToPath, samplePath, type P2 } from "../bike/clearance.ts";
 import { CAST } from "../cast.ts";
 import type { Game } from "../game.ts";
 import type { BikeDesign } from "../postgame.ts";
@@ -41,6 +44,12 @@ type Ride = {
   /** Forward speed, smoothed. */
   speed: number;
   lift: number;
+  wheelbase: number;
+  /** Who is in front of the front wheel now, and for how long (s). */
+  blocker: Character | null;
+  blockedFor: number;
+  /** Seconds to the next look along the way ahead. */
+  look: number;
 };
 
 let parked: { bike: DrawnBike; holder: THREE.Group; design: BikeDesign; facing: 1 | -1; rest: ReturnType<typeof createBikeSim>["state"] } | null = null;
@@ -109,8 +118,9 @@ function startRide(g: Game, kind: "test" | "town", design: BikeDesign, bike: Dra
   const rider = seatRider(bike, CAST.hana.look);
   g.cast.hana.root.visible = false;
   return new Promise((done) => {
-    ride = { kind, bike, holder, sim, rider, curve, length, done, speed: 0, lift: lift(design) };
+    ride = { kind, bike, holder, sim, rider, curve, length, done, speed: 0, lift: lift(design), wheelbase: wb, blocker: null, blockedFor: 0, look: 0 };
     poseRide(ride);
+    guardPeople(g);
   });
 }
 
@@ -127,6 +137,59 @@ function poseRide(r: Ride) {
     r.holder.position.set(TEST_RIDE.startX + s.x, r.lift, TEST_RIDE.z);
   }
   r.rider.pose();
+  measureZone(r.holder);
+}
+
+/**
+ * The moving bike and rider's footprint in the bike's own frame (an oriented box: a world box
+ * round a bike on a bend takes in empty corners beside it), and the world-to-bike transform.
+ * Updated each frame of a ride from the meshes' bounding boxes (a few dozen).
+ */
+const bikeZone = new THREE.Box3();
+const zoneInverse = new THREE.Matrix4();
+const zoneTmp = new THREE.Box3(), zoneMatrix = new THREE.Matrix4(), zonePoint = new THREE.Vector3();
+function measureZone(holder: THREE.Object3D) {
+  holder.updateMatrixWorld(true);
+  zoneInverse.copy(holder.matrixWorld).invert();
+  bikeZone.makeEmpty();
+  holder.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.visible) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    bikeZone.union(zoneTmp.copy(mesh.geometry.boundingBox!).applyMatrix4(zoneMatrix.multiplyMatrices(zoneInverse, mesh.matrixWorld)));
+  });
+}
+/** People whose step check also refuses the bike while it rides: their own check, and the wrapper. */
+const guarded = new Map<Character, { own: Character["collide"]; wrap: NonNullable<Character["collide"]> }>();
+
+/** How far the world point (x, z) is from the bike's footprint (0 inside). */
+function fromBike(x: number, z: number) {
+  if (bikeZone.isEmpty()) return Infinity;
+  const p = zonePoint.set(x, 0, z).applyMatrix4(zoneInverse);
+  const cx = Math.max(bikeZone.min.x, Math.min(p.x, bikeZone.max.x)), cz = Math.max(bikeZone.min.z, Math.min(p.z, bikeZone.max.z));
+  return Math.hypot(p.x - cx, p.z - cz);
+}
+
+/**
+ * While a ride is on, nobody walks or steers into the bike (the bike only checks in front of
+ * itself; people used to walk through its side): every person's own step check also refuses a
+ * step that brings them closer than their radius to it. Steps away are always allowed.
+ */
+function guardPeople(g: Game) {
+  for (const c of people(g)) {
+    if (guarded.has(c)) continue;
+    const own = c.collide;
+    const wrap = (x: number, z: number, radius: number) => !!own?.(x, z, radius) ||
+      (!!ride && fromBike(x, z) < radius && fromBike(x, z) < fromBike(c.position.x, c.position.z));
+    guarded.set(c, { own, wrap });
+    c.collide = wrap;
+  }
+}
+
+function unguardPeople() {
+  // A check someone else has replaced meanwhile is theirs now (a left-over wrapper is harmless: it asks `ride`).
+  for (const [c, { own, wrap }] of guarded) if (c.collide === wrap) c.collide = own;
+  guarded.clear();
 }
 
 function endRide(g: Game) {
@@ -135,21 +198,242 @@ function endRide(g: Game) {
   ride = null;
   r.rider.dispose();
   townTraffic.release("bike");
+  releaseAside(g);
+  unguardPeople();
   g.cast.hana.root.visible = true;
   r.done();
 }
 
-/** Someone just ahead of the front wheel: wait (never ride through people). */
-function blocked(g: Game, r: Ride): boolean {
-  const front = r.bike.frontWheel.getWorldPosition(new THREE.Vector3());
-  const ahead = new THREE.Vector3(1, 0, 0).applyQuaternion(r.holder.quaternion);
-  const people = [g.player, ...Object.values(g.cast)].filter((c) => c !== g.cast.hana && c.root.parent === g.town.scene && c.root.visible);
-  return people.some((c) => {
-    const dx = c.position.x - front.x, dz = c.position.z - front.z;
-    const along = dx * ahead.x + dz * ahead.z;
-    return along > -0.2 && along < 1.4 && Math.abs(dx * ahead.z - dz * ahead.x) < 0.7;
-  });
+// ------------------------------------------------------------ people on the way (2026-12-10)
+// Before: anyone in front of the front wheel stopped the bike until they moved, and a stroller
+// stopped by the activity (or a child standing still) never did, so the ride waited for ever.
+// Now the bike still never rides through anyone, but whoever is on its way steps aside: the
+// test lane is cleared before Hana gets on, people a few metres ahead are asked to move while
+// she rides, and someone who has not moved after a few seconds is put beside the way.
+
+/** Wait this long (s) behind someone before asking them to step aside. */
+const STEP_ASIDE_AFTER = 0.35;
+/** A walk aside that has not arrived by now ends where it should have. */
+const WALK_ASIDE_LIMIT = 4;
+/** Backstop (s): whoever still blocks is put aside at once. */
+const PLACE_AFTER = 7;
+/** The player steering in front of the bike is left to move first for this long (s). */
+const PLAYER_PATIENCE = 6;
+/** How far ahead of the front wheel the way is kept clear (m), and how wide (each side). */
+const LOOK_AHEAD = 3.5, WAY_HALF = 0.75;
+
+/** People standing aside, where they were sent, and whether they are still walking there. */
+const aside = new Map<Character, { to: P2; walking: boolean }>();
+/** Walks aside asked of each person this ride. */
+const walks = new Map<Character, number>();
+const recovery = { stepped: 0, placed: 0, log: [] as string[] };
+/** The recovery log keeps its last 200 lines (a long class session never grows it further). */
+function note(line: string) {
+  recovery.log.push(line);
+  if (recovery.log.length > 200) recovery.log.splice(0, recovery.log.length - 200);
 }
+
+/** Everyone the bike must not ride through: all but its rider. */
+function people(g: Game): Character[] {
+  return [g.player, ...Object.values(g.cast)].filter((c) => c !== g.cast.hana && c.root.parent === g.town.scene && c.root.visible);
+}
+
+function nameOf(g: Game, c: Character) {
+  return c === g.player ? "player" : Object.entries(g.cast).find(([, o]) => o === c)?.[0] ?? "someone";
+}
+
+/**
+ * Within 0.7 m of the next 1.4 m of the way ahead of the front wheel (from 0.2 m behind it).
+ * On the straight test lane this is the box the bike always waited for. It follows the route
+ * through bends (a straight box swept off the town loop's tight U-turn, onto spots that are
+ * clear of the route, so someone sent there still blocked).
+ */
+function inFront(r: Ride, p: P2, ahead = frontWay(r)): boolean {
+  return distToPath(p, ahead) < 0.7;
+}
+function frontWay(r: Ride): P2[] {
+  const s = r.sim.state.x + r.wheelbase;
+  return samplePath((d) => wayAt(r, d), s - 0.2, s + 1.4, 0.2);
+}
+
+/**
+ * Someone just ahead of the front wheel, or right beside the bike (someone stepping aside
+ * backwards along its side), or null: never ride through people. Nine route points a frame.
+ */
+function blocker(g: Game, r: Ride): Character | null {
+  const ahead = frontWay(r);
+  return people(g).find((c) => inFront(r, c.position, ahead) || fromBike(c.position.x, c.position.z) < c.radius + 0.05) ?? null;
+}
+
+/** The rear hub's point `d` metres along the ride. */
+function wayAt(r: Ride, d: number): P2 {
+  if (r.curve) {
+    const p = r.curve.getPointAt(Math.min(1, Math.max(0, d / r.length)));
+    return { x: p.x, z: p.z };
+  }
+  return { x: TEST_RIDE.startX + d, z: TEST_RIDE.z };
+}
+
+/**
+ * The way still to ride (front wheel included), every 0.3 m: a spot 1 m from these points is
+ * at least 0.98 m from the way, clear of `inFront` (0.7) and of the look ahead (0.75).
+ */
+function wayLeft(r: Ride): P2[] {
+  return samplePath((d) => wayAt(r, d), Math.max(0, r.sim.state.x - 0.5), r.length + r.wheelbase + 0.6, 0.3);
+}
+
+/** The test ride's road strip: the lane and everything between it and the camera. */
+const TEST_STRIP = { minX: TEST_RIDE.startX - 1.5, maxX: TEST_RIDE.startX + BIKE_RUN_DISTANCE + 3, minZ: STREET.minZ - 0.25, maxZ: PAVEMENT.south.maxZ };
+const inTestStrip = (p: P2) => p.x > TEST_STRIP.minX && p.x < TEST_STRIP.maxX && p.z > TEST_STRIP.minZ && p.z < TEST_STRIP.maxZ;
+
+/**
+ * The pavement round the bike stall, where Hana waits beside the parked bike and the player
+ * stands to use it: never a spot aside. Someone sent there was wedged between them and the
+ * bike and, in about one run in fifteen, could not stroll on after the activity.
+ */
+const PARK_POCKET = { minX: PARK_CENTRE.x - 2.0, maxX: PARK_CENTRE.x + 1.6, minZ: 4.3, maxZ: STREET.minZ + 0.1 };
+const inParkPocket = (p: P2) => p.x > PARK_POCKET.minX && p.x < PARK_POCKET.maxX && p.z > PARK_POCKET.minZ && p.z < PARK_POCKET.maxZ;
+
+const free = (g: Game) => (p: P2) => !g.town.nav.collides(p.x, p.z, 0.34);
+
+/** Where everyone else is, or is going to stand. */
+function othersThan(g: Game, c: Character, extra: P2[] = []): P2[] {
+  // Hana's own spot is kept free even while she rides (she goes back to it), or someone put
+  // there is wedged between her and the parked bike and cannot stroll on afterwards.
+  const out: P2[] = [...extra, HANA_SPOT, { x: HANA_SPOT.x + 0.5, z: HANA_SPOT.z }, { x: g.cast.hana.position.x, z: g.cast.hana.position.z }];
+  for (const o of people(g)) if (o !== c) out.push(aside.get(o)?.to ?? { x: o.position.x, z: o.position.z });
+  return out;
+}
+
+/** A spot beside `path` for `c`; failing that, the nearest walkable ground off the way. */
+function spotFor(g: Game, c: Character, path: P2[], opts: { side?: 1 | -1; keepOut?: (p: P2) => boolean; extra?: P2[] } = {}): P2 {
+  const from = { x: c.position.x, z: c.position.z };
+  const keepOut = (p: P2) => inParkPocket(p) || !!opts.keepOut?.(p);
+  const spot = asideSpot(from, path, free(g), othersThan(g, c, opts.extra), { side: opts.side, keepOut }) ??
+    // Crowded: closer to others, and further off (up to 6 m).
+    asideSpot(from, path, free(g), othersThan(g, c, opts.extra), { side: opts.side, keepOut, apart: 0.6, far: true });
+  if (spot) return spot;
+  // Nothing fits (never seen in the town): the nearest free ground 3 m off the way.
+  const [x, z] = g.town.nav.nearestFree(from.x, from.z + (from.z < STREET.z ? -3 : 3));
+  return { x, z };
+}
+
+/**
+ * Send `c` to `to` by their own walk (the town's route planner). A walk that has not arrived in
+ * time ends there only if they are still in the way (`inWay`): a player who walked off is left be.
+ */
+async function walkAside(g: Game, c: Character, to: P2, inWay: (p: P2) => boolean) {
+  // Bounded: after two walks in one ride, someone still on the way is stood aside at once.
+  const n = (walks.get(c) ?? 0) + 1;
+  walks.set(c, n);
+  if (n > 2) { putAside(g, c, to); return; }
+  const entry = { to, walking: true };
+  aside.set(c, entry);
+  if (c !== g.player) g.bikeYield.add(c);
+  if (c.benchSeat !== null) c.standUp();
+  recovery.stepped++;
+  note(`${nameOf(g, c)}: ${c.position.x.toFixed(1)},${c.position.z.toFixed(1)} -> ${to.x.toFixed(1)},${to.z.toFixed(1)}`);
+  await Promise.race([c.go(to.x, to.z), wait(WALK_ASIDE_LIMIT)]);
+  const short = Math.hypot(c.position.x - to.x, c.position.z - to.z) > 0.45;
+  if (aside.get(c) !== entry) {
+    // The ride is over (or left): nobody is held any more, but nobody is left stranded either.
+    if (short && stranded(c)) { c.stop(); standAt(c, to); note(`${nameOf(g, c)}: settled at ${to.x.toFixed(1)},${to.z.toFixed(1)}`); }
+    return;
+  }
+  entry.walking = false;
+  if (short && (inWay({ x: c.position.x, z: c.position.z }) || stranded(c))) putAside(g, c, to);
+}
+
+/**
+ * Stopped short somewhere they should not stay: in the bike-stall pocket, or touching scenery by
+ * their own step check (seen: a walk aside stopped by a post in the pocket, then Hana, placed back
+ * at her spot, pushed the child into the post's margin, and every later step was refused).
+ */
+function stranded(c: Character) {
+  return inParkPocket(c.position) || !!c.collide?.(c.position.x, c.position.z, c.radius);
+}
+
+function standAt(c: Character, to: P2) {
+  c.place(to.x, to.z, c.root.rotation.y);
+  c.faceTo(to.x, to.z < STREET.z ? STREET.z : to.z + 1);
+}
+
+/** The bounded fallback: stand them at their spot now (only people still in the way). */
+function putAside(g: Game, c: Character, to: P2) {
+  c.stop();
+  standAt(c, to);
+  const entry = aside.get(c);
+  if (entry) { entry.to = to; entry.walking = false; } else aside.set(c, { to, walking: false });
+  if (c !== g.player) g.bikeYield.add(c);
+  recovery.placed++;
+  note(`${nameOf(g, c)}: placed at ${to.x.toFixed(1)},${to.z.toFixed(1)}`);
+}
+
+function releaseAside(g: Game) {
+  aside.clear();
+  walks.clear();
+  g.bikeYield.clear();
+}
+
+/**
+ * Before the test ride: nobody walking in, and everyone in the lane or between it and the camera
+ * steps onto the north pavement (behind the bike, out of the camera's way). Returns when clear.
+ */
+async function clearTestStrip(g: Game) {
+  // Stop walkers (an owner's outing, someone walking home) where they are; strollers already wait.
+  for (const c of people(g)) if (c !== g.player && c.moving && !c.seated) c.stop();
+  const lane = samplePath((d) => ({ x: TEST_RIDE.startX + d, z: TEST_RIDE.z }), TEST_STRIP.minX - TEST_RIDE.startX, TEST_STRIP.maxX - TEST_RIDE.startX);
+  const hanaTo = { x: TEST_RIDE.startX + 0.3, z: TEST_RIDE.z - 0.6 };
+  const pending: Promise<void>[] = [];
+  for (const c of people(g)) {
+    if (!inTestStrip(c.position)) continue;
+    const to = spotFor(g, c, lane, { side: -1, keepOut: inTestStrip, extra: [hanaTo] });
+    pending.push(walkAside(g, c, to, inTestStrip));
+  }
+  await Promise.all(pending);
+}
+
+/** While riding: whoever is in front, or on the next few metres of the way, steps aside. */
+function keepWayClear(g: Game, r: Ride, who: Character | null, dt: number) {
+  const idlePlayer = !g.player.moving && g.player.drive.lengthSq() === 0;
+  const mayMove = (c: Character, waited: number) => c !== g.player || g.scripting || idlePlayer || waited > PLAYER_PATIENCE;
+  const inWay = (p: P2) => distToPath(p, samplePath((d) => wayAt(r, d), r.sim.state.x + r.wheelbase - 0.3, r.sim.state.x + r.wheelbase + LOOK_AHEAD, 0.3)) < WAY_HALF;
+  if (who) {
+    if (r.blocker !== who) { r.blocker = who; r.blockedFor = 0; }
+    r.blockedFor += dt;
+    const entry = aside.get(who);
+    if (r.blockedFor > PLACE_AFTER + (who === g.player && !g.scripting ? PLAYER_PATIENCE : 0)) {
+      // A fresh spot, clear of the way still to ride (a walk's old target may not be).
+      putAside(g, who, spotFor(g, who, wayLeft(r), { side: r.kind === "test" ? -1 : undefined, keepOut: r.kind === "test" ? inTestStrip : undefined }));
+      r.blockedFor = 0;
+    } else if (!entry?.walking && r.blockedFor > STEP_ASIDE_AFTER && mayMove(who, r.blockedFor)) {
+      const keepOut = r.kind === "test" ? inTestStrip : undefined;
+      void walkAside(g, who, spotFor(g, who, wayLeft(r), { side: r.kind === "test" ? -1 : undefined, keepOut }), (p) => inFront(r, p) || inWay(p));
+    }
+  } else {
+    r.blocker = null;
+    r.blockedFor = 0;
+  }
+  // A few times a second: the way ahead, and who can go back to what they were doing.
+  if ((r.look -= dt) > 0) return;
+  r.look = 0.25;
+  const left = wayLeft(r);
+  for (const c of people(g)) {
+    const entry = aside.get(c);
+    if (entry?.walking) continue;
+    const at = { x: c.position.x, z: c.position.z };
+    if (inWay(at)) {
+      // The one in front is handled above; people on benches are never on the way.
+      if (c === who || c.seated || !mayMove(c, 0)) continue;
+      void walkAside(g, c, spotFor(g, c, left, { side: r.kind === "test" ? -1 : undefined, keepOut: r.kind === "test" ? inTestStrip : undefined }), inWay);
+    } else if (entry && r.kind === "town" && distToPath(at, left) > 1.6) {
+      // The bike has passed and will not come back near them: back to their stroll.
+      aside.delete(c);
+      g.bikeYield.delete(c);
+    }
+  }
+}
+
 
 async function waitForRoad(owner: "bike", span: { minX: number; maxX: number }) {
   for (let i = 0; i < 120 && !townTraffic.request(owner, span, performance.now()); i++) await wait(0.5);
@@ -177,6 +461,7 @@ function clearTest() {
 async function testRide(g: Game, design: BikeDesign) {
   clearTest();
   await waitForRoad("bike", { minX: TEST_RIDE.startX - 2, maxX: TEST_RIDE.startX + BIKE_RUN_DISTANCE + 3 });
+  await clearTestStrip(g);
   if (parked) parked.holder.visible = false;
   const bike = buildDrawnBike(design);
   const holder = new THREE.Group();
@@ -203,7 +488,10 @@ async function testRide(g: Game, design: BikeDesign) {
   c.root.visible = true;
   const walk = c.speed;
   c.speed = 2.8;
-  await c.walkTo(TEST_RIDE.startX + 0.3, TEST_RIDE.z - 0.6);
+  // Bounded: someone she steps round could hold her up, never for ever.
+  const getOn = { x: TEST_RIDE.startX + 0.3, z: TEST_RIDE.z - 0.6 };
+  await Promise.race([c.walkTo(getOn.x, getOn.z), wait(8)]);
+  if (Math.hypot(c.position.x - getOn.x, c.position.z - getOn.z) > 0.3) { c.stop(); c.place(getOn.x, getOn.z, c.root.rotation.y); }
   c.speed = walk;
   audio.pop(1.1);
   await startRide(g, "test", design, bike, holder);
@@ -332,12 +620,14 @@ export function leaveTown(g: Game): void {
 export function townUpdate(g: Game, dt: number): void {
   if (ride) {
     const r = ride;
-    if (!blocked(g, r)) {
+    const who = blocker(g, r);
+    if (!who) {
       const slow = r.curve ? bendFactor(r.curve, r.sim.state.x, r.length) : 1;
       const before = r.sim.state.x;
       r.sim.step(dt * slow);
       if (dt > 0) r.speed += ((r.sim.state.x - before) / dt - r.speed) * Math.min(1, dt * 4);
-    }
+    } else r.speed -= r.speed * Math.min(1, dt * 4);
+    keepWayClear(g, r, who, dt);
     poseRide(r);
     if (r.kind === "test") followTest(g);
     if (r.sim.state.done) {
@@ -389,11 +679,35 @@ export const bikeDebug = {
   state: () => ({
     riding: ride?.kind ?? null,
     x: ride?.sim.state.x ?? 0,
+    /** The moving front wheel's ground point and the bike's heading (unit x, z). */
+    front: ride ? (() => {
+      const f = ride.bike.frontWheel.getWorldPosition(new THREE.Vector3());
+      const a = new THREE.Vector3(1, 0, 0).applyQuaternion(ride.holder.quaternion);
+      return { x: f.x, z: f.z, ax: a.x, az: a.z };
+    })() : null,
     parked: !!parked?.holder.visible && !ride,
     facing: parked?.facing ?? 0,
     lastTest: lastTest ? { bumpiness: lastTest.metrics.heightRms, pitch: lastTest.metrics.pitchRms, feedback: lastTest.feedback.en } : null
   }),
   rideSoon: () => { rideIn = 0; },
+  /** People stepping aside (2026-12-10): walks started, fallback placements, who is aside now and waiting. */
+  recovery: (g: Game) => ({
+    stepped: recovery.stepped, placed: recovery.placed, log: [...recovery.log],
+    aside: aside.size, yielding: g.bikeYield.size,
+    blocker: ride?.blocker ? nameOf(g, ride.blocker) : null, blockedFor: ride?.blockedFor ?? 0
+  }),
+  /**
+   * Anyone inside the moving bike and its rider (their body circle overlapping the bike's oriented
+   * footprint): the bike must never ride through people. Empty when no ride is on.
+   */
+  overlap: (g: Game): string[] => {
+    if (!ride) return [];
+    // Measured afresh from the meshes as they are now, in the bike's own frame.
+    measureZone(ride.holder);
+    return people(g).filter((c) => fromBike(c.position.x, c.position.z) < c.radius * 0.8).map((c) => nameOf(g, c));
+  },
+  /** The test strip that is cleared before a test ride, for checks. */
+  testStrip: TEST_STRIP,
   /**
    * Hana and the bike she thanks the child for, as the camera sees them now (2026-12-06): her
    * feet and head and the bike's ends in frame, her visible, and her clear of the bike.

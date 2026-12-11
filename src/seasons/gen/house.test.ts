@@ -3,12 +3,22 @@ import { describe, expect, it } from "vitest";
 import type { Art } from "../../draw/art.ts";
 import { silhouette } from "../../draw/silhouette.ts";
 import { houseExamples } from "./fixtures.ts";
-import { buildHouse, checkHouse } from "./house.ts";
+import { buildHouse, checkHouse, type HouseParts } from "./house.ts";
+import { bounds, houseProfile, strictlyInside } from "./houseFit.ts";
 
 const examples = houseExamples();
 
-function doorArt(points: number[]): Art {
-  return { w: 240, h: 200, lw: 4, strokes: [{ c: "#69473e", p: points }] };
+function art(...paths: number[][]): Art {
+  return { w: 240, h: 200, lw: 4, strokes: paths.map((p) => ({ c: "#69473e", p })) };
+}
+
+function expectBuild(parts: HouseParts) {
+  expect(checkHouse(parts).problems).toEqual([]);
+  const house = buildHouse(parts);
+  expect(house.doorClearance!.right - house.doorClearance!.left).toBeCloseTo(0.8, 7);
+  expect(house.doorClearance!.top - house.doorClearance!.bottom).toBeGreaterThanOrEqual(1.5);
+  expect(house.group.getObjectByName("house-roof-front")).toBeDefined();
+  house.dispose();
 }
 
 describe("checkHouse", () => {
@@ -21,23 +31,91 @@ describe("checkHouse", () => {
     expect(top - bottom).toBeGreaterThanOrEqual(1.5);
   });
 
-  it("rejects a tiny door and a door that narrows too much for its bounding box", () => {
-    const tiny = doorArt([60, 179, 61, 165, 70, 165, 70, 179, 60, 179]);
-    const narrow = doorArt([66, 112, 86, 177, 49, 177, 66, 112]);
-    for (const door of [tiny, narrow]) {
-      expect(checkHouse({ ...examples[0], door }).problems).toMatchObject([{ code: "doorTooSmall", en: "It's too small!" }]);
-    }
+  it.each([
+    ["open inverted V", [26, 70, 120, 13, 216, 70]],
+    ["floating", [24, 47, 108, 10, 212, 47, 24, 47]],
+    ["offset", [108, 69, 175, 21, 236, 69, 108, 69]],
+    ["narrow", [92, 68, 110, 29, 128, 68, 92, 68]],
+    ["flat", [26, 55, 210, 55]],
+    ["curved", [26, 75, 40, 56, 56, 45, 78, 33, 104, 28, 134, 30, 163, 36, 192, 53, 214, 76, 26, 75]],
+    ["irregular", [26, 73, 73, 20, 118, 31, 142, 17, 207, 72, 116, 68, 26, 73]]
+  ] as const)("seats and centres a %s roof with a small overhang", (_, path) => {
+    const parts = { ...examples[0], roof: art([...path]) };
+    const profile = houseProfile(parts)!;
+    const wall = bounds(profile.walls);
+    expect(bounds([profile.roof!.outline])).toMatchObject({
+      left: expect.closeTo(wall.left - 0.18),
+      right: expect.closeTo(wall.right + 0.18),
+      bottom: expect.closeTo(wall.top, 7)
+    });
+    const eaves = profile.roof!.outline.filter(([, y]) => y === wall.top).map(([x]) => x);
+    expect(Math.min(...eaves)).toBeCloseTo(wall.left - 0.18);
+    expect(Math.max(...eaves)).toBeCloseTo(wall.right + 0.18);
+    expectBuild(parts);
   });
 
-  it("rejects a floating door and one extending beyond the wall", () => {
-    const floating = doorArt([53, 163, 53, 92, 94, 92, 94, 163, 53, 163]);
-    const outside = doorArt([21, 178, 21, 109, 63, 109, 63, 178, 21, 178]);
-    expect(checkHouse({ ...examples[0], door: floating }).problems).toMatchObject([{ code: "doorNotReachable", en: "I can't reach the door!" }]);
-    expect(checkHouse({ ...examples[0], door: outside }).problems).toMatchObject([{ code: "doorOutsideWall", en: "I can't go inside!" }]);
+  it.each([
+    ["mid-wall", [53, 163, 53, 92, 94, 92, 94, 163, 53, 163]],
+    ["tiny", [60, 179, 61, 165, 70, 165, 70, 179, 60, 179]],
+    ["narrow triangle", [66, 112, 86, 177, 49, 177, 66, 112]],
+    ["outside", [21, 178, 21, 109, 63, 109, 63, 178, 21, 178]]
+  ] as const)("fits a %s door to the ground and leaves character clearance", (_, path) => {
+    const parts = { ...examples[0], door: art([...path]) };
+    const profile = houseProfile(parts)!;
+    expect(profile.check.door?.bottom).toBeCloseTo(0.045);
+    expect(strictlyInside(profile.check.door!.outline, profile.walls[0])).toBe(true);
+    expectBuild(parts);
+  });
+
+  it("pulls overlapping windows apart and makes room around the door", () => {
+    const parts = { ...examples[1], windows: art(
+      [97, 105, 137, 105, 142, 145, 98, 145, 97, 105],
+      [119, 115, 130, 107, 144, 112, 151, 128, 145, 145, 131, 150, 119, 137, 119, 115]
+    ) };
+    const original = structuredClone(parts);
+    const profile = houseProfile(parts)!;
+    const { door, windows } = profile.check;
+    expect(windows).toHaveLength(2);
+    for (const window of windows) expect(strictlyInside(window.outline, profile.walls[0])).toBe(true);
+    const [one, two] = windows;
+    for (const [a, b] of [[one, two], [one, door!], [two, door!]]) {
+      expect(a.right < b.left || a.left > b.right || a.top < b.bottom || a.bottom > b.top).toBe(true);
+    }
+    expectBuild(parts);
+    expect(parts).toEqual(original);
+    expect(houseProfile(parts)?.check.windows.map(({ outline }) => outline)).toEqual(windows.map(({ outline }) => outline));
+  });
+
+  it.each([
+    ["a small gap", art([39, 75, 201, 75, 202, 180, 37, 181, 38, 82])],
+    ["an irregular outline", art([30, 81, 67, 73, 102, 87, 144, 72, 181, 78, 209, 75, 198, 115, 213, 154, 202, 182, 28, 182, 41, 145, 27, 105, 30, 81])],
+    ["a very wide outline", art([15, 82, 226, 82, 227, 105, 15, 104, 15, 82])],
+    ["a narrow base", art([42, 71, 198, 71, 124, 181, 116, 181, 42, 71])]
+  ] as const)("builds walls with %s", (kind, walls) => {
+    const parts = { ...examples[0], walls };
+    const profile = houseProfile(parts)!;
+    expect(profile.walls[0].length).toBeGreaterThan(kind === "an irregular outline" ? 4 : 3);
+    expect(bounds(profile.walls).right - bounds(profile.walls).left).toBeLessThanOrEqual(4.25 + 1e-7);
+    expectBuild(parts);
+  });
+
+  it.each([
+    ["walls", "noWalls", "walls"],
+    ["roof", "roofTooSmall", "roof"],
+    ["door", "doorTooSmall", "door"],
+    ["windows", "windowsTooSmall", "windows"]
+  ] as const)("gives specific bilingual feedback for empty or tiny %s art", (part, code, label) => {
+    for (const drawing of [art(), art([60, 60], [120, 120]), art([60, 60, 62, 60, 62, 62, 60, 60])]) {
+      expect(checkHouse({ ...examples[0], [part]: drawing }).problems).toMatchObject([
+        { code, en: expect.stringContaining(label), ja: expect.stringMatching(/[ぁ-んァ-ン]/) }
+      ]);
+    }
   });
 });
 
 describe("buildHouse", () => {
+  it.each(examples.map((_, i) => i))("builds legacy fixture %i", (index) => expectBuild(examples[index]));
+
   it("keeps the wall's projected proportions and cuts a real hole into the front", () => {
     const parts = examples[0];
     const points = silhouette(parts.walls)!.outlines.flat();
@@ -47,8 +125,8 @@ describe("buildHouse", () => {
     const facade = house.group.getObjectByName("house-wall-front") as THREE.Mesh<THREE.ShapeGeometry>;
     facade.geometry.computeBoundingBox();
     const box = facade.geometry.boundingBox!;
-    expect(box.min.x).toBeCloseTo(-width * 1.5 / height, 5);
-    expect(box.max.x).toBeCloseTo(width * 1.5 / height, 5);
+    expect(box.min.x).toBeCloseTo(-Math.min(width * 1.5 / height, 2.125), 5);
+    expect(box.max.x).toBeCloseTo(Math.min(width * 1.5 / height, 2.125), 5);
     expect(box.min.y).toBeCloseTo(0, 5);
     expect(box.max.y).toBeCloseTo(3, 5);
     expect(house.size.d).toBeGreaterThan(0);
@@ -57,7 +135,9 @@ describe("buildHouse", () => {
     house.group.updateMatrixWorld(true);
     const ray = new THREE.Raycaster(new THREE.Vector3(house.navFront.x, 0.9, house.navFront.z), new THREE.Vector3(0, 0, -1));
     expect(ray.intersectObject(facade)).toHaveLength(0);
-    ray.ray.origin.x = 0;
+    // Solid wall beside the doorway (the fitted door may be wide enough to cover the centre line).
+    const door = house.doorClearance!;
+    ray.ray.origin.x = door.left - box.min.x > box.max.x - door.right ? (box.min.x + door.left) / 2 : (door.right + box.max.x) / 2;
     expect(ray.intersectObject(facade).length).toBeGreaterThan(0);
     expect(house.navFront.z).toBeGreaterThan(box.max.z);
     expect(house.navInside.z).toBeLessThan(box.max.z);

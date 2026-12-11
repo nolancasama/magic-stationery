@@ -25,6 +25,8 @@ export interface ResidentDef {
   seasons?: readonly Season[];
   /** False when a story owns this resident's sitting/walking routine. */
   stroll?: boolean;
+  /** The story is reached by clicking its scenery and owns the resident's movement. */
+  interactFromScenery?: boolean;
   /** A short objective shown while this resident has a waiting request. */
   request?: { en: string; ja: string };
 }

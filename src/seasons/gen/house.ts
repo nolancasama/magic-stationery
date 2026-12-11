@@ -3,9 +3,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { mainColour, renderArt, type Art } from "../../draw/art.ts";
 import { artTexture } from "../../draw/artTexture.ts";
 import { softTint } from "../../draw/fill.ts";
-import { silhouette } from "../../draw/silhouette.ts";
 import type { Point } from "../../recognition/strokes.ts";
-import { bounds, houseProfile, strictlyInside, type DoorFit, type HouseCheckOptions, type HouseParts, type WindowFit } from "./houseFit.ts";
+import { bounds, houseProfile, strictlyInside, type DoorFit, type HouseCheckOptions, type HouseParts, type ProfileBounds, type WindowFit } from "./houseFit.ts";
 import type { Season } from "./season.ts";
 
 export { checkHouse } from "./houseFit.ts";
@@ -32,6 +31,7 @@ export interface HouseOptions extends HouseCheckOptions {
 export interface HouseModel {
   group: THREE.Group;
   door?: DoorRig;
+  doorClearance?: ProfileBounds;
   windows: WindowRig[];
   /** Wall footprint and total height including the roof. */
   size: { w: number; h: number; d: number };
@@ -110,13 +110,13 @@ function addStatic(parts: THREE.BufferGeometry[], geometry: THREE.BufferGeometry
   parts.push(geometry);
 }
 
-function makeDoor(art: Art, fit: DoorFit, front: number, toCanvas: WorldToCanvas, resources: Disposable[]): DoorRig {
+function makeDoor(art: Art, fit: DoorFit, front: number, resources: Disposable[]): DoorRig {
   const thickness = 0.085;
   const anchor = fit.hinge === "left" ? fit.left : fit.right;
   const profile = shape(fit.outline.map(([x, y]) => [x - anchor, y]));
   const geometry = new THREE.ExtrudeGeometry(profile, { depth: thickness, bevelEnabled: false, curveSegments: 1 });
   geometry.translate(0, 0, -thickness);
-  setUV(geometry, art, (x, y) => toCanvas(x + anchor, y - fit.sillAdjustment));
+  setUV(geometry, art, (x, y) => fit.toCanvas(x + anchor, y));
   const face = faceMaterial(art, resources);
   const rim = new THREE.MeshLambertMaterial({ color: mainColour(art) });
   const mesh = new THREE.Mesh(geometry, [face, rim]);
@@ -148,7 +148,7 @@ function insetWindow(fit: WindowFit) {
   return strictlyInside(inset, fit.outline) ? inset : undefined;
 }
 
-function makeWindow(art: Art, fit: WindowFit, front: number, toCanvas: WorldToCanvas, map: THREE.Texture | null, statics: THREE.BufferGeometry[], resources: Disposable[]): WindowRig {
+function makeWindow(art: Art, fit: WindowFit, front: number, map: THREE.Texture | null, statics: THREE.BufferGeometry[], resources: Disposable[]): WindowRig {
   const inset = insetWindow(fit);
   const frameColor = mainColour(art);
   if (inset) addStatic(statics, new THREE.ShapeGeometry(shape(fit.outline, [inset])).translate(0, 0, front - 0.006), frameColor);
@@ -156,7 +156,7 @@ function makeWindow(art: Art, fit: WindowFit, front: number, toCanvas: WorldToCa
 
   const x = fit.left, y = (fit.top + fit.bottom) / 2;
   const geometry = new THREE.ShapeGeometry(shape(inset ?? fit.outline));
-  setUV(geometry, art, toCanvas);
+  setUV(geometry, art, fit.toCanvas);
   geometry.translate(-x, -y, 0);
   const day = new THREE.Color("#86c9dc"), night = new THREE.Color("#ffcb6c"), ice = new THREE.Color("#f3faff");
   const material = new THREE.MeshBasicMaterial({ color: day, map, side: THREE.DoubleSide });
@@ -168,7 +168,7 @@ function makeWindow(art: Art, fit: WindowFit, front: number, toCanvas: WorldToCa
   mesh.add(glass);
   resources.push(geometry, material);
   let glow = false, frost = 0;
-  const update = () => material.color.copy(glow ? night : day).lerp(ice, frost);
+  const update = () => material.color.copy(glow ? night : day).lerp(ice, frost * (glow ? 0.45 : 1));
   return {
     mesh, glass,
     setOpen(t) { glass.rotation.y = -clamp01(t) * Math.PI * 0.42; },
@@ -197,11 +197,11 @@ export function buildHouse(parts: HouseParts, opts: HouseOptions = {}): HouseMod
     const { toCanvas, check } = profile;
     const statics: THREE.BufferGeometry[] = [];
     const wallColor = paint(parts.walls);
-    const wallShapes = profile.walls.map((outline, i) => {
-      const holes = check.windows.filter((window) => window.wall === i).map((window) => window.outline);
-      if (check.door?.wall === i) holes.push(check.door.outline);
+    const wallShapes = profile.walls.map((outline) => {
+      const holes = check.windows.map((window) => window.outline);
+      if (check.door) holes.push(check.door.outline);
       addStatic(statics, edgeRing(outline, front, back), wallColor);
-      if (check.door?.wall === i) addStatic(statics, edgeRing(check.door.outline.slice().reverse(), front, front - 0.14), wallColor);
+      if (check.door) addStatic(statics, edgeRing(check.door.outline.slice().reverse(), front, front - 0.14), wallColor);
       return shape(outline, holes);
     });
     const wallFront = new THREE.ShapeGeometry(wallShapes).translate(0, 0, front);
@@ -214,36 +214,32 @@ export function buildHouse(parts: HouseParts, opts: HouseOptions = {}): HouseMod
     resources.push(wallFront, wallFace);
     addStatic(statics, new THREE.ShapeGeometry(profile.walls.map((outline) => shape(outline))).translate(0, 0, back), wallColor);
 
-    if (parts.roof) {
+    if (parts.roof && profile.roof) {
       const roofArt = parts.roof;
-      const roof = silhouette(roofArt)?.outlines.map((outline) => outline.map(([x, y]) => profile.fromCanvas(x, y)));
-      if (roof?.length) {
-        const overhang = front + 0.18;
-        const roofShapes = roof.map((outline) => shape(outline));
-        const roofFront = new THREE.ShapeGeometry(roofShapes).translate(0, 0, overhang);
-        setUV(roofFront, roofArt, toCanvas);
-        const roofFace = faceMaterial(roofArt, resources);
-        const roofMesh = new THREE.Mesh(roofFront, roofFace);
-        roofMesh.name = "house-roof-front";
-        group.add(roofMesh);
-        resources.push(roofFront, roofFace);
-        for (const outline of roof) addStatic(statics, edgeRing(outline, overhang, -overhang), paint(roofArt));
-        addStatic(statics, new THREE.ShapeGeometry(roofShapes).translate(0, 0, -overhang), paint(roofArt));
-        const caps = roof.map((outline) => edgeRing(outline, overhang + 0.013, -overhang - 0.013, 0.027));
-        const capGeometry = mergeGeometries(caps)!;
-        for (const cap of caps) cap.dispose();
-        const capMaterial = new THREE.MeshLambertMaterial({ color: "#ffffff", side: THREE.DoubleSide });
-        roofSnow = new THREE.Mesh(capGeometry, capMaterial);
-        roofSnow.name = "house-roof-snow";
-        roofSnow.visible = false;
-        group.add(roofSnow);
-        resources.push(capGeometry, capMaterial);
-        size.h = Math.max(size.h, bounds(roof).top);
-      }
+      const roof = profile.roof;
+      const overhang = front + 0.18;
+      const roofShape = shape(roof.outline);
+      const roofFront = new THREE.ShapeGeometry(roofShape).translate(0, 0, overhang);
+      setUV(roofFront, roofArt, roof.toCanvas);
+      const roofFace = faceMaterial(roofArt, resources);
+      const roofMesh = new THREE.Mesh(roofFront, roofFace);
+      roofMesh.name = "house-roof-front";
+      group.add(roofMesh);
+      resources.push(roofFront, roofFace);
+      addStatic(statics, edgeRing(roof.outline, overhang, -overhang), paint(roofArt));
+      addStatic(statics, new THREE.ShapeGeometry(roofShape).translate(0, 0, -overhang), paint(roofArt));
+      const capGeometry = edgeRing(roof.outline, overhang + 0.013, -overhang - 0.013, 0.027);
+      const capMaterial = new THREE.MeshLambertMaterial({ color: "#ffffff", side: THREE.DoubleSide });
+      roofSnow = new THREE.Mesh(capGeometry, capMaterial);
+      roofSnow.name = "house-roof-snow";
+      roofSnow.visible = false;
+      group.add(roofSnow);
+      resources.push(capGeometry, capMaterial);
+      size.h = roof.top;
     }
 
     if (parts.door && check.door) {
-      door = makeDoor(parts.door, check.door, front, toCanvas, resources);
+      door = makeDoor(parts.door, check.door, front, resources);
       group.add(door.mesh);
     }
     if (parts.windows && check.windows.length) {
@@ -251,7 +247,7 @@ export function buildHouse(parts: HouseParts, opts: HouseOptions = {}): HouseMod
         { bg: "#ffffff", autoFill: false, pad: 0 });
       if (map) resources.push(map);
       for (const fit of check.windows) {
-        const window = makeWindow(parts.windows, fit, front, toCanvas, map, statics, resources);
+        const window = makeWindow(parts.windows, fit, front, map, statics, resources);
         windows.push(window);
         group.add(window.mesh);
       }
@@ -271,7 +267,7 @@ export function buildHouse(parts: HouseParts, opts: HouseOptions = {}): HouseMod
   }
 
   return {
-    group, door, windows, size, navFront, navInside,
+    group, door, doorClearance: profile?.check.door?.clearance, windows, size, navFront, navInside,
     dispose() {
       for (const item of resources) item.dispose();
       resources.length = 0;

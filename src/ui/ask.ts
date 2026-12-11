@@ -26,6 +26,8 @@ import { SentenceBuilder } from "./sentenceBuilder.ts";
 export interface AskSpec {
   kind: "command" | "choice";
   options: PhraseId[];
+  /** Recognise additional spoken replies the speaker can respond to without offering them as choices. */
+  speechOnlyOptions?: PhraseId[];
   question?: { who: Speaker; en: string; ja?: string };
   /** Japanese help line. */
   help?: string;
@@ -590,7 +592,7 @@ export class AskPrompt {
     starting();
     this.onSession?.(prefix ? "continue" : "listening");
     if (!current()) return;
-    const options = spec.options.map((id) => PHRASES[id]);
+    const options = [...spec.options, ...(spec.speechOnlyOptions ?? [])].map((id) => PHRASES[id]);
     let browserError = "";
     let speechEnded = false;
     const handle = recognition.listen(
@@ -722,6 +724,11 @@ export class AskPrompt {
   private acceptSpeech(id: PhraseId, heard: string, immediate = false) {
     markSpeechTiming(this.timings, "accepted");
     if (this.attempt) this.attempt.outcome = "accepted";
+    if (this.spec?.speechOnlyOptions?.includes(id)) {
+      this.finish(id);
+      this.onSession?.("match");
+      return;
+    }
     if (immediate) {
       audio.sparkle(5);
       this.finish(id);
@@ -808,7 +815,7 @@ export class AskPrompt {
   simulate(transcript: string): boolean {
     const spec = this.spec;
     if (!spec || !this.resolve || this.acceptTimer || this.builder?.state.correction) return false;
-    const j = judgeSpeech([transcript], spec.options.map((id) => PHRASES[id]));
+    const j = judgeSpeech([transcript], [...spec.options, ...(spec.speechOnlyOptions ?? [])].map((id) => PHRASES[id]));
     if (j.kind === "match") {
       this.finish(j.id);
       return true;

@@ -35,11 +35,25 @@ describe("Four Seasons Town layout", () => {
 
   it("lines up both bridges with the river crossings in navigation", () => {
     const nav = seasonsNav();
-    for (const bridge of BRIDGES) {
-      const z = (bridge.minZ + bridge.maxZ) / 2;
-      expect(nav.clearLine(bridge.minX, z, bridge.maxX, z)).toBe(true);
+    expect(RIVER).toEqual({ minX: 10.9, maxX: 13.45, minZ: -81, maxZ: 48 });
+    expect(BRIDGES.map(({ minZ, maxZ }) => [minZ, maxZ])).toEqual([[3.65, 7.45], [-6.65, -4.3]]);
+    for (const { minX, maxX, minZ, maxZ } of BRIDGES) {
+      expect(minX).toBeCloseTo(10.45);
+      expect(maxX).toBeCloseTo(13.9);
+      for (const z of [minZ + 0.32, (minZ + maxZ) / 2, maxZ - 0.32]) {
+        expect(nav.clearLine(minX, z, maxX, z, nav.agentRadius)).toBe(true);
+      }
+      for (const z of [minZ - 0.32, maxZ + 0.32]) {
+        expect(nav.clearLine(minX, z, maxX, z, nav.agentRadius)).toBe(false);
+      }
     }
-    expect(nav.collides((RIVER.minX + RIVER.maxX) / 2, 0, 0.28)).toBe(true);
+    for (const z of [-14, 0, 9]) {
+      for (const x of [RIVER.minX, (RIVER.minX + RIVER.maxX) / 2, RIVER.maxX]) {
+        expect(nav.collides(x, z, nav.agentRadius)).toBe(true);
+      }
+      expect(nav.collides(RIVER.minX - 0.36, z, nav.agentRadius)).toBe(false);
+      expect(nav.collides(RIVER.maxX + 0.36, z, nav.agentRadius)).toBe(false);
+    }
   });
 
   it("leaves the old weather station and undrawn tree spots walkable", () => {

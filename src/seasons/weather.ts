@@ -3,13 +3,52 @@ import { artFromDrawing, renderArt, type Art, type ArtStroke } from "../draw/art
 import { canvasTexture } from "../draw/artTexture.ts";
 import type { Point } from "../recognition/strokes.ts";
 import { artParticleTexture, ParticleField } from "./gen/particles.ts";
-import { SEASON_PALETTE, type Season } from "./gen/season.ts";
-import { snowUniform } from "./gen/snowCover.ts";
+import { AmbientLife } from "./gen/ambient.ts";
+import { Puddles } from "./gen/puddles.ts";
+import type { Season } from "./gen/season.ts";
+import { getSky, type TownSky } from "./gen/sky.ts";
+import { SnowCover, snowUniform, updateWetness } from "./gen/snowCover.ts";
+import { litUniform, type TimeOfDay } from "./gen/timeOfDay.ts";
 import type { Weather } from "./save.ts";
 
 const WEATHER_TRANSITION = 2.6;
-const SNOW_ACCUMULATION = 42;
-const SPLASH_COUNT = 56;
+const windClock = { value: 0 };
+const windLevel = { value: 0 };
+const swaying = new WeakSet<THREE.Material>();
+
+/** For cloth and flags with their attached edge at UV y = 1. Strength is the maximum sway in local units. */
+export function windSway<M extends THREE.Material>(material: M, strength: number): M {
+  if (swaying.has(material)) return material;
+  swaying.add(material);
+  const compile = material.onBeforeCompile;
+  const cacheKey = material.customProgramCacheKey;
+  const amplitude = { value: strength };
+  material.onBeforeCompile = function (shader, renderer) {
+    compile.call(this, shader, renderer);
+    shader.uniforms.uWindClock = windClock;
+    shader.uniforms.uWindLevel = windLevel;
+    shader.uniforms.uWindAmplitude = amplitude;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", `#include <common>
+        uniform float uWindClock, uWindLevel, uWindAmplitude;`)
+      .replace("#include <project_vertex>", `
+        vec4 anchor = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          anchor = instanceMatrix * anchor;
+        #endif
+        vec3 windPoint = (modelMatrix * anchor).xyz;
+        float sway = uWindAmplitude * uWindLevel * (1.0 - uv.y);
+        transformed.z += sway * sin(uWindClock * 3.4 + windPoint.x * 1.3 + windPoint.z * 0.6);
+        #include <project_vertex>
+      `);
+  };
+  material.customProgramCacheKey = function () {
+    const original = cacheKey === THREE.Material.prototype.customProgramCacheKey ? compile.toString() : cacheKey.call(this);
+    return `${original}|seasons-cloth-wind`;
+  };
+  material.needsUpdate = true;
+  return material;
+}
 
 type WeatherDrawings = Partial<Record<Weather, Art>>;
 type SkyDrawing = "cloud" | "sun" | "rainbow" | "lightning" | "wind";
@@ -97,15 +136,12 @@ interface SkyCard {
 }
 
 const CLOUDS = [
-  [-52, 20, -91, 36], [-20, 22, -99, 25], [19, 27, -108, 39], [46, 19, -81, 28]
+  [-47, 24, -96, 31], [-15, 29, -116, 26], [26, 29, -108, 35], [53, 23, -88, 29]
 ] as const;
 
 const clamp01 = (n: number) => THREE.MathUtils.clamp(n, 0, 1);
 const WHITE = new THREE.Color("#ffffff");
 const STORM_CLOUD = new THREE.Color("#718298");
-const OVERCAST_HORIZON = new THREE.Color("#afbcc7");
-const OVERCAST_ZENITH = new THREE.Color("#708399");
-const CLEAR_ZENITH = new THREE.Color("#67aeca");
 
 interface Precipitation {
   field: ParticleField;
@@ -114,17 +150,15 @@ interface Precipitation {
   map?: THREE.Texture;
 }
 
-interface Splash {
-  x: number;
-  z: number;
-  age: number;
-  duration: number;
-}
-
 /** Owns the changeable sky and particles in the Four Seasons scene. */
 export class TownWeather {
   private season: Season = "spring";
   private kind: Weather = "sun";
+  private timeOfDay: TimeOfDay = "day";
+  private readonly cover = new SnowCover();
+  private readonly surfaceWetness = { value: 0 };
+  private readonly puddles: Puddles;
+  private readonly ambient: AmbientLife;
   private elapsed = 0;
   private weatherAge = WEATHER_TRANSITION;
   private flash = 0;
@@ -139,24 +173,16 @@ export class TownWeather {
   private readonly sky = new THREE.Group();
   private readonly card = new Map<SkyDrawing, SkyCard>();
   private readonly startAlpha = new Map<SkyDrawing, number>();
-  private readonly defaultClouds: Cloud[];
-  private readonly defaultCloudMaterial?: THREE.SpriteMaterial;
-  private readonly dome: THREE.ShaderMaterial;
+  private readonly background?: TownSky;
   private readonly hemi: THREE.HemisphereLight;
   private readonly sunlight: THREE.DirectionalLight;
   private readonly fog: THREE.Fog;
-  private readonly clearHorizon = new THREE.Color();
-  private readonly clearTop = new THREE.Color();
-  private readonly clearFog = new THREE.Color();
   private readonly cloudTint = new THREE.Color();
   private readonly cloudAlpha = { previous: 0.88, current: 0.88 };
   private rain?: Precipitation;
   private snow?: Precipitation;
   private mountainSnow?: ParticleField;
   private mountainSnowArea?: THREE.Box3;
-  private splashes?: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-  private readonly splashLife: Splash[] = Array.from({ length: SPLASH_COUNT }, () => ({ x: 0, z: 0, age: 1, duration: 0.5 }));
-  private readonly transform = new THREE.Object3D();
   private readonly emitter = new THREE.Vector3();
   private seasonal?: ParticleField;
   private trees: readonly TreePosition[] = [];
@@ -164,30 +190,63 @@ export class TownWeather {
   private seasonalCarry = 0;
 
   constructor(scene: THREE.Scene, root: THREE.Group) {
-    this.dome = (root.getObjectByName("seasons-sky-dome") as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>).material;
+    this.background = getSky(root);
     this.hemi = scene.children.find((object): object is THREE.HemisphereLight => object instanceof THREE.HemisphereLight)!;
     this.sunlight = scene.children.find((object): object is THREE.DirectionalLight => object instanceof THREE.DirectionalLight)!;
     this.fog = scene.fog as THREE.Fog;
-    this.defaultClouds = root.children.filter((object): object is THREE.Sprite => object instanceof THREE.Sprite)
-      .map((sprite) => ({ sprite, x: sprite.position.x }));
-    this.defaultCloudMaterial = this.defaultClouds[0]?.sprite.material;
     this.sky.name = "seasons-weather";
     root.add(this.sky);
+    this.puddles = new Puddles(this.sky);
+    this.ambient = new AmbientLife(this.sky);
     snowUniform.value = 0;
-    this.setSeason("spring");
+    this.updateLook(1);
   }
 
-  get wetness() { return this.rainMix; }
+  get wetness() { return this.surfaceWetness.value; }
   get wind() { return this.windMix; }
+  get snowfall() { return this.snowMix; }
+  get currentKind() { return this.kind; }
+  get snowCoverage() { return this.cover.visible; }
+  get seasonalSnowCoverage() { return this.cover.stored; }
+  get currentTimeOfDay() { return this.timeOfDay; }
 
   setSeason(season: Season) {
-    if (season !== this.season) snowUniform.value = 0;
+    this.cover.setSeason(season);
     this.season = season;
-    const palette = SEASON_PALETTE[season];
-    this.clearHorizon.set(palette.sky);
-    this.clearTop.copy(this.clearHorizon).lerp(CLEAR_ZENITH, 0.72);
-    this.clearFog.set(palette.fog);
     this.syncSeasonalField();
+  }
+
+  restoreSnowCoverage(value: number, clearCarry = false) {
+    this.cover.restore(value, clearCarry);
+    snowUniform.value = this.cover.visible;
+  }
+
+  setTimeOfDay(time: TimeOfDay) {
+    if (this.timeOfDay === time) return;
+    this.timeOfDay = time;
+    this.updateLook(THREE.MathUtils.smoothstep(this.weatherAge, 0, WEATHER_TRANSITION));
+  }
+
+  updateAmbient(dt: number, player: THREE.Vector3) {
+    this.ambient.update(dt, player, this.season, this.windMix);
+  }
+
+  /** Let the existing street mesh darken in place, with the same snow and lighting shaders. */
+  bindStreetSurface(root: THREE.Group) {
+    const streets = root.getObjectByName("seasons-streets");
+    if (!(streets instanceof THREE.Mesh) || !(streets.material instanceof THREE.Material)) return;
+    const material = streets.material;
+    const compile = material.onBeforeCompile;
+    const cacheKey = material.customProgramCacheKey;
+    material.onBeforeCompile = (shader, renderer) => {
+      compile.call(material, shader, renderer);
+      shader.uniforms.uStreetWetness = this.surfaceWetness;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uStreetWetness;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - uStreetWetness * 0.37;");
+    };
+    material.customProgramCacheKey = () => `${cacheKey.call(material)}|seasons-wet-street`;
+    material.needsUpdate = true;
   }
 
   setWeather(kind: Weather, drawings: WeatherDrawings, { immediate = false } = {}) {
@@ -242,14 +301,19 @@ export class TownWeather {
     this.elapsed += dt;
     this.weatherAge += dt;
     const blend = THREE.MathUtils.smoothstep(this.weatherAge, 0, WEATHER_TRANSITION);
-    this.updateLook(blend);
-    const snowChange = this.kind === "snowflake" ? dt * this.snowMix / SNOW_ACCUMULATION : -dt / 5;
-    snowUniform.value = clamp01(snowUniform.value + snowChange);
+    this.updateLook(blend, dt);
+    const raining = this.kind === "rain" || this.kind === "lightning";
+    this.surfaceWetness.value = updateWetness(this.wetness, dt, raining ? this.rainMix : 0);
+    this.cover.update(dt, this.kind === "snowflake" && this.snowMix > 0 ? this.snowMix : 0);
+    snowUniform.value = this.cover.visible;
+    this.puddles.update(dt, this.wetness, raining ? this.rainMix : 0);
+    windClock.value = this.elapsed;
+    windLevel.value = this.windMix;
     if (this.rain) {
-      this.rain.field.setRate(1350 * this.rainMix);
-      this.rain.field.object.material.opacity = this.rainMix;
+      this.rain.field.setRate(raining ? 1180 * this.rainMix : 0);
+      this.rain.field.setWind(this.windMix);
+      this.rain.field.object.material.opacity = this.rainMix * 0.84;
       this.rain.field.update(dt);
-      this.updateSplashes(dt);
     }
     if (this.snow) {
       this.snow.field.setRate(183 * this.snowMix);
@@ -271,7 +335,13 @@ export class TownWeather {
       rainParticles: this.rain?.field.count ?? 0,
       snowParticles: this.snow?.field.count ?? 0,
       mountainSnowParticles: this.mountainSnow?.count ?? 0,
-      snowCoverage: snowUniform.value,
+      snowCoverage: this.snowCoverage,
+      seasonalSnowCoverage: this.seasonalSnowCoverage,
+      wetness: this.wetness,
+      rainfall: this.rainMix,
+      snowfall: this.snowMix,
+      timeOfDay: this.timeOfDay,
+      lit: litUniform.value,
       wind: this.windMix,
       seasonalParticles: this.seasonal?.count ?? 0,
       transition: clamp01(this.weatherAge / WEATHER_TRANSITION),
@@ -287,16 +357,18 @@ export class TownWeather {
       effect?.field.dispose();
       effect?.map?.dispose();
     }
-    this.splashes?.geometry.dispose();
-    this.splashes?.material.dispose();
-    this.splashes?.dispose();
+    this.puddles.dispose();
+    this.ambient.dispose();
     this.seasonal?.dispose();
     this.sky.removeFromParent();
     this.sky.clear();
     snowUniform.value = 0;
+    windClock.value = 0;
+    windLevel.value = 0;
+    litUniform.value = 0;
   }
 
-  private updateLook(blend: number) {
+  private updateLook(blend: number, dt = 0) {
     const raining = this.kind === "rain" || this.kind === "lightning";
     this.rainMix = THREE.MathUtils.lerp(this.startRain, raining ? 1 : 0, blend);
     this.snowMix = THREE.MathUtils.lerp(this.startSnow, this.kind === "snowflake" ? 1 : 0, blend);
@@ -306,24 +378,16 @@ export class TownWeather {
     const flashAge = (this.weatherAge - 2.2) % 9;
     this.flash = this.kind === "lightning" && flashAge >= 0 && flashAge < 0.55
       ? Math.sin(flashAge / 0.55 * Math.PI) * blend : 0;
-    const { horizon, zenith } = this.dome.uniforms;
-    (horizon.value as THREE.Color).copy(this.clearHorizon).lerp(OVERCAST_HORIZON, this.darkness).lerp(WHITE, this.flash * 0.27);
-    (zenith.value as THREE.Color).copy(this.clearTop).lerp(OVERCAST_ZENITH, this.darkness).lerp(WHITE, this.flash * 0.27);
-    this.fog.color.copy(this.clearFog).lerp(OVERCAST_HORIZON, this.darkness * 0.85);
-    this.hemi.intensity = 2 - this.darkness * 0.58 + this.flash * 0.25;
-    this.sunlight.intensity = 1.35 - this.darkness * 1.17 + this.flash * 0.65;
     this.cloudTint.copy(WHITE).lerp(STORM_CLOUD, clamp01((this.darkness - 0.25) / 0.75));
     const customCloud = this.card.has("cloud") && (this.kind === "cloud" || raining || this.kind === "snowflake");
-    const defaultAlpha = customCloud ? 0 : this.kind === "sun" || this.kind === "rainbow" ? 0.8 : 0.98;
+    const defaultAlpha = customCloud ? 0.34 : this.kind === "sun" || this.kind === "rainbow" ? 0.48 : 0.98;
     this.cloudAlpha.current = THREE.MathUtils.lerp(this.cloudAlpha.previous, defaultAlpha, blend);
-    if (this.defaultCloudMaterial) {
-      this.defaultCloudMaterial.opacity = this.cloudAlpha.current;
-      this.defaultCloudMaterial.color.copy(this.cloudTint);
-      this.moveClouds(this.defaultClouds, this.cloudAlpha.current);
-    }
+    this.background?.update({ season: this.season, darkness: this.darkness, rain: this.rainMix, snow: this.snowMix,
+      wind: this.windMix, dt, flash: this.flash, cloudOpacity: this.cloudAlpha.current, timeOfDay: this.timeOfDay,
+      sun: this.sunlight, hemisphere: this.hemi, fog: this.fog });
 
     for (const [id, card] of this.card) {
-      const target = id === "cloud" ? Number(customCloud) : id === this.kind ? 1 : 0;
+      const target = id === "cloud" ? Number(customCloud) : id === this.kind && (id !== "sun" || this.timeOfDay !== "night") ? 1 : 0;
       const alpha = THREE.MathUtils.lerp(this.startAlpha.get(id) ?? 0, target, blend);
       card.material.opacity = id === "lightning" ? alpha * this.flash : alpha;
       if (id === "cloud") card.material.color.copy(this.cloudTint);
@@ -334,7 +398,7 @@ export class TownWeather {
   private moveClouds(clouds: Cloud[], opacity: number, drift = true) {
     for (const [index, { sprite, x }] of clouds.entries()) {
       sprite.visible = opacity > 0.005;
-      if (drift) sprite.position.x = x + 4.3 * Math.sin(this.elapsed * 0.075 + index * 1.9);
+      if (drift) sprite.position.x = x + (3 + this.windMix * 3) * Math.sin(this.elapsed * 0.075 + index * 1.9);
     }
   }
 
@@ -354,14 +418,14 @@ export class TownWeather {
     }
     const map = canvasTexture(canvas);
     const material = new THREE.SpriteMaterial({ map, opacity: 0, transparent: true, depthWrite: false, fog: false });
-    const placements = id === "cloud" ? CLOUDS : id === "wind" ? [[0, 15, -72, Math.min(42, aspect * 15)]] : id === "rainbow" ? [[0, 17, -106, Math.min(100, aspect * 29)]] :
-      id === "sun" ? [[-37, 27, -100, Math.min(19, aspect * 19)]] : [[28, 15.5, -91, Math.min(32, aspect * 28)]];
+    const placements = id === "cloud" ? CLOUDS : id === "wind" ? [[0, 19, -72, Math.min(42, aspect * 15)]] : id === "rainbow" ? [[0, 27, -106, Math.min(78, aspect * 23)]] :
+      id === "sun" ? [[-37, 27, -100, Math.min(19, aspect * 19)]] : [[28, 23, -91, Math.min(32, aspect * 28)]];
     const clouds = placements.map(([x, y, z, width]) => {
       const sprite = new THREE.Sprite(material);
       sprite.name = `seasons-weather-${id}`;
       sprite.position.set(x, y, z);
       sprite.scale.set(width, width / aspect, 1);
-      sprite.renderOrder = id === "rainbow" ? -6 : -5;
+      sprite.renderOrder = -4;
       sprite.visible = false;
       this.sky.add(sprite);
       return { sprite, x };
@@ -381,9 +445,9 @@ export class TownWeather {
     if (!effect) {
       const field = new ParticleField({
         kind, max: kind === "rain" ? 1440 : 800,
-        area: { min: new THREE.Vector3(-24, 0.05, -23), max: new THREE.Vector3(24, kind === "rain" ? 12 : 7, 19) },
+        area: { min: new THREE.Vector3(-25, 0.05, -28), max: new THREE.Vector3(25, kind === "rain" ? 12 : 7, 14) },
       });
-      field.object.material.size = kind === "rain" ? 1.28 : 1.6;
+      field.object.material.size = kind === "rain" ? 0.86 : 1.6;
       effect = { field, fallback: field.object.material.map! };
       this.sky.add(field.object);
       if (kind === "rain") this.rain = effect;
@@ -399,39 +463,6 @@ export class TownWeather {
     effect.map = particleArt ? artParticleTexture(particleArt) : undefined;
     effect.field.object.material.map = effect.map ?? effect.fallback;
     if (kind === "snow") this.syncMountainSnow();
-  }
-
-  private updateSplashes(dt: number) {
-    if (!this.rain?.field.count || this.rainMix < 0.03) {
-      if (this.splashes) this.splashes.visible = false;
-      return;
-    }
-    if (!this.splashes) {
-      const geometry = new THREE.RingGeometry(0.55, 0.75, 8).rotateX(-Math.PI / 2);
-      const material = new THREE.MeshBasicMaterial({ color: "#d8edf4", transparent: true, opacity: 0, depthWrite: false });
-      this.splashes = new THREE.InstancedMesh(geometry, material, SPLASH_COUNT);
-      this.splashes.name = "seasons-rain-splashes";
-      this.splashes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.splashes.frustumCulled = false;
-      this.sky.add(this.splashes);
-    }
-    this.splashes.visible = true;
-    this.splashes.material.opacity = this.rainMix * 0.32;
-    for (const [index, splash] of this.splashLife.entries()) {
-      splash.age += dt;
-      if (splash.age >= splash.duration) {
-        splash.age = 0;
-        splash.duration = 0.17 + Math.random() * 0.45;
-        splash.x = Math.random() * 39 - 19.5;
-        splash.z = Math.random() * 24 - 16;
-      }
-      const life = splash.age / splash.duration;
-      this.transform.position.set(splash.x, 0.062, splash.z);
-      this.transform.scale.setScalar(0.016 + life * 0.14);
-      this.transform.updateMatrix();
-      this.splashes.setMatrixAt(index, this.transform.matrix);
-    }
-    this.splashes.instanceMatrix.needsUpdate = true;
   }
 
   private syncSeasonalField() {

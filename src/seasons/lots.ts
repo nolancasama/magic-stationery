@@ -1,0 +1,260 @@
+import * as THREE from "three";
+import type { Game } from "../game/game.ts";
+import { animSpeed, ease } from "../world/tween.ts";
+import { buildHouse, type HouseModel } from "./gen/house.ts";
+import type { Season } from "./gen/season.ts";
+import { applySnowCover } from "./gen/snowCover.ts";
+import { HOUSE_LOTS, rect } from "./layout.ts";
+import type { HouseDesign, Weather } from "./save.ts";
+import type { SceneAssets } from "./scenery.ts";
+import { HOUSE_STORY_IDS } from "./stories/ids.ts";
+import { HouseDesigner } from "./ui/houseDesigner.ts";
+
+export type ResidentPhase = "waiting" | "move-in" | "approaching" | "at-door" | "entering" | "inside" | "exiting" | "outside";
+
+interface Home {
+  design: HouseDesign;
+  model: HouseModel;
+  front: THREE.Vector3;
+  inside: THREE.Vector3;
+  idle: THREE.Vector3;
+  obstacles: ReturnType<typeof rect>[];
+  rise: number;
+  door: number;
+  nearDoor: boolean;
+  residentDoor: boolean;
+  glow: boolean;
+  windowsOpen: boolean;
+}
+
+export class HouseLot {
+  readonly x: number;
+  readonly z: number;
+  readonly signPosition: THREE.Vector3;
+  readonly signObstacle: ReturnType<typeof rect>;
+  readonly sign = new THREE.Group();
+  home: Home | null = null;
+  phase: ResidentPhase = "waiting";
+  entries = 0;
+  exits = 0;
+
+  constructor(readonly index: number, readonly storyId: typeof HOUSE_STORY_IDS[number]) {
+    const lot = HOUSE_LOTS[index];
+    this.x = (lot.minX + lot.maxX) / 2;
+    this.z = (lot.minZ + lot.maxZ) / 2;
+    this.signPosition = new THREE.Vector3(this.x, 0.87, lot.maxZ - 0.06);
+    this.signObstacle = rect(this.x, this.signPosition.z, 1.15, 0.21);
+    this.sign.name = `seasons-land-for-sale-${index}`;
+    this.sign.position.copy(this.signPosition).setY(0);
+  }
+
+  get approach() { return this.home?.front ?? this.signPosition; }
+  get target() { return this.home?.model.group ?? this.sign; }
+
+  pickPoint() {
+    const { home } = this;
+    return home ? new THREE.Vector3(home.front.x, 0.95, this.z + home.model.size.d / 2 + 0.01) : this.signPosition;
+  }
+}
+
+const GARDEN_COLOURS = {
+  spring: ["#72a451", "#91b96b", "#f5a0bd", "#f6dd8a"],
+  summer: ["#437939", "#56a144", "#669e3a", "#30844f"],
+  autumn: ["#b7672f", "#ca9039", "#db6942", "#edb043"],
+  winter: ["#687b5d", "#849271", "#687b5d", "#849271"]
+};
+
+function saleSignMaterial(assets: SceneAssets) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 384;
+  canvas.height = 224;
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "#fdf6e9";
+  g.fillRect(0, 0, 384, 224);
+  g.fillStyle = "#a33233";
+  g.fillRect(8, 8, 368, 143);
+  g.fillStyle = "#fffaf0";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = 'bold 105px "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", sans-serif';
+  g.fillText("売地", 192, 81);
+  g.fillStyle = "#5c3027";
+  g.font = "bold 46px sans-serif";
+  g.fillText("Land for Sale", 192, 187);
+  const map = assets.own(new THREE.CanvasTexture(canvas));
+  map.colorSpace = THREE.SRGBColorSpace;
+  return assets.own(new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide }));
+}
+
+export class HouseLots {
+  readonly slots = HOUSE_STORY_IDS.map((id, index) => new HouseLot(index, id));
+  readonly designer: HouseDesigner;
+  private readonly garden: THREE.InstancedMesh;
+  private season: Season = "spring";
+  private snow = 0;
+
+  constructor(g: Game, private readonly root: THREE.Group, assets: SceneAssets) {
+    this.designer = new HouseDesigner(g);
+    const board = assets.own(new THREE.PlaneGeometry(1.18, 0.69));
+    const post = assets.own(new THREE.BoxGeometry(0.065, 1, 0.075));
+    const wood = assets.own(new THREE.MeshLambertMaterial({ color: "#746356" }));
+    const label = saleSignMaterial(assets);
+    for (const { sign } of this.slots) {
+      for (const x of [-0.46, 0.46]) {
+        const leg = new THREE.Mesh(post, wood);
+        leg.position.set(x, 0.5, -0.04);
+        sign.add(leg);
+      }
+      const face = new THREE.Mesh(board, label);
+      face.position.y = 0.87;
+      sign.add(face);
+      root.add(sign);
+    }
+    this.garden = assets.own(new THREE.InstancedMesh(assets.own(new THREE.IcosahedronGeometry(1, 0)),
+      assets.own(applySnowCover(new THREE.MeshLambertMaterial())), this.slots.length * 20));
+    this.garden.name = "seasons-house-gardens";
+    this.garden.count = 0;
+    root.add(this.garden);
+  }
+
+  roots() { return this.slots.map((lot) => lot.target); }
+
+  hit(object: THREE.Object3D) {
+    for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+      const lot = this.slots.find((slot) => slot.target === node);
+      if (lot) return lot;
+    }
+    return null;
+  }
+
+  obstacles() { return this.slots.flatMap((lot) => lot.home?.obstacles ?? [lot.signObstacle]); }
+
+  sync(designs: readonly (HouseDesign | null)[], preview?: { index: number; model: HouseModel }) {
+    let changed = false;
+    for (const lot of this.slots) {
+      const design = designs[lot.index];
+      const saved = design?.parts;
+      const provided = preview?.index === lot.index ? preview.model : undefined;
+      if (!provided && (lot.home?.design ?? null) === design) continue;
+      const model = provided ?? (saved?.walls ? buildHouse({ walls: saved.walls, roof: saved.roof ?? null,
+        door: saved.door ?? null, windows: saved.windows ?? null }) : null);
+      const clearance = model?.doorClearance;
+      changed = true;
+      lot.home?.model.group.removeFromParent();
+      lot.home?.model.dispose();
+      const grow = !lot.home && !!provided;
+      lot.home = null;
+      lot.sign.visible = true;
+      lot.phase = "waiting";
+      lot.entries = lot.exits = 0;
+      if (!design || !model || !clearance) { model?.dispose(); continue; }
+
+      const { x, z } = lot;
+      model.group.name = `seasons-house-${lot.index}`;
+      model.group.position.set(x, 0, z);
+      model.group.scale.y = grow ? 0.02 : 1;
+      model.setSeason(this.season, this.snow);
+      model.group.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          for (const material of Array.isArray(object.material) ? object.material : [object.material]) applySnowCover(material);
+        }
+      });
+      this.root.add(model.group);
+      const front = model.group.localToWorld(model.navFront.clone());
+      const inside = model.group.localToWorld(model.navInside.clone());
+      const { w, d } = model.size;
+      const left = x - w / 2, right = x + w / 2, back = z - d / 2, face = z + d / 2;
+      const wall = 0.1;
+      const obstacles = [
+        { minX: left, maxX: left + wall, minZ: back, maxZ: face },
+        { minX: right - wall, maxX: right, minZ: back, maxZ: face },
+        { minX: left, maxX: right, minZ: back, maxZ: back + wall },
+        { minX: left, maxX: x + clearance.left, minZ: face - wall, maxZ: face },
+        { minX: x + clearance.right, maxX: right, minZ: face - wall, maxZ: face }
+      ];
+      const idle = new THREE.Vector3(x + (front.x < x ? 1 : -1) * (w / 2 + 0.25), 0, front.z + 0.35);
+      lot.home = { design, model, front, inside, idle, obstacles, rise: grow ? 0 : 1,
+        door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false };
+      lot.sign.visible = false;
+    }
+    if (changed) this.refreshGarden();
+  }
+
+  setSeason(season: Season, snow: number) {
+    const changed = this.season !== season;
+    this.season = season;
+    this.snow = snow;
+    for (const { home } of this.slots) home?.model.setSeason(season, snow);
+    if (changed) this.refreshGarden();
+  }
+
+  update(dt: number, player: THREE.Vector3, weather: Weather, wetness: number) {
+    const glow = this.season === "winter" || wetness > 0.65 || weather === "snowflake";
+    const windowsOpen = this.season === "spring" && weather === "sun" && wetness < 0.08;
+    for (const { home } of this.slots) {
+      if (!home) continue;
+      if (home.rise < 1) {
+        home.rise = Math.min(1, home.rise + dt * animSpeed() / 0.85);
+        home.model.group.scale.y = 0.02 + 0.98 * ease.out(home.rise);
+      }
+      const distance = Math.hypot(player.x - home.front.x, player.z - (home.front.z + home.inside.z) / 2);
+      home.nearDoor = distance < (home.nearDoor ? 1.67 : 1.3);
+      const next = THREE.MathUtils.clamp(home.door + (home.nearDoor || home.residentDoor ? 1 : -1) * dt * 2.4, 0, 1);
+      if (next !== home.door) {
+        home.door = next;
+        home.model.door?.open(next * next * (3 - 2 * next));
+      }
+      if (glow !== home.glow) {
+        home.glow = glow;
+        home.model.setNight(glow);
+      }
+      if (windowsOpen !== home.windowsOpen) {
+        home.windowsOpen = windowsOpen;
+        for (const window of home.model.windows) window.setOpen(windowsOpen ? 0.68 : 0);
+      }
+    }
+  }
+
+  state() {
+    return this.slots.map(({ home, sign, phase, entries, exits }) => ({
+      built: !!home, sign: sign.visible, door: home?.door ?? 0, rise: home?.rise ?? 0,
+      snow: home ? this.snow : 0, glow: !!home?.glow, windowsOpen: !!home?.windowsOpen,
+      resident: { phase, entries, exits },
+      navFront: home?.front.toArray() ?? null, navInside: home?.inside.toArray() ?? null
+    }));
+  }
+
+  dispose() { for (const { home } of this.slots) home?.model.dispose(); }
+
+  private refreshGarden() {
+    let count = 0;
+    const transform = new THREE.Object3D(), colour = new THREE.Color();
+    const palette = GARDEN_COLOURS[this.season];
+    const autumn = this.season === "autumn", spring = this.season === "spring";
+    for (const { home, x, z } of this.slots) {
+      if (!home) continue;
+      const { w, d } = home.model.size;
+      for (const side of [-1, 1]) {
+        const bushX = x + side * (w / 2 + 0.18), bushZ = z + d / 2 - 0.08;
+        for (let i = 0; i < 10; i++) {
+          const blossom = spring && i >= 3, leaf = autumn && i >= 3;
+          if (i >= 3 && !blossom && !leaf) continue;
+          transform.position.set(bushX + Math.sin(i * 2.4) * (leaf ? 0.44 : 0.2),
+            leaf ? 0.022 : blossom ? 0.3 + (i % 3) * 0.035 : 0.14,
+            bushZ + Math.cos(i * 2.4) * (leaf ? 0.56 : 0.21));
+          transform.scale.set(leaf ? 0.096 : blossom ? 0.064 : 0.23, leaf ? 0.014 : blossom ? 0.055 : 0.19,
+            leaf ? 0.047 : blossom ? 0.065 : 0.22);
+          transform.rotation.y = i * 1.7;
+          transform.updateMatrix();
+          this.garden.setMatrixAt(count, transform.matrix);
+          this.garden.setColorAt(count++, colour.set(palette[blossom || leaf ? 2 + i % 2 : i % 2]));
+        }
+      }
+    }
+    this.garden.count = count;
+    this.garden.visible = count > 0;
+    this.garden.instanceMatrix.needsUpdate = true;
+    if (this.garden.instanceColor) this.garden.instanceColor.needsUpdate = true;
+    if (count) this.garden.computeBoundingSphere();
+  }
+}

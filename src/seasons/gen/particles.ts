@@ -79,12 +79,20 @@ function pointMaterial(kind: ParticleKind, map: THREE.Texture): THREE.PointsMate
   });
   // Keep the standard color, map transform, depth, and fog handling. Points face the camera on the GPU.
   const varyings = "varying vec2 vParticleRotation; varying vec2 vParticleOpacityAndWidth;\n";
+  const precipitation = kind === "rain" || kind === "snow";
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = `attribute vec4 particleStyle;\n${varyings}${shader.vertexShader}`.replace("gl_PointSize = size;", `
       gl_PointSize = size * particleStyle.x * scale * projectionMatrix[1][1];
       vParticleRotation = vec2(cos(particleStyle.y), sin(particleStyle.y));
       vParticleOpacityAndWidth = particleStyle.zw;
-    `).replace("( scale / - mvPosition.z )", "( 1.0 / -mvPosition.z )");
+    `).replace("( scale / - mvPosition.z )", "( 1.0 / max(0.1, -mvPosition.z) )");
+    if (precipitation) {
+      shader.vertexShader = shader.vertexShader.replace("#include <logdepthbuf_vertex>", `
+        gl_PointSize = min(gl_PointSize, ${kind === "rain" ? "16.0" : "12.0"});
+        vParticleOpacityAndWidth.x *= smoothstep(2.0, 6.0, -mvPosition.z);
+        #include <logdepthbuf_vertex>
+      `);
+    }
     shader.fragmentShader = `${varyings}${shader.fragmentShader}`.replace("#include <map_particle_fragment>", `
       vec2 p = vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) - 0.5;
       vec2 r = vParticleRotation;
@@ -92,11 +100,13 @@ function pointMaterial(kind: ParticleKind, map: THREE.Texture): THREE.PointsMate
       rotated.x /= vParticleOpacityAndWidth.y;
       vec2 uv = rotated + 0.5;
       if (any(greaterThan(abs(rotated), vec2(0.5)))) discard;
-      diffuseColor *= texture2D(map, (uvTransform * vec3(uv, 1.0)).xy);
+      vec4 drop = texture2D(map, (uvTransform * vec3(uv, 1.0)).xy);
+      ${kind === "rain" ? "drop.rgb = mix(drop.rgb, vec3(0.78, 0.88, 0.96), 0.70);" : ""}
+      diffuseColor *= drop;
       diffuseColor.a *= vParticleOpacityAndWidth.x;
     `);
   };
-  material.customProgramCacheKey = () => "seasons-particle-style";
+  material.customProgramCacheKey = () => `seasons-particle-style-${precipitation ? kind : "default"}`;
   return material;
 }
 
@@ -150,6 +160,7 @@ export class ParticleField {
     this.object.name = `particles-${opts.kind}`;
     // Burst centres can be outside the weather area and the live prefix moves every frame.
     this.object.frustumCulled = false;
+    this.object.visible = false;
   }
 
   get count(): number { return this.live; }
@@ -249,7 +260,7 @@ export class ParticleField {
       y = ground;
       v[at + 1] = 1.45;
     }
-    const wind = this.kind === "petals" || this.kind === "leaves" ? this.wind : 0;
+    const wind = this.kind === "petals" || this.kind === "leaves" || this.kind === "rain" ? this.wind : 0;
     const speed = 1 + wind * 1.6;
     const wave = this.phase[i] + age * (motion.flutter || 1.7) * speed;
     const x = this.positions.getX(i) + (v[at] * speed + Math.sin(wave) * motion.drift * speed + wind * 4.2) * dt;
@@ -265,11 +276,12 @@ export class ParticleField {
     const life = this.lifetime[i];
     const vapor = this.kind === "smoke" || this.kind === "steam";
     const size = motion.size * (0.76 + phase * 0.078) * (vapor ? 1 + age / life : 1);
-    const angle = motion.spin ? phase + age * motion.spin * (phase < Math.PI ? -1 : 1) : 0;
+    const angle = this.kind === "rain" ? 0.12 + this.wind * 0.18
+      : motion.spin ? phase + age * motion.spin * (phase < Math.PI ? -1 : 1) : 0;
     let opacity = Math.min(1, (life - age) * 3);
     if (vapor) opacity *= 0.8 * Math.min(1, 0.3 + age * 4);
     if (this.kind === "sparks") opacity *= 0.7 + 0.3 * Math.sin(age * 36 + phase);
-    const width = motion.flutter ? 0.34 + 0.66 * Math.abs(Math.cos(age * motion.flutter + phase)) : 1;
+    const width = this.kind === "rain" ? 0.34 : motion.flutter ? 0.34 + 0.66 * Math.abs(Math.cos(age * motion.flutter + phase)) : 1;
     this.styles.setXYZW(i, size, angle, opacity, width);
   }
 
@@ -289,6 +301,7 @@ export class ParticleField {
 
   private publish(): void {
     this.object.geometry.setDrawRange(0, this.live);
+    this.object.visible = this.live > 0;
     if (this.colorsDirty) {
       this.colors.needsUpdate = true;
       this.colorsDirty = false;
