@@ -1616,14 +1616,6 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
 - Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
   image diffs on every pen move (canvas work and memory cost on school Chromebooks).
 
-## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
-
-### Implementation notes — snow tracks
-
-- Seasons owns one atlas and instanced mesh with a fixed 900-record recycling buffer; nothing is saved or allocated by the ordinary town. Snow cover gates emission and melting, while elapsed time and the weather's eased snowfall intensity fade marks. Month changes, reset and town disposal clear them.
-- Movement distance drives alternating character prints; the Seasons bus samples its fitted axle and wheel-side positions every half metre. Water is excluded except at bridges, and ground patch heights keep the marks close to the surface. Emission beyond 30 metres from the player is skipped.
-- Future cat, bicycle, ski and sled systems can call `SnowTracks.emit` with their world contact position, movement heading, scale or tyre width, and foot side where applicable. Ski and runner marks use paired strips; no future entity is instantiated here.
-
 ## 2026-12-10 — Plan review: bicycle test ride blocked by NPCs (user plan; Claude directly)
 
 Accepted with changes. **Cause:** `runTownActivity` stops every stroller where it stands, and `strollPaused`
@@ -1777,6 +1769,13 @@ town only through the bus collision fix.
 
 ## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
 
+Accepted with changes. Four Seasons stays debug-only (`?debug=1` + toggle; save `ms.seasons.v1`). Built: four
+house lots with For Sale signs and a drawn-house flow (walls, roof, windows, door, resident at the door), per-season
+persistence (`seasonal`, `monthly`, `teacher` in the save), Cal's "I want to go to [month]" practice with teacher
+settings for allowed seasons and starting month, a Town View button, and snow footprints and bus tracks. Rejected:
+exposing the town to ordinary players before approval. The yard kit for built houses, and real children's
+drawings for houses, remain unverified or deferred.
+
 ### Implementation notes — world, calendar, camera
 
 - Cal keeps the first calendar lesson. Subsequent conversations use “I want to go to [month]” and a season question
@@ -1813,3 +1812,11 @@ town only through the bus collision fix.
   outside in summer. The entrance demonstration and daily routine derive from the built lot and weather.
 - The Seasons debug state exposes lot occupancy, fitting UI stage, door progress and resident crossing counts.
   The Seasons browser spec captures the build and seasonal views with `MS_SHOTS` during controller acceptance.
+
+
+
+### Implementation notes — snow tracks
+
+- Seasons owns one atlas and instanced mesh with a fixed 900-record recycling buffer; nothing is saved or allocated by the ordinary town. Snow cover gates emission and melting, while elapsed time and the weather's eased snowfall intensity fade marks. Month changes, reset and town disposal clear them.
+- Movement distance drives alternating character prints; the Seasons bus samples its fitted axle and wheel-side positions every half metre. Water is excluded except at bridges, and ground patch heights keep the marks close to the surface. Emission beyond 30 metres from the player is skipped.
+- Future cat, bicycle, ski and sled systems can call `SnowTracks.emit` with their world contact position, movement heading, scale or tyre width, and foot side where applicable. Ski and runner marks use paired strips; no future entity is instantiated here.
