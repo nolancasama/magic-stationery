@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { renderArt, type Art } from "../../../draw/art.ts";
 import type { Season } from "../../calendar.ts";
 import { avenuePlacements } from "../hanamiGeometry.ts";
+import { seasonalSakuraArt, separateSakura } from "../../tree.ts";
 
 const FOOD_KINDS = ["sandwich", "strawberry", "juice", "rice-ball"] as const;
 
@@ -33,6 +34,8 @@ export class HanamiScenery {
   private readonly petalZ = new Float32Array(48);
   private trees?: THREE.InstancedMesh;
   private treeArt?: Art;
+  /** The season the avenue texture was drawn for (2026-12-11: trunk kept, canopy changes per season). */
+  private treeSeason?: Season;
   private treeMap?: THREE.Texture;
   private treeMaterial?: THREE.MeshLambertMaterial;
   private treeHeight = 3;
@@ -74,10 +77,9 @@ export class HanamiScenery {
 
   sync(creations: Record<string, Art>, season: Season, picnic: boolean) {
     const art = creations["hanami-sakura"];
-    if (art && art !== this.treeArt) this.buildTrees(art);
+    if (art && (art !== this.treeArt || season !== this.treeSeason)) this.buildTrees(art, season);
     this.picnic.visible = picnic && !!art;
     this.petals.visible = !!art && season === "spring";
-    this.treeMaterial?.color.set(season === "spring" ? "#ffffff" : season === "winter" ? "#87735f" : "#76aa66");
     for (const kind of FOOD_KINDS) {
       const saved = creations[`hanami-${kind}`];
       if (saved && saved !== this.food.get(kind)?.art) this.buildFood(kind, saved);
@@ -143,13 +145,15 @@ export class HanamiScenery {
     return map;
   }
 
-  private buildTrees(art: Art) {
+  private buildTrees(art: Art, season: Season) {
     this.trees?.removeFromParent();
     this.trees?.dispose();
     this.treeMaterial?.dispose();
     if (this.treeMap) { this.treeMap.dispose(); this.textures.delete(this.treeMap); }
     this.treeArt = art;
-    const { canvas, aspect } = renderArt(art);
+    this.treeSeason = season;
+    const drawn = season === "spring" ? art : seasonalSakuraArt(separateSakura(art), season).art;
+    const { canvas, aspect } = renderArt(drawn);
     this.treeAspect = aspect;
     this.treeHeight = Math.min(3.1, 3.5 / aspect);
     this.treeMap = this.texture(canvas);

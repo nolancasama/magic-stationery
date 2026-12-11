@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mainColour, type Art } from "../../draw/art.ts";
 import type { Point } from "../../recognition/strokes.ts";
-import { SEASON_PALETTE, type Season } from "./season.ts";
+import { seasonPalette, type Season } from "./season.ts";
 import { applySnowCover } from "./snowCover.ts";
 
 export interface RidgeOptions {
@@ -139,7 +139,7 @@ function terrain(profile: Point[], art: Art, opts: RidgeOptions) {
   const low = new THREE.Color(), high = new THREE.Color(), colour = new THREE.Color();
   const accent = new THREE.Color(), white = new THREE.Color(0xffffff);
   const setSeason = (season: Season, snow: number) => {
-    const palette = SEASON_PALETTE[season];
+    const palette = seasonPalette(season);
     low.set(palette.mountainLow);
     high.set(palette.mountainHigh);
     const snowLine = 1 - 0.52 * THREE.MathUtils.clamp(snow, 0, 1);
@@ -304,6 +304,15 @@ function mountainProfile(art: Art): { profile: Point[]; source: Mountain["profil
   return { profile: fallbackProfile(art, points), source: "ink-fallback" };
 }
 
+function slopePatch(x: number, z: number, seed: number) {
+  const column = Math.floor(x), row = Math.floor(z);
+  const tx = THREE.MathUtils.smoothstep(x - column, 0, 1);
+  const tz = THREE.MathUtils.smoothstep(z - row, 0, 1);
+  const near = THREE.MathUtils.lerp(noise(column, row, seed), noise(column + 1, row, seed), tx);
+  const far = THREE.MathUtils.lerp(noise(column, row + 1, seed), noise(column + 1, row + 1, seed), tx);
+  return THREE.MathUtils.lerp(near, far, tz);
+}
+
 /** Validate the actual mesh before allowing the request to advance. */
 export function checkMountainGeometry(geometry: THREE.BufferGeometry, minWidth: number = MOUNTAIN_SIZE_FLOOR.width,
   minHeight: number = MOUNTAIN_SIZE_FLOOR.height): MountainCheck {
@@ -345,7 +354,7 @@ export function buildMountain(art: Art, opts: MountainOptions): Mountain {
   const width = opts.width * scale, height = opts.height * scale, depth = opts.depth * scale;
   const seed = opts.seed ?? 317;
   const ring = [0, 0.18, 0.38, 0.56, 0.72, 0.86, 1, 0.86, 0.72, 0.56, 0.38, 0.18, 0];
-  const positions: number[] = [], indices: number[] = [];
+  const positions: number[] = [], indices: number[] = [], floorIndices: number[] = [];
   for (const [column, [x, crest]] of profile.entries()) {
     for (let band = 0; band < ring.length; band++) {
       const fraction = ring[band];
@@ -355,7 +364,8 @@ export function buildMountain(art: Art, opts: MountainOptions): Mountain {
       if (column < profile.length - 1) {
         const a = column * ring.length + band, b = a + ring.length;
         const c = column * ring.length + (band + 1) % ring.length, d = c + ring.length;
-        indices.push(a, b, c, b, d, c);
+        const surface = band === ring.length - 1 ? floorIndices : indices;
+        surface.push(a, b, c, b, d, c);
       }
     }
   }
@@ -373,18 +383,9 @@ export function buildMountain(art: Art, opts: MountainOptions): Mountain {
   const colours = new THREE.BufferAttribute(new Float32Array(positions.length), 3).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("color", colours);
   geometry.setIndex(indices);
+  // The underground floor closes the mesh but contributes no normals to the visible slopes.
   geometry.computeVertexNormals();
-  // The feet are shared with the hidden floor, whose normals bent them downward into a dark band along the base:
-  // light each foot like the slope just above it (shading only; the closed topology is unchanged).
-  const normals = geometry.getAttribute("normal");
-  const last = ring.length - 1;
-  for (let column = 0; column < profile.length; column++) {
-    for (const [foot, slope] of [[0, 1], [last, last - 1]] as const) {
-      const f = column * ring.length + foot, s = column * ring.length + slope;
-      normals.setXYZ(f, normals.getX(s), normals.getY(s), normals.getZ(s));
-    }
-  }
-  normals.needsUpdate = true;
+  geometry.setIndex([...indices, ...floorIndices]);
   const material = applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true }));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = "winter-mountain-landform";
@@ -413,30 +414,41 @@ export function buildMountain(art: Art, opts: MountainOptions): Mountain {
     conifers.setMatrixAt(i, transform.matrix);
   }
   group.add(conifers);
-  const low = new THREE.Color(), high = new THREE.Color(), colour = new THREE.Color(), accent = new THREE.Color();
+  const foothill = new THREE.Color(), low = new THREE.Color(), high = new THREE.Color();
+  const colour = new THREE.Color(), accent = new THREE.Color(), snowColour = new THREE.Color("#ffffff");
   const p = geometry.getAttribute("position");
+  const patches = Float32Array.from({ length: p.count }, (_, i) =>
+    slopePatch(p.getX(i) / width * 9, p.getZ(i) / depth * 5, seed));
   const setSeason = (season: Season, snow: number) => {
-    const palette = SEASON_PALETTE[season];
-    low.set(palette.mountainLow); high.set(palette.mountainHigh);
+    const palette = seasonPalette(season);
+    const leaves = palette.foliage.map((leaf) => new THREE.Color(leaf));
+    const cover = THREE.MathUtils.clamp(snow, 0, 1);
+    foothill.set(palette.mountainFoothill);
+    low.set(palette.mountainLow);
+    high.set(palette.mountainHigh);
     for (let i = 0; i < p.count; i++) {
       const h = p.getY(i) / height;
-      const patch = noise(Math.floor(p.getX(i) / width * 24), Math.floor(p.getZ(i) / depth * 14), seed);
-      colour.copy(low).lerp(high, h);
-      if (season === "autumn") colour.lerp(accent.set(palette.foliage[Math.floor(patch * palette.foliage.length)]), 0.72 * (1 - h * 0.5));
-      if (season === "spring" && patch > 0.9 && h < 0.5) colour.lerp(accent.set(palette.blossom!), 0.65);
-      colour.multiplyScalar(0.9 + patch * 0.2);
-      if (season === "winter" && snow > 0) {
-        const cap = THREE.MathUtils.smoothstep(h, 0.72 - snow * 0.3, 0.86 - snow * 0.25);
-        colour.lerp(accent.set("#ffffff"), cap * Math.min(1, snow * 6));
+      const patch = patches[i];
+      colour.copy(low).lerp(high, THREE.MathUtils.smoothstep(h + (patch - 0.5) * 0.25, 0.11, 0.97));
+      if (season === "autumn") {
+        const band = THREE.MathUtils.smoothstep(h + (patch - 0.5) * 0.42, 0.04, 0.69) * (leaves.length - 1);
+        const lower = Math.floor(band), upper = Math.min(lower + 1, leaves.length - 1);
+        accent.copy(leaves[lower]).lerp(leaves[upper], band - lower);
+        colour.lerp(accent, 0.78 * (1 - THREE.MathUtils.smoothstep(h, 0.57, 0.96)));
+      }
+      colour.multiplyScalar(0.92 + patch * 0.16);
+      colour.lerp(foothill, 1 - THREE.MathUtils.smoothstep(h, 0, 0.22));
+      if (season === "winter" && cover > 0) {
+        const snowLine = 0.77 - cover * 0.33 + (patch - 0.5) * 0.12;
+        const cap = THREE.MathUtils.smoothstep(h, snowLine, snowLine + 0.15);
+        colour.lerp(snowColour, cap * Math.min(1, cover * 6));
       }
       colours.setXYZ(i, colour.r, colour.g, colour.b);
     }
     colours.needsUpdate = true;
     for (let i = 0; i < conifers.count; i++) {
       treeColour.set(palette.evergreen);
-      if (season === "autumn" && noise(i, 7, seed) > 0.72) treeColour.lerp(accent.set(palette.foliage[i % palette.foliage.length]), 0.45);
-      treeColour.multiplyScalar(0.84 + noise(i, 8, seed) * 0.26);
-      if (season === "winter") treeColour.lerp(accent.set("#ffffff"), THREE.MathUtils.clamp(snow, 0, 1) * 0.65);
+      treeColour.multiplyScalar(0.82 + noise(i, 8, seed) * 0.34);
       conifers.setColorAt(i, treeColour);
     }
     if (conifers.instanceColor) conifers.instanceColor.needsUpdate = true;

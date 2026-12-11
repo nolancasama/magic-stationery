@@ -13,7 +13,9 @@ import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
 import { HouseLots } from "./lots.ts";
 import type { SeasonsSave } from "./save.ts";
-import { addSky, countryScene, SceneAssets } from "./scenery.ts";
+import { addDistantHills, addSky, countryScene, SceneAssets } from "./scenery.ts";
+import { seasonLighting } from "./gen/season.ts";
+import { addSeasonDecor } from "./gen/seasonDecor.ts";
 import { TownWeather } from "./weather.ts";
 import type { Character } from "../world/characters.ts";
 import type { DrawnBus } from "../world/town/bus.ts";
@@ -56,6 +58,9 @@ export class SeasonsTown {
   readonly lots: HouseLots;
   private readonly assets = new SceneAssets();
   private readonly shadows: ContactShadows;
+  private readonly lighting = seasonLighting(this.scene);
+  private readonly setHills: (season: Season) => void;
+  private readonly decor: ReturnType<typeof addSeasonDecor>;
   private readonly civicMaterial = this.assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
   private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
   private readonly parkPaint = applySnowCover(this.colored());
@@ -86,12 +91,13 @@ export class SeasonsTown {
     this.ground.name = "seasons-ground";
     addGroundDecor(this.root, this.assets);
     this.shadows = new ContactShadows(this.root, this.assets);
-    this.buildRidges();
+    this.setHills = addDistantHills(this.root, this.assets);
     this.buildStreets();
     this.buildRiver();
     this.buildPark();
     this.buildAgriculture();
     this.buildVendor();
+    this.decor = addSeasonDecor(this.root, this.assets, this.windTime, this.windStrength);
     this.setSeason("spring");
   }
 
@@ -104,6 +110,9 @@ export class SeasonsTown {
     for (const paint of this.fieldPaints) paint.color.set(palette.grass);
     this.foliagePaint.color.set(palette.grass);
     this.weather.setSeason(season);
+    this.lighting.setSeason(season);
+    this.setHills(season);
+    this.decor.setSeason(season);
     this.updateGeneratorSeason(snowUniform.value);
   }
 
@@ -126,6 +135,8 @@ export class SeasonsTown {
 
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
+    this.lighting.applyWeather();
+    this.decor.update();
     const mountain = this.winterMountain;
     if (mountain && mountain.rise < 1) {
       mountain.rise = Math.min(1, mountain.rise + dt * animSpeed() / 2.5);
@@ -144,6 +155,7 @@ export class SeasonsTown {
   }
 
   syncDrawings(save: SeasonsSave, preview?: { index: number; model: HouseModel }) {
+    this.decor.setCreations(save.creations);
     for (let index = 0; index < L.RIDGES.length; index++) this.syncRidge(index, save.mountains[index]);
     const mountain = save.creations["winter-mountain"];
     if (mountain) this.installWinterMountain(mountain);
@@ -332,24 +344,6 @@ export class SeasonsTown {
     sign.position.set(x, y, z);
     parent.add(sign);
     return sign;
-  }
-
-  private buildRidges() {
-    const colours = ["#8eadd0", "#90b4bc", "#83b2ac"];
-    for (const [index, { z, profile }] of L.RIDGES.entries()) {
-      const shape = new THREE.Shape();
-      shape.moveTo(profile[0][0], -0.08);
-      for (const [x, y] of profile) shape.lineTo(x, y);
-      shape.lineTo(profile[profile.length - 1][0], -0.08);
-      shape.closePath();
-      const fill = new THREE.Mesh(this.assets.own(new THREE.ShapeGeometry(shape)), this.assets.own(
-        new THREE.MeshBasicMaterial({ color: colours[index] })
-      ));
-      fill.position.z = z;
-      fill.renderOrder = -3 + index;
-      fill.name = `seasons-distant-hill-${index}`;
-      this.root.add(fill);
-    }
   }
 
   private buildStreets() {
