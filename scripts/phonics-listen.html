@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alphabet phonics listening check</title>
+<style>
+  body { max-width: 40rem; padding: 1rem; margin: auto; font: 1rem system-ui, sans-serif; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .4rem; text-align: left; border-bottom: 1px solid #ddd; }
+  audio { display: block; max-width: 100%; }
+</style>
+<h1>Alphabet phonics listening check</h1>
+<p>Listen for the highlighted sound in each keyword. Check that the stops b, d, g, k, p and t have no extra vowel.</p>
+<table>
+  <thead><tr><th scope="col">Letter</th><th scope="col">Keyword</th><th scope="col">Clip</th></tr></thead>
+  <tbody></tbody>
+</table>
+<script>
+  const keywords = [
+    "apple", "ball", "cat", "dog", "egg", "fish", "grapes", "hat", "insect", "juice", "kangaroo", "lion", "monkey",
+    "nest", "octopus", "pig", "queen", "rabbit", "sun", "tiger", "umbrella", "van", "watermelon", "box", "yo-yo", "zebra",
+  ];
+  const body = document.querySelector("tbody");
+  for (const [index, word] of keywords.entries()) {
+    const letter = String.fromCharCode(97 + index);
+    const row = body.insertRow();
+    const label = document.createElement("th");
+    label.scope = "row";
+    label.textContent = `${letter.toUpperCase()} ${letter}`;
+    row.append(label);
+    const keyword = row.insertCell();
+    const start = word.indexOf(letter);
+    const end = start + (letter === "q" ? 2 : 1);
+    const highlight = document.createElement("strong");
+    highlight.textContent = word.slice(start, end);
+    keyword.append(word.slice(0, start), highlight, word.slice(end));
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = `../public/audio/phonics/${letter}.m4a`;
+    audio.setAttribute("aria-label", `Letter ${letter.toUpperCase()} sound`);
+    row.insertCell().append(audio);
+  }
+</script>
+</html>

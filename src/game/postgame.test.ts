@@ -119,7 +119,7 @@ describe("Bookstore story saves", () => {
     const oldBook = finishedBook();
     const legacy = { story: STORY_ID, ...oldBook, restored: true };
     const bookstore = sanitizePostgame({ bookstore: legacy }).bookstore;
-    expect(bookstore).toEqual({ stories: { [STORY_ID]: oldBook }, restored: true });
+    expect(bookstore).toEqual({ stories: { [STORY_ID]: oldBook }, restored: true, alphabet: { pages: {}, completeCelebrated: false } });
     expect(Object.keys(bookstore.stories)).toEqual([STORY_ID]);
     expect(sanitizePostgame({ bookstore }).bookstore).toEqual(bookstore);
     expect(legacy.art).toEqual(oldBook.art);
@@ -131,7 +131,7 @@ describe("Bookstore story saves", () => {
     const bookstore = sanitizePostgame({ bookstore: {
       story: STORY_ID, ...finishedBook(), stories: { [STORY_ID]: book }, restored: true
     } }).bookstore;
-    expect(bookstore).toEqual({ stories: { [STORY_ID]: book }, restored: true });
+    expect(bookstore).toEqual({ stories: { [STORY_ID]: book }, restored: true, alphabet: { pages: {}, completeCelebrated: false } });
     expect(sanitizePostgame({ bookstore }).bookstore).toEqual(bookstore);
   });
 

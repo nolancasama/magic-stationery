@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import { buildStoryBook, storyBookMapping, type BookPage, type StoryBook } from "../../objects/storyBook.ts";
 import type { StoryProgress } from "../postgame.ts";
-import { STORY_PAGE_SIZE, renderEndPage, renderPage, renderTitlePage } from "./compose.ts";
+import { STORY_PAGE_SIZE, renderEndPage, renderPage, renderPictureBookCover, renderPictureBookPage, renderTitlePage, type PictureBookCover, type PictureBookPage } from "./compose.ts";
 import { lostBalloon, type Story } from "./lostBalloon.ts";
 
 type Bookstore = StoryProgress;
@@ -32,6 +32,10 @@ export function pageTexture(page: BookPage, store: Bookstore, cover = false, sto
     ctx.lineWidth = 3;
     ctx.strokeRect(26, 26, size.w - 52, size.h - 52);
   }
+  return pageCanvasTexture(canvas);
+}
+
+function pageCanvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -83,4 +87,29 @@ export function childStoryBook(store: Bookstore, width: number, story: Story = l
 export function spreadOf(i: number, story: Story = lostBalloon) {
   const { spreads } = storyBookMapping(story.pages.length);
   return spreads.findIndex((s) => s.left === i || s.right === i);
+}
+
+export const pictureSpreadOf = (page: number) => page + 1;
+export const picturePageOf = (spread: number) => spread === 0 ? null : spread - 1;
+
+/** A single word picture page per turn, with a title spread before the first word. */
+export function childPictureBook(cover: PictureBookCover, pages: readonly PictureBookPage[], width: number): StoryBook {
+  function paint(face: BookPage) {
+    if (face === "insideFront" || face === "insideBack" || (typeof face === "number" && face % 2 !== 0)) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = size.w;
+    canvas.height = size.h;
+    const ctx = canvas.getContext("2d")!;
+    if (face === "title") renderPictureBookCover(ctx, cover, size);
+    else if (face === "end") renderEndPage(ctx, size);
+    else renderPictureBookPage(ctx, pages[face / 2], size);
+    return pageCanvasTexture(canvas);
+  }
+
+  // Even-numbered faces contain the word pictures. Right-hand faces stay clear until The End.
+  return buildStoryBook({
+    sheetCount: pages.length, pageCount: pages.length * 2 - 1,
+    size: { w: width, h: width * size.h / size.w },
+    coverColor: cover.coverColor, coverTexture: paint("title")!, pages: paint
+  });
 }

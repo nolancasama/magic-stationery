@@ -21,6 +21,7 @@ const counter = { x: -3.17, z: -0.64, w: 2.02, d: 0.62, h: 1.0 };
 const readerStool = { x: 2.1, y: 0.38, z: -1.49, facing: 0 };
 const stand = { x: readerStool.x, z: -0.92 };
 const displayShelf = { x: 3.52, z: -2.66, w: 1.35, d: 0.53 };
+const displayUpperSurface = 1.72;
 const workSeat = { x: workTable.x, y: 0.45, z: 2.18, facing: Math.PI };
 const ownerStation = { x: counter.x, z: -1.61, facing: 0 };
 const cushions = [-1.45, -0.72, 0, 0.72, 1.45].map((a) => {
@@ -35,7 +36,9 @@ export const bookstoreLayout = {
   workSeat,
   readerStool,
   cushions,
-  finishedBookSlot: { position: v(displayShelf.x, 1.32, -2.5), rotation: new THREE.Euler(0, 0, 0) }
+  finishedBookSlot: { position: v(displayShelf.x, 1.32, -2.5), rotation: new THREE.Euler(0, 0, 0) },
+  // Books stand on the upper ledge above the original three story positions.
+  alphabetBookSlots: [-0.58, -0.34, -0.10, 0.14, 0.38].map((dx) => v(displayShelf.x + dx, displayUpperSurface + 0.14, -2.45))
 };
 
 const bookshelves = [
@@ -183,9 +186,11 @@ export class BookstoreArea implements RoomArea {
     p.box(w, 1.24, d, wood, { p: [x, 0.62, z] });
     p.box(w + 0.08, 0.1, d + 0.06, edge, { p: [x, 1.27, z] });
     p.box(w - 0.18, 0.88, 0.025, teal, { p: [x, 0.64, z + d / 2] });
-    // A low lip and wooden back leave the centre of the shelf empty for the finished book.
+    // Both ledges have a low lip to hold the books and share one wooden back.
     p.box(0.89, 0.035, 0.035, wood, { p: [x, 1.34, z + 0.225] });
-    p.box(0.89, 0.43, 0.045, edge, { p: [x, 1.53, z - 0.23] });
+    p.box(w - 0.12, 0.71, 0.045, edge, { p: [x, 1.67, z - 0.23] });
+    p.box(w - 0.04, 0.048, d - 0.025, edge, { p: [x, displayUpperSurface - 0.024, z] });
+    p.box(w - 0.12, 0.035, 0.035, wood, { p: [x, displayUpperSurface + 0.02, z + 0.225] });
   }
 
   private addWorkAndDisplay(p: Parts) {

@@ -8,7 +8,17 @@
   gap: 10px;
   pointer-events: auto;
 }
-.story-book-controls button {
+.story-book-page-controls {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  pointer-events: auto;
+}
+.story-book-controls button,
+.story-book-page-controls button {
   min-width: 50px;
   min-height: 46px;
   padding: 5px 16px;

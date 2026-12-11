@@ -8,7 +8,7 @@
  */
 import type { Recognition } from "./recognizer.ts";
 import { longThinScore, ovalScore, roundScore } from "./shapeRules.ts";
-import { SHAPE_LABELS, WORDS, type TargetId } from "./vocab.ts";
+import { SHAPE_LABELS, WORDS, type TargetId, type Word } from "./vocab.ts";
 import { decideSpecies, speciesName, speciesPredictions } from "./species.ts";
 
 export type Verdict =
@@ -39,7 +39,10 @@ export interface JudgeOptions {
 
 /** Sum of the model's probabilities for labels that count as the word. */
 export function targetScore(rec: Recognition, target: TargetId): number {
-  const accepts = WORDS[target].accepts;
+  return weightedScore(rec, WORDS[target].accepts);
+}
+
+function weightedScore(rec: Recognition, accepts: Word["accepts"]): number {
   let s = 0;
   rec.labels.forEach((label, i) => {
     const w = accepts[label];
@@ -49,7 +52,10 @@ export function targetScore(rec: Recognition, target: TargetId): number {
 }
 
 export function ruleScore(rec: Recognition, target: TargetId): number {
-  const rule = WORDS[target].rule;
+  return shapeScore(rec, WORDS[target].rule);
+}
+
+function shapeScore(rec: Recognition, rule: Word["rule"]): number {
   if (rule === "longThin") return longThinScore(rec.features);
   if (rule === "round") return roundScore(rec.features);
   if (rule === "oval") return ovalScore(rec.features);
@@ -57,13 +63,17 @@ export function ruleScore(rec: Recognition, target: TargetId): number {
 }
 
 export function judge(rec: Recognition, target: TargetId, opts: JudgeOptions = {}): Verdict {
+  return judgeWord(rec, WORDS[target], opts);
+}
+
+export function judgeWord(rec: Recognition, word: Pick<Word, "accepts" | "rule">, opts: JudgeOptions = {}): Verdict {
   const best = rec.ranked[0] ?? null;
   if (rec.ink < POLICY.minInk || rec.size < POLICY.minSize) {
     return { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
   }
-  const accepts = WORDS[target].accepts;
-  const score = targetScore(rec, target);
-  const rule = ruleScore(rec, target);
+  const { accepts } = word;
+  const score = weightedScore(rec, accepts);
+  const rule = shapeScore(rec, word.rule);
   if (rule >= POLICY.ruleAccept) return { kind: "accept", how: "rule", score: Math.max(rule, score) };
   const strongInTop3 = rec.ranked.slice(0, 3).some((r) => (accepts[r.label] ?? 0) >= 0.7);
   const topIsTarget = best !== null && (accepts[best.label] ?? 0) >= 0.7;

@@ -7,6 +7,7 @@
  * textures, contours and physics are derived on load.
  */
 import { sanitizeArt, type Art } from "../draw/art.ts";
+import { alphabetDefaults, sanitizeAlphabet, type AlphabetProgress } from "./alphabet/progress.ts";
 
 export const BED_COUNT = 6;
 /** Safety ceiling for the Flower Book and for imported saves. */
@@ -82,6 +83,7 @@ export interface PostgameSave {
   bookstore: {
     stories: Partial<Record<StoryId, StoryProgress>>;
     restored: boolean;
+    alphabet: AlphabetProgress;
   };
 }
 
@@ -104,7 +106,8 @@ export function postgameDefaults(): PostgameSave {
     bike: { design: null, restored: false },
     bookstore: {
       stories: {},
-      restored: false
+      restored: false,
+      alphabet: alphabetDefaults()
     }
   };
 }
@@ -221,6 +224,7 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
     }
     // Restoration is historical: redesigning or starting another book never undoes it.
     out.bookstore.restored = bs.restored === true;
+    out.bookstore.alphabet = sanitizeAlphabet(bs.alphabet);
   }
   return out;
 }

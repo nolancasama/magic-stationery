@@ -173,6 +173,17 @@ export interface DrawOptions {
   celebrateAs?: (drawing: Drawing) => string | null;
 }
 
+/** A local picture prompt using the shared drawing loop without a world-object slot. */
+export interface GuidedDrawingTarget {
+  en: string;
+  ja: string;
+  name: string;
+  promptJa: string;
+  example: Drawing | null;
+  reference: string;
+  judge: ((strokes: ReturnType<typeof strokesOf>) => Verdict) | null;
+}
+
 /** Copy colours used when the magic fills a display. */
 const COPY_TINTS: Partial<Record<WordId, (string | null)[]>> = {
   pencil: ["#64b5f6", "#81c784"],
@@ -2617,13 +2628,20 @@ export class Game {
   }
 
   /** The full drawing loop for one target: help ladder, surprises, unclear tries. */
-  async drawFor(word: TargetId, near: Spot, opts: DrawOptions & { allowCancel: true }): Promise<DrawOutcome | null>;
-  async drawFor(word: TargetId, near: Spot, opts?: DrawOptions & { allowCancel?: undefined }): Promise<DrawOutcome>;
-  async drawFor(word: TargetId, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome | null> {
-    const w = WORDS[word];
+  async drawFor(target: TargetId | GuidedDrawingTarget, near: Spot, opts: DrawOptions & { allowCancel: true }): Promise<DrawOutcome | null>;
+  async drawFor(target: TargetId | GuidedDrawingTarget, near: Spot, opts?: DrawOptions & { allowCancel?: undefined }): Promise<DrawOutcome>;
+  async drawFor(target: TargetId | GuidedDrawingTarget, near: Spot, opts: DrawOptions = {}): Promise<DrawOutcome | null> {
+    const guided = typeof target === "string" ? null : target;
+    const w = typeof target === "string" ? WORDS[target] : target;
+    const name = typeof target === "string" ? wordWithArticle(target) : target.name;
+    const example = typeof target === "string" ? exampleFor(target) : target.example;
+    const model = this.recognizer;
+    const recognize = typeof target === "string"
+      ? model && ((strokes: ReturnType<typeof strokesOf>) => judge(model.recognize(strokes), target, { strict: opts.strict }))
+      : target.judge;
     const attempts = new AttemptTracker({ extraHelp: this.save.settings.help === "extra", strict: !!opts.strict });
     attempts.useHint(opts.help ?? 0);
-    this.drawingWord = word;
+    this.drawingWord = typeof target === "string" ? target : null;
     this.focus(near.view);
     const openPanel = () => {
       this.checkVisit();
@@ -2631,11 +2649,13 @@ export class Game {
       this.engine.setLensShift(0);
       this.draw.open({
         word: w.en,
-        wordWithArticle: wordWithArticle(word),
+        wordWithArticle: name,
         ja: w.ja,
         help: attempts.helpLevel,
         onHint: (level) => { attempts.useHint(level); this.draw.setAssist(attempts.assistUnlocked); },
-        example: exampleFor(word),
+        example,
+        reference: guided?.reference,
+        promptJa: guided?.promptJa,
         starColor: opts.starColor,
         color: opts.color,
         colorWord: opts.colorWord ?? null,
@@ -2647,8 +2667,8 @@ export class Game {
       this.engine.renderEvery = 2;
       this.objective(goal, goalJa);
     };
-    const goal = opts.colorWord ? `Draw a ${opts.colorWord.en} ${w.en}!` : `Draw ${wordWithArticle(word)}!`;
-    const goalJa = opts.colorWord ? `${opts.colorWord.ja}の ${w.ja}を かこう！` : `${w.ja}を かこう！`;
+    const goal = opts.colorWord ? `Draw a ${opts.colorWord.en} ${w.en}!` : `Draw ${name}!`;
+    const goalJa = guided?.promptJa ?? (opts.colorWord ? `${opts.colorWord.ja}の ${w.ja}を かこう！` : `${w.ja}を かこう！`);
     openPanel();
     for (;;) {
       const ev = await this.draw.next();
@@ -2671,11 +2691,11 @@ export class Game {
       const assisted = ev.kind === "assist" && attempts.assistUnlocked;
       const verdict: Verdict = assisted
         ? { kind: "accept", how: "model", score: 0 }
-        : this.recognizer ? judge(this.recognizer.recognize(strokes), word, { strict: opts.strict })
+        : recognize ? recognize(strokes)
         : hasMinimumInk(strokes, POLICY) ? { kind: "accept", how: "model", score: 0 }
         : { kind: "unclear", reason: "tooLittle", best: null, countsAsMiss: false };
       const { genuine } = attempts.submit(strokes, verdict.kind === "surprise" || (verdict.kind === "unclear" && verdict.countsAsMiss));
-      this.log(`verdict:${word}:${assisted ? "assist" : verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
+      this.log(`verdict:${guided ? w.en : target}:${assisted ? "assist" : verdict.kind}${verdict.kind === "surprise" ? ":" + verdict.label : ""}`);
       if (verdict.kind === "accept") {
         this.unsaved.add("drawing");
         await this.draw.celebrate(opts.celebrateAs ? opts.celebrateAs(ev.drawing) ?? "Great" : w.en, assisted);
@@ -2685,8 +2705,8 @@ export class Game {
         this.drawingWord = null;
         this.objective(null);
         if (assisted) this.hud.say("The magic pen helped you!", "まほうのペンが てつだってくれたよ！");
-        else if (!this.recognizer) this.hud.say("The magic pen can't check pictures right now. Great drawing!", "いまは まほうのペンが えを みられないよ。じょうずに かけたね！");
-        return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: assisted ? "assist" : this.recognizer ? verdict.how : "nomodel" };
+        else if (!recognize) this.hud.say("The magic pen can't check pictures right now. Great drawing!", "いまは まほうのペンが えを みられないよ。じょうずに かけたね！");
+        return { drawing: ev.drawing, rect: ev.rect, crayon: dominantCrayon(ev.drawing), how: assisted ? "assist" : recognize ? verdict.how : "nomodel" };
       }
       if (!genuine) {
         this.draw.nudge("Try changing your picture, or use Hint!", "えを なおしてみよう！ヒントも つかえるよ！");
@@ -2694,15 +2714,15 @@ export class Game {
       }
       this.draw.setHelp(attempts.helpLevel);
       this.draw.setAssist(attempts.assistUnlocked);
-      if (verdict.kind === "surprise" && opts.strict) {
-        this.draw.feedback(`That looks like ${withArticle(verdict.label)}! Let's draw ${wordWithArticle(word)}.`, `${WORDS[word].ja}を かいてみよう！`);
-        continue;
-      }
       if (verdict.kind === "surprise") {
+        if (opts.strict || typeof target !== "string") {
+          this.draw.feedback(`That looks like ${withArticle(verdict.label)}! Let's draw ${name}.`, `${w.ja}を かいてみよう！`);
+          continue;
+        }
         this.settleArrivals();
         await this.draw.leave();
         this.engine.renderEvery = 1;
-        await this.surprise(verdict.label, ev.drawing, ev.rect, near, word as WordId);
+        await this.surprise(verdict.label, ev.drawing, ev.rect, near, target as WordId);
         openPanel();
         continue;
       }

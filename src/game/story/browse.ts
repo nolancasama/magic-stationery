@@ -9,6 +9,8 @@ interface BookBrowserOptions {
   /** Request a render if the host does not render continuously. */
   onChange?: () => void;
   onClose?: () => void;
+  /** Optional controls for the settled spread, replaced when a turn starts. */
+  pageControls?: (spread: number) => HTMLElement | null;
 }
 
 const TURN_MS = 900;
@@ -22,6 +24,7 @@ export class BookBrowser {
   private readonly previous: HTMLButtonElement;
   private readonly following: HTMLButtonElement;
   private readonly exit: HTMLButtonElement;
+  private readonly pageControls: HTMLElement | null;
   private readonly touchAction: string;
   private swipe: { id: number; x: number; y: number } | null = null;
   private frame = 0;
@@ -40,6 +43,8 @@ export class BookBrowser {
     this.exit = h("button", { type: "button", "data-test": "book-close", onclick: () => this.close() }, "Close", h("span", { class: "ja", lang: "ja" }, "とじる"));
     this.controls = h("nav", { class: "story-book-controls", "aria-label": "Book controls" }, this.previous, this.following, this.exit);
     container.append(this.controls);
+    this.pageControls = options.pageControls ? h("div", { class: "story-book-page-controls" }) : null;
+    if (this.pageControls) container.append(this.pageControls);
     this.touchAction = canvas.style.touchAction;
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", this.pointerDown, { signal });
@@ -90,6 +95,7 @@ export class BookBrowser {
     this.swipe = null;
     this.input.abort();
     this.controls.remove();
+    this.pageControls?.remove();
     canvas.style.touchAction = this.touchAction;
   }
 
@@ -138,6 +144,11 @@ export class BookBrowser {
     this.previous.disabled = this.busy || (book.turning === null && book.spreadIndex === 0);
     this.following.disabled = this.busy || book.spreadIndex === book.sheetCount;
     this.exit.disabled = this.busy;
+    if (this.pageControls) {
+      const active = !this.busy && this.options.pageControls?.(book.spreadIndex);
+      if (active) this.pageControls.replaceChildren(active);
+      else this.pageControls.replaceChildren();
+    }
   }
 
   private readonly keyDown = (event: KeyboardEvent) => {

@@ -11,6 +11,19 @@ const FONT_JA = '"Hiragino Maru Gothic ProN", "Noto Sans CJK JP", Meiryo, sans-s
 type Bookstore = StoryProgress;
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface PageRenderSize { w: number; h: number; scale: number }
+export interface PictureBookPage {
+  heading: string;
+  word: string;
+  highlight: readonly [number, number];
+  sentence: string;
+  art: Art;
+}
+export interface PictureBookCover {
+  title: string;
+  titleJa: string;
+  range: string;
+  coverColor: string;
+}
 
 export function pictureArea(w: number, h: number): Rect {
   return { x: 0.05 * w, y: 0.04 * h, w: 0.9 * w, h: 0.68 * h };
@@ -212,5 +225,66 @@ export function renderEndPage(ctx: CanvasRenderingContext2D, size: PageRenderSiz
   centeredText(ctx, "The End", { x: w * 0.12, y: h * 0.35, w: w * 0.76, h: h * 0.22 }, w * 0.135);
   ctx.font = `600 ${w * 0.052}px ${FONT_JA}`;
   ctx.fillText("おしまい", w / 2, h * 0.58);
+  ctx.restore();
+}
+
+export function renderPictureBookPage(ctx: CanvasRenderingContext2D, page: PictureBookPage, size: PageRenderSize) {
+  const { w, h } = size;
+  paper(ctx, size);
+  ctx.font = `800 ${w * 0.17}px ${FONT}`;
+  ctx.fillText(page.heading, w / 2, h * 0.115, w * 0.84);
+
+  const frame = { x: w * 0.09, y: h * 0.22, w: w * 0.82, h: h * 0.5 };
+  ctx.fillStyle = "#fffefd";
+  ctx.strokeStyle = "#ded2b4";
+  ctx.lineWidth = w * 0.003;
+  ctx.beginPath();
+  ctx.roundRect(frame.x, frame.y, frame.w, frame.h, w * 0.045);
+  ctx.fill();
+  ctx.stroke();
+  const fit = Math.min(frame.w * 0.88 / page.art.w, frame.h * 0.88 / page.art.h);
+  const aw = page.art.w * fit;
+  const ah = page.art.h * fit;
+  drawInk(ctx, page.art, { x: frame.x + (frame.w - aw) / 2, y: frame.y + (frame.h - ah) / 2, w: aw, h: ah });
+
+  const [start, end] = page.highlight;
+  const wordParts = [page.word.slice(0, start), page.word.slice(start, end), page.word.slice(end)];
+  ctx.save();
+  ctx.font = `800 ${w * 0.118}px ${FONT}`;
+  const widths = wordParts.map((part) => ctx.measureText(part).width);
+  const wordWidth = widths[0] + widths[1] + widths[2];
+  ctx.textAlign = "left";
+  ctx.translate(w / 2, h * 0.795);
+  ctx.scale(Math.min(1, frame.w / wordWidth), 1);
+  let left = -wordWidth / 2;
+  for (const [index, part] of wordParts.entries()) {
+    ctx.fillStyle = index === 1 ? "#b43b27" : INK;
+    ctx.fillText(part, left, 0);
+    left += widths[index];
+  }
+  ctx.restore();
+  ctx.fillStyle = INK;
+  centeredText(ctx, page.sentence, { x: w * 0.08, y: h * 0.86, w: w * 0.84, h: h * 0.10 }, w * 0.062);
+  ctx.restore();
+}
+
+export function renderPictureBookCover(ctx: CanvasRenderingContext2D, cover: PictureBookCover, size: PageRenderSize) {
+  const { w, h } = size;
+  paper(ctx, size);
+  ctx.fillStyle = cover.coverColor;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = "#fff7d5";
+  ctx.lineWidth = w * 0.008;
+  ctx.strokeRect(w * 0.059, h * 0.038, w * 0.882, h * 0.924);
+  ctx.fillStyle = PAPER;
+  ctx.beginPath();
+  ctx.roundRect(w * 0.105, h * 0.17, w * 0.79, h * 0.66, w * 0.045);
+  ctx.fill();
+  ctx.fillStyle = INK;
+  centeredText(ctx, cover.title, { x: w * 0.15, y: h * 0.23, w: w * 0.70, h: h * 0.19 }, w * 0.085);
+  ctx.font = `650 ${w * 0.042}px ${FONT_JA}`;
+  ctx.fillText(cover.titleJa, w / 2, h * 0.48, w * 0.7);
+  ctx.font = `800 ${w * 0.22}px ${FONT}`;
+  ctx.fillText(cover.range, w / 2, h * 0.666, w * 0.7);
   ctx.restore();
 }
