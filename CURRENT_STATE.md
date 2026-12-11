@@ -9,6 +9,21 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
+## Bike blocked by NPCs fix 2026-12-10 (DESIGN_DECISIONS "Plan review: bicycle test ride blocked by NPCs")
+User plan, accepted with changes; Claude directly. A child stopped in the lane by the activity held the test ride
+for ever. Now the lane and the camera's side of the road are cleared onto the north pavement before Hana gets on.
+While riding (test and town), people on the next 3.5 m step aside. Blocking follows the route, and every
+recovery is bounded (4 s walk, 2 walks, 7 s backstop). People cannot step into the bike's footprint. Strollers and
+owners wait via `Game.bikeYield` (honoured by `strollPaused`) and are released afterwards. Physics, camera and
+feedback unchanged. Helpers: `src/game/bike/clearance.ts` (unit tested). Debug: `bikeDebug.recovery(g)`,
+`overlap(g)`, `state().front`.
+- Tests: two new bike.spec tests. (1) Ken mid-lane, Yui at the start, the player at the far end, Taro walking
+  across, then Ride Again with Ken put in front of the wheel midway, then Finish, with yields released and Ken
+  strolling again. (2) Town loop past the idle player, a standing Penny and Ken, then a second ride left mid-block
+  by entering the Bookstore. Every frame checks nobody is inside the bike. Both shown to fail on known-bad code
+  (deadlock; bike ignoring people: 155 overlap frames).
+- Not verified: Chromebook frame cost, real classroom crowding.
+
 ## Two plans 2026-12-09 (DESIGN_DECISIONS "Plan review: Four Seasons Town" and "Plan review: English learning improvements + bicycle designer UI")
 Worktrees `../ms-{bike-ui,en-learn,fs-gen,fs-town}` (branches merged into `main`). Bike UI, English and the
 Four Seasons generators/slice 1 by Codex via the router. Codex hit its usage limit during the Four Seasons integration,

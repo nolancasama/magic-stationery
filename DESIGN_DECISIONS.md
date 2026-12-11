@@ -1615,3 +1615,37 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
   bilingual bubble. Spam gives no advantage on this path. Too-small drawings still ask for a bigger mark.
 - Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
   image diffs on every pen move (canvas work and memory cost on school Chromebooks).
+
+## 2026-12-10 — Plan review: bicycle test ride blocked by NPCs (user plan; Claude directly)
+
+Accepted with changes. **Cause:** `runTownActivity` stops every stroller where it stands, and `strollPaused`
+holds them for the whole activity, so a child crossing the north lane stayed there. `blocked()` then paused the
+bike sim every frame and nothing ever moved that person. Hana's walk to the bike had no time limit either.
+Separately, people walked through the bike's side: the bike only checked in front of itself, and pedestrians
+did not know the moving bike existed.
+- **Before the test ride** (`clearTestStrip`, `town/bike.ts`): NPCs walking in are stopped. Everyone in the
+  lane, or between it and the camera (z from the north kerb to the south pavement, the run's x span), walks with
+  their own `go` onto the north pavement, behind the bike and out of the camera's way. The bike waits for them.
+- **While riding (both kinds):** whoever is within 0.75 m of the next 3.5 m of the way is asked to step aside
+  a few times a second. Whoever blocks the front wheel for 0.35 s is too. Bounds: a walk aside lasts at most
+  4 s, then it ends at its spot if they are still on the way. After two walks in one ride the person is placed
+  at once, and a 7 s backstop places whoever still blocks. The player in free play (town rides) is only moved
+  when idle, or after 6 s.
+- **Blocking follows the route**: people within 0.7 m of the next 1.4 m of the route, the old box on the
+  straight test lane. Spots aside are at least 1 m from the sampled remaining route. Found in testing: the old
+  straight box swept off the town loop's 0.7 m-radius U-turn onto "clear" spots, so a moved person still
+  blocked, thousands of times.
+- **Nobody walks into the bike:** during a ride every person's `collide` also refuses a step that brings them
+  closer than their radius to the bike's oriented footprint (steps away are allowed). Restored at the ride's end.
+- **Schedules:** people aside join `Game.bikeYield`, which `strollPaused` honours. A stroll or outing waits as
+  for a conversation, so their loops never end (a plain `go` would cancel a stroller's walk, and
+  `stroll` returns on `!ok`). Town rides release each person once the remaining route stays more than 1.6 m
+  away. Every ride end (including leaving town) clears all of it. Hana's waiting spot is never chosen as a spot
+  aside. Someone put there was wedged between her and the parked bike and could not stroll on.
+- No change to bike physics, speed, metrics, feedback, camera, artwork or the thank-you scene. While stopped,
+  the smoothed speed eases to 0, so the camera lead does not keep pointing ahead of a waiting bike.
+- Cost: one route sample set (9 points) per frame for blocking; the look-ahead and spot search four times a
+  second; the bike's mesh bounding boxes once a frame. No per-NPC pathfinding loop.
+- Rejected: letting the bike pass through a stationary person after a timeout (visible clipping); freezing
+  the whole town during town rides; teleporting NPCs away at the start (breaks scene continuity, used only
+  as the bounded fallback).
