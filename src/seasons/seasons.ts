@@ -662,6 +662,7 @@ export class SeasonsExpansion {
     this.stories?.update(dt, this.busy);
     this.tracks?.update(dt, seasonOfMonth(this.save.month) === "winter" ? snowUniform.value : 0, town.weather.snowfall, g.player.position,
       [g.player, ...(this.stories?.activeCharacters() ?? [])], this.originalBus?.bus ?? null);
+    town.updateShadows([g.player, ...(this.stories?.activeCharacters() ?? [])], this.originalBus?.bus ?? null);
     if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? this.talkView ?? this.restingView());
     if (!this.busy) {
       if (this.requests.group.parent !== town.scene) town.scene.add(this.requests.group);

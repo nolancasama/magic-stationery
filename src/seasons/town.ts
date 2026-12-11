@@ -15,6 +15,11 @@ import { HouseLots } from "./lots.ts";
 import type { SeasonsSave } from "./save.ts";
 import { addSky, countryScene, SceneAssets } from "./scenery.ts";
 import { TownWeather } from "./weather.ts";
+import type { Character } from "../world/characters.ts";
+import type { DrawnBus } from "../world/town/bus.ts";
+import { ContactShadows } from "./gen/contactShadows.ts";
+import { addGroundDecor } from "./gen/decor.ts";
+import { buildGroundGeometry } from "./gen/ground.ts";
 
 interface LandRidge { art: Art; model: Ridge }
 interface LandTree { art: Art; group: THREE.Group; assets: SceneAssets }
@@ -50,6 +55,7 @@ export class SeasonsTown {
   readonly weather: TownWeather;
   readonly lots: HouseLots;
   private readonly assets = new SceneAssets();
+  private readonly shadows: ContactShadows;
   private readonly civicMaterial = this.assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
   private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
   private readonly parkPaint = applySnowCover(this.colored());
@@ -73,11 +79,13 @@ export class SeasonsTown {
     ]);
     this.weather = new TownWeather(this.scene, this.root);
     this.lots = new HouseLots(g, this.root, this.assets);
-    this.ground = this.parts(this.root, new Parts().box(
-      L.TERRAIN.maxX - L.TERRAIN.minX, 0.1, L.TERRAIN.maxZ - L.TERRAIN.minZ, "#ffffff",
-      { p: [0, -0.05, center(L.TERRAIN).z] }
-    ), this.groundPaint);
+    // One varied surface (2026-12-11 aesthetic pass): vertex-colour grass shades, worn paths, rolling fields outside.
+    this.groundPaint.vertexColors = true;
+    this.ground = new THREE.Mesh(this.assets.own(buildGroundGeometry(7)), this.groundPaint);
+    this.root.add(this.ground);
     this.ground.name = "seasons-ground";
+    addGroundDecor(this.root, this.assets);
+    this.shadows = new ContactShadows(this.root, this.assets);
     this.buildRidges();
     this.buildStreets();
     this.buildRiver();
@@ -100,6 +108,14 @@ export class SeasonsTown {
   }
 
   get wind() { return this.weather.wind; }
+
+  /** Soft contact shadows under the people and the bus, plus the built houses (once a frame, one draw call). */
+  updateShadows(characters: readonly Character[], bus: DrawnBus | null) {
+    for (const c of characters) this.shadows.character(c.root, 0.62 * (c.look.scale ?? 1), 0.5 * (c.look.scale ?? 1));
+    this.shadows.bus(this.scene, bus);
+    for (const { home, x, z } of this.lots.slots) if (home) this.shadows.add(x, z, home.model.size.w * 1.18, home.model.size.d * 1.25);
+    this.shadows.flush();
+  }
 
   private updateGeneratorSeason(snow: number) {
     this.generatorSnow = snow;

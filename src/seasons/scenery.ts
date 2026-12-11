@@ -26,6 +26,23 @@ export function countryScene() {
   return scene;
 }
 
+/** Low, rounded banks with compact footprints beyond the town, clear of the road and canal. */
+export function outerHillHeight(x: number, z: number) {
+  let height = 0;
+  for (const [cx, cz, rx, rz, rise] of OUTER_HILLS) {
+    const inside = 1 - ((x - cx) / rx) ** 2 - ((z - cz) / rz) ** 2;
+    if (inside > 0) height += rise * inside ** 2;
+  }
+  return height;
+}
+
+const OUTER_HILLS = [
+  [-36, -13, 15.6, 13, 2.1], [-57, -19, 22, 21, 3.2],
+  [32, -14, 11.6, 13, 1.8], [53, -20, 20, 20, 2.8],
+  [-24, -38, 28, 16, 2.3], [39, -42, 23, 21, 2.7],
+  [-30, 28, 23, 16, 1.5], [34, 29, 19, 14, 1.4], [-2, 38, 12, 9, 1.1]
+] as const;
+
 function cloudTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
