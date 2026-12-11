@@ -31,8 +31,16 @@ describe("hanami scenery ownership and instancing", () => {
     scenery.sync(creations, "spring", true);
     expect(scene.getObjectByName("seasons-hanami-avenue")).toBe(avenue);
     expect(scene.getObjectByName("hanami-picnic")!.visible).toBe(true);
+    // A new season redraws the child's tree (canopy recoloured or bare), once: one avenue, still instanced.
     scenery.sync(creations, "winter", false);
-    expect(scene.getObjectByName("seasons-hanami-avenue")).toBe(avenue);
+    const winter = scene.getObjectByName("seasons-hanami-avenue") as InstancedMesh;
+    expect(winter).toBeInstanceOf(InstancedMesh);
+    expect(winter.count).toBe(16);
+    let avenues = 0;
+    scene.traverse((object) => { if (object.name === "seasons-hanami-avenue") avenues++; });
+    expect(avenues).toBe(1);
+    scenery.sync(creations, "winter", false);
+    expect(scene.getObjectByName("seasons-hanami-avenue")).toBe(winter);
     expect(scene.getObjectByName("hanami-picnic")!.visible).toBe(false);
     expect(scene.getObjectByName("hanami-petals")!.visible).toBe(false);
     scenery.dispose();

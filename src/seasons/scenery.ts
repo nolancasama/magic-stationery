@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { seasonPalette, type Season } from "./gen/season.ts";
+import { RIDGES } from "./layout.ts";
 
 /** Keep scene-owned GPU resources separate from the player and the borrowed bus. */
 export class SceneAssets {
@@ -92,4 +94,61 @@ export function addSky(root: THREE.Group, assets: SceneAssets, clouds: readonly 
     cloud.scale.set(width, width * 0.5, 1);
     root.add(cloud);
   }
+}
+
+/** Low distant hills, from the nearest silhouette to the pale horizon behind it. */
+export function addDistantHills(root: THREE.Group, assets: SceneAssets) {
+  const bands = [0, 0.55, 0.76, 0.9, 1];
+  const hills = RIDGES.map(({ z, profile }, index) => {
+    const positions: number[] = [], triangles: number[] = [];
+    const crest = Math.max(...profile.map(([, y]) => y));
+    // Extra columns let the snowline cross the profile instead of connecting only peak vertices.
+    for (let edge = 0; edge < profile.length - 1; edge++) {
+      const [x0, y0] = profile[edge], [x1, y1] = profile[edge + 1];
+      for (let step = 0; step < 8; step++) {
+        const t = step / 8;
+        for (const band of bands) positions.push(THREE.MathUtils.lerp(x0, x1, t), THREE.MathUtils.lerp(-0.08, THREE.MathUtils.lerp(y0, y1, t), band), 0);
+      }
+    }
+    const [lastX, lastY] = profile[profile.length - 1];
+    for (const band of bands) positions.push(lastX, THREE.MathUtils.lerp(-0.08, lastY, band), 0);
+    for (let column = 0; column < positions.length / 3 - bands.length; column += bands.length) {
+      for (let band = 0; band < bands.length - 1; band++) {
+        const a = column + band, b = a + bands.length;
+        triangles.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    const geometry = assets.own(new THREE.BufferGeometry());
+    const colors = new THREE.BufferAttribute(new Float32Array(positions.length), 3);
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("color", colors);
+    geometry.setIndex(triangles);
+    const fill = new THREE.Mesh(geometry, assets.own(new THREE.MeshBasicMaterial({ vertexColors: true })));
+    fill.position.z = z;
+    fill.renderOrder = -3 + index;
+    fill.name = `seasons-distant-hill-${index}`;
+    root.add(fill);
+    return { positions, colors, crest };
+  });
+  const base = new THREE.Color(), fog = new THREE.Color(), snow = new THREE.Color(), shade = new THREE.Color();
+  return (season: Season) => {
+    const palette = seasonPalette(season);
+    fog.set(palette.fog);
+    if (palette.hills.snow) snow.set(palette.hills.snow);
+    for (const [index, { positions, colors, crest }] of hills.entries()) {
+      const depth = 1 - index / (hills.length - 1);
+      base.set(palette.hills.near).lerp(shade.set(palette.hills.far), depth);
+      for (let i = 0; i < colors.count; i++) {
+        const x = positions[i * 3], height = positions[i * 3 + 1] / crest;
+        shade.copy(base);
+        if (palette.hills.snow) {
+          const snowline = 0.63 + Math.sin(x * 0.38 + index) * 0.055;
+          shade.lerp(snow, THREE.MathUtils.smoothstep(height, snowline, snowline + 0.14));
+        }
+        shade.lerp(fog, 0.08 + depth * 0.28 + (1 - Math.max(0, height)) * 0.09);
+        colors.setXYZ(i, shade.r, shade.g, shade.b);
+      }
+      colors.needsUpdate = true;
+    }
+  };
 }

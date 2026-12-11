@@ -1,8 +1,9 @@
-import { Mesh, Line, InstancedMesh, PerspectiveCamera, Vector3, Float32BufferAttribute, BufferGeometry } from "three";
+import { Mesh, Line, InstancedMesh, PerspectiveCamera, Vector3, Float32BufferAttribute, BufferGeometry, Color } from "three";
 import { describe, expect, it } from "vitest";
 import { buildRidge, buildMountain, checkMountainGeometry, MOUNTAIN_SIZE_FLOOR } from "./mountain.ts";
 import { ridgeArt, mountainFixtures } from "./ridgeFixture.ts";
 import { MOUNTAIN_VIEW, WINTER_MOUNTAIN, WIDE_VIEW } from "../layout.ts";
+import { seasonPalette } from "./season.ts";
 
 const dimensions = { width: 10, height: 4, depth: 3, seed: 81 };
 
@@ -190,6 +191,31 @@ describe("permanent winter mountain", () => {
       mountain.setSeason("summer", 0);
       expect(Array.from(colours.array)).toEqual(summer);
     } finally { mountain.dispose(); other.dispose(); }
+  });
+
+  it("shades both feet like their visible slopes and blends the colours into the foothills", () => {
+    const mountain = buildMountain(mountainFixtures.twin, WINTER_MOUNTAIN);
+    try {
+      const { geometry } = mountain.group.children[0] as Mesh;
+      const positions = geometry.getAttribute("position");
+      const normals = geometry.getAttribute("normal");
+      const colours = geometry.getAttribute("color");
+      const feet = Array.from({ length: positions.count }, (_, i) => i).filter((i) =>
+        positions.getY(i) === 0 && Math.abs(positions.getX(i)) < WINTER_MOUNTAIN.width * 0.4
+      );
+      expect(feet.length).toBeGreaterThan(0);
+      for (const season of ["spring", "summer", "autumn", "winter"] as const) {
+        mountain.setSeason(season, season === "winter" ? 1 : 0);
+        const foothill = new Color(seasonPalette(season).mountainFoothill);
+        for (const i of feet) {
+          expect(normals.getY(i)).toBeGreaterThan(0);
+          expect(normals.getZ(i) * positions.getZ(i)).toBeGreaterThan(0);
+          expect(colours.getX(i)).toBeCloseTo(foothill.r);
+          expect(colours.getY(i)).toBeCloseTo(foothill.g);
+          expect(colours.getZ(i)).toBeCloseTo(foothill.b);
+        }
+      }
+    } finally { mountain.dispose(); }
   });
 
   it("rejects non-finite or undersized generated geometry with a redraw instruction", () => {
