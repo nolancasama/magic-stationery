@@ -40,7 +40,7 @@ function seasonsRequests(page: Page) {
   return requests;
 }
 
-async function seed(page: Page, debug: boolean, expansion?: SeasonsSave) {
+async function seed(page: Page, debug: boolean, expansion?: SeasonsSave, direct = true) {
   const save = presetSave("done", { ...defaults().settings, mic: false, music: false, sfx: false, japanese: true });
   save.postgame.bus = { art: BUS_ART, chassis: null, restored: true, passenger: "bench" };
   await page.addInitScript(({ save, expansion }) => {
@@ -51,7 +51,7 @@ async function seed(page: Page, debug: boolean, expansion?: SeasonsSave) {
     if (expansion) localStorage.setItem("ms.seasons.v1", JSON.stringify(expansion));
     sessionStorage.setItem("seasons-test-seeded", "1");
   }, { save, expansion: debug ? expansion : STALE_SAVE });
-  await page.goto(`/?e2e=1&speed=3${debug ? "&debug=1" : ""}${!debug || expansion ? "&scene=seasons" : ""}`);
+  await page.goto(`/?e2e=1&speed=3${debug ? "&debug=1" : ""}${!debug || (expansion && direct) ? "&scene=seasons" : ""}`);
 }
 
 async function continueTown(page: Page) {
@@ -117,6 +117,76 @@ test("a non-debug load ignores the stale flag, scene URL and save, and the regul
   expect(requests).toEqual([]);
 });
 
+
+test("snow tracks follow steps and the bus, fill in, and clear in spring", async ({ page }) => {
+  test.setTimeout(180_000);
+  const expansion = seasonsDefaults(12);
+  expansion.visited = expansion.firstJourneyDone = true;
+  expansion.weather = "snowflake";
+  expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
+  // Enter by the real bus so the return journey can exercise its fitted wheels.
+  await seed(page, true, expansion, false);
+  await continueTown(page);
+  await atOriginalStop(page);
+  await expect.poll(async () => !!(await state(page)).seasons?.star, ready("the Seasons bus star appears")).toBe(true);
+  const star = (await state(page)).seasons!.star!;
+  await page.mouse.click(star.x, star.y);
+  await idle(page);
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
+    ready("winter snow covers the ground")).toBeGreaterThan(0.6);
+  await page.evaluate(() => {
+    const { player } = (window as unknown as TestWindow).__ms.game;
+    player.stop(); player.place(0, 5.5, Math.PI / 2);
+  });
+  await settledCamera(page);
+  await page.evaluate(() => { void (window as unknown as TestWindow).__ms.game.player.walkTo(4, 5.5); });
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.player.position.x),
+    ready("the player walks along the snowy road")).toBeGreaterThan(3.5);
+  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.player.moving),
+    ready("the player finishes walking")).toBe(false);
+  const prints = () => state(page).then((s) => s.seasons!.tracks!.recent.filter((p) =>
+    p.kind === "foot" && p.x >= 0 && p.x <= 4.2 && Math.abs(p.z - 5.5) < 0.6));
+  await expect.poll(async () => (await prints()).length, ready("footprints appear behind the player")).toBeGreaterThanOrEqual(3);
+  const walked = await prints();
+  for (let i = 1; i < walked.length; i++) {
+    expect(walked[i].side).not.toBe(walked[i - 1].side);
+    expect(walked[i].x).toBeGreaterThan(walked[i - 1].x);
+    expect(Math.abs(walked[i].heading - Math.PI / 2)).toBeLessThan(0.4);
+  }
+  await shot(page, "footprints");
+  const first = walked[0];
+  await page.waitForTimeout(3000); // timed-mechanic: three seconds standing while snowfall fills older prints
+  const standing = await prints();
+  expect(standing.length).toBe(walked.length);
+  const filled = standing.find((p) => p.x === first.x && p.z === first.z);
+  expect(filled?.opacity).toBeLessThan(first.opacity);
+  await shot(page, "footprints-filling");
+
+  await page.evaluate(() => { void (window as unknown as TestWindow).__ms.game.seasons!.returnToOriginal(); });
+  await expect.poll(async () => (await state(page)).seasons?.stage, ready("the return bus starts arriving")).toBe("boarding");
+  await expect.poll(async () => (await state(page)).seasons?.tracks?.byKind.tyre ?? 0,
+    ready("the moving bus leaves tyre tracks")).toBeGreaterThanOrEqual(4);
+  const tyres = (await state(page)).seasons!.tracks!.recent.filter((p) => p.kind === "tyre");
+  expect(new Set(tyres.map((p) => p.z.toFixed(2))).size).toBeGreaterThanOrEqual(2);
+  await shot(page, "bus-tracks");
+  await expect.poll(async () => (await state(page)).seasons?.stage, ready("the bus returns to the original town")).toBe("original");
+
+  await page.evaluate(() => { void (window as unknown as TestWindow).__ms.game.seasons!.debugGo(); });
+  await idle(page);
+  await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
+    ready("snow covers the ground again on re-entry")).toBeGreaterThan(0.6);
+  await page.evaluate(() => {
+    const { player } = (window as unknown as TestWindow).__ms.game;
+    player.stop(); player.place(0, 5.5, Math.PI / 2);
+    void player.walkTo(3, 5.5);
+  });
+  await expect.poll(async () => (await state(page)).seasons?.tracks?.byKind.foot ?? 0,
+    ready("winter footprints exist before the month change")).toBeGreaterThan(0);
+  await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(4));
+  await expect.poll(async () => (await state(page)).seasons?.tracks?.count,
+    ready("spring clears the winter tracks")).toBe(0);
+  expect((await state(page)).seasons?.season).toBe("spring");
+});
 
 test("bus entry, open calendar, resident wind request, speech chooser and reload keep the saves separate", async ({ page }) => {
   test.setTimeout(240_000);

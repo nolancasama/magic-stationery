@@ -179,6 +179,7 @@ export class TownWeather {
 
   get wetness() { return this.rainMix; }
   get wind() { return this.windMix; }
+  get snowfall() { return this.snowMix; }
 
   setSeason(season: Season) {
     if (season !== this.season) snowUniform.value = 0;

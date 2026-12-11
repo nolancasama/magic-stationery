@@ -29,6 +29,8 @@ import { STORIES } from "./stories/index.ts";
 import type { WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
 import { SeasonsTravel } from "./travel.ts";
+import { SnowTracks } from "./gen/tracks.ts";
+import { snowUniform } from "./gen/snowCover.ts";
 
 const DESTINATION = { en: "Where do you want to go?", ja: "どこに いきたい？" };
 const BUS_HINT = { en: "Take the bus to Four Seasons Town!", ja: "バスで しきの まちへ いこう！" };
@@ -65,6 +67,7 @@ export class SeasonsExpansion {
   private doorProximity = false;
   private originalBus: ParkedBus | null = null;
   private town: SeasonsTown | null = null;
+  private tracks: SnowTracks | null = null;
   private cal: CalendarRobot | null = null;
   private talkView: ReturnType<typeof conversationView> | null = null;
   private defaultDrawCalls: number | null = null;
@@ -130,6 +133,7 @@ export class SeasonsExpansion {
   debugReset() {
     if (this.busy) return;
     resetSeasonsSave(this.g.storage ?? undefined);
+    this.tracks?.clear();
     this.save = seasonsDefaults(this.suggestedMonth());
     this.firstHint = false;
     this.doorProximity = false;
@@ -150,6 +154,7 @@ export class SeasonsExpansion {
   }
 
   private applyMonth(month: Month) {
+    if (month !== this.save.month) this.tracks?.clear();
     this.save.month = month;
     const season = seasonOfMonth(month);
     this.town?.setSeason(season);
@@ -362,6 +367,7 @@ export class SeasonsExpansion {
       this.stage = "arrival";
       this.defaultDrawCalls = null;
       const town = this.town = new SeasonsTown();
+      this.tracks = new SnowTracks(town.scene);
       this.cal = new CalendarRobot(this.save.month);
       town.scene.add(this.cal.root, g.player.root);
       g.player.root.visible = true;
@@ -462,6 +468,8 @@ export class SeasonsExpansion {
   private disposeTown() {
     if (!this.town) return;
     const { g } = this;
+    this.tracks?.dispose();
+    this.tracks = null;
     g.hud.setVisible(false);
     this.pill.hidden = true;
     this.weatherButton.hidden = true;
@@ -564,6 +572,8 @@ export class SeasonsExpansion {
     g.player.update(dt);
     town.update(dt, g.player.position);
     this.stories?.update(dt, this.busy);
+    this.tracks?.update(dt, seasonOfMonth(this.save.month) === "winter" ? snowUniform.value : 0, town.weather.snowfall, g.player.position,
+      [g.player, ...(this.stories?.activeCharacters() ?? [])], this.originalBus?.bus ?? null);
     if (!this.panorama) g.focus(this.talkView ?? this.follow());
     if (!this.busy) {
       if (this.requests.group.parent !== town.scene) town.scene.add(this.requests.group);
@@ -762,6 +772,7 @@ export class SeasonsExpansion {
       }),
       town: this.town?.state() ?? null,
       weatherState: this.town?.weather.state() ?? null,
+      tracks: this.tracks?.state() ?? { count: 0, byKind: { foot: 0, paw: 0, tyre: 0, ski: 0, runner: 0 }, recent: [] },
       saved: {
         mountains: this.save.mountains.map((art) => !!art),
         houses: this.save.houses.map((house) => !!house),

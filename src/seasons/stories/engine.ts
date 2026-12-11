@@ -79,6 +79,10 @@ export class StoryEngine {
     return [...this.residents.values()].filter((resident) => resident.active).map((resident) => resident.root);
   }
 
+  activeCharacters(): Character[] {
+    return [...this.residents.values()].filter((resident) => resident.active).map((resident) => resident.character);
+  }
+
   hit(object: Object3D): string | null {
     for (let node: Object3D | null = object; node; node = node.parent) {
       for (const [id, resident] of this.residents) if (resident.active && node === resident.root) return id;

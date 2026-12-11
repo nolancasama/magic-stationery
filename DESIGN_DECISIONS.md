@@ -1616,6 +1616,14 @@ counted as a wrong answer, so three noisy presses unlocked the cards. Accepted w
 - Rejected: raising `helpAfter` (still rewards spam); per-target change thresholds (brittle and unnecessary);
   image diffs on every pen move (canvas work and memory cost on school Chromebooks).
 
+## Plan review: Four Seasons construction, seasonal persistence, environment (2026-12-11)
+
+### Implementation notes — snow tracks
+
+- Seasons owns one atlas and instanced mesh with a fixed 900-record recycling buffer; nothing is saved or allocated by the ordinary town. Snow cover gates emission and melting, while elapsed time and the weather's eased snowfall intensity fade marks. Month changes, reset and town disposal clear them.
+- Movement distance drives alternating character prints; the Seasons bus samples its fitted axle and wheel-side positions every half metre. Water is excluded except at bridges, and ground patch heights keep the marks close to the surface. Emission beyond 30 metres from the player is skipped.
+- Future cat, bicycle, ski and sled systems can call `SnowTracks.emit` with their world contact position, movement heading, scale or tyre width, and foot side where applicable. Ski and runner marks use paired strips; no future entity is instantiated here.
+
 ## 2026-12-10 — Plan review: Four Seasons Town redesign (living town, resident wishes; debug-only)
 
 User plan (35 sections, 7 phases), reviewed by Claude. **Accepted as the roadmap.** The direction replaces outlines
