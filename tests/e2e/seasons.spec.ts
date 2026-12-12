@@ -569,7 +569,7 @@ test("legacy houses are offered for reuse and the old ridge, tree and weather ar
   // House layers share one page, as in the designer; cropping each one loses their alignment.
   const pageArt = (drawing: Drawing) => ({ w: 255, h: 255, lw: 9,
     strokes: drawing.strokes.map((stroke) => ({ c: stroke.color, p: stroke.points.flat() })) });
-  expansion.houses[0] = { parts: Object.fromEntries(Object.entries(houseLayers()).map(([key, drawing]) => [key, pageArt(drawing)])), params: {} };
+  expansion.houses[0] = { parts: Object.fromEntries(Object.entries(houseLayers()).map(([key, drawing]) => [key, pageArt(drawing)])), params: {}, floors: 1 };
   expansion.trees[0].winter = artFromDrawing(bareTreeDrawing());
   expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
   await seed(page, true, expansion);
@@ -671,6 +671,10 @@ test.describe("spring residential lots", () => {
     await nextLine(page, "I want to live here.");
     await answerQuestion(page, "Can you make a house?", "Let's build a house!");
 
+    const floors = page.locator("[data-test=seasons-house-floors-3]");
+    await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
+    await floors.click();
+
     for (const [index, [part, drawing]] of Object.entries(houseLayers({ openRoof: true })).entries()) {
       await expect.poll(async () => (await designer())?.step, ready(`the ${part} drawing stage opens`)).toBe(part);
       await expect(page.locator("[data-test=draw-canvas]"), ready(`the ${part} canvas is ready`)).toBeVisible();
@@ -689,6 +693,8 @@ test.describe("spring residential lots", () => {
     await expect.poll(async () => (await lot()).built, ready("the confirmed model appears on the lot")).toBe(true);
     expect((await lot()).sign).toBe(false);
     const savedHouse = (await persistedSeasons(page)).houses[0];
+    expect(savedHouse?.floors).toBe(3);
+    expect((await lot()).size!.h).toBeGreaterThan(6.9);
     expect(savedHouse?.parts.roof).toBeTruthy();
     await expect.poll(async () => {
       const { door, resident } = await lot();
@@ -868,6 +874,9 @@ test("two houses lead to sakura, a harvest, hanami and Cal opening summer", asyn
     await nextLine(page, "I want a house.");
     await nextLine(page, "I want to live here.");
     await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    const floors = page.locator("[data-test=seasons-house-floors-1]");
+    await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
+    await floors.click();
     for (const [part, drawing] of Object.entries(houseLayers())) {
       await expect.poll(async () => (await state(page)).seasons?.houseDesigner?.step,
         ready(`the house designer opens the ${part} layer`)).toBe(part);

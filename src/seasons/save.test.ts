@@ -7,7 +7,7 @@ import {
 } from "./save.ts";
 
 const ART: Art = { w: 12, h: 8, lw: 2, strokes: [{ c: "#314159", p: [1, 2, 8, 6], w: 3 }] };
-const HOUSE = { parts: { walls: ART, roof: ART, door: ART, windows: ART }, params: { depth: 3 } };
+const HOUSE = { parts: { walls: ART, roof: ART, door: ART, windows: ART }, params: { depth: 3 }, floors: 1 as const };
 const OLD_SPRING = {
   v: 1, firstJourneyDone: true, month: 12, weather: "snowflake", calendarUnlocked: true,
   teacher: { allowedSeasons: ["spring", "summer", "autumn", "winter"] },
@@ -27,6 +27,11 @@ function storageFixture() {
 }
 
 describe("Four Seasons save", () => {
+  it("defaults missing and invalid house floors to one, preserving valid choices", () => {
+    const houses = [undefined, 0, 2, 3].map((floors) => ({ parts: { walls: ART }, params: {}, floors }));
+    expect(sanitizeSeasonsSave({ v: 1, stories: { spring: { stage: "houses", done: false } }, houses }).houses.map((house) => house?.floors))
+      .toEqual([1, 1, 2, 3]);
+  });
   it("starts with fresh, fixed-size slots and a local calendar month", () => {
     const state = seasonsDefaults();
     expect(state).toEqual({
@@ -48,7 +53,7 @@ describe("Four Seasons save", () => {
     expect(storage.getItem(SEASONS_SAVE_KEY)).toBeNull();
 
     const state = { ...seasonsDefaults(6), visited: true, firstJourneyDone: true };
-    state.houses[1] = { parts: { roof: ART }, params: { depth: 4 } };
+    state.houses[1] = { parts: { roof: ART }, params: { depth: 4 }, floors: 1 };
     state.stories.spring = { stage: "houses", done: false };
     rememberSeasonWeather(state);
     expect(writeSeasonsSave(state, storage)).toBe(true);
@@ -77,7 +82,7 @@ describe("Four Seasons save", () => {
       firstJourneyDone: true,
       missions: ["cal", "weather"],
       stories: { spring: { stage: "houses", done: false } },
-      houses: [{ parts: { walls: ART }, params: { width: 4 } }, null, null, null],
+      houses: [{ parts: { walls: ART }, params: { width: 4 }, floors: 1 }, null, null, null],
       mountains: [ART, null, ART],
       trees: [{ spring: ART }, {}, {}, {}],
       weatherDrawings: { cloud: ART },

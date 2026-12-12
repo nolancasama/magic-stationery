@@ -14,6 +14,7 @@ import type { HouseDesign } from "../save.ts";
 
 const STEPS = ["walls", "roof", "door", "windows"] as const;
 type Step = typeof STEPS[number];
+type Floors = 1 | 2 | 3;
 type Draft = Partial<Record<Step, Drawing>>;
 type Frame = { width: number; height: number };
 
@@ -21,7 +22,7 @@ const PROMPTS = {
   walls: ["Walls", "Draw the walls.", "いえの かべを かこう！"],
   roof: ["Roof", "Draw a roof.", "やねを かこう！"],
   door: ["Door", "Draw a door.", "ドアを かこう！"],
-  windows: ["Windows", "Draw two windows.", "まどを ふたつ かこう！"]
+  windows: ["Windows", "Draw windows.", "まどを かこう！"]
 } as const;
 
 const REVISIONS: readonly ShopOption<Step>[] = [
@@ -64,7 +65,7 @@ function houseParts(draft: Draft, frame: Frame, through: Step = "windows"): Hous
   };
 }
 
-function drawGuide(ctx: CanvasRenderingContext2D, width: number, height: number, step: Step, layers: Drawing[]) {
+function drawGuide(ctx: CanvasRenderingContext2D, width: number, height: number, step: Step, layers: Drawing[], floors: Floors) {
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -90,6 +91,10 @@ function drawGuide(ctx: CanvasRenderingContext2D, width: number, height: number,
     const wallHeight = height * 0.5;
     const wallWidth = Math.min(width * 0.65, wallHeight * 1.42);
     ctx.strokeRect((width - wallWidth) / 2, height * 0.36, wallWidth, wallHeight);
+    for (let floor = 1; floor < floors; floor++) {
+      const y = height * 0.36 + wallHeight * floor / floors;
+      ctx.beginPath(); ctx.moveTo((width - wallWidth) / 2, y); ctx.lineTo((width + wallWidth) / 2, y); ctx.stroke();
+    }
   } else {
     const wall = drawingBounds(layers[0]);
     const centre = (wall.minX + wall.maxX) / 2;
@@ -101,7 +106,7 @@ function drawGuide(ctx: CanvasRenderingContext2D, width: number, height: number,
       ctx.lineTo(wall.maxX + wall.w * 0.045, eave);
       ctx.stroke();
     } else if (step === "door") {
-      const doorWidth = Math.min(wall.w * 0.34, wall.h * 0.31), doorHeight = wall.h * 0.61;
+      const doorWidth = Math.min(wall.w * 0.34, wall.h * 0.31), doorHeight = wall.h * 0.61 / floors;
       ctx.strokeRect(centre - doorWidth / 2, wall.maxY - doorHeight - 1, doorWidth, doorHeight);
     } else {
       const side = Math.min(wall.h * 0.24, wall.w * 0.20);
@@ -114,7 +119,8 @@ function drawGuide(ctx: CanvasRenderingContext2D, width: number, height: number,
 }
 
 export class HouseDesigner {
-  private step: Step | "preview" | null = null;
+  private step: Step | "preview" | "floors" | null = null;
+  private floors: Floors = 1;
   private guideLayers = 0;
   private angle = 0;
   private problem: HouseProblem["code"] | null = null;
@@ -122,12 +128,13 @@ export class HouseDesigner {
   constructor(private readonly g: Game) {}
 
   state() {
-    return this.step ? { step: this.step, guideLayers: this.guideLayers, problem: this.problem, angle: this.angle } : null;
+    return this.step ? { step: this.step, floors: this.floors, guideLayers: this.guideLayers, problem: this.problem, angle: this.angle } : null;
   }
 
-  async run(spot: Spot, season: Season, snow: number, saved?: HouseDesign["parts"]): Promise<{ parts: HouseParts; model: HouseModel } | null> {
+  async run(spot: Spot, season: Season, snow: number, saved?: HouseDesign["parts"], savedFloors: Floors = 1): Promise<{ parts: HouseParts; model: HouseModel; floors: Floors } | null> {
     if (this.step) return null;
     const { draw } = this.g;
+    this.floors = savedFloors;
     const draft: Draft = {};
     const savedFrame: Frame = { width: 0, height: 0 };
     for (const step of STEPS) {
@@ -144,30 +151,65 @@ export class HouseDesigner {
     let revising = false;
     let savedPreview: HouseParts | null = null;
     if (saved?.walls && saved.roof && saved.door && saved.windows) {
-      const parts = { walls: saved.walls, roof: saved.roof, door: saved.door, windows: saved.windows };
+      const parts = { walls: saved.walls, roof: saved.roof, door: saved.door, windows: saved.windows, floors: this.floors };
       if (checkHouse(parts).ok) {
         savedPreview = parts;
         index = STEPS.length;
       }
     }
     try {
+      if (!savedPreview) {
+        const chosen = await this.chooseFloors();
+        if (!chosen) return null;
+        this.floors = chosen;
+      }
       for (;;) {
         if (index === STEPS.length) {
-          const parts = savedPreview ?? houseParts(draft, frame!);
+          const parts = savedPreview ?? { ...houseParts(draft, frame!), floors: this.floors };
           const model = buildHouse(parts);
           this.step = "preview";
           this.guideLayers = 0;
           this.problem = null;
           this.angle = Math.PI / 6;
-          let choice: "build" | Step | null = null;
+          let choice: "build" | "floors" | Step | null = null;
           try {
             model.setSeason(season, snow);
             choice = await this.preview(model, season, !!saved);
-            if (choice === "build") return { parts, model };
+            if (choice === "build") return { parts, model, floors: this.floors };
             if (choice === null) return null;
           } finally {
             model.group.removeFromParent();
             if (choice !== "build") model.dispose();
+          }
+          if (choice === "floors") {
+            const chosen = await this.chooseFloors();
+            if (chosen && chosen !== this.floors) {
+              // Uniformly refit all layers together, retaining their alignment and proportions.
+              const ratios = [1, 1.7, 2.3];
+              let scale = ratios[this.floors - 1] / ratios[chosen - 1];
+              if (frame) {
+                // Keep every layer on the paper when enlarging; use one transform for all of them.
+                for (const key of STEPS) if (draft[key]?.strokes.length) {
+                  const box = drawingBounds(draft[key]!);
+                  const extentX = Math.max(Math.abs(box.minX - frame.width / 2), Math.abs(box.maxX - frame.width / 2));
+                  const extentY = Math.max(Math.abs(box.minY - frame.height / 2), Math.abs(box.maxY - frame.height / 2));
+                  if (extentX) scale = Math.min(scale, frame.width / 2 / extentX);
+                  if (extentY) scale = Math.min(scale, frame.height / 2 / extentY);
+                }
+                for (const key of STEPS) if (draft[key]) {
+                  const drawing = draft[key]!;
+                  const x = frame.width * (1 - scale) / 2, y = frame.height * (1 - scale) / 2;
+                  draft[key] = {
+                    strokes: drawing.strokes.map((stroke) => ({ ...stroke, width: (stroke.width ?? DEFAULT_WIDTH) * scale,
+                      points: stroke.points.map(([px, py]) => [px * scale + x, py * scale + y]) })),
+                    fills: drawing.fills?.map((fill) => ({ ...fill, x: fill.x * scale + x, y: fill.y * scale + y }))
+                  };
+                }
+              }
+              this.floors = chosen;
+              savedPreview = null;
+            }
+            continue;
           }
           index = STEPS.indexOf(choice);
           revising = true;
@@ -192,7 +234,7 @@ export class HouseDesigner {
         if (index > 0 || revising) draw.veil.querySelector("[data-test=draw-close]")?.before(back);
         const result = await this.g.drawFree(spot, {
           title: `${label} · <span class="word">${en}</span>`, ja, say: en,
-          guide: (ctx, width, height) => drawGuide(ctx, width, height, step, earlier.map((key) => draft[key]!)),
+          guide: (ctx, width, height) => drawGuide(ctx, width, height, step, earlier.map((key) => draft[key]!), this.floors),
           initial: (width, height) => {
             const next = { width, height };
             if (frame && (frame.width !== width || frame.height !== height)) {
@@ -220,12 +262,32 @@ export class HouseDesigner {
   }
 
   private validate(step: Step, drawing: Drawing, draft: Draft, frame: Frame, revising: boolean): DrawingProblem | null {
-    const parts = houseParts({ ...draft, [step]: drawing }, frame, revising ? "windows" : step);
+    const parts = { ...houseParts({ ...draft, [step]: drawing }, frame, revising ? "windows" : step), floors: this.floors };
     const problem = checkHouse(parts).problems[0];
     this.problem = problem?.code ?? null;
     if (!problem) return null;
     const { minX, minY, w, h } = drawingBounds(drawing);
     return { en: problem.en, ja: problem.ja, at: [minX + w / 2, minY + h / 2] };
+  }
+
+  private async chooseFloors(): Promise<Floors | null> {
+    this.step = "floors";
+    const picture = (floors: Floors) => {
+      const canvas = h("canvas", { width: 80, height: 72, "aria-hidden": "true", style: { width: "80px", height: "72px" } });
+      const ctx = canvas.getContext("2d")!;
+      const top = 55 - floors * 14;
+      ctx.strokeStyle = "#655371"; ctx.lineWidth = 2.5;
+      ctx.strokeRect(17, top, 46, 55 - top);
+      ctx.beginPath(); ctx.moveTo(13, top); ctx.lineTo(40, top - 10); ctx.lineTo(67, top); ctx.stroke();
+      for (let i = 1; i < floors; i++) { ctx.beginPath(); ctx.moveTo(17, top + i * 14); ctx.lineTo(63, top + i * 14); ctx.stroke(); }
+      ctx.strokeRect(35, 46, 10, 9);
+      return canvas;
+    };
+    return shopMenu<Floors>(this.g.ui, ["How many floors?", "なんかいだてに する？"], ([1, 2, 3] as Floors[]).map((floors) => ({
+      value: floors, test: `seasons-house-floors-${floors}`,
+      label: [["One floor", "1階建て"], ["Two floors", "2階建て"], ["Three floors", "3階建て"]][floors - 1] as [string, string],
+      current: floors === this.floors, picture: picture(floors)
+    })), { cancel: ["Cancel", "キャンセル"] });
   }
 
   private async preview(model: HouseModel, season: Season, renovation: boolean) {
@@ -305,8 +367,9 @@ export class HouseDesigner {
     }, icon);
     try {
       draw();
-      const choice = shopMenu<"build" | Step>(this.g.ui, ["Your house!", "きみの いえ！"], [
+      const choice = shopMenu<"build" | "floors" | Step>(this.g.ui, ["Your house!", "きみの いえ！"], [
         { value: "build", test: "seasons-house-build", label: renovation ? ["Save changes", "へんこうを ほぞん"] : ["Build it!", "たてよう！"] },
+        { value: "floors", test: "seasons-house-revise-floors", label: ["Change floors", "かいすうを かえる"] },
         ...REVISIONS
       ], { preview: canvas, cancel: ["Cancel", "キャンセル"] });
       const dialog = canvas.closest("dialog")!;

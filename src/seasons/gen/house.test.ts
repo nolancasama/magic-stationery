@@ -114,6 +114,29 @@ describe("checkHouse", () => {
 });
 
 describe("buildHouse", () => {
+  it("keeps the footprint while scaling wall height and fitting openings across floors", () => {
+    const models = ([1, 2, 3] as const).map((floors) => buildHouse({ ...examples[0], floors }));
+    for (const [index, model] of models.entries()) {
+      const wall = model.group.getObjectByName("house-wall-front") as THREE.Mesh<THREE.ShapeGeometry>;
+      wall.geometry.computeBoundingBox();
+      expect(wall.geometry.boundingBox!.max.y).toBeCloseTo(3 * [1, 1.7, 2.3][index], 4);
+      expect(model.size.w).toBeCloseTo(models[0].size.w);
+      expect(model.size.d).toBeCloseTo(models[0].size.d);
+      model.dispose();
+    }
+    const parts = { ...examples[0], floors: 3 as const, windows: art(
+      [48, 85, 65, 85, 65, 100, 48, 100, 48, 85],
+      [80, 85, 96, 85, 96, 100, 80, 100, 80, 85],
+      [140, 85, 156, 85, 156, 100, 140, 100, 140, 85]
+    ) };
+    const profile = houseProfile(parts)!;
+    expect(profile.check.ok).toBe(true);
+    expect(profile.check.door!.bottom).toBeCloseTo(0.045);
+    expect(profile.check.door!.top).toBeLessThanOrEqual(6.9 / 3);
+    expect(profile.check.windows).toHaveLength(3);
+    expect(profile.check.windows.every((window) => window.bottom > 6.9 / 3)).toBe(true);
+    expect(checkHouse({ ...parts, roof: art() }).problems[0].code).toBe("roofTooSmall");
+  });
   it.each(examples.map((_, i) => i))("builds legacy fixture %i", (index) => expectBuild(examples[index]));
 
   it("keeps the wall's projected proportions and cuts a real hole into the front", () => {

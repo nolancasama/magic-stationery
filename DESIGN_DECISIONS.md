@@ -2128,6 +2128,10 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
 - §13 Floors 1–3 chosen before the walls; the four drawing stages stay. Footprint unchanged; height grows less
   than linearly so three floors stay countryside-scale. Doors on the ground floor; windows anywhere on the walls.
   Old houses default to one floor.
+- §13 Implementation: wall heights are 3, 5.1 and 6.9 metres for the same drawing; width and depth use the
+  original one-floor fitting. Floor guides are temporary; floor changes refit all drawing layers together.
+- §13 Openings retain their drawn textures: doors fit inside the ground-floor band and windows can be placed
+  on any floor, with no per-floor quota. Existing roof seating and navigation use the fitted wall and door.
 - §14 Emi's disappearance: the cause is confirmed in the slice before the fix. General rule in the story layer: the
   resident a compulsory objective needs is pinned outdoors, visible and reachable (no strolling, no going
   indoors); a failed route recovers by walking to the nearest reachable spot, with an off-screen snap as last

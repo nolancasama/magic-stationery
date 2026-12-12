@@ -21,6 +21,7 @@ export type MissionId = typeof FIRST_SEASON_MISSIONS[number];
 const HOUSE_PARTS = ["walls", "roof", "door", "windows"] as const;
 const HOUSE_PARAMS = ["width", "height", "depth"] as const;
 export interface HouseDesign {
+  floors: 1 | 2 | 3;
   parts: Partial<Record<typeof HOUSE_PARTS[number], Art>>;
   params: Partial<Record<typeof HOUSE_PARAMS[number], number>>;
 }
@@ -112,7 +113,8 @@ function sanitizeHouse(raw: unknown): HouseDesign | null {
     const value = savedParams[id];
     if (typeof value === "number" && Number.isFinite(value) && value > 0) params[id] = value;
   }
-  return { parts, params };
+  const floors = house.floors === 2 || house.floors === 3 ? house.floors : 1;
+  return { parts, params, floors };
 }
 
 function drawingList(raw: unknown): Art[] {
