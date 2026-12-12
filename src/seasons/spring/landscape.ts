@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
 import type { Game } from "../../game/game.ts";
+import { audioKey, guardAudioButton } from "../../speech/audioGuard.ts";
 import { tts } from "../../speech/tts.ts";
 import { h } from "../../ui/dom.ts";
 import type { View } from "../../world/areas/room.ts";
@@ -106,9 +107,11 @@ export class LandscapeMode {
   /** Instruction strip: English, Japanese and a replay button. */
   instruct(en: string, ja: string) {
     const play = h("button", { type: "button", "data-test": "landscape-audio", "aria-label": "Listen" }, "🔊") as Button;
-    play.addEventListener("click", () => { void tts.speak(en); });
+    // The shared replay guard (2026-12-13): taps while the line plays are ignored, spam gets "Please listen!".
+    const say = (button?: HTMLButtonElement) => guardAudioButton(button, audioKey(en), () => tts.speak(en));
+    play.addEventListener("click", () => { void say(play); });
     this.strip.replaceChildren(h("div", {}, h("div", { class: "en" }, en), h("div", { class: "ja", lang: "ja" }, ja)), play);
-    void tts.speak(en);
+    void say();
   }
 
   setMode(mode: "draw" | "erase" | "explore" | "check", en: string, ja: string) {

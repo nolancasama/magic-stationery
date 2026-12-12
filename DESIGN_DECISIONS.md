@@ -2202,3 +2202,9 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
 - The finale holds one scene camera through the weather prompt and drawing. Sunlight resumes from its checkpoint.
   Yes saves the choice before the calendar starts, and August is committed through the regular month change.
   The calendar starts on day one of the saved month because the save has month granularity.
+
+### Implementation notes (2026-12-13, acceptance)
+- **A tapped request always reaches the talk.** In about 1 run in 3 of the spring chain, the player never reached Emi after a star tap. The approach failed (no reachable spot from where the player stood, or the walk failed), and the click handler returned silently. That broke §14's rule. Now a failed approach recovers to a spot reachable from the resident's side, and snaps beside them as a last resort. The approach runs while the controller is busy, so a failure can never be the child redirecting the player. Rejected: retrying the same walk (it fails the same way) and silent failure (the child taps and nothing happens). The exact trigger (a blocked start cell, or Emi moving after the player was placed) was not isolated, because the read-only diagnosis stopped at the Codex usage limit. The recovery covers both.
+- **The seasons spec reads a request star's screen position on every poll.** It used to read it once, before the camera had settled after placing the player. This was a test race, not a game fault: the star was drawn and could be picked where it really was.
+- **Finale accepted from frames** (the `spring-shots` `preset=finale` run): close-up and orbit, rain with umbrellas, the sun question, sun and picnic, the clean panorama, the summer offer, calendar pages June → July with the sakura going green, and August. `FINALE_PANORAMA` is kept as is. The house windows open during the time-lapse because of the existing warm-day rule in `lots.ts`.
+

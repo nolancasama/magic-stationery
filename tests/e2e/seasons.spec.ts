@@ -123,11 +123,17 @@ async function clickSpringRequest(page: Page, stage: string, marker: string) {
   const at = (await residentPosition())!;
   await placePlayer(page, { x: at.x, z: at.z + 1.7 });
   await expect.poll(async () => (await spring(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
-  const star = (await spring(page))!.star!;
-  await expect.poll(() => page.evaluate(({ x, y }) => {
-    const game = (window as unknown as TestWindow).__ms.game;
-    return document.elementFromPoint(x, y) === game.engine.canvas && game.seasons!.hits(x, y);
-  }, star), ready("the request star can be clicked")).toBe(true);
+  // Re-read the star each poll: the camera may still be easing after the player is placed (2026-12-13 race).
+  let star = { x: 0, y: 0 };
+  await expect.poll(async () => {
+    const latest = (await spring(page))?.star;
+    if (!latest) return false;
+    star = latest;
+    return page.evaluate(({ x, y }) => {
+      const game = (window as unknown as TestWindow).__ms.game;
+      return document.elementFromPoint(x, y) === game.engine.canvas && game.seasons!.hits(x, y);
+    }, latest);
+  }, ready("the request star can be clicked")).toBe(true);
   await page.mouse.click(star.x, star.y);
 }
 
@@ -212,6 +218,7 @@ async function drawBridge(page: Page) {
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
 
+let turnFrame = 0;
 async function finishSpringTurn(page: Page, stage: string, options: {
   drawings?: { label: string; drawing: Drawing }[];
   answers?: { question: string; response: string | ((text: string) => string) }[];
@@ -272,6 +279,8 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       case "game-next": await game.click(); break;
       case "next":
         lines.push(await dialogue(page).locator(".en").innerText());
+        // Evidence only (MS_SHOTS): one frame per spoken line, named by the stage it leads to.
+        await shot(page, `turn-${stage}-${String(++turnFrame).padStart(3, "0")}`);
         await next.click();
         break;
     }

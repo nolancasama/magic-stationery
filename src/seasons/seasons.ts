@@ -33,7 +33,7 @@ import { STORIES } from "./stories/index.ts";
 import { canUnloadSpringBus, springBusExitPath, springServiceBus } from "./stories/spring/busExit.ts";
 import { ARRIVING_RESIDENTS, EMI, FARMER, springResidentState, springSceneryState } from "./stories/spring/life.ts";
 import { automaticSpringStage, springStage } from "./stories/spring/progress.ts";
-import { reachableSpot, restoreSpringWorld, walkTo } from "./stories/spring/world.ts";
+import { reachableSpot, restoreSpringWorld, routeReaches, walkTo } from "./stories/spring/world.ts";
 import type { SceneCamera, WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
 import { SeasonsTravel } from "./travel.ts";
@@ -908,7 +908,20 @@ export class SeasonsExpansion {
           const approach = request?.storyId === "spring" ? reachableSpot(town.nav, target, from, g.player.radius,
             undefined, (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 0.85
               && Math.hypot(p.x - spot.x, p.z - spot.z) <= 2) : target;
-          if (!approach || !await g.player.go(approach.x, approach.z)) return;
+          if (!approach || !await g.player.go(approach.x, approach.z)) {
+            // A tapped request always leads to the talk (2026-12-13, DESIGN_DECISIONS §14). The approach is
+            // locked (busy), so a failure here is genuine: the player started in a blocked cell, or the resident
+            // had moved to a spot the search could not reach from the player. Recover to a spot reachable from
+            // the resident's side, then snap beside them as a last resort.
+            const near = reachableSpot(town.nav, target, p, g.player.radius, undefined,
+              (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 0.85 && Math.hypot(p.x - spot.x, p.z - spot.z) <= 2) ?? target;
+            const walked = Math.hypot(g.player.position.x - near.x, g.player.position.z - near.z) <= 0.5
+              || (routeReaches(town.nav, g.player.position, near, g.player.radius) && await g.player.go(near.x, near.z));
+            if (!walked || Math.hypot(g.player.position.x - p.x, g.player.position.z - p.z) > 2.4) {
+              g.player.stop();
+              g.player.place(near.x, near.z);
+            }
+          }
         }
         g.player.faceTo(p.x, p.z);
         resident.faceTo(g.player.position.x, g.player.position.z);
