@@ -1,9 +1,8 @@
 import { artFromDrawing, type Art } from "../../../draw/art.ts";
 import { townDrawSpot } from "../../../game/town/common.ts";
 import { shopMenu } from "../../../game/toys/shopMenu.ts";
-import type { PhraseId } from "../../../speech/phrases.ts";
 import { tts } from "../../../speech/tts.ts";
-import { animate } from "../../../world/tween.ts";
+import { animate, wait } from "../../../world/tween.ts";
 import { runEatingGame } from "../../minigame/index.ts";
 import { treeColourFits } from "../../tree.ts";
 import { FARMER_START } from "../../layout.ts";
@@ -11,22 +10,18 @@ import { nextHouse } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
+import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
-import { nextSpringStage, springStage, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, walkTo } from "./world.ts";
+import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
+import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
 const emi = `guest:${EMI}` as const;
 const ren = `guest:${REN}` as const;
 const runtimes = new WeakMap<StoryContext, SpringLife>();
-const numberAnswers: PhraseId[] = ["onePlease", "twoPlease", "threePlease", "fourPlease", "fivePlease"];
 
 function advance(ctx: StoryContext, stage: SpringStage) {
   ctx.setStage(nextSpringStage(stage));
-}
-
-function checkpoint(ctx: StoryContext, data: Record<string, unknown>) {
-  ctx.setStage(ctx.progress.stage, { ...ctx.progress.data, ...data });
 }
 
 function saveArt(ctx: StoryContext, key: string, art: Art) {
@@ -120,11 +115,10 @@ async function arrivals(ctx: StoryContext, life: SpringLife) {
   advance(ctx, "arrivals");
 }
 
-async function sakura(ctx: StoryContext, life: SpringLife) {
+async function sakura(ctx: StoryContext) {
   const world = ctx.town.spring;
   const riverbank = world.spots().riverbank;
   await ctx.cinematic([world.views.grove], 0, async () => {
-    await life.walk(life.residents, riverbank);
     await ctx.say(emi, "It's spring!", "はるだね！");
     await ctx.say(ren, "I like cherry blossoms.", "さくらが すき。");
     await ctx.say(emi, "I want to see cherry blossoms.", "さくらが みたいな。");
@@ -177,65 +171,62 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
   }
   const fruit = art;
   if (fraction(ctx.progress.data?.growth) < 1) {
-    await ctx.say(farmer, "My plants need water.", "しょくぶつに みずが ひつようだよ。");
-    await ctx.say(farmer, "I want rain.", "あめが ほしいな。");
-    if (!await ctx.requestWeather("rain", { who: farmer, en: "I want rain.", ja: "あめが ほしいな。", deferChange: true })) return;
     await ctx.cinematic([world.views.farm], 0, async () => {
-      ctx.setWeather("rain");
-      await animate(6, (t) => life.setStrawberries(fruit, 0.2 + 0.8 * t, 0));
-      ctx.setWeather("sun");
-      checkpoint(ctx, { growth: 1 });
+      if (!ctx.progress.data?.irrigated) {
+        await animate(3, (t) => world.setIrrigation(t));
+        checkpoint(ctx, { irrigated: true });
+      }
+      const picked = fraction(ctx.progress.data?.picked);
+      const initial = Math.max(0.2, fraction(ctx.progress.data?.growth));
+      await animate(4, (t) => life.setStrawberries(fruit, initial + (1 - initial) * t, picked));
+      checkpoint(ctx, { growth: 1, irrigated: true });
     });
   }
-  if (fraction(ctx.progress.data?.picked) < 1) {
+  if (!ctx.progress.data?.handedOver) {
     const rows = spots.harvest.length ? spots.harvest : [spots.farmField];
+    let count = savedStrawberryCount(ctx.progress.data?.harvestCount);
+    if (!count) {
+      await ctx.say(farmer, "Let's pick strawberries!", "いちごを つもう！");
+      const answer = await ctx.ask({ kind: "choice", options: [...strawberryAnswers], briefRetry: true,
+        question: { who: farmer, en: "How many strawberries?", ja: "いちごは いくつ？" } });
+      count = strawberryCount(answer);
+      if (!count) return;
+      checkpoint(ctx, { harvestCount: count, handedOver: false });
+    }
+    const picked = Math.min(count, Math.round(count * fraction(ctx.progress.data?.picked)));
+    life.setBasket("farmer", picked, fruit);
     await ctx.cinematic([world.views.farm], 0.5, async () => {
-      if (!ctx.progress.data?.harvestCounted) {
-        await ctx.say(farmer, "Let's pick strawberries!", "いちごを つもう！");
-        const count = Math.min(rows.length, numberAnswers.length);
-        const berries = Array<string>(count).fill("🍓").join(" ");
-        await ctx.ask({ kind: "command", options: [numberAnswers[count - 1]], briefRetry: true,
-          question: { who: farmer, en: `How many strawberries? ${berries}`, ja: `いちごは いくつ？ ${berries}` } });
-        checkpoint(ctx, { harvestCounted: true });
+      for (let index = picked; index < count; index++) {
+        await walkTo(life.farmer, rows[index % rows.length]);
+        life.farmer.emote("bow", 0.85);
+        await animate(0.8, (t) => life.setStrawberries(fruit, 1, (index + t) / count));
+        life.setBasket("farmer", index + 1, fruit);
+        checkpoint(ctx, { picked: (index + 1) / count });
       }
-      const firstRow = Math.round(fraction(ctx.progress.data?.picked) * rows.length);
-      for (let index = firstRow; index < rows.length; index++) {
-        await walkTo(life.farmer, rows[index]);
-        life.farmer.emote("bow");
-        await animate(0.9, (t) => life.setStrawberries(fruit, 1, (index + t) / rows.length));
-        checkpoint(ctx, { picked: (index + 1) / rows.length });
-      }
-      await ctx.say(farmer, "I like strawberries.", "いちごが すきだよ。");
+      const player = ctx.g.player;
+      const p = player.position;
+      const near = reachableSpot(ctx.town.nav, p, p, life.farmer.radius, life.farmer.position,
+        (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 1.0);
+      if (near) await walkTo(life.farmer, near);
+      life.farmer.faceTo(p.x, p.z);
+      player.faceTo(life.farmer.position.x, life.farmer.position.z);
+      life.farmer.emote("give", 0);
+      await ctx.say(farmer, "Here you are!", "はい、どうぞ！");
+      player.emote("give", 1);
+      life.setBasket("player", count, fruit);
+      checkpoint(ctx, { handedOver: true });
+      life.farmer.emote("nod");
+      await wait(0.5);
     });
+  }
+  if (!ctx.progress.data?.handoverThanks) {
+    await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true,
+      question: { who: farmer, en: "What do you say?", ja: "なんて いう？" } });
+    ctx.g.player.emote("bow");
+    await ctx.say(farmer, "You're welcome!", "どういたしまして！");
+    checkpoint(ctx, { handoverThanks: true });
   }
   advance(ctx, "strawberries");
-}
-
-async function hanamiRain(ctx: StoryContext, life: SpringLife) {
-  const world = ctx.town.spring;
-  const spots = world.spots();
-  if (!ctx.progress.data?.hanamiRainStarted) {
-    await ctx.cinematic([world.views.postcard], 0, async () => {
-      await life.walk(life.people, spots.picnic);
-      checkpoint(ctx, { hanamiRainStarted: true });
-      ctx.setWeather("rain");
-      life.cover(true);
-      await life.walk(life.people, spots.shelter, true);
-    });
-  }
-  if (!ctx.progress.data?.hanamiCleared) {
-    await ctx.say(emi, "Oh no!", "あっ！");
-    await ctx.say(ren, "It's rainy.", "あめだね。");
-    await ctx.say(emi, "I want a sunny day.", "はれて ほしいな。");
-    if (!await ctx.requestWeather("sun", { who: emi, en: "I want a sunny day.", ja: "はれて ほしいな。", deferChange: true })) return;
-    await ctx.cinematic([world.views.postcard], 1.5, async () => {
-      ctx.setWeather("sun");
-      checkpoint(ctx, { hanamiCleared: true });
-      life.cover(false);
-      await life.walk(life.people, spots.picnic);
-    });
-  }
-  advance(ctx, "hanami-rain");
 }
 
 async function picnic(ctx: StoryContext, life: SpringLife) {
@@ -257,8 +248,8 @@ async function picnic(ctx: StoryContext, life: SpringLife) {
 
 async function minigame(ctx: StoryContext) {
   await ctx.say(ren, "Let's play a game!", "ゲームを しよう！");
-  await playEatingGame(ctx);
-  advance(ctx, "minigame");
+  const score = await playEatingGame(ctx);
+  ctx.setStage("finale", { ...ctx.progress.data, ...score, minigameCompleted: true });
 }
 
 async function playEatingGame(ctx: StoryContext) {
@@ -269,16 +260,21 @@ async function playEatingGame(ctx: StoryContext) {
     items: foodForSpring(ctx.save, ctx.g.storage ?? undefined).game, player: ctx.g.player.look, best,
     speak: (en) => tts.speak(en)
   });
-  checkpoint(ctx, { best: Math.max(best, result.best), lastScore: result.score });
+  return { best: Math.max(best, result.best), lastScore: result.score };
 }
 
-function marker(ctx: StoryContext) {
+function requiredResident(ctx: StoryContext) {
   switch (springStage(ctx.progress)) {
     case "arrival": case "river": case "bridge": case "arrivals": case "strawberries": return FARMER;
     case "houses": return HOUSE_STORY_IDS[nextHouse(ctx)] ?? null;
-    case "sakura": case "hungry": case "hanami-rain": case "picnic": case "minigame": return EMI;
+    case "sakura": case "hungry": case "picnic": case "minigame": return EMI;
     default: return null;
   }
+}
+
+function marker(ctx: StoryContext) {
+  const id = requiredResident(ctx);
+  return id && runtimes.get(ctx)?.ready(id) ? id : null;
 }
 
 export const spring: Story = {
@@ -293,6 +289,9 @@ export const spring: Story = {
   available: (ctx) => ctx.season === "spring",
   marker,
   request(ctx) {
+    if (springStage(ctx.progress) === "sakura") {
+      return { en: "Talk to Emi by the river!", ja: "かわの そばに いる エミと はなそう！" };
+    }
     const current = marker(ctx);
     if (current === FARMER) return { en: "Talk to Haru!", ja: "ハルと はなそう！" };
     if (current === REN) return { en: "Talk to Ren!", ja: "レンと はなそう！" };
@@ -303,12 +302,12 @@ export const spring: Story = {
     if (!life) { life = new SpringLife(ctx); runtimes.set(ctx, life); }
     if (ctx.progress.stage === "start") ctx.progress.stage = "arrival";
     if (ctx.season === "spring" && springStage(ctx.progress) === "houses" && nextHouse(ctx) === -1) advance(ctx, "houses");
-    life.sync();
+    life.sync(requiredResident(ctx));
   },
   async run(ctx, residentId) {
     const stage = springStage(ctx.progress);
     const life = runtimes.get(ctx)!;
-    if (stage !== "closing" && stage !== "complete" && residentId !== marker(ctx)) return;
+    if (stage !== "gather" && stage !== "finale" && stage !== "complete" && residentId !== marker(ctx)) return;
     switch (stage) {
       case "arrival": await arrival(ctx); break;
       case "river": await river(ctx); break;
@@ -318,34 +317,24 @@ export const spring: Story = {
         await arrivals(ctx, life);
         break;
       case "arrivals": await arrivals(ctx, life); break;
-      case "sakura": await sakura(ctx, life); break;
-      case "strawberries":
-        await strawberries(ctx, life);
-        if (springStage(ctx.progress) === "hungry") {
-          const home = ctx.town.lots.slots[0].home;
-          if (home) await walkTo(life.residents[0], home.idle);
-        }
+      case "gather":
+        await ctx.cinematic([ctx.town.spring.views.grove], 0.7, () => life.gather());
+        advance(ctx, "gather");
         break;
+      case "sakura": await sakura(ctx); break;
+      case "strawberries": await strawberries(ctx, life); break;
       case "hungry":
         if (await hungryFood(ctx, EMI)) advance(ctx, "hungry");
         break;
-      case "hanami-rain": await hanamiRain(ctx, life); break;
       case "picnic": await picnic(ctx, life); break;
       case "minigame": await minigame(ctx); break;
-      case "closing": {
-        const { panorama, bridge, farm, postcard } = ctx.town.spring.views;
-        await ctx.cinematic([panorama, bridge, farm, postcard], 1);
-        await ctx.g.seasons?.closeSpringWithCal();
-        ctx.save.calendarUnlocked = true;
-        ctx.complete();
-        break;
-      }
+      case "finale": await springFinale(ctx, life); break;
       case "complete":
         if (residentId === EMI) {
           const choice = await shopMenu(ctx.g.ui, ["Play again?", "もういちど あそぶ？"], [
             { value: "play", test: "spring-replay", label: ["Play the picnic game", "ピクニックの ゲームで あそぶ"] }
           ], { cancel: ["Not now", "またね"] });
-          if (choice) await playEatingGame(ctx);
+          if (choice) checkpoint(ctx, await playEatingGame(ctx));
         }
         else await ctx.say(farmer, "I like strawberries!", "いちごが すきだよ！");
         break;

@@ -57,6 +57,8 @@ type SeasonsPhraseId =
   | "itsStormy"
   | "iSeeARainbow"
   | "iWantASunnyDay"
+  | "letsMakeItSunny"
+  | "sunnyOkay"
   | "iWantRain"
   | "iWantAWindyDay"
   | "iWantSnow"
@@ -385,6 +387,9 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   iSeeARainbow: { id: "iSeeARainbow", en: "I see a rainbow!", ja: "にじが みえるよ！", keys: [["rainbow", "rain bow"]], distractors: ["itsCloudy", "itsSnowy"] },
   // Request the weather with a drawing; keep the weather word essential.
   iWantASunnyDay: { id: "iWantASunnyDay", en: "I want a sunny day.", ja: "はれの ひに してほしいです。", keys: [WANT, ["sunny", "sunnie", "sonny", "sun"]], distractors: ["iWantACloudyDay", "iWantRain"] },
+  letsMakeItSunny: { id: "letsMakeItSunny", en: "Let's make it sunny!", ja: "はれに しよう！",
+    keys: [["make", "makes"], ["sunny", "sunnie", "sonny", "sun"]] },
+  sunnyOkay: { id: "sunnyOkay", en: "OK!", ja: "いいよ！", keys: [["ok", "okay", "o k"]], forbid: ["make", "sunny"] },
   iWantRain: { id: "iWantRain", en: "I want rain.", ja: "あめを ふらせてほしいです。", keys: [WANT, ["rain", "rainy", "raining", "rainey"]], distractors: ["iWantASunnyDay", "iWantSnow"] },
   iWantAWindyDay: { id: "iWantAWindyDay", en: "I want a windy day.", ja: "かぜの ふく ひに してほしいです。", keys: [WANT, ["windy", "wind", "windie", "windi"]], distractors: ["iWantASunnyDay", "iWantRain"] },
   iWantSnow: { id: "iWantSnow", en: "I want snow.", ja: "ゆきを ふらせてほしいです。", keys: [WANT, ["snow", "snowy", "snowing", "snowie"]], distractors: ["iWantRain", "iWantASunnyDay"] },

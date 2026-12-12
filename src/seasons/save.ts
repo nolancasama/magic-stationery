@@ -263,7 +263,12 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
 }
 
 function migrateSpringStory(state: SeasonsSave) {
-  if (state.stories.spring) return;
+  const spring = state.stories.spring;
+  if (spring) {
+    if (spring.stage === "houses" && state.houses[0] && state.houses[1]) spring.stage = "gather";
+    if (spring.stage === "complete") state.calendarUnlocked = true;
+    return;
+  }
   const oldHouseProgress = state.houses.some(Boolean) || HOUSE_STORY_IDS.some((id) => !!state.stories[id]);
   const oldHanamiProgress = !!state.stories.hanami || Object.keys(state.creations).some((key) => key.startsWith("hanami-"));
   if (!oldHouseProgress && !oldHanamiProgress) return;

@@ -2187,3 +2187,18 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
 - Router (Codex expected): (1) shared UI (Part A); (2) house floors (§13); (3) spring story (§12, §14, §17–§19,
   §20–§34 story side, §36 migration) against the frozen APIs. Separate worktrees; Claude owns `src/seasons/spring/**`,
   `town.ts`, `gen/` and the river/bridge steps of `seasons.spec.ts`.
+
+### Spring story implementation
+
+- Emi could be in the house's `inside` phase when the second house completed. The old sakura stage then suspended
+  her house routine with her model hidden. Gathering now waits for the house door exit before handing Emi and Ren
+  to the story. The objective waits for a visible resident on ground connected to the player's route.
+- Residents use the fitted bus doorstep and wait on the pavement until the bus clears the road. A temporary fitted
+  bus covers old bus drawings without a usable door and debug visits without a bus drawing.
+- The strawberry answer is saved before picking. Individual picks and the basket transfer are checkpoints, and
+  legacy growth and harvest progress carry forward. Free food drawings use the model's confidence to distinguish
+  a recognised non-food from an uncertain sketch. Imported drawings bypass recognition.
+- Rain stays in the Weather menu. The first manual selection can create a rain drawing if the child has none.
+- The finale holds one scene camera through the weather prompt and drawing. Sunlight resumes from its checkpoint.
+  Yes saves the choice before the calendar starts, and August is committed through the regular month change.
+  The calendar starts on day one of the saved month because the save has month granularity.

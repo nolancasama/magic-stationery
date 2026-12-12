@@ -1,6 +1,8 @@
 import type { SeasonsSave } from "../../save.ts";
 import type { SpringWorld, XZ, Seat } from "../../spring/api.ts";
 import type { Character } from "../../../world/characters.ts";
+import type { NavMap } from "../../../world/nav.ts";
+import { animate } from "../../../world/tween.ts";
 import { foodSources } from "../../food.ts";
 import type { EatingItem } from "../../minigame/api.ts";
 import type { Storage } from "../../../game/save.ts";
@@ -10,7 +12,7 @@ export async function restoreSpringWorld(world: SpringWorld, save: SeasonsSave) 
   const bridge = save.creations["spring-bridge"];
   const sakura = save.creations["spring-sakura"];
   if (river && save.geography.river && !world.riverBuilt) await world.buildRiver(river, save.geography.river, false);
-  if (bridge && save.geography.bridge && world.riverBuilt && !world.bridgeBuilt) await world.buildBridge(bridge, save.geography.bridge, false);
+  if (bridge && world.riverBuilt && !world.bridgeBuilt) await world.buildBridge(bridge, save.geography.bridge ?? null, false);
   if (sakura && !world.groveBuilt) await world.plantGrove(sakura, false);
 }
 
@@ -22,8 +24,10 @@ export function moveTo(person: Character, spot: Seat) {
 
 export async function walkTo(person: Character, spot: XZ): Promise<boolean> {
   person.standUp();
+  const held = person.holdPosition;
   person.holdPosition = true;
   person.speed = 2.2;
+  const timeout = animate(26, (t) => { if (t === 1) person.stop(); });
   try {
     if (!await person.go(spot.x, spot.z)) return false;
     if ("look" in spot) {
@@ -32,8 +36,39 @@ export async function walkTo(person: Character, spot: XZ): Promise<boolean> {
     }
     return Math.hypot(person.position.x - spot.x, person.position.z - spot.z) < 0.45;
   } finally {
-    person.holdPosition = false;
+    timeout.cancel();
+    person.holdPosition = held;
   }
+}
+
+/** NavMap may return a direct segment when A* finds no route. Validate the actual segments. */
+export function routeReaches(nav: NavMap, from: XZ, to: XZ, radius: number): boolean {
+  if (nav.collides(to.x, to.z, radius)) return false;
+  let { x, z } = from;
+  const route = nav.route(x, z, to.x, to.z);
+  for (const [nextX, nextZ] of route) {
+    if (!nav.clearLine(x, z, nextX, nextZ, radius)) return false;
+    x = nextX;
+    z = nextZ;
+  }
+  return Math.hypot(x - to.x, z - to.z) < 0.12;
+}
+
+/** Search outwards from a story target for free ground in the player's connected area. */
+export function reachableSpot(nav: NavMap, target: XZ, player: XZ, radius: number, walker?: XZ,
+  accepts: (spot: XZ) => boolean = () => true): XZ | null {
+  const reaches = (spot: XZ) => accepts(spot) && routeReaches(nav, player, spot, radius)
+    && (!walker || routeReaches(nav, walker, spot, radius));
+  if (reaches(target)) return target;
+  for (let ring = 1; ring <= 12; ring++) {
+    const distance = ring * 0.35;
+    for (let step = 0; step < 8; step++) {
+      const angle = step * Math.PI / 4;
+      const spot = { x: target.x + Math.cos(angle) * distance, z: target.z + Math.sin(angle) * distance };
+      if (reaches(spot)) return spot;
+    }
+  }
+  return null;
 }
 
 export function sit(person: Character, spot: Seat, height = 0) {

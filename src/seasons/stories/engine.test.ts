@@ -128,6 +128,18 @@ describe("Seasons resident story engine", () => {
     f.engine.dispose();
   });
 
+  it("withholds the request and its debug marker while the resident is hidden", () => {
+    const f = fixture();
+    const resident = f.engine.resident("test");
+    resident.root.visible = false;
+    expect(f.engine.markerRequests()).toEqual([]);
+    expect(f.engine.state()[0].marker).toBeNull();
+    resident.root.visible = true;
+    expect(f.engine.markerRequests()).toMatchObject([{ residentId: "test" }]);
+    expect(f.engine.state()[0].marker).toBe("test");
+    f.engine.dispose();
+  });
+
   it("leaves strolling to story-owned routines and exposes the activity lock", async () => {
     const f = fixture();
     f.story.residents[0].stroll = false;
