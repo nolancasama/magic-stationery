@@ -65,6 +65,7 @@ export class StoryEngine {
       persist: () => o.persist(),
       requestWeather: (kind, request) => o.requestWeather(kind, request),
       cinematic: (views, hold, action) => action ? o.cinematic(views, hold, action) : o.cinematic(views, hold),
+      scene: (action) => o.scene(action),
       setWeather: (kind) => o.setWeather(kind)
     };
   }

@@ -7,18 +7,29 @@
  */
 import type { Art } from "../../draw/art.ts";
 import type { View } from "../../world/areas/room.ts";
+import type { Character } from "../../world/characters.ts";
 
 export interface XZ { x: number; z: number }
 /** A place to stand or sit, facing `look`. */
 export interface Seat extends XZ { look: XZ }
 
-/** Saved river shape (`save.geography.river`): lateral offsets (metres) along the fixed spine. */
-export interface RiverParams { v: 1; offsets: number[] }
-/** Saved bridge fit (`save.geography.bridge`): deck rise in metres (0 flat … 0.45 arched). */
-export interface BridgeParams { v: 1; rise: number }
+/**
+ * Saved river shape (`save.geography.river`): lateral offsets (metres) along the fixed spine.
+ * v1 (2026-12-12): 48 smoothed offsets, seeded widths. v2 (2026-12-13, drawn on the land): RIVER_STATIONS_V2
+ * offsets and the child's own widths (metres) per station.
+ */
+export type RiverParams = { v: 1; offsets: number[] } | { v: 2; offsets: number[]; widths: number[] };
+/**
+ * Saved bridge (`save.geography.bridge`).
+ * v1 (2026-12-12): side-view drawing at the fixed site, deck rise in metres (0 flat … 0.45 arched).
+ * v2 (2026-12-13): top-down drawing at the crossing the child chose: `s` is the arc length along the river centre.
+ */
+export type BridgeParams = { v: 1; rise: number } | { v: 2; s: number };
 export interface Problem { en: string; ja: string }
 
 export interface SpringSpots {
+  /** Open grass beside the picnic where children can run and play (valid once the grove exists). */
+  picnicPlay: XZ[];
   /** Farmer's first position, community side, a short walk from the bus stop. */
   farmerStart: Seat;
   /** Middle of the strawberry beds (farm side). */
@@ -53,6 +64,15 @@ export interface SpringViews {
   panorama: View;
 }
 
+/**
+ * The spring finale's camera, one continuous move (2026-12-13). `orbit(0)` is the close picnic view, `orbit(1)` the
+ * end of a slow pivot around the group; `pull(0) === orbit(1)` and `pull(1)` is the final town panorama.
+ */
+export interface FinaleViews {
+  orbit(t: number): View;
+  pull(t: number): View;
+}
+
 /** One picnic dish: the child's art, or a fallback kind when the art is missing. */
 export interface PicnicItem { art: Art | null; label: string }
 
@@ -61,16 +81,24 @@ export interface SpringWorld {
   readonly bridgeBuilt: boolean;
   readonly groveBuilt: boolean;
   /**
-   * Opens the overhead river drawing panel (map of the land, entry/exit, corridor). Resolves with the drawing
-   * and its fitted shape, or null when cancelled. Does not build anything.
+   * Landscape creation mode (2026-12-13): the camera rises over the real town and the child paints the river on
+   * the dry land, previews it and accepts. Resolves with the drawing and its fitted shape (v2), or null when
+   * cancelled. Does not build anything; the land is unchanged on cancel.
    */
   drawRiver(): Promise<{ art: Art; params: RiverParams } | null>;
   /** Installs the river and blocks navigation. `animate` plays carving and filling (about 4 s); frame it with views.river. */
   buildRiver(art: Art, params: RiverParams, animate: boolean): Promise<void>;
-  /** Null when a bridge drawing is fine, otherwise what to fix. */
-  checkBridge(art: Art): Problem | null;
-  /** Builds the bridge across the river at the fixed site and opens navigation across it. Needs the river. */
-  buildBridge(art: Art, animate: boolean): Promise<BridgeParams>;
+  /**
+   * Landscape creation mode for the bridge: the child walks (or taps) along the bank in a top-down view, picks a
+   * valid crossing and draws the bridge over the river from above. Resolves with the art and where it goes (v2),
+   * or null when cancelled. Builds nothing. Needs the river.
+   */
+  designBridge(): Promise<{ art: Art; params: BridgeParams } | null>;
+  /**
+   * Builds the bridge and opens navigation across it. `params` null means a legacy save with art only (side view,
+   * fixed site). Needs the river.
+   */
+  buildBridge(art: Art, params: BridgeParams | null, animate: boolean): Promise<void>;
   /** One sakura drawing becomes the riverside grove. `animate` grows it (about 3 s). */
   plantGrove(art: Art, animate: boolean): Promise<void>;
   /**
@@ -78,8 +106,17 @@ export interface SpringWorld {
    * (the child's art). `picked` 0–1 moves berries from the plants into the baskets.
    */
   setStrawberries(art: Art | null, growth: number, picked: number): void;
+  /** Irrigation from the river to the strawberry beds: 0 dry channels, 1 water reaches every bed. */
+  setIrrigation(t: number): void;
+  /**
+   * A small basket holding `count` of the child's strawberries (0 hides it). `holder` is the character carrying it
+   * (it follows their hands), or "picnic" for the blanket.
+   */
+  setBasket(holder: Character | "picnic" | null, count: number, art: Art | null): void;
   /** Blankets and dishes in the hanami meadow; null clears. Up to 8 items are shown. */
   setPicnic(items: PicnicItem[] | null): void;
+  /** The finale camera path around the picnic (valid once the grove exists). */
+  finaleViews(): FinaleViews;
   /** Land-for-sale signs on the empty house lots. */
   setSigns(visible: boolean): void;
   spots(): SpringSpots;

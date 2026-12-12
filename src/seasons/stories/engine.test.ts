@@ -35,7 +35,7 @@ function fixture() {
   const options: StoryEngineOptions = {
     g: {} as Game, town, save: () => save, season: () => season, weather: () => save.weather,
     say: vi.fn(async () => {}), ask: vi.fn(async () => "iWantRain" as const), persist: vi.fn(),
-    requestWeather: vi.fn(async () => true), cinematic: vi.fn(async () => {}), setWeather: vi.fn()
+    requestWeather: vi.fn(async () => true), cinematic: vi.fn(async () => {}), scene: vi.fn(async () => {}), setWeather: vi.fn()
   };
   const contexts: StoryContext[] = [];
   const story: Story = {

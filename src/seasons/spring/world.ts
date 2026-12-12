@@ -9,8 +9,13 @@ import * as L from "../layout.ts";
 import type { HouseLots } from "../lots.ts";
 import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
-import type { BridgeParams, PicnicItem, Problem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
-import { BridgeView, checkBridgeArt, type BridgeSite } from "./bridge.ts";
+import { artFromDrawing } from "../../draw/art.ts";
+import { drawingBounds, type Drawing } from "../../draw/drawing.ts";
+import { townDrawSpot } from "../../game/town/common.ts";
+import type { View } from "../../world/areas/room.ts";
+import type { Character } from "../../world/characters.ts";
+import type { BridgeParams, FinaleViews, PicnicItem, Problem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
+import { BridgeView, bridgeRise, checkBridgeArt, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
@@ -56,6 +61,8 @@ export class SpringScenery implements SpringWorld {
   private paths: Path[] = [...PATHS];
   private readonly flowTime = { value: 0 };
   private strawberries = { art: null as Art | null, growth: 0, picked: 0 };
+  private irrigation = 0;
+  private basket: { holder: "character" | "picnic" | null; count: number } = { holder: null, count: 0 };
 
   constructor(private readonly g: Game, private readonly host: SpringHost) {
     this.farm = new Farm(host.assets);
@@ -109,9 +116,25 @@ export class SpringScenery implements SpringWorld {
   }
 
   // ───────────── bridge ─────────────
-  checkBridge(art: Art): Problem | null { return checkBridgeArt(art); }
+  /** Interim (2026-12-13 freeze): side-view drawing at the fixed site until the landscape bridge lands. */
+  async designBridge(): Promise<{ art: Art; params: BridgeParams } | null> {
+    if (!this.shape) return null;
+    const out = await this.g.drawFree(townDrawSpot("spring-bridge", this.shape.bridgeSite().community, this.views.bridge), {
+      title: "Draw a bridge!", ja: "はしを かこう！", say: "Draw a bridge!",
+      validate: (drawing: Drawing) => {
+        const problem: Problem | null = checkBridgeArt(artFromDrawing(drawing));
+        if (!problem) return null;
+        const b = drawingBounds(drawing);
+        return { ...problem, at: [b.minX + b.w / 2, b.minY + b.h / 2] };
+      }
+    });
+    if (!out) return null;
+    const art = artFromDrawing(out.drawing);
+    return { art, params: { v: 1, rise: bridgeRise(art) } };
+  }
 
-  async buildBridge(art: Art, animate_: boolean, rise?: number): Promise<BridgeParams> {
+  async buildBridge(art: Art, params: BridgeParams | null, animate_: boolean) {
+    const rise = params?.v === 1 ? params.rise : undefined;
     if (!this.shape) await this.buildRiver(this.riverArt ?? art, defaultRiverParams(), false);
     const site = this.shape!.bridgeSite();
     this.bridge?.group.removeFromParent();
@@ -126,7 +149,6 @@ export class SpringScenery implements SpringWorld {
       const bridge = this.bridge;
       await animate(2.4, (k) => bridge.setProgress(k));
     }
-    return { v: 1, rise: this.bridge.rise };
   }
 
   // ───────────── grove, farm, picnic, signs ─────────────
@@ -155,6 +177,31 @@ export class SpringScenery implements SpringWorld {
     this.farm.setStrawberries(this.season === "spring" ? art : null, growth, picked);
   }
 
+  /** Interim (2026-12-13 freeze): state only; the channels land with the farm visuals. */
+  setIrrigation(t: number) { this.irrigation = THREE.MathUtils.clamp(t, 0, 1); }
+
+  /** Interim (2026-12-13 freeze): state only; the basket mesh lands with the farm visuals. */
+  setBasket(holder: Character | "picnic" | null, count: number, art: Art | null) {
+    this.basket = { holder: holder === "picnic" ? "picnic" : holder ? "character" : null, count: count > 0 && art ? count : 0 };
+  }
+
+  finaleViews(): FinaleViews {
+    const views = this.views, shape = this.shape ?? new RiverShape(defaultRiverParams());
+    const plan = this.grove?.plan ?? grovePlan(shape);
+    const centre = plan.blankets[0] ?? { x: -0.5, z: -16 };
+    const orbit = (t: number): View => {
+      const a = -0.5 + t * 0.9, r = 4.6;
+      return { pos: v(centre.x - Math.sin(a) * r, 2.2, centre.z + Math.cos(a) * r), look: v(centre.x, 0.6, centre.z) };
+    };
+    return {
+      orbit,
+      pull: (t) => {
+        const a = orbit(1), b = views.panorama, k = t * t * (3 - 2 * t);
+        return { pos: a.pos.clone().lerp(b.pos, k), look: a.look.clone().lerp(b.look, k) };
+      }
+    };
+  }
+
   setPicnic(items: PicnicItem[] | null) {
     this.picnicItems = items;
     this.picnic?.set(items);
@@ -173,7 +220,7 @@ export class SpringScenery implements SpringWorld {
     const river = save.creations["spring-river"], params = save.geography.river;
     if (river && params && (river !== this.riverArt || !this.shape)) void this.buildRiver(river, params, false);
     const bridge = save.creations["spring-bridge"];
-    if (bridge && this.shape && bridge !== this.bridgeArt) void this.buildBridge(bridge, false, save.geography.bridge?.rise);
+    if (bridge && this.shape && bridge !== this.bridgeArt) void this.buildBridge(bridge, save.geography.bridge ?? null, false);
     const sakura = save.creations["spring-sakura"];
     if (sakura) void this.plantGrove(sakura, false);
     else if (this.grove) this.grove.setArt(this.groveArt!, season);
@@ -224,6 +271,7 @@ export class SpringScenery implements SpringWorld {
       picnic: plan.picnic,
       shelter: plan.shelter,
       benches: plan.benches,
+      picnicPlay: plan.blankets.map((b) => ({ x: b.x + 2.2, z: b.z + 1.4 })),
       bridge: site ? { community: site.community, farm: site.farm } : null
     };
   }
@@ -263,6 +311,7 @@ export class SpringScenery implements SpringWorld {
     return {
       river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt, signs: this.signs,
       rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0,
+      irrigation: this.irrigation, basket: this.basket,
       bridgeSite: this.shape?.bridgeSite() ?? null
     };
   }

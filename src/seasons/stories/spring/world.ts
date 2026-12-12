@@ -10,7 +10,7 @@ export async function restoreSpringWorld(world: SpringWorld, save: SeasonsSave) 
   const bridge = save.creations["spring-bridge"];
   const sakura = save.creations["spring-sakura"];
   if (river && save.geography.river && !world.riverBuilt) await world.buildRiver(river, save.geography.river, false);
-  if (bridge && save.geography.bridge && world.riverBuilt && !world.bridgeBuilt) await world.buildBridge(bridge, false);
+  if (bridge && save.geography.bridge && world.riverBuilt && !world.bridgeBuilt) await world.buildBridge(bridge, save.geography.bridge, false);
   if (sakura && !world.groveBuilt) await world.plantGrove(sakura, false);
 }
 

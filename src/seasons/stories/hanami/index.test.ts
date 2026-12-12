@@ -49,7 +49,7 @@ function fixture(stage = "start", food = 0) {
     setStage: vi.fn((next, data) => { progress.stage = next; progress.data = data; }),
     complete: vi.fn(() => { progress.done = true; }), persist: vi.fn(),
     requestWeather: vi.fn(async () => { state.weather = "sun"; return true; }),
-    cinematic: vi.fn(async () => {}), setWeather: vi.fn((kind) => { state.weather = kind; })
+    cinematic: vi.fn(async () => {}), scene: vi.fn(async () => {}), setWeather: vi.fn((kind) => { state.weather = kind; })
   };
   contexts.push(ctx);
   mocks.scenery.umbrella.mockImplementation(() => new Group());

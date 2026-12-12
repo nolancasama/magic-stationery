@@ -9,6 +9,7 @@ import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 // Literal kept here (not imported from layout.ts): the browser spec loads this module in Node without three.js.
 const RIVER_OFFSETS = 48;
+const RIVER_STATIONS_V2 = 96;
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
 export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow", "wind"] as const;
@@ -281,12 +282,17 @@ function migrateSpringStory(state: SeasonsSave) {
 export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
   const geo = object(raw), out: SeasonsSave["geography"] = {};
   const river = object(geo.river);
-  if (Array.isArray(river.offsets) && river.offsets.length === RIVER_OFFSETS
-    && river.offsets.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 5)) {
-    out.river = { v: 1, offsets: [...river.offsets] as number[] };
+  const numbers = (list: unknown, length: number, limit: number): list is number[] => Array.isArray(list) && list.length === length
+    && list.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= limit);
+  if (river.v === 2 && numbers(river.offsets, RIVER_STATIONS_V2, 8) && numbers(river.widths, RIVER_STATIONS_V2, 6)) {
+    out.river = { v: 2, offsets: [...river.offsets], widths: [...river.widths] };
+  } else if (river.v !== 2 && numbers(river.offsets, RIVER_OFFSETS, 5)) {
+    out.river = { v: 1, offsets: [...river.offsets] };
   }
   const bridge = object(geo.bridge);
-  if (typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
+  if (bridge.v === 2 && typeof bridge.s === "number" && Number.isFinite(bridge.s) && bridge.s >= 0) {
+    out.bridge = { v: 2, s: bridge.s };
+  } else if (bridge.v !== 2 && typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
     out.bridge = { v: 1, rise: Math.max(0, Math.min(0.45, bridge.rise)) };
   }
   return out;

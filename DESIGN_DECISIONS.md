@@ -2077,3 +2077,103 @@ months 4/7/10/1, sun and rain.
   Chromebook cost is not measured.
 - **Deferred:** generated bare twigs for the winter sakura (the seasonal rule keeps the child's trunk; a typical
   trunk that ends at the crown reads as a stump).
+
+## Plan review: spring refinements, landscape creation and the move to summer (2026-12-13)
+
+User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the changes below.** Builds on the
+2026-12-12 spring redesign; Four Seasons stays debug-only; no clothing store, no summer story.
+
+### Shared UI (Part A) — accepted
+- §2 Toy handover: the player says "Here you are!" / 「はい、どうぞ！」; "Give it to them" was an instruction shown as
+  speech. Instructions (what to do) and lines (what the child says) stay separate everywhere; the toy moves only
+  after the line succeeds.
+- §3 Audio: one shared guard in the speech layer, keyed by utterance. A press while the same line plays is
+  ignored (no restart, no queue), the button shows a playing state, and replay works once it ends. Four or more
+  ignored presses within a few seconds show a silent "Please listen!" / 「さいごまで きいてね！」 once; the counter
+  resets after quiet play. Separate from the microphone guard. Replays after playback ends never count.
+- §4 Drawing popups: floating instructions never take pointer input, fade after ~4 s, hide at once when the
+  pointer comes within a margin of them or a stroke starts, and may return after ~10 s idle if nothing is drawn
+  under them. Rejection feedback is placed away from the problem point. The fixed instruction strip (English,
+  Japanese, audio) and Next/Finish stay visible at 1366 × 768.
+
+### Landscape creation (Part B) — accepted with changes
+- §6 **Camera:** a near-top-down *perspective* camera (high, steep) over the real town, not a true orthographic
+  camera: the engine has one perspective camera that every pass uses. Screen → world by intersecting the ground
+  plane (the land where drawing matters is level). Strokes are kept in world x/z.
+- §6 **Modes:** the river needs no Explore mode (the whole land, farmer, farm, bus stop and lots fit in one frame);
+  Explore applies to choosing the bridge crossing. Undo, erase and clear; *rejected:* redo (no other drawing tool
+  in the game has it).
+- §7 **River:** topology stays the designer spine plus offsets (*rejected again:* free polylines; any drawing could
+  isolate the bus stop or cut a lot). What changes is how much of the drawing survives: v2 saves 96 stations
+  (was 48), no smoothing beyond gap filling, a doubled bend limit, and the **child's widths** (the painted spread
+  across the river at each station; was a seeded wave). The allowed corridor is shown faintly on the land while
+  drawing, and the fitted river previews on the land before "Make it!", so a correction is seen, never silent.
+  v1 saves keep their 48 offsets and seeded widths.
+- §9 **Bridge site:** the child walks (or taps, which walks) along the bank in a top-down follow view; the nearest
+  valid crossing glows across the water and an invalid spot says why (too wide, too close to a house or tree,
+  too curved). Valid anywhere along the river where both ends are reachable free ground. The guide exists only
+  while choosing (consistent with "no markers" in the built world).
+- §10 **Bridge:** drawn from above over the chosen crossing. The visible bridge is the child's drawing: a flat deck
+  whose shape is the drawing's filled silhouette and whose top is the drawing itself, with a thin edge band in
+  the drawing's own colour so it reads from the oblique camera; small abutments are tucked under the banks. No
+  generated planks. The walking strip is fixed (nav), and the drawing must cover it bank to bank. Saved as the art
+  plus the arc length `s` (v2). v1 bridges (side-view art at the fixed site) keep their original rendering: their
+  art has no top view, and the plan's migration rule (§36) wins over §10 for them.
+- §11 The landscape mode is a small reusable module (camera, ground mapping, brush strokes, preview hook) without
+  future activities.
+
+### Residents and houses (Part C) — accepted
+- §12 Passengers start hidden inside, appear in the open doorway one at a time, step out along the door's normal
+  and clear the door before the next; the door closes before the bus leaves.
+- §13 Floors 1–3 chosen before the walls; the four drawing stages stay. Footprint unchanged; height grows less
+  than linearly so three floors stay countryside-scale. Doors on the ground floor; windows anywhere on the walls.
+  Old houses default to one floor.
+- §14 Emi's disappearance: the cause is confirmed in the slice before the fix. General rule in the story layer: the
+  resident a compulsory objective needs is pinned outdoors, visible and reachable (no strolling, no going
+  indoors); a failed route recovers by walking to the nearest reachable spot, with an off-screen snap as last
+  resort.
+
+### Camera occlusion and hanami (Part D) — accepted with a different technique
+- §15 *Rejected:* whole-object 15–25 % alpha. Alpha-blended drawn art needs depth sorting (double-sided art planes
+  break), and it fades parts that block nothing. Instead the sakura's screen-space see-through (dithered discs
+  around people) becomes one shared module used by houses, sakura, scenery trees, the bridge and the bus: only
+  fragments nearer the camera than a subject and inside its disc are thinned, foliage fully, walls and roofs to
+  about 20 % coverage, trunks about half. Subjects are the player, the speaker and listener, and in cinematics
+  every story character in frame near the look point plus registered objects (picnic). Discs ease in and out
+  (hysteresis). Cost: a small uniform array per shared material; no per-frame raycasts.
+- §16 The grove is re-planned around a picnic clearing and a trunk-free viewing corridor for the close, orbit and
+  pull-back cameras; trees cluster behind and beside; a few petals float on the river.
+
+### Agriculture and food (Part E) — accepted
+- §17 The farmer's rain request is removed: irrigation channels carry river water to the beds and the
+  strawberries grow (accelerated). Rain stays a weather choice; the scripted rain is the finale.
+- §18 The child's answer sets the count ("One/Two/…/Five, please" accepted); the farmer picks that many into a
+  basket of the child's strawberries and hands it over ("Here you are!" → "Thank you!" → "You're welcome!"). The
+  basket sits on the picnic blanket later. Saved count; never handed twice.
+- §19 Verified against the model: the edible categories are `FOOD_LABELS` in `src/seasons/food.ts` (24, all direct
+  sketch-model categories). Suggestions come only from that list. The model cannot tell "unsupported food" from
+  "unrecognised", so an uncertain drawing is never called wrong: the feedback offers suggestions. Food the child
+  drew in the original town can be reused without recognition.
+
+### Spring finale and summer (Parts F–G) — accepted
+- New order: … houses → (Emi and Ren walk to the river) → sakura → strawberries (irrigation, handover) → hungry →
+  picnic → minigame → **finale** → complete. The finale starts automatically after the game: close picnic, slow
+  pivot, rain, a child's wish ("I want a sunny day."), the player answers ("Let's make it sunny!"), the sun
+  drawing, sunshine, close-up, one continuous pull-back, a 5–8 s clean panorama, then the summer question.
+- "Not yet" → spring free play (completed; picnic game replayable; Cal offers summer). "Yes, please!" → calendar
+  time-lapse (months advance from the saved month to August), stop-motion resident schedules (stepped poses on
+  scripted routes, not a sped-up simulation), and the land blends to summer (ground and grass colours, sakura
+  pink → green from the same art, petals stop, brighter light, a few fast sun arcs). Summer arrives with
+  "August · Summer" and safe exploration; summer stories show "coming soon".
+- *Rejected:* cicada and summer ambience audio (the game has no ambient sound system; out of scope).
+- Story API additions (frozen 2026-12-13, `stories/types.ts`, `spring/api.ts`): `ctx.scene(camera ⇒ …)` with a
+  per-frame camera and a clean (HUD-free) mode; `WeatherRequest.answer`; `SpringWorld.designBridge`,
+  `buildBridge(art, params, animate)`, `setIrrigation`, `setBasket`, `finaleViews`, `spots().picnicPlay`; town
+  `blendSeason(from, to, t)` and `timeLapse(phase)` for the transition.
+
+### Slices
+- Claude: landscape mode (river and bridge), river v2 fitting, top-down bridge, shared see-through occlusion, grove
+  re-plan, irrigation and basket visuals, finale cameras, season blend, integration and acceptance.
+- Router (Codex expected): (1) shared UI (Part A); (2) house floors (§13); (3) spring story (§12, §14, §17–§19,
+  §20–§34 story side, §36 migration) against the frozen APIs. Separate worktrees; Claude owns `src/seasons/spring/**`,
+  `town.ts`, `gen/` and the river/bridge steps of `seasons.spec.ts`.

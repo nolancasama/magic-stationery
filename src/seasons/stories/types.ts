@@ -37,6 +37,22 @@ export interface WeatherRequest {
   ja?: string;
   /** The story will apply the chosen weather once its creation shot is framed. */
   deferChange?: boolean;
+  /**
+   * What the player says back (2026-12-13). A resident's wish ("I want a sunny day.") belongs to the resident; the
+   * player answers it, e.g. "letsMakeItSunny". Default: the weather's own request phrase (the player's own wish).
+   */
+  answer?: PhraseId;
+}
+
+/** A free camera inside a story's input lock (finale, seasonal time-lapse). */
+export interface SceneCamera {
+  /** Places the camera. `snap` for per-frame paths; otherwise the shared camera smoothing eases to it. */
+  set(view: View, snap?: boolean): void;
+  /**
+   * Scenic mode: fade out the HUD, objective pill, story markers, dialogue and debug panel. Elements with the
+   * class `scenic-keep` (e.g. the summer question) stay. Ends with the scene.
+   */
+  clean(on: boolean): void;
 }
 
 /** A fresh context is bound to one story; shared world values remain live getters. */
@@ -57,6 +73,11 @@ export interface StoryContext {
   persist(): void;
   requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
   cinematic(views: View[], hold: number, action?: () => Promise<void>): Promise<void>;
+  /**
+   * Like `cinematic`, but the story moves the camera itself (continuous paths). The camera returns to the resting
+   * view and input is released when `action` settles.
+   */
+  scene(action: (camera: SceneCamera) => Promise<void>): Promise<void>;
   /** Scripted weather for a story beat (no drawing; uses the child's saved drawing when there is one). */
   setWeather(kind: Weather): void;
 }
@@ -93,6 +114,7 @@ export interface StoryEngineOptions {
   persist(): void;
   requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
   cinematic(views: View[], hold: number, action?: () => Promise<void>): Promise<void>;
+  scene(action: (camera: SceneCamera) => Promise<void>): Promise<void>;
   setWeather(kind: Weather): void;
 }
 

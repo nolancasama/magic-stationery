@@ -22,7 +22,7 @@ describe("restoring spring landforms", () => {
     await restoreSpringWorld(world, save);
     expect(steps).toEqual(["river", "bridge", "grove"]);
     expect(scenery.buildRiver).toHaveBeenCalledWith(art, save.geography.river, false);
-    expect(scenery.buildBridge).toHaveBeenCalledWith(art, false);
+    expect(scenery.buildBridge).toHaveBeenCalledWith(art, { v: 1, rise: 0.2 }, false);
     expect(scenery.plantGrove).toHaveBeenCalledWith(art, false);
     expect(save.geography.bridge).toEqual({ v: 1, rise: 0.2 });
   });

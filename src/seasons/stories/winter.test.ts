@@ -43,7 +43,7 @@ function fixture() {
     ask: vi.fn<StoryContext["ask"]>(async (spec) => spec.options[0]), persist: vi.fn(),
     setStage: vi.fn((stage) => { progress.stage = stage; }),
     complete: vi.fn(() => { progress.stage = "complete"; progress.done = true; }),
-    requestWeather: vi.fn(async () => true), cinematic: vi.fn(async () => {}), setWeather: vi.fn()
+    requestWeather: vi.fn(async () => true), cinematic: vi.fn(async () => {}), scene: vi.fn(async () => {}), setWeather: vi.fn()
   };
   contexts.push(ctx);
   winterSki.sync?.(ctx);

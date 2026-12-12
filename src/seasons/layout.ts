@@ -124,6 +124,8 @@ export const RIVER_SPINE: readonly (readonly [number, number])[] = [
   [22, -0.8], [30, -0.5], [70, -0.6]
 ];
 export const RIVER_OFFSETS = 48;
+/** Stations of a v2 (landscape-drawn) river: twice as many, so more of the drawing survives (2026-12-13). */
+export const RIVER_STATIONS_V2 = 96;
 /** Largest lateral offset the drawing may give, by position: wide on the north-south leg, narrow near the road. */
 export const RIVER_CORRIDOR = { northSouth: 2.1, east: 0.85 } as const;
 export const RIVER_WIDTH = { min: 2.2, max: 3.0 } as const;

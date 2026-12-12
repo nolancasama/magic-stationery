@@ -1,5 +1,4 @@
 import { artFromDrawing, type Art } from "../../../draw/art.ts";
-import { drawingBounds, type Drawing } from "../../../draw/drawing.ts";
 import { townDrawSpot } from "../../../game/town/common.ts";
 import { shopMenu } from "../../../game/toys/shopMenu.ts";
 import type { PhraseId } from "../../../speech/phrases.ts";
@@ -78,27 +77,17 @@ async function bridge(ctx: StoryContext) {
     await ctx.say(farmer, "My farm is over there.", "ぼくの はたけは あっちだよ。");
     await ctx.say(farmer, "I want a bridge.", "はしが ほしいな。");
     await ctx.say(farmer, "Can you make a bridge?", "はしを つくって くれる？");
-    const out = await ctx.g.drawFree(townDrawSpot("spring-bridge", ctx.resident(FARMER).position, world.views.bridge), {
-      title: "Draw a bridge!", ja: "はしを かこう！", say: "Draw a bridge!",
-      validate(drawing: Drawing) {
-        const problem = world.checkBridge(artFromDrawing(drawing));
-        if (!problem) return null;
-        const b = drawingBounds(drawing);
-        return { ...problem, at: [b.minX + b.w / 2, b.minY + b.h / 2] };
-      }
-    });
+    const out = await world.designBridge();
     if (!out) return;
-    art = artFromDrawing(out.drawing);
+    art = out.art;
+    ctx.save.geography.bridge = out.params;
     saveArt(ctx, "spring-bridge", art);
   }
   const bridgeArt = art;
   const person = ctx.resident(FARMER);
   let crossed = false;
   await ctx.cinematic([world.views.bridge], 0.5, async () => {
-    if (!world.bridgeBuilt || !ctx.save.geography.bridge) {
-      ctx.save.geography.bridge = await world.buildBridge(bridgeArt, true);
-      ctx.persist();
-    }
+    if (!world.bridgeBuilt) await world.buildBridge(bridgeArt, ctx.save.geography.bridge ?? null, true);
     const spots = world.spots();
     if (!spots.bridge) return;
     crossed = await walkTo(person, spots.bridge.community)

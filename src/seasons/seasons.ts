@@ -32,7 +32,7 @@ import { STORIES } from "./stories/index.ts";
 import { ARRIVING_RESIDENTS, EMI, FARMER, springSceneryState } from "./stories/spring/life.ts";
 import { springStage } from "./stories/spring/progress.ts";
 import { restoreSpringWorld, walkTo } from "./stories/spring/world.ts";
-import type { WeatherRequest } from "./stories/types.ts";
+import type { SceneCamera, WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
 import { SeasonsTravel } from "./travel.ts";
 import { SnowTracks } from "./gen/tracks.ts";
@@ -106,6 +106,8 @@ export class SeasonsExpansion {
     this.weatherButton.addEventListener("click", () => { void this.runActivity("weather", () => this.chooseWeather()); });
     this.viewButton.addEventListener("click", () => this.toggleTownView());
     g.ui.append(this.pill, this.weatherButton, this.viewButton, h("style", {}, `
+      body.ms-scenic #ui > :not(.scenic-keep), body.ms-scenic .dbg { opacity: 0 !important; pointer-events: none !important;
+        transition: opacity 0.6s; }
       .seasons-pill { position: absolute; top: 66px; left: 16px; border-radius: 18px; padding: 6px 13px;
         background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-weight: 800; }
       .seasons-weather { position: absolute; top: 106px; left: 16px; padding: 6px 13px; border-radius: 18px; }
@@ -537,6 +539,7 @@ export class SeasonsExpansion {
         say: (who, en, ja) => g.say(who, en, ja), ask: (spec) => this.ask(spec), persist: () => this.persist(),
         requestWeather: (kind, request) => this.requestWeather(kind, request),
         cinematic: (views, hold, action) => this.cinematic(views, hold, action),
+        scene: (action) => this.scene(action),
         setWeather: (kind) => this.setScriptedWeather(kind)
       });
       if (bus) {
@@ -788,6 +791,31 @@ export class SeasonsExpansion {
     }
   }
 
+  /** A story-driven camera inside the shared input lock (finale, time-lapse; 2026-12-13). */
+  async scene(action: (camera: SceneCamera) => Promise<void>) {
+    if (!this.town || this.panorama) return;
+    const wasBusy = this.busy;
+    this.setBusy(true);
+    this.g.player.stop();
+    this.talkView = null;
+    this.g.engine.setLensShift(0);
+    this.panorama = true;
+    const body = document.body.classList;
+    try {
+      await action({
+        set: (view, snap) => this.g.focus(view, snap),
+        clean: (on) => body.toggle("ms-scenic", on)
+      });
+      body.remove("ms-scenic");
+      this.g.focus(this.restingView());
+      await wait(1.3); // timed-mechanic: smooth return before releasing player input
+    } finally {
+      body.remove("ms-scenic");
+      this.panorama = false;
+      if (!wasBusy) this.setBusy(false);
+    }
+  }
+
   update(dt: number) {
     if (!this.town) return;
     const { g, town } = this;
@@ -952,7 +980,7 @@ export class SeasonsExpansion {
   private async speakWeather(kind: Weather, request?: WeatherRequest) {
     const [label, ja] = WEATHER_LABEL[kind];
     await this.ask({
-      kind: "command", options: [WEATHER_REQUEST[kind]], briefRetry: true,
+      kind: "command", options: [request?.answer ?? WEATHER_REQUEST[kind]], briefRetry: true,
       question: { who: request?.who ?? "narrator", en: request?.en ?? "What weather do you want?", ja: request?.ja ?? "どんな てんきに したい？" }
     });
     if (request?.deferChange) return;
