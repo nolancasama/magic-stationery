@@ -12,8 +12,8 @@ export const FOOD_LABELS: readonly string[] = [
 ];
 export function isFoodLabel(label: string): boolean { return FOOD_LABELS.includes(label); }
 
-/** Apple and banana have trace examples; sandwich was accepted by the strict check in the 2026-12-10 hanami flow. */
-export const SUGGESTED_FOODS: readonly string[] = ["apple", "banana", "sandwich"];
+/** Both have trace examples and are direct sketch-model categories. */
+export const SUGGESTED_FOODS: readonly string[] = ["apple", "banana"];
 
 const MARKET_LABELS: Record<MarketSlotKey, string> = {
   apples: "apple", oranges: "orange", tomatoes: "tomato", carrots: "carrot", milk: "milk", eggs: "egg"
