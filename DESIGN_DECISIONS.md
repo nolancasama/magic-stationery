@@ -1944,3 +1944,64 @@ The three storybooks, their saves, rendering, Reading Time and the Bookstore's s
 - **Extensibility.** `WordPictureBook` / `WordPicturePage` in `alphabet/letters.ts`; a later picture book is a data
   file plus registration. Not built.
 - Rejected: four separate chooser entries (crowds the story chooser); TTS letter sounds; stored volume counters.
+
+## Plan review: Four Seasons spring redesign — nature, river, bridge, hanami (2026-12-12)
+
+User plan (28 sections, phases A–H), reviewed by Claude. **Accepted as the spring roadmap with the changes below.**
+It supersedes the 2026-12-10 spring flow (Mika/Aki/Yui hanami, Nori's spring wind wish) and the 2026-12-11 grid
+layout (high road, cross road, festival square, vendor, greenhouse, orchard, straight canal). Debug-only as before
+(`?debug=1` + Seasons toggle, save `ms.seasons.v1`). Visual architecture by Claude; story flow and minigame
+via the worker router, in separate worktrees with frozen interfaces (`src/seasons/spring/api.ts`).
+
+### Geography (frozen in `layout.ts`)
+- x east, z south (camera looks north). Main road and bus stop stay at the south edge (z 3.65–7.45). Walkable
+  bounds grow to x −26…26, z −24…3.5 north of the road, plus the pavement strip.
+- **River spine** (designer path): enters from the distant north (where the autumn valley/waterfall will feed it),
+  runs south down the middle-east, sweeps east in a bend and leaves the east edge north of the road. Farmland is
+  the north-east pocket beyond it; the community is west and south. The road never meets the river.
+- **Bridge site** on the north–south leg, so the follow camera sees the drawn bridge side-on (the child's drawing
+  faces the player). The hanami meadow is the west bank of the same leg, north of the bridge, along its meander.
+- Lots (4, organic, varied headings): riverside, west hillside, overlooking the summer lake reserve, foothills.
+  Reserves are plain countryside: lake (north-west meadow), valley/waterfall (beyond the north edge, river source),
+  winter mountain (moved to the north-west skyline so it never covers the valley), clothing store (south-west,
+  by the road). No outlines or markers anywhere.
+
+### Changes to the plan
+- **§8 river fitting:** the drawing is projected onto the spine (arc length s, signed offset d). The offsets become a
+  smoothed, curvature-limited profile clamped to a corridor, with ends eased into the fixed entry/exit. The child's
+  meanders survive; topology can't break (farm always separated, bus stop/lots/road never touched). Saved as
+  48 offsets + the art (`save.geography.river`). *Rejected:* free polyline rivers (any drawing could isolate the
+  bus stop or need endless validation).
+- **§8 water:** one ribbon mesh with a flow shader (scrolling streaks along s, ripples, bank-edge foam, depth tint),
+  carved channel in the existing ground heightfield, instanced stones/reeds. Creation cinematic: the channel sinks,
+  then water fills downstream from the source (shader front along s).
+- **§9 navigation:** `NavMap` gains capsule obstacles (river segments) and openings (bridge deck). No other crossing:
+  the river spans the full bounds.
+- **§10 bridge:** side-view drawing; the child's art is the bridge's two side faces (alpha-cut texture), with a
+  generated plank deck and abutments fitted to the real span. Deck rise follows the drawing's underside
+  (flat → arched, capped at 0.45 m); walkers' height follows the deck. Rule check: wide enough, not a dot.
+- **§12 houses:** existing four-step designer unchanged; two houses required, lots 3–4 optional. Signs (売地) appear
+  only from the arrivals stage.
+- **§15/§18 rain:** the farmer's rain request belongs to the strawberry beat ("The strawberries need rain!"): rain
+  grows them. It is not a second water request after the river. The hanami rain interruption follows later, once.
+- **§16 food:** an explicit edible label map; non-food drawings get specific feedback; unsupported foods offer a
+  guided choice (draw one of the listed foods) instead of a loop.
+- **§17 imports:** read `ms.save.v1` read-only for food (bakery/market/zoo food) and toys/stationery art.
+  Fallbacks are simple generated items so the minigame is always playable.
+- **§21 optional activities:** deferred (fishing, butterflies, kite, flowerbeds). Lots 3–4 and the minigame replay
+  are the only optional spring extras now.
+- **§22 sequential year:** first year is spring only until spring completes; then Cal opens summer, whose stories
+  are not built, so summer shows scenery and "Summer stories are coming soon!". Autumn/winter stay closed in year one.
+  Debug teacher settings can still open any season for testing. The existing winter mountain/snow story stays in
+  code (winter only) and is unreachable in year one.
+- **Old saves:** artwork is never deleted. Old hanami/sakura, house and weather drawings are offered as
+  "Use my drawing" where the new flow asks for the same thing; old house designs are not auto-placed (the story
+  starts at arrival). `save.v` stays 1 with additive fields.
+- **Clothing store:** not built (reserve only).
+
+### Slices
+- Claude: layout, ground/paths, river model + mesh + nav, bridge generator, farm scenery, hanami grove composition
+  and petals, bus-stop panorama camera with hysteresis, postcard camera, overhead river drawing panel.
+- Worker S: spring story chain (farmer → river → bridge → arrivals → signs/houses → sakura → strawberries + rain →
+  hungry resident → hanami rain/sun → picnic → minigame → Cal), save migration, sequential calendar, tests.
+- Worker M: eating minigame (2D overlay), food map, read-only original-save imports, tests.
