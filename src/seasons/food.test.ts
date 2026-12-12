@@ -5,7 +5,7 @@ import { KEY, MARKET_SLOT_KEYS, SLOT_KEYS, TOY_KINDS, type Storage } from "../ga
 import { exampleFor } from "../recognition/examples.ts";
 import { parseModel } from "../recognition/model.ts";
 import { Recognizer } from "../recognition/recognizer.ts";
-import { FOOD_LABELS, foodSources, isFoodLabel, SUGGESTED_FOODS } from "./food.ts";
+import { FOOD_LABELS, foodSources, GUIDED_FOODS, isFoodLabel, SUGGESTED_FOODS } from "./food.ts";
 import { seasonsDefaults } from "./save.ts";
 
 const ART: Art = { w: 18, h: 16, lw: 3, strokes: [{ c: "#314159", p: [3, 3, 15, 12] }] };
@@ -21,20 +21,27 @@ function storageFor(raw: string | null) {
 }
 
 describe("picnic food labels", () => {
-  it("uses edible model categories and suggests foods recognised from the built-in examples", () => {
+  it("uses edible model categories and guides children with recognised built-in examples", () => {
     const file = readFileSync(new URL("../../public/models/sketch-model.bin", import.meta.url));
     const recognizer = new Recognizer(parseModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength)));
     expect(new Set(FOOD_LABELS).size).toBe(FOOD_LABELS.length);
     for (const label of FOOD_LABELS) expect(recognizer.labels).toContain(label);
     for (const label of ["apple", "strawberry", "sandwich", "cookie", "hot dog"]) expect(isFoodLabel(label)).toBe(true);
     for (const label of ["cup", "mug", "bamboo", "bear", "car", "circle"]) expect(isFoodLabel(label)).toBe(false);
-    for (const label of SUGGESTED_FOODS) {
-      expect(isFoodLabel(label)).toBe(true);
-      const example = exampleFor(label as Parameters<typeof exampleFor>[0]);
+    expect(SUGGESTED_FOODS).toHaveLength(8);
+    for (const label of SUGGESTED_FOODS) expect(isFoodLabel(label)).toBe(true);
+    for (const label of GUIDED_FOODS) {
+      const example = exampleFor(label);
       expect(example, label).toBeTruthy();
       const recognised = recognizer.recognize(example!.strokes.map((stroke) => stroke.points));
       expect(recognised.ranked[0].label, label).toBe(label);
     }
+  });
+
+  it("can offer only original-town drawings in the reuse picker", () => {
+    const storage = storageFor(JSON.stringify({ v: 1, market: { slots: { apples: SLOT } } }));
+    expect(foodSources(null, storage).food).toEqual([{ art: ART, label: "apple", kind: "apple", edible: true }]);
+    expect(storage.setItem).not.toHaveBeenCalled();
   });
 });
 

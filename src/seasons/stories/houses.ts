@@ -5,7 +5,7 @@ import { animSpeed } from "../../world/tween.ts";
 import type { HouseLot } from "../lots.ts";
 import type { HouseDesign } from "../save.ts";
 import { HOUSE_STORY_IDS } from "./ids.ts";
-import { springStage, SPRING_STAGES } from "./spring/progress.ts";
+import { atLeast, springStage } from "./spring/progress.ts";
 import type { Story, StoryContext } from "./types.ts";
 
 const RESIDENTS = [
@@ -20,6 +20,26 @@ interface HomeLife {
   moveIn: boolean;
   idle: number;
   finish?: () => void;
+  storyExit?: () => void;
+}
+
+const lives = new WeakMap<Character, HomeLife>();
+
+/** Finish the current doorway crossing before handing the resident to the spring story. */
+export function leaveHouseForSpring(ctx: StoryContext, index: number): Promise<void> {
+  const lot = ctx.town.lots.slots[index];
+  const person = ctx.resident(lot.storyId);
+  const life = lives.get(person);
+  if (!lot.home || !life || lot.phase === "outside") return Promise.resolve();
+  if (lot.phase === "approaching" || lot.phase === "at-door" || lot.phase === "move-in") {
+    person.stop();
+    lot.phase = "outside";
+    finishOutside(lot, person, life, false);
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    life.storyExit = resolve;
+  });
 }
 
 export function nextHouse(ctx: StoryContext) {
@@ -39,7 +59,7 @@ function reached(character: Character, target: { x: number; z: number }) {
   return Math.hypot(character.position.x - target.x, character.position.z - target.z) < 0.12;
 }
 
-function finishOutside(lot: HouseLot, character: Character, life: HomeLife) {
+function finishOutside(lot: HouseLot, character: Character, life: HomeLife, idle = true) {
   const home = lot.home!;
   lot.phase = "outside";
   character.tuckArms = false;
@@ -49,13 +69,14 @@ function finishOutside(lot: HouseLot, character: Character, life: HomeLife) {
   life.moveIn = false;
   life.finish?.();
   life.finish = undefined;
-  void character.go(home.idle.x, home.idle.z);
+  life.storyExit?.();
+  life.storyExit = undefined;
+  if (idle) void character.go(home.idle.x, home.idle.z);
 }
 
 export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): Story => {
   const { name, hair, shirt, hairStyle, pitch } = RESIDENTS[index];
   const speaker = `guest:${id}` as const;
-  const lives = new WeakMap<Character, HomeLife>();
   return {
     id,
     residents: [{ id, name, voice: { pitch, rate: 0.91 },
@@ -64,7 +85,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       stroll: false, interactFromScenery: index >= 2 }],
     available: () => true,
     residentActive: (ctx) => !!ctx.town.lots.slots[index].home || (ctx.season === "spring" && (index < 2
-      ? SPRING_STAGES.indexOf(springStage(ctx.save.stories.spring)) >= SPRING_STAGES.indexOf("arrivals")
+      ? atLeast(springStage(ctx.save.stories.spring), "arrivals")
       : requesting(ctx, index))),
     marker: () => null,
 
@@ -83,6 +104,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       }
       if (previous?.home === home) return;
       previous?.finish?.();
+      previous?.storyExit?.();
       character.stop();
       character.tuckArms = false;
       const moveIn = !!home && home.rise < 1;
@@ -137,8 +159,8 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       if (!home) return;
       const character = ctx.resident(id), life = lives.get(character)!;
       const stage = springStage(ctx.save.stories.spring);
-      if (index < 2 && ctx.season === "spring" && !life.moveIn
-        && SPRING_STAGES.indexOf(stage) >= SPRING_STAGES.indexOf("sakura")) return;
+      const storyOwns = index < 2 && ctx.season === "spring" && atLeast(stage, "gather");
+      if (storyOwns && !life.moveIn && !life.storyExit) return;
       const wet = ctx.weather === "rain" || ctx.weather === "lightning" || ctx.weather === "snowflake";
       character.speed = life.moveIn ? 1.55 : 1.2;
       switch (lot.phase) {
@@ -152,7 +174,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           break;
         case "approaching":
           if (character.moving) break;
-          if (!reached(character, home.front)) { finishOutside(lot, character, life); break; }
+          if (!reached(character, home.front)) { finishOutside(lot, character, life, !storyOwns); break; }
           character.faceTo(home.inside.x, home.inside.z);
           home.residentDoor = true;
           lot.phase = "at-door";
@@ -165,7 +187,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           break;
         case "entering":
           if (character.moving) break;
-          if (!reached(character, home.inside)) { finishOutside(lot, character, life); break; }
+          if (!reached(character, home.inside)) { finishOutside(lot, character, life, !storyOwns); break; }
           lot.entries++;
           lot.phase = "inside";
           character.root.visible = false;
@@ -174,6 +196,11 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           life.idle = 0;
           break;
         case "inside":
+          if (life.storyExit) {
+            home.residentDoor = true;
+            lot.phase = "exiting";
+            break;
+          }
           if (!life.moveIn && (wet || ctx.busy)) break;
           life.idle += dt;
           if (life.idle < (life.moveIn ? 0.9 / animSpeed() : 5)) break;
@@ -188,12 +215,16 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
             void character.walkTo(home.front.x, home.front.z);
           } else {
             if (reached(character, home.front)) lot.exits++;
-            finishOutside(lot, character, life);
+            finishOutside(lot, character, life, !storyOwns);
           }
           break;
       }
     },
 
-    dispose(ctx) { lives.get(ctx.resident(id))?.finish?.(); }
+    dispose(ctx) {
+      const life = lives.get(ctx.resident(id));
+      life?.finish?.();
+      life?.storyExit?.();
+    }
   };
 });

@@ -122,7 +122,7 @@ export class StoryEngine {
       if (!story.available(ctx)) continue;
       const id = story.marker(ctx);
       const resident = id ? this.residents.get(id) : null;
-      if (!resident?.active) continue;
+      if (!resident?.active || !resident.root.visible) continue;
       markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character,
         name: resident.def.name, request: story.request?.(ctx) ?? resident.def.request });
     }
@@ -185,7 +185,7 @@ export class StoryEngine {
       const resident = marker ? this.residents.get(marker) : null;
       const progress = this.options.save().stories[story.id];
       return { id: story.id, stage: progress?.stage ?? "start", done: progress?.done ?? false,
-        marker: resident?.active ? marker : null };
+        marker: resident?.active && resident.root.visible ? marker : null };
     });
   }
 

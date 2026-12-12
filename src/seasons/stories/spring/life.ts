@@ -1,25 +1,28 @@
 import type { Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
-import type { Seat, SpringWorld } from "../../spring/api.ts";
+import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
 import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
+import { leaveHouseForSpring } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { StoryContext } from "../types.ts";
-import { SPRING_STAGES, springStage, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, moveTo, sit, walkTo } from "./world.ts";
+import { atLeast, savedStrawberryCount, springStage, type SpringStage } from "./progress.ts";
+import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, sit, walkTo } from "./world.ts";
 
 export const FARMER = "spring-farmer";
 export const [EMI, REN] = HOUSE_STORY_IDS;
 export const ARRIVING_RESIDENTS = [EMI, REN] as const;
-const atLeast = (stage: SpringStage, checkpoint: SpringStage) =>
-  SPRING_STAGES.indexOf(stage) >= SPRING_STAGES.indexOf(checkpoint);
 const lives = new WeakMap<SpringWorld, SpringLife>();
 
 export function springSceneryState(world: SpringWorld) {
   return lives.get(world)?.state() ?? {
-    signs: false, picnic: 0, strawberries: { art: false, growth: 0, picked: 0 }
+    signs: false, picnic: 0, strawberries: { art: false, growth: 0, picked: 0 }, basket: { holder: null, count: 0 }
   };
+}
+
+export function springResidentState(world: SpringWorld, id: string) {
+  return lives.get(world)?.residentState(id);
 }
 
 export class SpringLife {
@@ -32,12 +35,17 @@ export class SpringLife {
   private inSpring = false;
   private picnicCount = 0;
   private strawberries = { art: false, growth: 0, picked: 0 };
+  private basket = { holder: null as "farmer" | "player" | "picnic" | null, count: 0 };
   private hasSigns = false;
   private weatherDry?: boolean;
   private strollTime = 0;
   private stroll = 0;
   private walking = false;
   private generation = 0;
+  private pinned: string | null = null;
+  private pinReady = false;
+  private pinRetry = 0;
+  private recoveringPin = false;
 
   constructor(private readonly ctx: StoryContext) {
     this.farmer = ctx.resident(FARMER);
@@ -46,7 +54,7 @@ export class SpringLife {
     lives.set(ctx.town.spring, this);
   }
 
-  sync() {
+  sync(required: string | null) {
     const { ctx } = this;
     const world = ctx.town.spring;
     const stage = springStage(ctx.progress);
@@ -70,6 +78,9 @@ export class SpringLife {
       const art = inSpring ? ctx.save.creations["spring-strawberry"] ?? null : null;
       this.setStrawberries(art, art ? fraction(ctx.progress.data?.growth) || 0.2 : 0,
         art ? fraction(ctx.progress.data?.picked) : 0);
+      world.setIrrigation(art && (ctx.progress.data?.irrigated || fraction(ctx.progress.data?.growth) === 1) ? 1 : 0);
+      const count = art ? savedStrawberryCount(ctx.progress.data?.harvestCount) : 0;
+      this.setBasket(picnic ? "picnic" : ctx.progress.data?.handedOver ? "player" : null, count, art);
     }
 
     if (!inSpring && changed) {
@@ -83,6 +94,7 @@ export class SpringLife {
         person.stop();
         person.standUp();
         person.setBase("idle");
+        person.holdPosition = false;
         if (home) person.place(home.idle.x, home.idle.z);
       });
     }
@@ -92,6 +104,7 @@ export class SpringLife {
       this.weatherDry = undefined;
     }
     this.stage = stage;
+    this.pin(inSpring ? required : null, changed);
   }
 
   setStrawberries(art: Art | null, growth: number, picked: number) {
@@ -100,7 +113,14 @@ export class SpringLife {
   }
 
   state() {
-    return { signs: this.hasSigns, picnic: this.picnicCount, strawberries: { ...this.strawberries } };
+    return { signs: this.hasSigns, picnic: this.picnicCount, strawberries: { ...this.strawberries }, basket: { ...this.basket } };
+  }
+
+  setBasket(holder: "farmer" | "player" | "picnic" | null, count: number, art: Art | null) {
+    const shown = art && holder ? count : 0;
+    this.basket = { holder: shown ? holder : null, count: shown };
+    const character = holder === "farmer" ? this.farmer : holder === "player" ? this.ctx.g.player : holder;
+    this.ctx.town.spring.setBasket(character, shown, art);
   }
 
   private restorePositions(stage: SpringStage) {
@@ -109,24 +129,91 @@ export class SpringLife {
     moveTo(this.farmer, atLeast(stage, "arrivals") ? spots.farmField : spots.farmerStart);
     if (!atLeast(stage, "sakura")) return;
     this.residents.forEach((person, index) => {
-      const lot = ctx.town.lots.slots[index];
       person.root.visible = true;
-      if (lot.home) {
-        lot.home.residentDoor = false;
-        lot.phase = "outside";
-        person.place(lot.home.idle.x, lot.home.idle.z);
-      }
+      const seat = spots.riverbank[index];
+      const p = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius) ?? seat;
+      moveTo(person, { ...seat, x: p.x, z: p.z });
     });
-    if (stage === "hanami-rain" && ctx.progress.data?.hanamiRainStarted && !ctx.progress.data.hanamiCleared) {
-      this.people.forEach((person, index) => {
-        moveTo(person, spots.shelter[index]);
-        person.setBase("sad");
-      });
-      this.cover(true);
-    } else if (atLeast(stage, "picnic")) {
+    if (atLeast(stage, "picnic")) {
       const people = stage === "complete" ? this.residents : this.people;
       people.forEach((person, index) => sit(person, spots.picnic[index]));
     }
+  }
+
+  private pin(id: string | null, changed: boolean) {
+    if (id === this.pinned && !changed) {
+      if (id) this.ctx.resident(id).holdPosition = true;
+      return;
+    }
+    if (this.pinned) this.ctx.resident(this.pinned).holdPosition = false;
+    this.pinned = id;
+    this.pinReady = !!id && this.reachable(id);
+    this.pinRetry = 0;
+    if (id) this.ctx.resident(id).holdPosition = true;
+  }
+
+  private reachable(id: string) {
+    const { ctx } = this, person = ctx.resident(id);
+    const lot = ctx.town.lots.slots.find((entry) => entry.storyId === id);
+    return person.root.visible && (!lot?.home || lot.phase === "outside")
+      && routeReaches(ctx.town.nav, ctx.g.player.position, person.position, person.radius);
+  }
+
+  ready(id: string) { return this.pinned === id && this.pinReady; }
+
+  residentState(id: string) {
+    return { pinned: this.pinned === id, reachable: this.reachable(id) };
+  }
+
+  private async reach(person: Character, target: Seat): Promise<boolean> {
+    const { ctx } = this, nav = ctx.town.nav, player = ctx.g.player.position;
+    // Try the story spot first, then another free point near it reachable by both walkers.
+    if (routeReaches(nav, player, target, person.radius) && await walkTo(person, target)) return true;
+    const free = (p: XZ) =>
+      this.people.every((other) => other === person || !other.root.visible
+        || Math.hypot(other.position.x - p.x, other.position.z - p.z) > person.radius + other.radius);
+    const alternate = reachableSpot(nav, target, player, person.radius, person.position, free);
+    if (alternate && await walkTo(person, { ...target, ...alternate })) return true;
+    const point = person.position.clone();
+    const offscreen = (p: XZ) => {
+      const projected = ctx.g.engine.toScreen(point.set(p.x, 0.85, p.z));
+      return !projected || projected.x < -44 || projected.y < -44
+        || projected.x > window.innerWidth + 44 || projected.y > window.innerHeight + 44;
+    };
+    if (offscreen(person.position)) {
+      const fallback = reachableSpot(nav, target, player, person.radius, undefined, (p) => free(p) && offscreen(p));
+      if (fallback) {
+        moveTo(person, { ...target, ...fallback });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  async gather() {
+    const spots = this.ctx.town.spring.spots();
+    await Promise.all(this.residents.map(async (person, index) => {
+      await leaveHouseForSpring(this.ctx, index);
+      person.stop();
+      person.root.visible = true;
+      await this.reach(person, spots.riverbank[index]);
+      person.holdPosition = true;
+      person.emote("nod");
+    }));
+  }
+
+  private async recoverPin(id: string) {
+    const { ctx } = this, person = ctx.resident(id);
+    const index = ARRIVING_RESIDENTS.findIndex((entry) => entry === id);
+    const spots = ctx.town.spring.spots();
+    if (index >= 0) await leaveHouseForSpring(ctx, index);
+    if (this.pinned !== id) return;
+    person.root.visible = true;
+    const wanted = this.stage === "houses" ? ctx.town.lots.slots[index].approach
+      : index >= 0 ? spots.riverbank[index] : atLeast(this.stage!, "arrivals") ? spots.farmField : spots.farmerStart;
+    const target = "look" in wanted ? wanted as Seat : { x: wanted.x, z: wanted.z, look: person.position };
+    await this.reach(person, target);
+    if (this.pinned === id) this.pinReady = this.reachable(id);
   }
 
   cover(open: boolean) {
@@ -161,6 +248,14 @@ export class SpringLife {
 
   update(dt: number) {
     const { ctx } = this;
+    if (this.pinned && !this.pinReady && !this.recoveringPin && !ctx.busy && (this.pinRetry -= dt) <= 0) {
+      this.recoveringPin = true;
+      const id = this.pinned;
+      void this.recoverPin(id).finally(() => {
+        this.recoveringPin = false;
+        this.pinRetry = 1;
+      });
+    }
     if (!this.inSpring || this.stage !== "complete" || ctx.busy || this.walking) return;
     const dry = picnicWeather(ctx.weather);
     const changed = dry !== this.weatherDry;

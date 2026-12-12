@@ -52,3 +52,14 @@ export function yearOneSeasons(complete: (season: Season) => boolean): Season[] 
   const firstUnfinished = SEASONS.findIndex((season) => !complete(season));
   return firstUnfinished < 0 ? [...SEASONS] : SEASONS.slice(0, firstUnfinished + 1);
 }
+
+/** Calendar pages from the saved month to the first day of August. Seasons saves have month granularity. */
+export function summerCalendar(start: Month) {
+  const days: { month: Month; day: number }[] = [];
+  for (const month of MONTHS.slice(start - 1, 7)) {
+    const length = new Date(2024, month, 0).getDate();
+    for (let day = 1; day <= length; day++) days.push({ month, day });
+  }
+  days.push({ month: Math.max(start, 8) as Month, day: 1 });
+  return days;
+}

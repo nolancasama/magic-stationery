@@ -5,15 +5,19 @@ import type { FoodSources } from "./minigame/api.ts";
 import type { SeasonsSave } from "./save.ts";
 
 /** Edible categories in the sketch model. Cup and mug only stand for drinks in a drink-specific prompt. */
-export const FOOD_LABELS: readonly string[] = [
+export const FOOD_LABELS = [
   "apple", "banana", "grapes", "strawberry", "carrot", "broccoli", "potato", "bread", "pear",
   "pineapple", "watermelon", "onion", "mushroom", "peas", "blueberry", "cookie", "cake", "donut",
   "ice cream", "pizza", "hamburger", "hot dog", "sandwich", "lollipop"
-];
-export function isFoodLabel(label: string): boolean { return FOOD_LABELS.includes(label); }
+] as const;
+type FoodLabel = typeof FOOD_LABELS[number];
+export function isFoodLabel(label: string): label is FoodLabel { return FOOD_LABELS.some((food) => food === label); }
 
 /** Both have trace examples and are direct sketch-model categories. */
-export const SUGGESTED_FOODS: readonly string[] = ["apple", "banana"];
+export const GUIDED_FOODS = ["apple", "banana"] as const satisfies readonly FoodLabel[];
+export const SUGGESTED_FOODS = [
+  ...GUIDED_FOODS, "carrot", "strawberry", "donut", "sandwich", "pizza", "ice cream"
+] as const satisfies readonly FoodLabel[];
 
 const MARKET_LABELS: Record<MarketSlotKey, string> = {
   apples: "apple", oranges: "orange", tomatoes: "tomato", carrots: "carrot", milk: "milk", eggs: "egg"
@@ -45,8 +49,8 @@ function browserStorage(): Storage | null {
   }
 }
 
-/** Spring creations first, followed by the child's art from a read-only load of the original save. */
-export function foodSources(save: SeasonsSave, storage?: Storage): FoodSources {
+/** Spring creations first when supplied, followed by food and things from the read-only original save. */
+export function foodSources(save: SeasonsSave | null, storage?: Storage): FoodSources {
   const result: FoodSources = { food: [], things: [] };
   const seen = new Set<string>();
   function add(edible: boolean, label: string, art: Art | null | undefined, kind = label) {
@@ -58,9 +62,11 @@ export function foodSources(save: SeasonsSave, storage?: Storage): FoodSources {
     items.push({ art, label, edible, kind });
   }
 
-  add(true, "strawberry", save.creations["spring-strawberry"]);
-  const foodLabel = save.stories.spring?.data?.foodLabel;
-  add(true, typeof foodLabel === "string" ? foodLabel : "food", save.creations["spring-food"]);
+  if (save) {
+    add(true, "strawberry", save.creations["spring-strawberry"]);
+    const foodLabel = save.stories.spring?.data?.foodLabel;
+    add(true, typeof foodLabel === "string" ? foodLabel : "food", save.creations["spring-food"]);
+  }
 
   const original = load(storage ?? browserStorage());
   // Put the Zoo's fruit ahead of the larger Market group so both places can be represented at the cap.

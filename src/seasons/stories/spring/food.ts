@@ -1,38 +1,40 @@
 import { Sprite, SpriteMaterial } from "three";
-import { artFromDrawing, type Art } from "../../../draw/art.ts";
+import { artFromDrawing, renderArt, type Art } from "../../../draw/art.ts";
 import { artTexture } from "../../../draw/artTexture.ts";
-import { drawingBounds, strokesOf, type Drawing } from "../../../draw/drawing.ts";
+import { drawingBounds, renderDrawing, strokesOf, type Drawing } from "../../../draw/drawing.ts";
 import { shopMenu } from "../../../game/toys/shopMenu.ts";
 import { townDrawSpot } from "../../../game/town/common.ts";
-import { judgeWord, POLICY } from "../../../recognition/policy.ts";
+import { exampleFor } from "../../../recognition/examples.ts";
+import { POLICY } from "../../../recognition/policy.ts";
+import type { Ranked } from "../../../recognition/recognizer.ts";
 import { hasMinimumInk } from "../../../recognition/strokes.ts";
-import { labelWord, withArticle, WORDS, type TargetId } from "../../../recognition/vocab.ts";
+import { labelWord, SHAPE_LABELS, withArticle, WORDS, type TargetId } from "../../../recognition/vocab.ts";
+import { h } from "../../../ui/dom.ts";
 import type { Character } from "../../../world/characters.ts";
 import { animate, wait } from "../../../world/tween.ts";
-import { isFoodLabel, SUGGESTED_FOODS } from "../../food.ts";
-import { isRiceBall } from "../hanamiGeometry.ts";
+import { foodSources, GUIDED_FOODS, isFoodLabel, SUGGESTED_FOODS } from "../../food.ts";
 import type { StoryContext } from "../types.ts";
+import { checkpoint } from "./progress.ts";
 
 const FOOD_KEY = "spring-food";
 const FREE_ATTEMPTS = 2;
 const EXTRA_WORDS: Record<string, string> = {
   car: "くるま", dog: "いぬ", flower: "はな", bus: "バス",
-  pizza: "ピザ", cake: "ケーキ", donut: "ドーナツ", cookie: "クッキー",
-  "ice cream": "アイスクリーム", "hot dog": "ホットドッグ", hamburger: "ハンバーガー",
-  bread: "パン", "rice-ball": "おにぎり", "rice ball": "おにぎり"
+  pizza: "ピザ", donut: "ドーナツ", "ice cream": "アイスクリーム"
 };
 const FOOD_PICTURES: Record<string, string> = {
-  pizza: "🍕", cake: "🍰", donut: "🍩", cookie: "🍪", "ice cream": "🍦", "hot dog": "🌭",
-  hamburger: "🍔", bread: "🍞"
+  strawberry: "🍓", donut: "🍩", sandwich: "🥪", pizza: "🍕", "ice cream": "🍦"
 };
 
 function japaneseLabel(label: string): string {
   return WORDS[label as TargetId]?.ja ?? EXTRA_WORDS[label] ?? `「${labelWord(label)}」`;
 }
 
-export function foodAttempt(ranked: readonly { label: string }[], previousMisses: number) {
-  const label = ranked[0]?.label;
-  if (label && isFoodLabel(label)) return { kind: "accept", label } as const;
+export function foodAttempt(ranked: readonly Ranked[], previousMisses: number) {
+  const best = ranked[0];
+  if (best && isFoodLabel(best.label) && best.p >= POLICY.acceptScore) return { kind: "accept", label: best.label } as const;
+  const label = best && !isFoodLabel(best.label) && !SHAPE_LABELS.has(best.label) && best.p >= POLICY.surpriseP
+    ? best.label : undefined;
   const misses = previousMisses + 1;
   return { kind: misses < FREE_ATTEMPTS ? "retry" : "guide", label, misses } as const;
 }
@@ -45,30 +47,28 @@ function drawingProblem(drawing: Drawing, en: string, ja: string) {
 async function chooseFood(ctx: StoryContext, spot: ReturnType<typeof townDrawSpot>) {
   const { g } = ctx;
   const label = await shopMenu(g.ui, ["Let's draw one of these!", "この なかから えらんで かこう！"],
-    SUGGESTED_FOODS.map((value) => ({
-      value, test: `spring-food-${value.replaceAll(" ", "-")}`, label: [labelWord(value), japaneseLabel(value)]
+    GUIDED_FOODS.map((value) => ({
+      value, test: `spring-food-${value}`, label: [labelWord(value), japaneseLabel(value)],
+      picture: renderDrawing(exampleFor(value)!, { size: 72 })
     })), { cancel: ["Not now", "またね"] });
   if (!label) return null;
 
-  const ja = japaneseLabel(label);
-  const model = g.recognizer;
-  const options = { allowCancel: true, strict: true, help: 1 } as const;
-  if (label === "rice-ball" || label === "rice ball") {
-    const out = await g.drawFree(spot, {
-      title: "Draw a rice ball!", ja: "おにぎりを かこう！", say: "Draw a rice ball!",
-      validate: (drawing) => isRiceBall(artFromDrawing(drawing)) ? null : drawingProblem(drawing,
-        "Draw a big, closed round or triangular rice ball!", "おおきく まるか さんかくを かいて、とじよう！")
-    });
-    return out ? { label, drawing: out.drawing } : null;
+  const out = await g.drawFor(label, spot, { allowCancel: true, strict: true, help: 1 });
+  return out ? { label, art: artFromDrawing(out.drawing) } : null;
+}
+
+function suggestionsTitle() {
+  const row = h("div", { "data-test": "spring-food-suggestions", style: {
+    display: "flex", flexWrap: "wrap", gap: "4px 12px", fontSize: "13px", lineHeight: "1.1"
+  } });
+  for (const label of SUGGESTED_FOODS) {
+    const example = exampleFor(label as TargetId);
+    const picture = example
+      ? h("img", { src: renderDrawing(example, { size: 56, lineWidth: 3 }).toDataURL(), width: "26", height: "26", alt: "" })
+      : h("span", { "aria-hidden": "true", style: { fontSize: "22px", lineHeight: "26px" } }, FOOD_PICTURES[label]);
+    row.append(h("span", { style: { display: "grid", justifyItems: "center" } }, picture, labelWord(label)));
   }
-  const out = Object.hasOwn(WORDS, label)
-    ? await g.drawFor(label as TargetId, spot, options)
-    : await g.drawFor({
-      en: labelWord(label), ja, name: withArticle(label), promptJa: `${ja}を かこう！`,
-      reference: FOOD_PICTURES[label] ?? "", example: null,
-      judge: model?.has(label) ? (strokes) => judgeWord(model.recognize(strokes), { accepts: { [label]: 1 } }) : null
-    }, spot, options);
-  return out ? { label, drawing: out.drawing } : null;
+  return `Draw some food!${row.outerHTML}`;
 }
 
 async function drawFood(ctx: StoryContext, residentId: string) {
@@ -78,28 +78,47 @@ async function drawFood(ctx: StoryContext, residentId: string) {
   const savedMisses = ctx.progress.data?.foodMisses;
   let misses = typeof savedMisses === "number" ? savedMisses : 0;
   const model = g.recognizer;
+  const title = model && misses < FREE_ATTEMPTS ? suggestionsTitle() : "Draw some food!";
   while (model && misses < FREE_ATTEMPTS) {
     const out = await g.drawFree(spot, {
-      title: "Draw some food!", ja: "たべものを かこう！", say: "Draw some food!",
+      title, ja: "たべものを かこう！", say: "Draw some food!",
       validate: (drawing) => hasMinimumInk(strokesOf(drawing), POLICY) ? null : drawingProblem(drawing,
         "Draw it bigger!", "もっと おおきく かいてね！")
     }, { celebrate: false });
     if (!out) return null;
     const result = foodAttempt(model.recognize(strokesOf(out.drawing)).ranked, misses);
-    if (result.kind === "accept") return { label: result.label, drawing: out.drawing };
+    if (result.kind === "accept") return { label: result.label, art: artFromDrawing(out.drawing) };
 
     misses = result.misses;
-    ctx.progress.data = { ...ctx.progress.data, foodMisses: misses };
-    ctx.persist();
+    checkpoint(ctx, { foodMisses: misses });
     g.markDrawingSaved();
     if (result.label) {
       await ctx.say(speaker, `That's ${withArticle(result.label)}! It's not food.`,
         `${japaneseLabel(result.label)}だね！ たべものじゃ ないよ。`);
     } else {
-      await ctx.say(speaker, "I can't tell what food that is. Let's try again!", "なんの たべものかな？ もういちど かこう！");
+      await ctx.say(speaker, "I can't tell yet. Try one of these!", "まだ わからないな。この なかから かいてみよう！");
     }
   }
   return chooseFood(ctx, spot);
+}
+
+async function getFood(ctx: StoryContext, residentId: string) {
+  const { g } = ctx;
+  const options = foodSources(null, g.storage ?? undefined).food.flatMap(({ label, art }) => art ? [{ label, art }] : []);
+  if (options.length) {
+    const action = await shopMenu(g.ui, ["Can you make some food?", "たべものを つくって くれる？"], [
+      { value: "draw", test: "spring-food-draw", label: ["Draw some food", "たべものを かく"] },
+      { value: "reuse", test: "spring-food-reuse", label: ["Use my drawing", "じぶんの えを つかう"] }
+    ], { cancel: ["Not now", "またね"] });
+    if (!action) return null;
+    if (action === "reuse") {
+      return shopMenu(g.ui, ["Use my drawing", "じぶんの えを つかう"], options.map((value, index) => ({
+        value, test: `spring-food-reuse-${index}`, label: [labelWord(value.label), japaneseLabel(value.label)],
+        picture: renderArt(value.art, 72).canvas
+      })), { cancel: ["Not now", "またね"] });
+    }
+  }
+  return drawFood(ctx, residentId);
 }
 
 async function showAndEat(resident: Character, art: Art) {
@@ -127,17 +146,20 @@ async function showAndEat(resident: Character, art: Art) {
 
 /** Returns false when a child stops drawing so the resident's request stays available. */
 export async function hungryFood(ctx: StoryContext, residentId: string): Promise<boolean> {
+  if (ctx.progress.data?.foodServed) return true;
   const speaker = `guest:${residentId}` as const;
   let art = ctx.save.creations[FOOD_KEY];
   if (!art) {
-    await ctx.say(speaker, "I'm hungry.", "おなかが すいた。");
-    await ctx.say(speaker, "I want something to eat.", "なにか たべたいな。");
-    await ctx.say(speaker, "Can you make some food?", "たべものを つくって くれる？");
-    const result = await drawFood(ctx, residentId);
+    if (!ctx.progress.data?.foodRequestStarted) {
+      await ctx.say(speaker, "I'm hungry.", "おなかが すいた。");
+      await ctx.say(speaker, "I want something to eat.", "なにか たべたいな。");
+      await ctx.say(speaker, "Can you make some food?", "たべものを つくって くれる？");
+      checkpoint(ctx, { foodRequestStarted: true });
+    }
+    const result = await getFood(ctx, residentId);
     if (!result) return false;
-    art = ctx.save.creations[FOOD_KEY] = artFromDrawing(result.drawing);
-    ctx.progress.data = { ...ctx.progress.data, foodLabel: result.label };
-    ctx.persist();
+    art = ctx.save.creations[FOOD_KEY] = result.art;
+    checkpoint(ctx, { foodLabel: result.label });
     ctx.g.markDrawingSaved();
   }
 
@@ -145,5 +167,6 @@ export async function hungryFood(ctx: StoryContext, residentId: string): Promise
   await ctx.say(speaker, "Delicious!", "おいしい！");
   await ctx.say(speaker, "Thank you!", "ありがとう！");
   await ctx.say(speaker, "Let's have a picnic!", "ピクニックを しよう！");
+  checkpoint(ctx, { foodServed: true });
   return true;
 }
