@@ -3,6 +3,9 @@ import type { Storage } from "../game/save.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth, type Month, type Season } from "./calendar.ts";
 import { SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
 import type { StoryProgress } from "./stories/types.ts";
+import type { BridgeParams, RiverParams } from "./spring/api.ts";
+// Literal kept here (not imported from layout.ts): the browser spec loads this module in Node without three.js.
+const RIVER_OFFSETS = 48;
 import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
@@ -49,6 +52,8 @@ export interface SeasonsSave {
   crops: Art[];
   fireworks: Art[];
   festival: Partial<Record<Season, Art>>;
+  /** Permanent landforms the child made (2026-12-12 spring redesign). Art lives in `creations`. */
+  geography: { river?: RiverParams; bridge?: BridgeParams };
 }
 
 export function seasonsDefaults(month = currentMonth()): SeasonsSave {
@@ -71,7 +76,8 @@ export function seasonsDefaults(month = currentMonth()): SeasonsSave {
     creations: {},
     crops: [],
     fireworks: [],
-    festival: {}
+    festival: {},
+    geography: {}
   };
 }
 
@@ -225,7 +231,23 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.crops = drawingList(saved.crops);
   state.fireworks = drawingList(saved.fireworks);
   state.festival = drawingsById(saved.festival, SEASONS);
+  state.geography = sanitizeGeography(saved.geography);
   return state;
+}
+
+/** River offsets and bridge rise only; anything malformed is dropped (the art in `creations` is kept). */
+export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
+  const geo = object(raw), out: SeasonsSave["geography"] = {};
+  const river = object(geo.river);
+  if (Array.isArray(river.offsets) && river.offsets.length === RIVER_OFFSETS
+    && river.offsets.every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 5)) {
+    out.river = { v: 1, offsets: [...river.offsets] as number[] };
+  }
+  const bridge = object(geo.bridge);
+  if (typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
+    out.bridge = { v: 1, rise: Math.max(0, Math.min(0.45, bridge.rise)) };
+  }
+  return out;
 }
 
 /** Records a mission once. The caller writes the save alongside the changes from that activity. */

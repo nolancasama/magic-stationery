@@ -107,3 +107,47 @@ export function skyFraction(aspect = 1366 / 768): number {
   const horizon = new THREE.Vector3(x, 0, TERRAIN.minZ).project(camera);
   return (1 - horizon.y) / 2;
 }
+
+/* ───────────── Spring redesign geography (2026-12-12, frozen; DESIGN_DECISIONS "Plan review: Four Seasons
+   spring redesign"). The legacy grid constants above are removed by the visual pass; new code uses these. ───── */
+
+/** Walkable land: north of the road up to the hills, plus the bus-stop pavement. */
+export const LAND: Rect = { minX: -26, maxX: 26, minZ: -24, maxZ: 10.3 };
+/** River spine, source (north, beyond the bounds) to mouth (east, beyond the bounds). Offsets are applied along it. */
+export const RIVER_SPINE: readonly (readonly [number, number])[] = [
+  [4, -70], [4.1, -34], [4.4, -24], [5, -17], [5.5, -11], [6, -6.2], [7.6, -2.6], [11, -0.9], [16, -0.5],
+  [22, -0.8], [30, -0.5], [70, -0.6]
+];
+export const RIVER_OFFSETS = 48;
+/** Largest lateral offset the drawing may give, by position: wide on the north-south leg, narrow near the road. */
+export const RIVER_CORRIDOR = { northSouth: 2.1, east: 0.85 } as const;
+export const RIVER_WIDTH = { min: 2.2, max: 3.0 } as const;
+/** Bridge crossing: the spine point nearest this, on the north-south leg (seen side-on from the follow camera). */
+export const BRIDGE_AT = { x: 5.4, z: -12 } as const;
+/** Farm pocket (north-east of the river). */
+export const FARM = rect(14, -12.5, 9, 7.5);
+/** Hanami meadow on the west bank, north of the bridge; the grove follows the river's actual bank. */
+export const HANAMI_MEADOW = rect(-0.2, -16.8, 7.6, 9.4);
+export const FARMER_START = { x: 1.6, z: -4.2 } as const;
+
+/** Organic house lots: centre, size and heading (rotation about y; 0 = door faces south, the camera). */
+export const LOTS_V2 = [
+  { x: -3.6, z: -7.6, w: 4.7, d: 4.6, heading: 0.32 },   // riverside, south of the meadow
+  { x: -14.2, z: -3.4, w: 4.7, d: 4.6, heading: 0.18 },  // west hillside, near the road
+  { x: -10.6, z: -14.4, w: 4.7, d: 4.6, heading: -0.75 }, // overlooking the summer lake reserve
+  { x: -4.8, z: -20.6, w: 4.7, d: 4.6, heading: 0.12 }   // foothills, north
+] as const;
+
+/** Reserves: plain countryside now, used by later seasons. Nothing is drawn for them. */
+export const RESERVES = {
+  lake: rect(-19.5, -16, 11, 12),
+  clothingStore: rect(-20.5, 0.2, 6, 4.5),
+  /** Beyond the north edge where the river comes from: autumn valley and waterfall. */
+  valley: rect(4.5, -38, 22, 18),
+  /** North-west skyline: the winter mountain (moved from z -35 so it never covers the valley). */
+  mountain: { x: -26, z: -52, width: 42, height: 20, depth: 24 }
+} as const;
+
+/** Bus-stop panorama: on when the player is south of `enter`, off north of `leave` (hysteresis). */
+export const PANORAMA_ZONE = { enter: 4.3, leave: 3.2 } as const;
+export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(1.5, 19, 27), look: new THREE.Vector3(1.5, 0, -9.5) };

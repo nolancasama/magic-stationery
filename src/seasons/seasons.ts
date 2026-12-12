@@ -19,7 +19,7 @@ import { animate, ease, wait } from "../world/tween.ts";
 import { CalendarRobot } from "./cal.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
-import { ARRIVAL, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, TOWN_VIEW } from "./layout.ts";
+import { ARRIVAL, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
 import { firstVisitMonth, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
@@ -634,8 +634,13 @@ export class SeasonsExpansion {
     return this.followView;
   }
 
+  /** Bus-stop panorama (2026-12-12): automatic south of the road, with hysteresis so the edge never flickers. */
+  private atBusStop = true;
   private restingView(): View {
-    return this.viewingTown ? TOWN_VIEW : this.follow();
+    if (this.viewingTown) return TOWN_VIEW;
+    const z = this.g.player.position.z;
+    if (this.atBusStop ? z < PANORAMA_ZONE.leave : z > PANORAMA_ZONE.enter) this.atBusStop = !this.atBusStop;
+    return this.atBusStop ? PANORAMA_VIEW : this.follow();
   }
 
   private toggleTownView() {
@@ -867,7 +872,8 @@ export class SeasonsExpansion {
       month: this.save.month, visited: this.save.visited, firstJourneyDone: this.save.firstJourneyDone,
       defaultDrawCalls: this.defaultDrawCalls,
       camera: this.panorama ? "cinematic" as const : this.g.draw.isOpen ? "drawing" as const
-        : this.talkView ? "conversation" as const : this.viewingTown ? "townView" as const : "follow" as const,
+        : this.talkView ? "conversation" as const : this.viewingTown ? "townView" as const
+          : this.atBusStop ? "busStop" as const : "follow" as const,
       teacher: this.calendarSettings,
       allowedMonths: monthsInSeasons(this.save.teacher.allowedSeasons),
       season: seasonOfMonth(this.save.month), weather: this.save.weather, activity: this.activity,

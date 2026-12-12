@@ -22,6 +22,7 @@ import { TownWeather } from "./weather.ts";
 import type { Character } from "../world/characters.ts";
 import type { DrawnBus } from "../world/town/bus.ts";
 import { ContactShadows } from "./gen/contactShadows.ts";
+import { SpringScenery } from "./spring/world.ts";
 import { addGroundDecor } from "./gen/decor.ts";
 import { buildGroundGeometry } from "./gen/ground.ts";
 
@@ -52,6 +53,8 @@ export class SeasonsTown {
   readonly busStop = new THREE.Group();
   readonly weather: TownWeather;
   readonly lots: HouseLots;
+  /** Spring geography and scenery the story chain drives (`spring/api.ts`). */
+  readonly spring: SpringScenery;
   private readonly assets = new SceneAssets();
   private readonly shadows: ContactShadows;
   private readonly lighting = seasonLighting(this.scene);
@@ -80,6 +83,7 @@ export class SeasonsTown {
     ]);
     this.weather = new TownWeather(this.scene, this.root);
     this.lots = new HouseLots(g, this.root, this.assets);
+    this.spring = new SpringScenery(g);
     // One varied surface (2026-12-11 aesthetic pass): vertex-colour grass shades, worn paths, rolling fields outside.
     this.groundPaint.vertexColors = true;
     this.ground = new THREE.Mesh(this.assets.own(buildGroundGeometry(7)), this.groundPaint);
