@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { renderArt, type Art } from "../../draw/art.ts";
 import type { Season } from "../calendar.ts";
+import { applySeeThrough } from "../gen/seeThrough.ts";
 import { applySnowCover } from "../gen/snowCover.ts";
 import { seasonalSakuraArt, separateSakura } from "../tree.ts";
 import type { SceneAssets } from "../scenery.ts";
@@ -12,10 +13,6 @@ interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: bo
 
 const NORTH = -21.6, SOUTH = -13.4;
 const FALLING = 72, FLOATING = 26, FALLEN = 320;
-/** People a tree can open for at once (the nearest to the camera). */
-const HOLES = 8;
-/** A person's height for the see-through disc, metres. */
-const PERSON = 1.3;
 
 function random(seed: number) {
   let state = seed >>> 0;
@@ -28,20 +25,33 @@ export function grovePlan(shape: RiverShape) {
   const trees: TreeSpot[] = [];
   const add = (x: number, z: number, scale: number) =>
     trees.push({ x, z, scale, lean: (rand() - 0.5) * 0.12, flip: rand() < 0.5, delay: trees.length * 0.17 + rand() * 0.1 });
-  for (const p of shape.bank(NORTH + 0.4, SOUTH - 0.2, 0.35, 2.35)) add(p.x - p.nx * rand() * 0.3, p.z + (rand() - 0.5) * 0.5, 0.92 + rand() * 0.2);
-  for (const p of shape.bank(NORTH + 1.4, SOUTH - 1.4, 4.6, 3.1)) add(p.x + p.nx * (rand() - 0.3) * 0.7, p.z + (rand() - 0.5) * 0.6, 1.0 + rand() * 0.18);
+  // Picnic lawn first (2026-12-13): two blankets on the open strip, and a clearing around them that no trunk
+  // or crown may enter from the river side, so the close, orbit and pull-back cameras see the group.
+  const lawn = shape.bank(NORTH + 2.2, SOUTH - 1.6, 2.35, 0.5);
+  const at = (f: number) => lawn[Math.min(lawn.length - 1, Math.max(0, Math.round(f * (lawn.length - 1))))];
+  const blankets = [at(0.34), at(0.66)].filter(Boolean);
+  const clear = (x: number, z: number, r: number) => blankets.every((b) => Math.hypot(x - b.x, z - b.z) > r);
+  // Front row along the water, framing the river but parted in front of the picnic.
+  for (const p of shape.bank(NORTH + 0.4, SOUTH - 0.2, 0.35, 2.35)) {
+    const x = p.x - p.nx * rand() * 0.3, z = p.z + (rand() - 0.5) * 0.5;
+    if (clear(x, z, 2.9)) add(x, z, 0.92 + rand() * 0.2);
+  }
+  // Behind the picnic: clusters of two or three, the grove's body (seen over the group, never in front).
+  for (const p of shape.bank(NORTH + 0.8, SOUTH - 0.8, 5.0, 2.6)) {
+    const n = 1 + Math.floor(rand() * 3);
+    for (let k = 0; k < n; k++) {
+      const x = p.x + p.nx * (rand() * 1.4) + (rand() - 0.5) * 1.1, z = p.z + (rand() - 0.5) * 1.4;
+      if (clear(x, z, 2.4)) add(x, z, 0.95 + rand() * 0.22);
+    }
+  }
   const [north] = shape.bank(NORTH - 0.8, NORTH + 0.4, 2.6, 0.4);
   if (north) add(north.x, north.z, 1.12);
   const [bridgeSide] = shape.bank(SOUTH + 0.6, SOUTH + 1.6, 2.2, 0.4);
   if (bridgeSide) add(bridgeSide.x, bridgeSide.z, 0.88);
-  // Picnic lawn: the open strip between the rows; benches at the water, facing across.
-  const lawn = shape.bank(NORTH + 2.2, SOUTH - 1.6, 2.35, 0.5);
   const seat = (p: { x: number; z: number; nx: number; nz: number }, back: number, side = 0): Seat => ({
     x: p.x + p.nx * back + p.nz * side, z: p.z + p.nz * back - p.nx * side,
     look: { x: p.x - p.nx * 6, z: p.z - p.nz * 6 }
   });
-  const at = (f: number) => lawn[Math.min(lawn.length - 1, Math.max(0, Math.round(f * (lawn.length - 1))))];
-  const blankets = [at(0.3), at(0.72)].filter(Boolean);
   const picnic: Seat[] = [];
   for (const b of blankets) {
     const centre = { x: b.x, z: b.z };
@@ -69,12 +79,6 @@ export class SakuraGrove {
   private treeMaterial?: THREE.MeshLambertMaterial;
   private treeMap?: THREE.Texture;
   private readonly treePlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  /** Screen discs (pixel x, y, window depth, radius) where a tree in front of a person opens. */
-  private readonly holes = { value: Array.from({ length: HOLES }, () => new THREE.Vector4()) };
-  private readonly holeCount = { value: 0 };
-  private readonly probe = new THREE.Vector3();
-  private readonly eye = new THREE.Vector3();
-  private readonly order: { d: number; p: THREE.Vector3 }[] = [];
   private readonly petals: THREE.InstancedMesh;
   private readonly fallen: THREE.InstancedMesh;
   private readonly floating: THREE.InstancedMesh;
@@ -146,28 +150,78 @@ export class SakuraGrove {
 
   /** One sakura drawing; recoloured per season with the trunk kept (2026-12-11 seasonal sakura). */
   setArt(art: Art, season: Season) {
-    if (art === this.art && season === this.season) return;
+    if (art === this.art && season === this.season && !this.next) return;
     this.art = art;
     this.season = season;
+    this.dropNext();
     this.trees?.removeFromParent();
     this.trees?.dispose();
     this.treeMaterial?.dispose();
     this.treeMap?.dispose();
+    this.dissolve.value = 0;
+    const made = this.makeTrees(art, season, false);
+    this.trees = made.mesh;
+    this.treeMaterial = made.material;
+    this.treeMap = made.map;
+    this.root.add(this.trees);
+    const spring = season === "spring";
+    this.petals.visible = this.floating.visible = this.fallen.visible = spring;
+    (this.fallen.material as THREE.MeshLambertMaterial).opacity = 0.85;
+    this.updateTrees();
+  }
+
+  /**
+   * The seasonal time-lapse (2026-12-13): the same drawing in the next season's colours dissolves in over the
+   * current one (an ordered dither, no transparency sorting); petals thin out. t = 1 is fully `season`.
+   */
+  blendTo(season: Season, t: number) {
+    if (!this.art || !this.trees) return;
+    if (!this.next || this.next.season !== season) {
+      this.dropNext();
+      const made = this.makeTrees(this.art, season, true);
+      this.next = { season, ...made };
+      this.root.add(made.mesh);
+      made.mesh.instanceMatrix.copy(this.trees.instanceMatrix);
+      for (let i = 0; i < made.mesh.count; i++) {
+        if (this.trees.instanceColor) { this.trees.getColorAt(i, this.colour); made.mesh.setColorAt(i, this.colour); }
+      }
+    }
+    this.dissolve.value = THREE.MathUtils.clamp(t, 0, 1);
+    const fading = this.season === "spring" ? 1 - this.dissolve.value : 1;
+    (this.fallen.material as THREE.MeshLambertMaterial).opacity = 0.85 * fading;
+    this.petalFade = fading;
+  }
+
+  private next: { season: Season; mesh: THREE.InstancedMesh; material: THREE.MeshLambertMaterial; map: THREE.Texture } | null = null;
+  private readonly dissolve = { value: 0 };
+  private petalFade = 1;
+
+  private dropNext() {
+    if (!this.next) return;
+    this.next.mesh.removeFromParent();
+    this.next.mesh.dispose();
+    this.next.material.dispose();
+    this.next.map.dispose();
+    this.next = null;
+    this.petalFade = 1;
+  }
+
+  private makeTrees(art: Art, season: Season, incoming: boolean) {
     const drawn = season === "spring" ? art : seasonalSakuraArt(separateSakura(art), season).art;
     const { canvas, aspect } = renderArt(drawn, 384);
-    this.aspect = aspect;
-    this.height = Math.min(3.4, 3.8 / aspect);
-    this.treeMap = new THREE.CanvasTexture(canvas);
-    this.treeMap.colorSpace = THREE.SRGBColorSpace;
-    this.treeMaterial = applySnowCover(new THREE.MeshLambertMaterial({ map: this.treeMap, alphaTest: 0.22, side: THREE.DoubleSide }));
-    const material = this.treeMaterial;
+    if (!incoming) {
+      this.aspect = aspect;
+      this.height = Math.min(3.4, 3.8 / aspect);
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const material = applySnowCover(new THREE.MeshLambertMaterial({ map, alphaTest: 0.22, side: THREE.DoubleSide }));
     const compile = material.onBeforeCompile;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.uGroveTime = this.windTime;
       shader.uniforms.uGroveWind = this.windStrength;
-      shader.uniforms.uHoles = this.holes;
-      shader.uniforms.uHoleCount = this.holeCount;
+      shader.uniforms.uDissolve = this.dissolve;
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nuniform float uGroveTime;\nuniform float uGroveWind;")
         .replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -177,40 +231,30 @@ export class SakuraGrove {
           transformed.x += crown * (0.018 + uGroveWind * 0.06) * sin(uGroveTime * 1.3 + base.x * 0.7 + base.z * 0.4);`);
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>
-          uniform vec4 uHoles[${HOLES}];
-          uniform int uHoleCount;
-          // Ordered 4x4 threshold: an even screen-door rim instead of noise.
-          float groveBayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
-          float groveBayer4(vec2 a) { return groveBayer2(0.5 * a) * 0.25 + groveBayer2(a); }`)
+          uniform float uDissolve;
+          float groveB2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+          float groveB4(vec2 a) { return groveB2(0.5 * a) * 0.25 + groveB2(a); }`)
         .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
-          // Where this tree stands in front of someone, it opens in a soft disc around them.
-          for (int i = 0; i < ${HOLES}; i++) {
-            if (i >= uHoleCount) break;
-            vec4 hole = uHoles[i];
-            if (gl_FragCoord.z >= hole.z) continue;
-            vec2 d = (gl_FragCoord.xy - hole.xy) / vec2(hole.w * 0.78, hole.w);
-            float r = length(d);
-            if (r < 1.0 && groveBayer4(gl_FragCoord.xy) + 0.03125 > smoothstep(0.62, 1.0, r)) discard;
-          }`);
+          // Seasonal dissolve: the outgoing look keeps the fragments above the threshold, the incoming one the rest.
+          float groveCut = groveB4(gl_FragCoord.xy) + 0.03125;
+          if (${incoming ? "groveCut > uDissolve" : "groveCut <= uDissolve"}) discard;`);
     };
     const key = material.customProgramCacheKey;
-    material.customProgramCacheKey = () => `${key.call(material)}|seasons-grove`;
-    this.trees = new THREE.InstancedMesh(this.treePlane, material, this.plan.trees.length * 2);
-    this.trees.name = "seasons-sakura-trees";
-    this.trees.frustumCulled = false;
-    this.root.add(this.trees);
-    const spring = season === "spring";
-    this.petals.visible = this.floating.visible = this.fallen.visible = spring;
-    this.updateTrees();
+    material.customProgramCacheKey = () => `${key.call(material)}|seasons-grove|${incoming ? "in" : "out"}`;
+    // Crowns open fully where they hide someone (shared camera see-through, 2026-12-13).
+    applySeeThrough(material, 1);
+    const mesh = new THREE.InstancedMesh(this.treePlane, material, this.plan.trees.length * 2);
+    mesh.name = incoming ? "seasons-sakura-trees-next" : "seasons-sakura-trees";
+    mesh.frustumCulled = false;
+    return { mesh, material, map };
   }
 
   grow() { this.growth = 0; this.updateTrees(); }
   get growing() { return this.growth < 3.5; }
 
-  update(dt: number, camera: THREE.Camera, viewport: THREE.Vector2, people: readonly THREE.Vector3[], wind: number) {
+  update(dt: number, wind: number) {
     this.time += dt;
     if (this.growth < 3.5) { this.growth += dt; this.updateTrees(); }
-    if (this.trees) this.updateHoles(camera, viewport, people);
     if (!this.petals.visible) return;
     const blooming = THREE.MathUtils.clamp((this.growth - 1.6) / 1.5, 0, 1);
     const drift = 0.12 + wind * 0.9;
@@ -223,7 +267,7 @@ export class SakuraGrove {
       const flutter = Math.sin(this.time * 1.7 + i) * 0.14;
       this.dummy.position.set(this.petalState[k] + flutter, this.petalState[k + 1], this.petalState[k + 2] + Math.cos(this.time + i) * 0.06);
       this.dummy.rotation.set(this.petalState[k + 3], i * 0.8, this.petalState[k + 3] * 0.6);
-      const size = (0.75 + (i % 4) * 0.15) * blooming;
+      const size = (0.75 + (i % 4) * 0.15) * blooming * this.petalFade;
       this.dummy.scale.set(size, size * 0.66, size);
       this.dummy.updateMatrix();
       this.petals.setMatrixAt(i, this.dummy.matrix);
@@ -237,36 +281,11 @@ export class SakuraGrove {
       const across = this.floatState[k + 1] * p.width * 0.4;
       this.dummy.position.set(p.x + p.nx * across, -0.185, p.z + p.nz * across);
       this.dummy.rotation.set(-Math.PI / 2, 0, this.floatState[k + 2] + this.time * 0.3);
-      this.dummy.scale.setScalar(blooming);
+      this.dummy.scale.setScalar(Math.max(0.0001, blooming * this.petalFade));
       this.dummy.updateMatrix();
       this.floating.setMatrixAt(i, this.dummy.matrix);
     }
     this.floating.instanceMatrix.needsUpdate = true;
-  }
-
-  /**
-   * Instead of dissolving whole trees (2026-12-12: the dithered fade read as noise and emptied the
-   * grove), each person in view gets a screen disc; a tree fragment nearer the camera than that
-   * person inside the disc is cut away, so only the part of a crown that hides someone opens.
-   */
-  private updateHoles(camera: THREE.Camera, viewport: THREE.Vector2, people: readonly THREE.Vector3[]) {
-    camera.updateMatrixWorld();
-    const eye = camera.getWorldPosition(this.eye);
-    this.order.length = 0;
-    for (const p of people) this.order.push({ d: eye.distanceToSquared(p), p });
-    this.order.sort((a, b) => a.d - b.d);
-    let n = 0;
-    for (const { p } of this.order) {
-      if (n >= HOLES) break;
-      const feet = this.probe.set(p.x, p.y, p.z).project(camera);
-      const fy = feet.y;
-      const centre = this.probe.set(p.x, p.y + PERSON * 0.5, p.z).project(camera);
-      if (centre.z <= -1 || centre.z >= 1 || Math.abs(centre.x) > 1.3 || Math.abs(centre.y) > 1.3) continue;
-      const half = Math.abs(centre.y - fy) * 0.5 * viewport.y;
-      this.holes.value[n++].set((centre.x * 0.5 + 0.5) * viewport.x, (centre.y * 0.5 + 0.5) * viewport.y,
-        centre.z * 0.5 + 0.5, Math.max(12, half * 1.35));
-    }
-    this.holeCount.value = n;
   }
 
   private updateTrees() {
@@ -292,6 +311,7 @@ export class SakuraGrove {
   }
 
   dispose() {
+    this.dropNext();
     this.root.removeFromParent();
     this.trees?.dispose();
     this.treeMaterial?.dispose();

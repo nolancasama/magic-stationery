@@ -103,26 +103,67 @@ export class Farm {
     this.layout();
   }
 
-  /** Feeder channels from the river to the head of each bed (visible once the river exists). */
+  /**
+   * Feeder channels from the river to the head of each bed, dug (dry) once the river exists; `setIrrigation`
+   * lets the water run in from the river (2026-12-13: the river's purpose, instead of asking for rain).
+   */
   setRiver(shape: RiverShape | null) {
-    this.watered = !!shape;
+    this.watered = !!shape && this.flow >= 1;
     this.irrigation?.removeFromParent();
     this.irrigation = undefined;
+    for (const run of this.runs) run.mesh.removeFromParent();
+    this.runs.length = 0;
     if (shape) {
       const channel = new Parts();
       const head = BED_X0 - 0.35;
       const near = shape.nearest(head - 3, BEDS[1], 8);
       const bankX = near ? near.point.x - near.point.nx * (near.point.width / 2 + 0.2) : head - 2;
-      channel.box(Math.max(0.2, head - bankX), 0.03, 0.22, "#4d8f9a", { p: [(head + bankX) / 2, 0.012, BEDS[1]] });
-      channel.box(0.22, 0.03, BEDS[2] - BEDS[0] + 0.3, "#4d8f9a", { p: [head, 0.013, BEDS[1]] });
-      for (const z of BEDS) channel.box(0.3, 0.03, 0.12, "#4d8f9a", { p: [head + 0.15, 0.014, z] });
-      for (const side of [-1, 1]) channel.box(Math.max(0.2, head - bankX), 0.05, 0.05, "#8a8980", { p: [(head + bankX) / 2, 0.02, BEDS[1] + side * 0.14] });
-      this.irrigation = channel.mesh(this.assets.own(new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#0d2226" })));
+      const length = Math.max(0.2, head - bankX), span = BEDS[2] - BEDS[0] + 0.3;
+      // The dug bed of each channel and its stone edging.
+      channel.box(length, 0.02, 0.26, "#6b5240", { p: [(head + bankX) / 2, 0.008, BEDS[1]] });
+      channel.box(0.26, 0.02, span, "#6b5240", { p: [head, 0.009, BEDS[1]] });
+      for (const z of BEDS) channel.box(0.32, 0.02, 0.15, "#6b5240", { p: [head + 0.15, 0.01, z] });
+      for (const side of [-1, 1]) channel.box(length, 0.05, 0.05, "#8a8980", { p: [(head + bankX) / 2, 0.02, BEDS[1] + side * 0.15] });
+      this.irrigation = channel.mesh(this.assets.own(new THREE.MeshLambertMaterial({ vertexColors: true })));
       this.assets.own(this.irrigation.geometry);
       this.irrigation.name = "seasons-farm-irrigation";
       this.root.add(this.irrigation);
+      // Water, in the order it flows: from the river along the feeder, down the header, into each bed.
+      const water = this.assets.own(new THREE.MeshLambertMaterial({ color: "#4d93a6", emissive: "#12343c" }));
+      const box = this.assets.own(new THREE.BoxGeometry(1, 0.025, 1));
+      const add = (from: [number, number], to: [number, number], width: number, y: number) => {
+        const mesh = new THREE.Mesh(box, water);
+        mesh.name = "seasons-farm-irrigation-water";
+        this.root.add(mesh);
+        this.runs.push({ mesh, from, to, width, y });
+      };
+      add([bankX, BEDS[1]], [head, BEDS[1]], 0.18, 0.02);
+      add([head, BEDS[1]], [head, BEDS[0] - 0.15], 0.18, 0.021);
+      add([head, BEDS[1]], [head, BEDS[2] + 0.15], 0.18, 0.021);
+      for (const z of BEDS) add([head, z], [head + 0.3, z], 0.1, 0.022);
     }
+    this.setIrrigation(this.flow);
     this.layout();
+  }
+
+  private flow = 0;
+  private readonly runs: { mesh: THREE.Mesh; from: [number, number]; to: [number, number]; width: number; y: number }[] = [];
+
+  /** 0 dry channels … 1 water at every bed (the feeder fills first, then the header, then the beds). */
+  setIrrigation(t: number) {
+    this.flow = THREE.MathUtils.clamp(t, 0, 1);
+    const stage = (from: number, to: number) => THREE.MathUtils.clamp((this.flow - from) / (to - from), 0, 1);
+    this.runs.forEach((run, i) => {
+      const k = i === 0 ? stage(0, 0.5) : i < 3 ? stage(0.5, 0.75) : stage(0.75, 1);
+      const [ax, az] = run.from, [bx, bz] = run.to;
+      const len = Math.hypot(bx - ax, bz - az) * k;
+      run.mesh.visible = k > 0.001;
+      run.mesh.position.set(ax + (bx - ax) * k / 2, run.y, az + (bz - az) * k / 2);
+      run.mesh.rotation.y = -Math.atan2(bz - az, bx - ax);
+      run.mesh.scale.set(Math.max(0.001, len), 1, run.width);
+    });
+    const watered = this.flow >= 1 && !!this.irrigation;
+    if (watered !== this.watered) { this.watered = watered; this.layout(); }
   }
 
   setStrawberries(art: Art | null, growth: number, picked: number) {

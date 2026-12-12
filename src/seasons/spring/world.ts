@@ -5,6 +5,7 @@ import type { Capsule, NavMap } from "../../world/nav.ts";
 import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
 import { carveGround, repaintPaths } from "../gen/ground.ts";
+import type { Subject } from "../gen/seeThrough.ts";
 import * as L from "../layout.ts";
 import type { HouseLots } from "../lots.ts";
 import type { SeasonsSave } from "../save.ts";
@@ -18,11 +19,14 @@ import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
 import { Picnic } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape } from "./river.ts";
+import { StrawberryBasket } from "./basket.ts";
 import { BridgeDeck } from "./deck.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
 import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+/** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
+const FINALE_PANORAMA: View = { pos: v(-11, 15.5, 9), look: v(3, 0.5, -12) };
 const seat = (x: number, z: number, lx: number, lz: number): Seat => ({ x, z, look: { x: lx, z: lz } });
 
 /** What the town gives the spring scenery. */
@@ -51,7 +55,6 @@ export class SpringScenery implements SpringWorld {
   private river: RiverView | null = null;
   private bridge: BridgeView | BridgeDeck | null = null;
   private grove: SakuraGrove | null = null;
-  private readonly viewport = new THREE.Vector2();
   private readonly farm: Farm;
   private picnic: Picnic | null = null;
   private picnicItems: PicnicItem[] | null = null;
@@ -65,6 +68,7 @@ export class SpringScenery implements SpringWorld {
   private strawberries = { art: null as Art | null, growth: 0, picked: 0 };
   private irrigation = 0;
   private basket: { holder: "character" | "picnic" | null; count: number } = { holder: null, count: 0 };
+  private basketView: StrawberryBasket | null = null;
 
   constructor(private readonly g: Game, private readonly host: SpringHost) {
     this.farm = new Farm(host.assets);
@@ -188,27 +192,62 @@ export class SpringScenery implements SpringWorld {
     this.farm.setStrawberries(this.season === "spring" ? art : null, growth, picked);
   }
 
-  /** Interim (2026-12-13 freeze): state only; the channels land with the farm visuals. */
-  setIrrigation(t: number) { this.irrigation = THREE.MathUtils.clamp(t, 0, 1); }
-
-  /** Interim (2026-12-13 freeze): state only; the basket mesh lands with the farm visuals. */
-  setBasket(holder: Character | "picnic" | null, count: number, art: Art | null) {
-    this.basket = { holder: holder === "picnic" ? "picnic" : holder ? "character" : null, count: count > 0 && art ? count : 0 };
+  setIrrigation(t: number) {
+    this.irrigation = THREE.MathUtils.clamp(t, 0, 1);
+    this.farm.setIrrigation(this.irrigation);
   }
 
+  setBasket(holder: Character | "picnic" | null, count: number, art: Art | null) {
+    this.basket = { holder: holder === "picnic" ? "picnic" : holder ? "character" : null, count: count > 0 && art ? count : 0 };
+    const basket = this.basketView ??= new StrawberryBasket(this.host.assets);
+    basket.group.removeFromParent();
+    basket.set(holder ? count : 0, art);
+    if (!holder || !count || !art) return;
+    if (holder === "picnic") {
+      const plan = this.grove?.plan ?? grovePlan(this.shape ?? new RiverShape(defaultRiverParams()));
+      const b = plan.blankets[0] ?? { x: -0.5, z: -16, angle: 0 };
+      basket.group.position.set(b.x + 0.35, 0.02, b.z + 0.25);
+      basket.group.rotation.set(0, 0, 0);
+      basket.group.scale.setScalar(1.1);
+      this.host.root.add(basket.group);
+    } else {
+      // Carried by the handle, hanging just below the right hand.
+      basket.group.position.set(0, -0.17, 0.02);
+      basket.group.rotation.set(0, 0, 0);
+      basket.group.scale.setScalar(1);
+      holder.hand.add(basket.group);
+    }
+  }
+
+  /**
+   * The finale (2026-12-13): a low orbit from the river side over the picnic clearing (trees behind the group),
+   * then one pull back and up to the town panorama: grove and picnic in front, the river and the child's bridge,
+   * the houses and the farm beyond, the hills behind. One continuous path, no cuts.
+   */
   finaleViews(): FinaleViews {
-    const views = this.views, shape = this.shape ?? new RiverShape(defaultRiverParams());
+    const shape = this.shape ?? new RiverShape(defaultRiverParams());
     const plan = this.grove?.plan ?? grovePlan(shape);
-    const centre = plan.blankets[0] ?? { x: -0.5, z: -16 };
+    const blankets = plan.blankets.length ? plan.blankets : [{ x: -0.5, z: -16 }];
+    const centre = blankets.reduce((a, b) => ({ x: a.x + b.x / blankets.length, z: a.z + b.z / blankets.length }), { x: 0, z: 0 });
+    const near = shape.nearest(centre.x, centre.z, 12);
+    // From the centre toward the river (the open side of the clearing).
+    const out = near ? { x: -near.point.nx, z: -near.point.nz } : { x: 1, z: 0 };
+    const base = Math.atan2(out.x, out.z);
     const orbit = (t: number): View => {
-      const a = -0.5 + t * 0.9, r = 4.6;
-      return { pos: v(centre.x - Math.sin(a) * r, 2.2, centre.z + Math.cos(a) * r), look: v(centre.x, 0.6, centre.z) };
+      const a = base + 0.55 - t * 1.0, r = 5.4 - Math.sin(t * Math.PI) * 0.5;
+      return { pos: v(centre.x + Math.sin(a) * r, 2.15 + t * 0.35, centre.z + Math.cos(a) * r), look: v(centre.x, 0.62, centre.z) };
     };
+    const final = FINALE_PANORAMA;
+    const from = orbit(1);
+    const pos = new THREE.Vector3(), look = new THREE.Vector3();
     return {
       orbit,
       pull: (t) => {
-        const a = orbit(1), b = views.panorama, k = t * t * (3 - 2 * t);
-        return { pos: a.pos.clone().lerp(b.pos, k), look: a.look.clone().lerp(b.look, k) };
+        const k = t * t * (3 - 2 * t), lift = t * t;
+        pos.lerpVectors(from.pos, final.pos, k);
+        pos.y = from.pos.y + (final.pos.y - from.pos.y) * lift;
+        look.lerpVectors(from.look, final.look, k);
+        return { pos: pos.clone(), look: look.clone() };
       }
     };
   }
@@ -238,6 +277,11 @@ export class SpringScenery implements SpringWorld {
     this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
     if (season !== "spring") this.picnic?.set(null);
     else this.picnic?.set(this.picnicItems);
+  }
+
+  /** Time-lapse look between seasons (the grove's colours, the petals); t = 1 is fully `to`. */
+  blendSeason(to: Season, t: number) {
+    this.grove?.blendTo(to, t);
   }
 
   setSeason(season: Season) {
@@ -312,11 +356,27 @@ export class SpringScenery implements SpringWorld {
     };
   }
 
-  update(dt: number, people: readonly THREE.Vector3[], wind: number) {
+  update(dt: number, wind: number) {
     this.flowTime.value += dt;
-    const { camera, renderer } = this.g.engine;
-    this.grove?.update(dt, camera, renderer.getDrawingBufferSize(this.viewport), people, wind);
+    this.grove?.update(dt, wind);
+    this.basketView?.face(this.g.engine.camera);
   }
+
+  /** Things the camera keeps in sight besides people: the picnic blankets and their food while set. */
+  subjects(): { key: object; at: Subject }[] {
+    if (!this.picnic || !this.picnicItems?.length || this.season !== "spring") return [];
+    return this.picnicSubjects;
+  }
+
+  private get picnicSubjects() {
+    const plan = this.grove?.plan;
+    if (!plan) return [];
+    if (this.picnicKeys.length !== plan.blankets.length) {
+      this.picnicKeys = plan.blankets.map((b) => ({ key: b, at: { x: b.x, y: 0, z: b.z, height: 0.7 } }));
+    }
+    return this.picnicKeys;
+  }
+  private picnicKeys: { key: object; at: Subject }[] = [];
 
   state() {
     return {

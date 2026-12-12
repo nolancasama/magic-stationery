@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applySeeThrough } from "./seeThrough.ts";
 import type { Art } from "../../draw/art.ts";
 import { Parts } from "../../world/parts.ts";
 import type { SceneAssets } from "../scenery.ts";
@@ -60,11 +61,11 @@ function addGroves(root: THREE.Group, assets: SceneAssets) {
       }
     }
   }
-  const stems = wood.mesh(assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true }))));
+  const stems = wood.mesh(assets.own(applySeeThrough(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.5)));
   assets.own(stems.geometry);
   stems.name = "seasons-grove-branches";
 
-  const foliageMaterial = assets.own(applySnowCover(new THREE.MeshLambertMaterial()));
+  const foliageMaterial = assets.own(applySeeThrough(applySnowCover(new THREE.MeshLambertMaterial()), 1));
   const broadleaf = assets.own(new THREE.InstancedMesh(assets.own(new THREE.IcosahedronGeometry(1, 1)), foliageMaterial, PLANTS.length * 3));
   const needles = assets.own(new THREE.InstancedMesh(assets.own(new THREE.ConeGeometry(1, 1, 7)), foliageMaterial, PLANTS.length * 2));
   broadleaf.name = "seasons-grove-leaves";

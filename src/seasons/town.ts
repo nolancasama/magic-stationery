@@ -10,6 +10,7 @@ import type { Season } from "./calendar.ts";
 import type { HouseModel } from "./gen/house.ts";
 import { buildMountain, buildRidge, type Ridge } from "./gen/mountain.ts";
 import { SEASON_PALETTE } from "./gen/season.ts";
+import { applySeeThrough, SeeThroughDiscs, type Subject } from "./gen/seeThrough.ts";
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
 import { HouseLots } from "./lots.ts";
@@ -68,7 +69,7 @@ export class SeasonsTown {
   private readonly parkPaint = applySnowCover(this.colored());
   private readonly windTime = { value: 0 };
   private readonly windStrength = { value: 0 };
-  private readonly foliagePaint = this.sway(applySnowCover(this.colored()));
+  private readonly foliagePaint = applySeeThrough(this.sway(applySnowCover(this.colored())), 1);
   private readonly seedlingPaint = applySnowCover(this.colored());
   private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ridges: (LandRidge | undefined)[] = [];
@@ -81,7 +82,10 @@ export class SeasonsTown {
   private readonly onDeck = new Set<Character>();
   private lastFrame = performance.now();
 
+  private readonly engine: Game["engine"];
+
   constructor(g: Game) {
+    this.engine = g.engine;
     this.root.name = "four-seasons-town";
     this.scene.add(this.root);
     addSky(this.root, this.assets, [
@@ -127,10 +131,15 @@ export class SeasonsTown {
     this.updateGeneratorSeason(snowUniform.value);
   }
 
+  private readonly seeThrough = new SeeThroughDiscs();
+  private readonly subjects: { key: object; at: Subject }[] = [];
+  private readonly viewport = new THREE.Vector2();
+
   /** A landscape activity holds the camera here (the controller's follow camera yields to it). */
   cameraHold: View | null = null;
   private blend: { from: Season; to: Season; t: number } | null = null;
   private lapse: number | null = null;
+  private sunLight: THREE.DirectionalLight | null = null;
 
   /**
    * The seasonal time-lapse (2026-12-13): the land eases from one season's look to the next (`t` 0…1) without
@@ -147,10 +156,16 @@ export class SeasonsTown {
     const a = SEASON_PALETTE[from], b = SEASON_PALETTE[to];
     this.parkPaint.color.set(a.grass).lerp(BLEND_COLOUR.set(b.grass), t);
     this.foliagePaint.color.set(a.grass).lerp(BLEND_COLOUR.set(b.grass), t);
+    this.spring.blendSeason(to, t);
   }
 
   /** Fast days during the time-lapse: `phase` counts days (fraction = time of day); null restores normal light. */
-  timeLapse(phase: number | null) { this.lapse = phase; }
+  timeLapse(phase: number | null) {
+    if (phase !== null && this.lapse === null) this.sunX = this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight)?.position.x ?? null;
+    if (phase === null && this.sunX !== null && this.sunLight) this.sunLight.position.x = this.sunX;
+    this.lapse = phase;
+  }
+  private sunX: number | null = null;
 
   get lapsePhase() { return this.lapse; }
 
@@ -170,7 +185,14 @@ export class SeasonsTown {
     }
     const dt = Math.min(0.1, (performance.now() - this.lastFrame) / 1000);
     this.lastFrame = performance.now();
-    this.spring.update(dt, this.people, this.wind);
+    this.spring.update(dt, this.wind);
+    // Camera see-through: everyone in view, plus the picnic while it is laid out.
+    this.subjects.length = 0;
+    for (const c of characters) {
+      if (c.root.parent && c.root.visible) this.subjects.push({ key: c, at: { x: c.root.position.x, y: c.root.position.y, z: c.root.position.z, height: 1.3 * (c.look.scale ?? 1) } });
+    }
+    this.subjects.push(...this.spring.subjects());
+    this.seeThrough.update(dt, this.engine.camera, this.engine.renderer.getDrawingBufferSize(this.viewport), this.subjects);
     for (const c of characters) this.shadows.character(c.root, 0.62 * (c.look.scale ?? 1), 0.5 * (c.look.scale ?? 1));
     this.shadows.bus(this.scene, bus);
     for (const { home, x, z } of this.lots.slots) if (home) this.shadows.add(x, z, home.model.size.w * 1.18, home.model.size.d * 1.25);
@@ -187,6 +209,15 @@ export class SeasonsTown {
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
     this.lighting.applyWeather();
+    if (this.lapse !== null) {
+      // A handful of gentle, slow sun arcs (about one every two seconds; no dark nights, nothing flashes).
+      const day = (this.lapse * 0.05) % 1, arc = Math.sin(Math.PI * day);
+      const sun = this.sunLight ??= this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight) ?? null;
+      if (sun) {
+        sun.intensity *= 0.6 + 0.4 * arc;
+        sun.position.x = -30 + 60 * day;
+      }
+    }
     this.decor.update();
     const mountain = this.winterMountain;
     if (mountain && mountain.rise < 1) {

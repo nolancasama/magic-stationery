@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { applySeeThroughTree } from "./gen/seeThrough.ts";
 import type { Game } from "../game/game.ts";
 import { animSpeed, ease } from "../world/tween.ts";
 import { buildHouse, type HouseModel } from "./gen/house.ts";
@@ -182,6 +183,8 @@ export class HouseLots {
           for (const material of Array.isArray(object.material) ? object.material : [object.material]) applySnowCover(material);
         }
       });
+      // A house hiding someone opens around them, keeping a fifth of its fragments so its shape still reads.
+      applySeeThroughTree(model.group, 0.8);
       this.root.add(model.group);
       const front = model.group.localToWorld(model.navFront.clone());
       const inside = model.group.localToWorld(model.navInside.clone());
