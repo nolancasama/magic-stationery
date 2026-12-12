@@ -46,3 +46,9 @@ export const SEASON_PHRASES = SEASONS.map(seasonPhrase);
 export function monthsInSeasons(seasons: readonly Season[]): Month[] {
   return MONTHS.filter((month) => seasons.includes(seasonOfMonth(month)));
 }
+
+/** The first unfinished season opens along with every season already completed. */
+export function yearOneSeasons(complete: (season: Season) => boolean): Season[] {
+  const firstUnfinished = SEASONS.findIndex((season) => !complete(season));
+  return firstUnfinished < 0 ? [...SEASONS] : SEASONS.slice(0, firstUnfinished + 1);
+}

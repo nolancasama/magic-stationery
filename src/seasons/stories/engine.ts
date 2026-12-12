@@ -64,7 +64,7 @@ export class StoryEngine {
       },
       persist: () => o.persist(),
       requestWeather: (kind, request) => o.requestWeather(kind, request),
-      cinematic: (views, hold) => o.cinematic(views, hold),
+      cinematic: (views, hold, action) => action ? o.cinematic(views, hold, action) : o.cinematic(views, hold),
       setWeather: (kind) => o.setWeather(kind)
     };
   }
@@ -76,7 +76,7 @@ export class StoryEngine {
   }
 
   roots(): Object3D[] {
-    return [...this.residents.values()].filter((resident) => resident.active && !resident.def.interactFromScenery)
+    return [...this.residents.values()].filter((resident) => resident.active && resident.root.visible && !resident.def.interactFromScenery)
       .map((resident) => resident.root);
   }
 
@@ -86,7 +86,9 @@ export class StoryEngine {
 
   hit(object: Object3D): string | null {
     for (let node: Object3D | null = object; node; node = node.parent) {
-      for (const [id, resident] of this.residents) if (resident.active && !resident.def.interactFromScenery && node === resident.root) return id;
+      for (const [id, resident] of this.residents) {
+        if (resident.active && resident.root.visible && !resident.def.interactFromScenery && node === resident.root) return id;
+      }
     }
     return null;
   }
@@ -102,7 +104,8 @@ export class StoryEngine {
         const available = story.available(ctx);
         for (const def of story.residents) {
           const resident = this.residents.get(def.id)!;
-          const active = available && (!def.seasons || def.seasons.includes(ctx.season));
+          const active = available && (!def.seasons || def.seasons.includes(ctx.season))
+            && (story.residentActive?.(ctx, def.id) ?? true);
           if (active && !resident.active) this.options.town.scene.add(resident.root);
           if (!active && resident.active) { resident.character.stop(); resident.root.removeFromParent(); }
           resident.active = active;
@@ -118,13 +121,14 @@ export class StoryEngine {
       if (!story.available(ctx)) continue;
       const id = story.marker(ctx);
       const resident = id ? this.residents.get(id) : null;
-      if (!resident?.active || resident.story !== story) continue;
-      markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character, name: resident.def.name, request: resident.def.request });
+      if (!resident?.active) continue;
+      markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character,
+        name: resident.def.name, request: story.request?.(ctx) ?? resident.def.request });
     }
     return markers;
   }
 
-  async run(residentId: string) {
+  async run(residentId: string, storyId?: string) {
     const resident = this.residents.get(residentId);
     if (!resident?.active || this.interacting) return;
     this.interacting = residentId;
@@ -132,7 +136,8 @@ export class StoryEngine {
       resident.character.stop();
       resident.character.holdPosition = true;
     }
-    try { await resident.story.run(this.contexts.get(resident.story.id)!, residentId); }
+    const story = this.stories.find((entry) => entry.id === storyId) ?? resident.story;
+    try { await story.run(this.contexts.get(story.id)!, residentId); }
     finally {
       resident.character.holdPosition = false;
       this.interacting = null;
@@ -179,7 +184,7 @@ export class StoryEngine {
       const resident = marker ? this.residents.get(marker) : null;
       const progress = this.options.save().stories[story.id];
       return { id: story.id, stage: progress?.stage ?? "start", done: progress?.done ?? false,
-        marker: resident?.active && resident.story === story ? marker : null };
+        marker: resident?.active ? marker : null };
     });
   }
 

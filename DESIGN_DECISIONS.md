@@ -2005,3 +2005,25 @@ via the worker router, in separate worktrees with frozen interfaces (`src/season
 - Worker S: spring story chain (farmer → river → bridge → arrivals → signs/houses → sakura → strawberries + rain →
   hungry resident → hanami rain/sun → picnic → minigame → Cal), save migration, sequential calendar, tests.
 - Worker M: eating minigame (2D overlay), food map, read-only original-save imports, tests.
+
+### Implementation notes — spring story chain
+
+- One saved `spring` story advances from arrival through river, bridge, arrivals, houses, sakura, strawberries,
+  hungry, hanami-rain, picnic, minigame, closing and complete. Haru has the first request. Emi and Ren arrive
+  together and commission lots 1 and 2 in order. Lots 3 and 4 become optional commissions after Cal's closing.
+  Nori's wind request is winter-only. Kai's winter story keeps its debug access.
+- A drawing is saved when it is accepted. Bridge crossing, strawberry growth and harvest, hanami weather and
+  the minigame have checkpoints. On re-entry the SpringWorld API restores permanent creations before residents
+  are placed. The bridge refits from its saved drawing on restoration, as the API takes art and returns the rise.
+  Spring strawberries and picnic dishes are removed for other seasons and brought back on return.
+- Cal's default first visit uses the current spring month, with March as the fallback for other dates.
+  Year-one travel opens summer after the closing lesson. Explicit debug calendar settings override this sequence.
+  The expansion writes `ms.seasons.v1`. Original-town bus and food art are read from their existing save.
+- Migration starts old hanami and housing saves at arrival. Earlier house designs move to reusable drafts in
+  the same save and can open directly at the house preview if they fit. Legacy sakura can be reused for the
+  grove, and saved weather drawings use the existing reuse prompt.
+- The story runs against the frozen spring and eating game interfaces. Overhead map alignment, bridge terrain
+  and navigation, sign art, food imports and the eating overlay are supplied by the corresponding slices.
+  The resident seats provide a position and look target, so bench seating uses a 0.42 m seat height.
+  The controller can observe the stages, current marker, residents, growth, harvest and picnic through
+  `window.__ms.state().seasons.stories` and `window.__ms.state().seasons.spring`.

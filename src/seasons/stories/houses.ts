@@ -2,11 +2,11 @@ import { shopMenu } from "../../game/toys/shopMenu.ts";
 import { townDrawSpot } from "../../game/town/common.ts";
 import type { Character } from "../../world/characters.ts";
 import { animSpeed } from "../../world/tween.ts";
-import { HOUSE_LOTS } from "../layout.ts";
 import type { HouseLot } from "../lots.ts";
 import type { HouseDesign } from "../save.ts";
 import { HOUSE_STORY_IDS } from "./ids.ts";
-import type { Story } from "./types.ts";
+import { springStage, SPRING_STAGES } from "./spring/progress.ts";
+import type { Story, StoryContext } from "./types.ts";
 
 const RESIDENTS = [
   { name: "Emi", hair: "#493229", shirt: "#da7666", hairStyle: "bob", pitch: 1.14 },
@@ -20,6 +20,19 @@ interface HomeLife {
   moveIn: boolean;
   idle: number;
   finish?: () => void;
+}
+
+export function nextHouse(ctx: StoryContext) {
+  return ctx.town.lots.slots.slice(0, 2).findIndex((lot) => !lot.home);
+}
+
+function requesting(ctx: StoryContext, index: number) {
+  const stage = springStage(ctx.save.stories.spring);
+  return ctx.season === "spring" && (index < 2 ? stage === "houses" && index === nextHouse(ctx) : stage === "complete");
+}
+
+function houseWaitingSpot(lot: HouseLot) {
+  return { x: lot.approach.x - 0.94, z: lot.approach.z + 0.42 };
 }
 
 function reached(character: Character, target: { x: number; z: number }) {
@@ -41,22 +54,33 @@ function finishOutside(lot: HouseLot, character: Character, life: HomeLife) {
 
 export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): Story => {
   const { name, hair, shirt, hairStyle, pitch } = RESIDENTS[index];
-  const bounds = HOUSE_LOTS[index];
   const speaker = `guest:${id}` as const;
   const lives = new WeakMap<Character, HomeLife>();
   return {
     id,
     residents: [{ id, name, voice: { pitch, rate: 0.91 },
       look: { skin: "#efc4a0", hair, hairStyle, shirt, legs: "#566479", shoes: "#5d4742" },
-      home: { x: (bounds.minX + bounds.maxX) / 2 - 0.9, z: bounds.maxZ + 0.1 },
-      stroll: false, interactFromScenery: true }],
+      home: { x: 0, z: 0 },
+      stroll: false, interactFromScenery: index >= 2 }],
     available: () => true,
+    residentActive: (ctx) => !!ctx.town.lots.slots[index].home || (ctx.season === "spring" && (index < 2
+      ? SPRING_STAGES.indexOf(springStage(ctx.save.stories.spring)) >= SPRING_STAGES.indexOf("arrivals")
+      : requesting(ctx, index))),
     marker: () => null,
 
     sync(ctx) {
       const lot = ctx.town.lots.slots[index], character = ctx.resident(id);
       const previous = lives.get(character);
       const home = lot.home;
+      const stage = springStage(ctx.save.stories.spring);
+      if (!home && stage !== "arrivals") {
+        const visible = index < 2 ? stage === "houses" : requesting(ctx, index);
+        if (visible && (!previous || !character.root.visible)) {
+          const spot = houseWaitingSpot(lot);
+          character.place(spot.x, spot.z);
+        }
+        character.root.visible = visible;
+      }
       if (previous?.home === home) return;
       previous?.finish?.();
       character.stop();
@@ -64,7 +88,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       const moveIn = !!home && home.rise < 1;
       lives.set(character, { home, moveIn, idle: 0 });
       lot.phase = moveIn ? "move-in" : home ? "outside" : "waiting";
-      character.root.visible = !!home;
+      if (home || stage === "arrivals") character.root.visible = !!home;
       if (home && !moveIn) character.place(home.idle.x, home.idle.z, 0);
     },
 
@@ -72,40 +96,49 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       const { g, town } = ctx;
       const lot = town.lots.slots[index], character = ctx.resident(id);
       const oldHome = lot.home;
-      try {
-        if (oldHome) {
-          const change = await shopMenu(g.ui, [`${name}'s house`, `${name}の いえ`], [
-            { value: "change", test: "seasons-house-change", label: ["Change my house", "いえを かきなおす"] }
-          ], { cancel: ["Cancel", "やめる"] });
-          if (!change) return;
-        } else {
-          character.place(lot.x - 0.94, lot.signPosition.z - 0.1);
-          character.faceTo(g.player.position.x, g.player.position.z);
-          character.root.visible = true;
-          await ctx.say(speaker, "I want a house.", "いえが ほしいな。");
-          await ctx.ask({ kind: "command", options: ["letsBuildAHouse"], briefRetry: true,
-            question: { who: speaker, en: "Can you build a house?", ja: "いえを たてて くれる？" } });
+      if (!oldHome && !requesting(ctx, index)) return;
+      let saved = oldHome?.design.parts;
+      if (oldHome) {
+        const change = await shopMenu(g.ui, [`${name}'s house`, `${name}の いえ`], [
+          { value: "change", test: "seasons-house-change", label: ["Change my house", "いえを かきなおす"] }
+        ], { cancel: ["Cancel", "やめる"] });
+        if (!change) return;
+      } else {
+        character.faceTo(g.player.position.x, g.player.position.z);
+        await ctx.say(speaker, "I want a house.", "いえが ほしいな。");
+        await ctx.say(speaker, "I want to live here.", "ここに すみたいな。");
+        await ctx.ask({ kind: "command", options: ["letsBuildAHouse"], briefRetry: true,
+          question: { who: speaker, en: "Can you make a house?", ja: "いえを つくって くれる？" } });
+        const legacy = ctx.save.legacyHouses?.[index];
+        if (legacy) {
+          const choice = await shopMenu(g.ui, ["Use your house drawing?", "いえの えを つかう？"], [
+            { value: "reuse", test: "spring-house-reuse", label: ["Use my drawing", "じぶんの えを つかう"] },
+            { value: "draw", test: "spring-house-redraw", label: ["Draw a new house", "あたらしい いえを かく"] }
+          ], { cancel: ["Not now", "またね"] });
+          if (!choice) return;
+          if (choice === "reuse") saved = legacy.parts;
         }
-        const result = await town.lots.designer.run(townDrawSpot(id, lot.approach), ctx.season,
-          town.weather.snowCoverage, oldHome?.design.parts);
-        if (!result) return;
-        const { walls, roof, door, windows } = result.parts;
-        if (!roof || !door || !windows || !result.model.doorClearance) { result.model.dispose(); return; }
-        const design: HouseDesign = { parts: { walls, roof, door, windows }, params: {} };
-        ctx.save.houses[index] = design;
-        town.syncDrawings(ctx.save, { index, model: result.model });
-        ctx.complete();
-        const life = lives.get(character)!;
-        if (life.moveIn) await new Promise<void>((resolve) => { life.finish = resolve; });
-      } finally {
-        if (!lot.home) character.root.visible = false;
       }
+      const result = await town.lots.designer.run(townDrawSpot(id, lot.approach), ctx.season,
+        town.weather.snowCoverage, saved);
+      if (!result) return;
+      const { walls, roof, door, windows } = result.parts;
+      if (!roof || !door || !windows || !result.model.doorClearance) { result.model.dispose(); return; }
+      const design: HouseDesign = { parts: { walls, roof, door, windows }, params: {} };
+      ctx.save.houses[index] = design;
+      town.syncDrawings(ctx.save, { index, model: result.model });
+      ctx.complete();
+      const life = lives.get(character)!;
+      if (life.moveIn) await new Promise<void>((resolve) => { life.finish = resolve; });
     },
 
     update(ctx, dt) {
       const lot = ctx.town.lots.slots[index], home = lot.home;
       if (!home) return;
       const character = ctx.resident(id), life = lives.get(character)!;
+      const stage = springStage(ctx.save.stories.spring);
+      if (index < 2 && ctx.season === "spring" && !life.moveIn
+        && SPRING_STAGES.indexOf(stage) >= SPRING_STAGES.indexOf("sakura")) return;
       const wet = ctx.weather === "rain" || ctx.weather === "lightning" || ctx.weather === "snowflake";
       character.speed = life.moveIn ? 1.55 : 1.2;
       switch (lot.phase) {

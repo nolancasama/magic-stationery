@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { audio } from "../audio/audio.ts";
 import type { Game } from "../game/game.ts";
+import { busSilhouette, legacyBusFit, savedBusFit, savedChassisBusFit } from "../game/town/busFit.ts";
 import { SEASONS_MONTH_KEY } from "../game/debug.ts";
 import { DOOR_FROM_CENTRE } from "../game/town/busCycle.ts";
 import { cancelTravelBoarding, passThroughDoor, takeTravelBus, travelBusReady } from "../game/town/bus.ts";
@@ -14,24 +15,29 @@ import { TownSparkles } from "../game/town/sparkles.ts";
 import { h } from "../ui/dom.ts";
 import type { AskSpec } from "../ui/ask.ts";
 import { BUS_SIGN as MAGIC_BUS_SIGN, FOLLOW } from "../world/areas/townLayout.ts";
-import type { DrawnBus } from "../world/town/bus.ts";
+import type { Character } from "../world/characters.ts";
+import { DrawnBus } from "../world/town/bus.ts";
 import { animate, ease, wait } from "../world/tween.ts";
 import { CalendarRobot } from "./cal.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
 import { ARRIVAL, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
-import { firstVisitMonth, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
+import { allowedTravelSeasons, firstVisitMonth, isTeacherOverride, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
 import { registerGuestSpeaker } from "../ui/dialogue.ts";
 import { CAST, NARRATOR_VOICE } from "../game/cast.ts";
 import { StoryEngine } from "./stories/engine.ts";
 import { STORIES } from "./stories/index.ts";
+import { ARRIVING_RESIDENTS, EMI, FARMER, springSceneryState } from "./stories/spring/life.ts";
+import { springStage } from "./stories/spring/progress.ts";
+import { restoreSpringWorld, walkTo } from "./stories/spring/world.ts";
 import type { WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
 import { SeasonsTravel } from "./travel.ts";
 import { SnowTracks } from "./gen/tracks.ts";
 import { snowUniform } from "./gen/snowCover.ts";
+import type { Seat } from "./spring/api.ts";
 
 const DESTINATION = { en: "Where do you want to go?", ja: "どこに いきたい？" };
 const BUS_HINT = { en: "Take the bus to Four Seasons Town!", ja: "バスで しきの まちへ いこう！" };
@@ -131,7 +137,9 @@ export class SeasonsExpansion {
   }
 
   debugConfigureCalendar(settings: CalendarSettings) {
-    this.save.teacher = sanitizeCalendarSettings(settings);
+    const teacher = sanitizeCalendarSettings(settings);
+    this.save.teacher = isTeacherOverride(teacher) || !settings.allowedSeasons.length
+      ? teacher : { ...teacher, override: true };
     this.persist();
   }
 
@@ -151,7 +159,7 @@ export class SeasonsExpansion {
 
   debugReset() {
     if (this.busy) return;
-    this.tracks?.clear();
+    const rebuild = !!this.town;
     const teacher = this.save.teacher;
     this.save = seasonsDefaults(this.suggestedMonth());
     this.save.teacher = teacher;
@@ -160,11 +168,10 @@ export class SeasonsExpansion {
     this.persist();
     this.firstHint = false;
     this.doorProximity = false;
-    this.applyMonth(this.save.month);
-    this.town?.syncDrawings(this.save);
-    this.town?.weather.setWeather(this.save.weather, this.save.weatherDrawings);
-    this.stories?.sync();
-    if (this.town) this.updateObjective();
+    if (rebuild) {
+      this.setBusy(true);
+      void this.enterSecondTown(null, false, undefined, true).finally(() => this.setBusy(false));
+    }
   }
 
   debugFreeWeather(on: boolean) { this.freeWeather = on; }
@@ -232,6 +239,7 @@ export class SeasonsExpansion {
     else {
       this.prompt = null;
       this.talkView = null;
+      this.objectiveText = undefined;
       this.g.dialogue.hide();
       this.g.engine.setLensShift(0);
     }
@@ -297,6 +305,75 @@ export class SeasonsExpansion {
   private park(at: ParkedBus) {
     at.bus.root.visible = true;
     at.bus.pose(at.x, at.z, 1, 0);
+  }
+
+  /** Reloaded debug visits can use their saved bus before the original town has spawned it. */
+  private savedTravelBus() {
+    const { art, chassis } = this.g.save.postgame.bus;
+    if (!art) return null;
+    const shape = busSilhouette(art);
+    if (!shape) return null;
+    const result = chassis ? savedChassisBusFit(art, shape) : savedBusFit(art, shape);
+    return new DrawnBus(art, shape, result.fit ?? legacyBusFit(art, shape), !result.ok, chassis);
+  }
+
+  async unloadSpringResidents(residents: Character[], arrivals: Seat[]) {
+    const town = this.town;
+    if (!town) return;
+    const cached = this.originalBus?.bus;
+    const drawn = this.g.save.postgame.bus;
+    const borrowed = cached?.art === drawn.art && cached?.chassis === (drawn.chassis ?? null) ? cached : undefined;
+    const bus = borrowed ?? this.savedTravelBus();
+    const at = bus ? { bus, ...ARRIVAL_BUS } : null;
+    const walking: Promise<boolean>[] = [];
+    try {
+      if (bus && at) {
+        town.scene.add(bus.root);
+        await this.recall(at);
+      }
+      for (const [index, resident] of residents.entries()) {
+        resident.root.visible = true;
+        if (bus) {
+          const door = bus.doorWorld();
+          resident.place(door.x, door.z - 0.38, 0);
+          resident.speed = 1.45;
+          resident.tuckArms = true;
+          const collision = resident.collide;
+          resident.collide = null;
+          const stopHeight = this.g.engine.onUpdate(() => {
+            resident.position.y = door.y * THREE.MathUtils.clamp((door.z + 0.53 - resident.position.z) / 0.7, 0, 1);
+          });
+          try { await resident.walkTo(door.x, door.z + 0.63); }
+          finally {
+            stopHeight();
+            resident.position.y = 0;
+            resident.tuckArms = false;
+            resident.collide = collision;
+          }
+        } else {
+          const [x, z] = town.nav.nearestFree(BOUNDS.minX + 0.6 + index, BUS_STOP.z);
+          resident.place(x, z, Math.PI / 2);
+        }
+        const spot = arrivals[index];
+        if (spot) walking.push(walkTo(resident, spot));
+      }
+      await Promise.all(walking);
+      if (bus && at) {
+        await animate(0.68, (t) => bus.pose(at.x, at.z, 1 - ease.inOut(t), 0));
+        let last = at.x;
+        await animate(1.45, (t) => {
+          const x = at.x - 11 * t * t;
+          bus.pose(x, at.z, 0, last - x);
+          last = x;
+        });
+      }
+    } finally {
+      if (bus) {
+        bus.root.visible = false;
+        bus.root.removeFromParent();
+        if (!borrowed) bus.dispose();
+      }
+    }
   }
 
   private async recall(at: ParkedBus) {
@@ -415,7 +492,7 @@ export class SeasonsExpansion {
     return true;
   }
 
-  private async enterSecondTown(bus: DrawnBus | null, byBus: boolean, journey?: SeasonsTravel) {
+  private async enterSecondTown(bus: DrawnBus | null, byBus: boolean, journey?: SeasonsTravel, reset = false) {
     const { g } = this;
     const needsLesson = !(this.save.calendarLessonDone ?? this.save.visited);
     if (!this.save.visited) {
@@ -423,7 +500,8 @@ export class SeasonsExpansion {
       if (startingMonth !== this.save.month) this.switchMonth(startingMonth);
     }
     if (needsLesson) this.save.calendarLessonDone = false;
-    await g.fadeTo(() => {
+    await g.fadeTo(async () => {
+      if (reset) this.disposeTown(false);
       journey?.dispose();
       if (!this.active) g.suspendTownForSeasons();
       this.outsideOriginal = true;
@@ -450,17 +528,17 @@ export class SeasonsExpansion {
       this.weatherButton.hidden = false;
       this.viewButton.hidden = false;
       this.unregisterCal = registerGuestSpeaker("cal", { name: "Cal the Calendar Robot", look: CAST.taro.look, voice: NARRATOR_VOICE, portrait: "🤖" });
+      this.applyMonth(this.save.month);
+      town.syncDrawings(this.save);
+      await restoreSpringWorld(town.spring, this.save);
+      town.weather.setWeather(this.save.weather, this.save.weatherDrawings, { immediate: true });
       this.stories = new StoryEngine(STORIES, {
         g, town, save: () => this.save, season: () => seasonOfMonth(this.save.month), weather: () => this.save.weather,
         say: (who, en, ja) => g.say(who, en, ja), ask: (spec) => this.ask(spec), persist: () => this.persist(),
         requestWeather: (kind, request) => this.requestWeather(kind, request),
-        cinematic: (views, hold) => this.cinematic(views, hold),
+        cinematic: (views, hold, action) => this.cinematic(views, hold, action),
         setWeather: (kind) => this.setScriptedWeather(kind)
       });
-      this.applyMonth(this.save.month);
-      town.syncDrawings(this.save);
-      town.weather.setWeather(this.save.weather, this.save.weatherDrawings, { immediate: true });
-      this.stories.sync();
       if (bus) {
         town.scene.add(bus.root);
         this.park({ bus, ...ARRIVAL_BUS });
@@ -488,6 +566,15 @@ export class SeasonsExpansion {
       await this.talkToCal(true);
       this.save.calendarLessonDone = true;
       this.persist();
+    }
+    if (seasonOfMonth(this.save.month) === "spring") {
+      const stage = springStage(this.save.stories.spring);
+      if (stage === "arrival" || stage === "arrivals") {
+        this.talkView = null;
+        this.activity = "spring";
+        try { await this.stories?.run(FARMER); }
+        finally { this.activity = null; }
+      }
     }
   }
 
@@ -533,11 +620,13 @@ export class SeasonsExpansion {
     }
   }
 
-  private disposeTown() {
+  private disposeTown(saveWeather = true) {
     if (!this.town) return;
     const { g } = this;
-    this.keepSeasonSnow(seasonOfMonth(this.save.month));
-    this.persist();
+    if (saveWeather) {
+      this.keepSeasonSnow(seasonOfMonth(this.save.month));
+      this.persist();
+    }
     this.tracks?.dispose();
     this.tracks = null;
     g.hud.setVisible(false);
@@ -576,7 +665,8 @@ export class SeasonsExpansion {
       await g.say("guest:cal", "Hello! Welcome to Four Seasons Town!", "こんにちは！ しきの まちへ ようこそ！");
       await this.calQuestion("month", "What month is it?", "いまは なんがつ？", { kind: "command", options: [monthPhrase(month)] });
     } else {
-      const allowed = monthsInSeasons(this.save.teacher.allowedSeasons);
+      const seasons = allowedTravelSeasons(this.save);
+      const allowed = monthsInSeasons(seasons);
       const answer = await this.calQuestion("month", "What month do you want to go to?", "なんがつに いきたい？", {
         kind: "choice",
         options: allowed.map(travelMonthPhrase),
@@ -584,8 +674,13 @@ export class SeasonsExpansion {
       });
       const target = MONTHS.find((value) => travelMonthPhrase(value) === answer);
       if (!target) return;
-      if (!this.save.teacher.allowedSeasons.includes(seasonOfMonth(target))) {
-        await g.say("guest:cal", "That season is closed today.", "きょうは その きせつには いけないよ。");
+      if (!seasons.includes(seasonOfMonth(target))) {
+        if (isTeacherOverride(this.save.teacher)) {
+          await g.say("guest:cal", "That season is closed today.", "きょうは その きせつには いけないよ。");
+        } else {
+          const unfinished = seasons[seasons.length - 1];
+          await g.say("guest:cal", `Let's finish ${unfinished} first!`, `さきに ${seasonJapanese(unfinished)}の おはなしを おわらせよう！`);
+        }
         return;
       }
       month = target;
@@ -597,17 +692,31 @@ export class SeasonsExpansion {
       await g.say("guest:cal", `${seasonName(season)} is ${seasonMonthNames(season)}. Try again!`, `${month}がつは ${seasonJapanese(season)}だよ。もういちど！`);
       await this.calQuestion("season", "What season is it?", "いまは どの きせつ？", { kind: "command", options: [seasonPhrase(season)] });
     }
-    if (!initial && !this.save.teacher.allowedSeasons.includes(season)) {
-      this.cal?.setMonth(this.save.month);
-      await g.say("guest:cal", "That season is closed today.", "きょうは その きせつには いけないよ。");
-      return;
-    }
     await g.say("guest:cal", `That's right! Let's go to ${monthName(month)}!`, `せいかい！ ${month}がつへ いこう！`);
     await this.changeMonth(month, !initial);
-    if (season === "summer" || season === "autumn") {
+    if (season !== "spring" && !initial) {
       await g.say("guest:cal", `${seasonName(season)} stories are coming soon!`, `${seasonJapanese(season)}の おはなしは もうすぐだよ！`);
     }
     this.updateObjective();
+  }
+
+  private get springClosing() {
+    return seasonOfMonth(this.save.month) === "spring" && springStage(this.save.stories.spring) === "closing";
+  }
+
+  async closeSpringWithCal() {
+    this.talkView = conversationView(CAL.x + 0.65, CAL.z);
+    this.g.player.faceTo(CAL.x, CAL.z);
+    await this.g.say("guest:cal", "Spring is finished!", "はるの おはなしは おしまい！");
+    const question = "What season is next?";
+    const ja = "つぎは どの きせつ？";
+    const next = await this.calQuestion("season", question, ja, { kind: "choice", options: SEASON_PHRASES });
+    if (next !== "itsSummer") {
+      await this.g.say("guest:cal", "Summer is June, July and August.", "なつは 6がつ、7がつ、8がつだよ。");
+      await this.calQuestion("season", question, ja, { kind: "command", options: ["itsSummer"] });
+    }
+    await this.calQuestion("month", "What months are in summer?", "なつは なんがつ？",
+      { kind: "command", options: ["summerMonths"] });
   }
 
   private updateObjective() {
@@ -619,10 +728,11 @@ export class SeasonsExpansion {
       const d = request.character.position.distanceToSquared(p);
       if (d < distance) { nearest = request; distance = d; }
     }
-    const en = nearest ? nearest.request?.en ?? `Talk to ${nearest.name}!` : null;
+    const en = this.springClosing ? "Talk to Cal!" : nearest ? nearest.request?.en ?? `Talk to ${nearest.name}!` : null;
     if (en === this.objectiveText) return;
     this.objectiveText = en;
-    this.g.objective(en, nearest?.request?.ja ?? (nearest ? `${nearest.name}と はなそう！` : ""));
+    this.g.objective(en, this.springClosing ? "カルと はなそう！" :
+      nearest?.request?.ja ?? (nearest ? `${nearest.name}と はなそう！` : ""));
   }
 
   private follow(): View {
@@ -654,18 +764,20 @@ export class SeasonsExpansion {
   }
 
   /** All story wide shots share one input lock and return to the chosen view. */
-  async cinematic(views: View[], hold = 1.5) {
+  async cinematic(views: View[], hold = 1.5, action?: () => Promise<void>) {
     if (!this.town || this.panorama || !views.length) return;
     const wasBusy = this.busy;
     this.setBusy(true);
     this.g.player.stop();
     this.talkView = null;
+    this.g.dialogue.hide();
     this.g.engine.setLensShift(0);
     this.panorama = true;
     try {
       for (const view of views) {
         this.g.focus(view);
         await wait(1.3); // timed-mechanic: allow the shared camera smoothing to reach the view
+        if (action && view === views[0]) await action();
         await wait(Math.max(0, hold));
       }
       this.g.focus(this.restingView());
@@ -688,9 +800,11 @@ export class SeasonsExpansion {
     if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? this.talkView ?? this.restingView());
     if (!this.busy) {
       if (this.requests.group.parent !== town.scene) town.scene.add(this.requests.group);
-      this.requests.update(dt, (this.stories?.markerRequests() ?? []).map((request) => ({
+      const requests = (this.stories?.markerRequests() ?? []).map((request) => ({
         id: request.residentId, x: request.character.position.x, z: request.character.position.z, height: 2.35
-      })), g.player.position);
+      }));
+      if (this.springClosing) requests.push({ id: "cal", x: CAL.x, z: CAL.z, height: 2.35 });
+      this.requests.update(dt, requests, g.player.position);
       this.updateObjective();
       const view = this.follow();
       if (g.engine.camPos.distanceToSquared(view.pos) < 0.01) this.defaultDrawCalls = g.engine.stats().calls;
@@ -701,26 +815,39 @@ export class SeasonsExpansion {
     return this.requests.pick(x, y, (p) => this.g.engine.toScreen(p), this.g.engine.camera.up);
   }
 
+  private interactiveLots() {
+    if (!this.town) return [];
+    const spring = seasonOfMonth(this.save.month) === "spring";
+    const stage = springStage(this.save.stories.spring);
+    const request = this.stories?.markerRequests().find((entry) => entry.storyId === "spring");
+    return this.town.lots.slots.filter((lot) => !!lot.home ||
+      (spring && (stage === "complete" || (stage === "houses" && request?.residentId === lot.storyId))));
+  }
+
   hits(x: number, y: number): boolean {
     if (!this.active) return this.hitsOriginalBus(x, y);
     if (!this.g.canInteractInSeasons || !this.town || !this.cal) return false;
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
-      [this.cal.root, this.town.busStop, ...this.town.lots.roots(), ...(this.stories?.roots() ?? [])]);
+      [this.cal.root, this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
   }
 
   click(x: number, y: number) {
     const { g, town, cal } = this;
     if (!town || !cal || !g.canInteractInSeasons) return;
     if (g.engine.pick(x, y, [town.busStop])) { void this.returnToOriginal(); return; }
-    if (g.engine.pick(x, y, [cal.root])) {
+    const star = this.requestAt(x, y);
+    if (star === "cal" || g.engine.pick(x, y, [cal.root])) {
       void this.runActivity("cal", () => this.approachCal());
       return;
     }
-    const star = this.requestAt(x, y);
-    const picked = star ? null : g.engine.pick(x, y, [...town.lots.roots(), ...(this.stories?.roots() ?? [])]);
+    const picked = star ? null : g.engine.pick(x, y, [...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
     const lot = picked ? town.lots.hit(picked.object) : null;
     const id = star ?? lot?.storyId ?? (picked ? this.stories?.hit(picked.object) : null);
     if (id && this.stories) {
+      const request = this.stories.markerRequests().find((request) => request.residentId === id);
+      const springHouse = request?.storyId === "spring" && springStage(this.save.stories.spring) === "houses";
+      const storyId = lot || springHouse ? undefined : request?.storyId ??
+        (id === EMI && seasonOfMonth(this.save.month) === "spring" && springStage(this.save.stories.spring) === "complete" ? "spring" : undefined);
       this.requests.pulse(id);
       void this.runActivity(id, async () => {
         const resident = this.stories!.resident(id);
@@ -732,7 +859,7 @@ export class SeasonsExpansion {
         g.player.faceTo(p.x, p.z);
         resident.faceTo(g.player.position.x, g.player.position.z);
         this.talkView = lot ? townView(lot, { up: 4.5, back: 8.7, lookUp: 1.65 }) : conversationView(p.x + 0.4, p.z);
-        await this.stories!.run(id);
+        await this.stories!.run(id, storyId);
       });
       return;
     }
@@ -746,7 +873,8 @@ export class SeasonsExpansion {
     if (Math.hypot(player.position.x - CAL.x, player.position.z - CAL.z) > 2.4) {
       if (!await player.go(CAL.x + 1.35, CAL.z + 0.35)) return;
     }
-    await this.talkToCal();
+    if (this.springClosing) await this.stories?.run(FARMER, "spring");
+    else await this.talkToCal();
   }
 
   private async changeMonth(month: Month, showPanorama: boolean) {
@@ -827,6 +955,7 @@ export class SeasonsExpansion {
       kind: "command", options: [WEATHER_REQUEST[kind]], briefRetry: true,
       question: { who: request?.who ?? "narrator", en: request?.en ?? "What weather do you want?", ja: request?.ja ?? "どんな てんきに したい？" }
     });
+    if (request?.deferChange) return;
     this.save.weather = kind;
     this.town?.weather.setWeather(kind, this.save.weatherDrawings);
     this.applyMonth(this.save.month);
@@ -864,6 +993,10 @@ export class SeasonsExpansion {
       return p && p.x >= 0 && p.x < window.innerWidth && p.y >= 0 && p.y < window.innerHeight ? p : null;
     };
     const star = this.star;
+    const springWorld = this.town?.spring;
+    const springProgress = this.save.stories.spring;
+    const spring = springStage(springProgress);
+    const springData = springProgress?.data;
     return {
       stage: this.stage, prompt: this.prompt, travelProgress: this.travelProgress,
       star: star && !this.active && this.g.seasonsBusReady ? project(star.position) : null,
@@ -875,13 +1008,27 @@ export class SeasonsExpansion {
         : this.talkView ? "conversation" as const : this.viewingTown ? "townView" as const
           : this.atBusStop ? "busStop" as const : "follow" as const,
       teacher: this.calendarSettings,
-      allowedMonths: monthsInSeasons(this.save.teacher.allowedSeasons),
+      allowedMonths: monthsInSeasons(allowedTravelSeasons(this.save)),
       season: seasonOfMonth(this.save.month), weather: this.save.weather, activity: this.activity,
       freeWeather: this.freeWeather, panorama: this.panorama,
       stories: (this.stories?.state() ?? []).map((story) => {
+        if (story.id === "spring" && this.springClosing) {
+          return { ...story, marker: "cal", star: project(new THREE.Vector3(CAL.x, 2.7, CAL.z)) };
+        }
         const resident = story.marker ? this.stories?.resident(story.marker) : null;
         return { ...story, star: resident ? project(resident.position.clone().setY(2.7)) : null };
       }),
+      spring: springWorld ? {
+        stage: spring, data: springData && structuredClone(springData),
+        river: springWorld.riverBuilt, bridge: springWorld.bridgeBuilt, grove: springWorld.groveBuilt,
+        ...springSceneryState(springWorld),
+        residents: Object.fromEntries([FARMER, ...ARRIVING_RESIDENTS].flatMap((id) => {
+          const resident = this.stories?.resident(id);
+          if (!resident) return [];
+          const { x, z } = resident.position;
+          return [[id, { x, z, visible: resident.root.visible && resident.root.parent !== null }]];
+        }))
+      } : null,
       town: this.town?.state() ?? null,
       houseTargets: this.town?.lots.slots.map((lot) => this.canWalk ? project(lot.pickPoint()) : null) ?? [],
       houseDesigner: this.town?.lots.designer.state() ?? null,
