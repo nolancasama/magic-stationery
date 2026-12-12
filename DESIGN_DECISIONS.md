@@ -2005,3 +2005,14 @@ via the worker router, in separate worktrees with frozen interfaces (`src/season
 - Worker S: spring story chain (farmer → river → bridge → arrivals → signs/houses → sakura → strawberries + rain →
   hungry resident → hanami rain/sun → picnic → minigame → Cal), save migration, sequential calendar, tests.
 - Worker M: eating minigame (2D overlay), food map, read-only original-save imports, tests.
+
+### Implementation notes — eating minigame
+
+- The modal uses one visible 2D canvas and caches the player's portrait and each item's art for the
+  session. A fixed-step simulation schedules arrivals at the mouth so that later items can fly faster
+  while leaving keyboard players time to cross the play area between bites.
+- The food list includes edible sketch-model categories. Cup and mug remain drink-prompt proxies, and
+  the Zoo's mature bamboo stalk stays out of the picnic. Spring art gets first priority, followed by
+  original-town drawings copied through the existing save loader. Generated pictures cover empty pools.
+- Controller acceptance can read a fresh snapshot from `document.querySelector('[data-test="eating-game"]').eatingState()`.
+  The snapshot includes phase, time left, head and mouth coordinates, active item positions, scores, and hearts.

@@ -1,0 +1,117 @@
+.hanami-eating {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: clamp(10px, 2vw, 28px);
+  border: 0;
+  overflow: hidden;
+  touch-action: none;
+  color: #3e293c;
+  background: #fff8e9;
+  text-align: center;
+  user-select: none;
+}
+
+.hanami-eating[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: clamp(8px, 1.6vh, 14px);
+}
+
+.hanami-eating::backdrop { background: #fff8e9; }
+.hanami-eating [lang="ja"] { display: block; font-size: .74em; font-weight: 650; }
+.hanami-eating [hidden] { display: none; }
+
+.hanami-eating-hud {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: clamp(5px, 1.3vw, 16px);
+}
+
+.hanami-eating-stat {
+  min-width: clamp(62px, 12vw, 140px);
+  padding: 5px clamp(5px, 1vw, 14px);
+  box-sizing: border-box;
+  border: 2px solid #e7d2b2;
+  border-radius: 14px;
+  background: #fffef9;
+  font-size: clamp(11px, 1.35vw, 16px);
+  font-weight: 750;
+}
+
+.hanami-eating-stat strong {
+  display: block;
+  font-size: clamp(20px, 2.3vw, 30px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.hanami-eating [data-test="eating-hearts"] { color: #aa3457; }
+
+.hanami-eating button {
+  min-width: 84px;
+  min-height: 48px;
+  padding: 5px 12px;
+  border: 2px solid #c7ac94;
+  border-radius: 13px;
+  background: #fffdf7;
+  font-size: clamp(14px, 1.6vw, 19px);
+  font-weight: 800;
+}
+
+.hanami-eating button:hover { border-color: #9b6e59; background: #fff2d9; }
+.hanami-eating button:focus-visible { outline: 3px solid #3252ad; outline-offset: 2px; }
+.hanami-eating [data-test="eating-continue"] { background: #f8d5dc; border-color: #c28094; }
+.hanami-eating [data-test="eating-continue"]:hover { background: #f5c4d0; }
+
+.hanami-eating-stage {
+  position: relative;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 2px solid #d6dfb9;
+  border-radius: 22px;
+  background:
+    radial-gradient(ellipse at 12% 0%, #f9dbe4 0%, transparent 41%),
+    radial-gradient(ellipse at 88% 15%, #f9dbe4 0%, transparent 35%),
+    linear-gradient(172deg, #fff6df 16%, #eff2cf 59%, #d7e9bf 100%);
+}
+
+.hanami-eating-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.hanami-eating-card {
+  position: relative;
+  width: min(550px, calc(100% - 20px));
+  max-height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: clamp(12px, 2.7vh, 24px);
+  border: 3px solid #dcac84;
+  border-radius: 22px;
+  background: #fffaf0;
+  box-shadow: 0 12px 35px #5a464335;
+}
+
+.hanami-eating-card h2 { margin: 0; font-size: clamp(22px, 3.6vw, 38px); }
+.hanami-eating-card h2 [lang="ja"] { margin-top: 4px; }
+.hanami-eating-record { color: #8d3053; margin: 8px 0 0; font-size: 19px; font-weight: 800; }
+.hanami-eating-results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hanami-eating-results .hanami-eating-stat { min-width: 0; }
+.hanami-eating-results, .hanami-eating-actions { gap: clamp(4px, 1vw, 10px); margin-top: 12px; }
+.hanami-eating-actions { display: flex; flex-wrap: wrap; justify-content: center; }
+.hanami-eating footer { font-size: clamp(12px, 1.6vw, 17px); font-weight: 750; }
