@@ -70,8 +70,11 @@ export class BridgeView {
     this.group.rotation.y = Math.atan2(site.across.z, -site.across.x);
 
     const wood = assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
+    // Planks take their tone from instance colours only: a box has no colour attribute, and
+    // vertexColors without one reads as black.
+    const deck = assets.own(applySnowCover(new THREE.MeshLambertMaterial()));
     const plank = assets.own(new THREE.BoxGeometry(1, 0.07, DECK_HALF * 2));
-    this.planks = new THREE.InstancedMesh(plank, wood, PLANKS);
+    this.planks = new THREE.InstancedMesh(plank, deck, PLANKS);
     this.planks.name = "seasons-bridge-deck";
     const tone = new THREE.Color();
     for (let i = 0; i < PLANKS; i++) this.planks.setColorAt(i, tone.setHSL(0.075, 0.32, 0.36 + (i % 3) * 0.035));

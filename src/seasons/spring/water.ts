@@ -95,7 +95,7 @@ export class RiverView {
   private readonly reeds: THREE.InstancedMesh;
   private readonly stoneMatrices: THREE.Matrix4[] = [];
   private readonly reedMatrices: THREE.Matrix4[] = [];
-  private shown = 1;
+  private shown = -1;
 
   constructor(readonly shape: RiverShape, assets: SceneAssets, time: { value: number }, avoid: (x: number, z: number) => boolean) {
     this.group.name = "seasons-river";

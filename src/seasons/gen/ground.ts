@@ -2,6 +2,7 @@ import * as THREE from "three";
 import * as L from "../layout.ts";
 import type { Rect } from "../../world/nav.ts";
 import { outerHillHeight } from "../scenery.ts";
+import { snowUniform } from "./snowCover.ts";
 import { pathWear, type Path } from "../spring/land.ts";
 
 const { lerp, smoothstep } = THREE.MathUtils;
@@ -47,8 +48,8 @@ function sampleAxis(min: number, nearMin: number, nearMax: number, max: number, 
   return axis;
 }
 
-/** Fine grid: the land plus the visible run of the river north (valley) and east. */
-export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 10, minZ: L.LAND.minZ - 16, maxZ: L.LAND.maxZ + 1.5 };
+/** Fine grid: the land plus the visible run of the river north (valley) and east (past the Town View frame). */
+export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 18, minZ: L.LAND.minZ - 16, maxZ: L.LAND.maxZ + 1.5 };
 
 /**
  * One indexed surface. `aCarve` (metres down, scaled by the uCarve uniform) sinks the river channel and `aBank`
@@ -87,8 +88,9 @@ export function carveGround(geometry: THREE.BufferGeometry, carve: (x: number, z
   const depth = geometry.getAttribute("aCarve") as THREE.BufferAttribute;
   const tint = geometry.getAttribute("aBank") as THREE.BufferAttribute;
   for (let i = 0; i < position.count; i++) {
+    // The fine grid, plus the east run-out (coarsely) past it; in the north the river comes out of the hills.
     const x = position.getX(i), z = position.getZ(i);
-    if (x < FINE.minX || x > FINE.maxX || z < FINE.minZ || z > FINE.maxZ) continue;
+    if (x < FINE.minX || z < FINE.minZ || z > FINE.maxZ) continue;
     depth.setX(i, -carve(x, z));
     tint.setX(i, bank(x, z));
   }
@@ -123,14 +125,16 @@ export function applyCarve<M extends THREE.Material>(material: M, uniform: { val
   material.onBeforeCompile = (shader, renderer) => {
     compile.call(material, shader, renderer);
     shader.uniforms.uCarve = uniform;
+    shader.uniforms.uCarveSnow = snowUniform;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aCarve;\nattribute float aBank;\nuniform float uCarve;\nvarying float vBank;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y -= aCarve * uCarve;\nvBank = aBank * uCarve;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vBank;")
+      .replace("#include <common>", "#include <common>\nvarying float vBank;\nuniform float uCarveSnow;")
       .replace("#include <color_fragment>", `#include <color_fragment>
-        // Lush green at the top of the bank, damp earth then dark wet stone toward the water.
-        vec3 lush = diffuseColor.rgb * vec3(0.82, 1.02, 0.78);
+        // Lush green at the top of the bank, damp earth then dark wet stone toward the water. Snow sits
+        // thinner on the slope, so in winter the top of the bank turns to bare earth, not green.
+        vec3 lush = diffuseColor.rgb * mix(vec3(0.82, 1.02, 0.78), vec3(0.8, 0.74, 0.66), clamp(uCarveSnow, 0.0, 1.0));
         vec3 damp = vec3(0.36, 0.31, 0.24);
         vec3 wet = vec3(0.22, 0.22, 0.2);
         float b = clamp(vBank, 0.0, 1.0);

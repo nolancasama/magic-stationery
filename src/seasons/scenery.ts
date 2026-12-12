@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { seasonPalette, type Season } from "./gen/season.ts";
-import { RIDGES } from "./layout.ts";
+import { RIDGES, RIVER_SPINE } from "./layout.ts";
 
 export { addSky } from "./gen/sky.ts";
 
@@ -37,8 +37,13 @@ export function outerHillHeight(x: number, z: number) {
     const inside = 1 - ((x - cx) / rx) ** 2 - ((z - cz) / rz) ** 2;
     if (inside > 0) height += rise * inside ** 2;
   }
+  // The river leaves east along the spine (its ends are fixed): a low valley keeps the water, which sits at
+  // a fixed level, from running under the east hill (2026-12-12).
+  if (x > 24 && height > 0) height *= THREE.MathUtils.smoothstep(Math.abs(z - EAST_EXIT_Z), 2.5, 8);
   return height;
 }
+
+const EAST_EXIT_Z = RIVER_SPINE[RIVER_SPINE.length - 1][1];
 
 // Rings the land (x -26…26, z -24…) and leaves a valley notch north of x ≈ 4 where the river comes from
 // (2026-12-12; the autumn valley/waterfall reserve). Nothing rises inside the walkable land.

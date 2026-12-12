@@ -47,11 +47,9 @@ export class StepTracker {
 
 const inside = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, x: number, z: number) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 function height(x: number, z: number): number | null {
-  if (inside(L.RIVER, x, z) && !L.BRIDGES.some((r) => inside(r, x, z))) return null;
-  if (L.BRIDGES.some((r) => inside(r, x, z))) return 0.046;
-  if (inside(L.PARK, x, z)) return 0.04;
-  if (inside(L.PAVEMENT, x, z) || inside(L.FESTIVAL_SQUARE, x, z)) return 0.034;
-  if (L.ROADS.some((r) => inside(r, x, z))) return 0.04;
+  // 2026-12-12 countryside: pavement and road are raised a little; earth elsewhere. Walkers never reach water.
+  if (inside(L.PAVEMENT, x, z)) return 0.034;
+  if (inside(L.MAIN_ROAD, x, z)) return 0.04;
   return 0;
 }
 

@@ -11,7 +11,11 @@ type Uniform = { value: number };
 interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number }
 
 const NORTH = -21.6, SOUTH = -13.4;
-const FALLING = 72, FLOATING = 26, FALLEN = 150;
+const FALLING = 72, FLOATING = 26, FALLEN = 320;
+/** People a tree can open for at once (the nearest to the camera). */
+const HOLES = 8;
+/** A person's height for the see-through disc, metres. */
+const PERSON = 1.3;
 
 function random(seed: number) {
   let state = seed >>> 0;
@@ -65,7 +69,12 @@ export class SakuraGrove {
   private treeMaterial?: THREE.MeshLambertMaterial;
   private treeMap?: THREE.Texture;
   private readonly treePlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
-  private readonly fade: THREE.InstancedBufferAttribute;
+  /** Screen discs (pixel x, y, window depth, radius) where a tree in front of a person opens. */
+  private readonly holes = { value: Array.from({ length: HOLES }, () => new THREE.Vector4()) };
+  private readonly holeCount = { value: 0 };
+  private readonly probe = new THREE.Vector3();
+  private readonly eye = new THREE.Vector3();
+  private readonly order: { d: number; p: THREE.Vector3 }[] = [];
   private readonly petals: THREE.InstancedMesh;
   private readonly fallen: THREE.InstancedMesh;
   private readonly floating: THREE.InstancedMesh;
@@ -83,9 +92,6 @@ export class SakuraGrove {
   constructor(readonly shape: RiverShape, assets: SceneAssets, private readonly windTime: Uniform, private readonly windStrength: Uniform) {
     this.root.name = "seasons-sakura-grove";
     this.plan = grovePlan(shape);
-    const count = this.plan.trees.length * 2;
-    this.fade = new THREE.InstancedBufferAttribute(new Float32Array(count).fill(1), 1);
-    this.treePlane.setAttribute("instanceFade", this.fade);
     assets.own(this.treePlane);
 
     const petal = assets.own(new THREE.CircleGeometry(0.036, 5));
@@ -108,15 +114,15 @@ export class SakuraGrove {
     // Soft drifts of fallen petals under each crown, sparser toward the edges.
     for (let i = 0; i < FALLEN; i++) {
       const tree = this.plan.trees[i % this.plan.trees.length];
-      const r = Math.sqrt(rand()) * 1.5 * tree.scale, a = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand()) * 1.7 * tree.scale, a = rand() * Math.PI * 2;
       const x = tree.x + Math.cos(a) * r, z = tree.z + Math.sin(a) * r * 0.8;
-      const size = 0.05 + rand() * 0.1;
+      const size = 0.028 + rand() * 0.04;
       this.dummy.position.set(x, 0.012 + (i % 5) * 0.0008, z);
       this.dummy.rotation.set(-Math.PI / 2, 0, rand() * 6);
       this.dummy.scale.set(size * (1.2 + rand()), size, 1);
       this.dummy.updateMatrix();
       this.fallen.setMatrixAt(i, this.dummy.matrix);
-      this.fallen.setColorAt(i, this.colour.setHSL(0.93 + rand() * 0.04, 0.6, 0.84 + rand() * 0.08));
+      this.fallen.setColorAt(i, this.colour.setHSL(0.94 + rand() * 0.03, 0.78, 0.8 + rand() * 0.08));
     }
     this.root.add(this.petals, this.fallen, this.floating);
   }
@@ -160,18 +166,32 @@ export class SakuraGrove {
       compile.call(material, shader, renderer);
       shader.uniforms.uGroveTime = this.windTime;
       shader.uniforms.uGroveWind = this.windStrength;
+      shader.uniforms.uHoles = this.holes;
+      shader.uniforms.uHoleCount = this.holeCount;
       shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nattribute float instanceFade;\nvarying float vFade;\nuniform float uGroveTime;\nuniform float uGroveWind;")
+        .replace("#include <common>", "#include <common>\nuniform float uGroveTime;\nuniform float uGroveWind;")
         .replace("#include <begin_vertex>", `#include <begin_vertex>
-          vFade = instanceFade;
           // The crown sways a little (more in wind); the trunk stays put.
           float crown = smoothstep(0.35, 1.0, position.y);
           vec3 base = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
           transformed.x += crown * (0.018 + uGroveWind * 0.06) * sin(uGroveTime * 1.3 + base.x * 0.7 + base.z * 0.4);`);
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying float vFade;")
+        .replace("#include <common>", `#include <common>
+          uniform vec4 uHoles[${HOLES}];
+          uniform int uHoleCount;
+          // Ordered 4x4 threshold: an even screen-door rim instead of noise.
+          float groveBayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+          float groveBayer4(vec2 a) { return groveBayer2(0.5 * a) * 0.25 + groveBayer2(a); }`)
         .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>
-          if (vFade < 0.995 && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > vFade) discard;`);
+          // Where this tree stands in front of someone, it opens in a soft disc around them.
+          for (int i = 0; i < ${HOLES}; i++) {
+            if (i >= uHoleCount) break;
+            vec4 hole = uHoles[i];
+            if (gl_FragCoord.z >= hole.z) continue;
+            vec2 d = (gl_FragCoord.xy - hole.xy) / vec2(hole.w * 0.78, hole.w);
+            float r = length(d);
+            if (r < 1.0 && groveBayer4(gl_FragCoord.xy) + 0.03125 > smoothstep(0.62, 1.0, r)) discard;
+          }`);
     };
     const key = material.customProgramCacheKey;
     material.customProgramCacheKey = () => `${key.call(material)}|seasons-grove`;
@@ -187,10 +207,10 @@ export class SakuraGrove {
   grow() { this.growth = 0; this.updateTrees(); }
   get growing() { return this.growth < 3.5; }
 
-  update(dt: number, camera: THREE.Vector3, people: readonly THREE.Vector3[], wind: number) {
+  update(dt: number, camera: THREE.Camera, viewport: THREE.Vector2, people: readonly THREE.Vector3[], wind: number) {
     this.time += dt;
     if (this.growth < 3.5) { this.growth += dt; this.updateTrees(); }
-    if (this.trees) this.updateFade(dt, camera, people);
+    if (this.trees) this.updateHoles(camera, viewport, people);
     if (!this.petals.visible) return;
     const blooming = THREE.MathUtils.clamp((this.growth - 1.6) / 1.5, 0, 1);
     const drift = 0.12 + wind * 0.9;
@@ -224,29 +244,29 @@ export class SakuraGrove {
     this.floating.instanceMatrix.needsUpdate = true;
   }
 
-  /** Trees on the line from the camera to anyone in view dissolve, and come back when the line clears. */
-  private updateFade(dt: number, camera: THREE.Vector3, people: readonly THREE.Vector3[]) {
-    let changed = false;
-    const half = this.height * this.aspect * 0.5;
-    const cy = this.height * 0.55;
-    for (let i = 0; i < this.plan.trees.length; i++) {
-      const p = this.plan.trees[i];
-      let blocks = false;
-      for (const person of people) {
-        const dx = person.x - camera.x, dy = person.y + 1 - camera.y, dz = person.z - camera.z;
-        const len2 = dx * dx + dy * dy + dz * dz || 1;
-        const t = THREE.MathUtils.clamp(((p.x - camera.x) * dx + (cy - camera.y) * dy + (p.z - camera.z) * dz) / len2, 0, 1);
-        if (t > 0.96) continue;
-        const qx = camera.x + dx * t - p.x, qy = camera.y + dy * t - cy, qz = camera.z + dz * t - p.z;
-        if (Math.hypot(qx, qz) < half * p.scale + 0.3 && Math.abs(qy) < this.height * 0.6) { blocks = true; break; }
-      }
-      for (let face = 0; face < 2; face++) {
-        const k = i * 2 + face, now = this.fade.getX(k);
-        const next = now + THREE.MathUtils.clamp((blocks ? 0.12 : 1) - now, -dt * 3, dt * 3);
-        if (next !== now) { this.fade.setX(k, next); changed = true; }
-      }
+  /**
+   * Instead of dissolving whole trees (2026-12-12: the dithered fade read as noise and emptied the
+   * grove), each person in view gets a screen disc; a tree fragment nearer the camera than that
+   * person inside the disc is cut away, so only the part of a crown that hides someone opens.
+   */
+  private updateHoles(camera: THREE.Camera, viewport: THREE.Vector2, people: readonly THREE.Vector3[]) {
+    camera.updateMatrixWorld();
+    const eye = camera.getWorldPosition(this.eye);
+    this.order.length = 0;
+    for (const p of people) this.order.push({ d: eye.distanceToSquared(p), p });
+    this.order.sort((a, b) => a.d - b.d);
+    let n = 0;
+    for (const { p } of this.order) {
+      if (n >= HOLES) break;
+      const feet = this.probe.set(p.x, p.y, p.z).project(camera);
+      const fy = feet.y;
+      const centre = this.probe.set(p.x, p.y + PERSON * 0.5, p.z).project(camera);
+      if (centre.z <= -1 || centre.z >= 1 || Math.abs(centre.x) > 1.3 || Math.abs(centre.y) > 1.3) continue;
+      const half = Math.abs(centre.y - fy) * 0.5 * viewport.y;
+      this.holes.value[n++].set((centre.x * 0.5 + 0.5) * viewport.x, (centre.y * 0.5 + 0.5) * viewport.y,
+        centre.z * 0.5 + 0.5, Math.max(12, half * 1.35));
     }
-    if (changed) this.fade.needsUpdate = true;
+    this.holeCount.value = n;
   }
 
   private updateTrees() {

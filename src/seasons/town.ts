@@ -78,7 +78,7 @@ export class SeasonsTown {
   private readonly onDeck = new Set<Character>();
   private lastFrame = performance.now();
 
-  constructor(private readonly g: Game) {
+  constructor(g: Game) {
     this.root.name = "four-seasons-town";
     this.scene.add(this.root);
     addSky(this.root, this.assets, [
@@ -135,7 +135,7 @@ export class SeasonsTown {
     }
     const dt = Math.min(0.1, (performance.now() - this.lastFrame) / 1000);
     this.lastFrame = performance.now();
-    this.spring.update(dt, this.g.engine.camPos, this.people, this.wind);
+    this.spring.update(dt, this.people, this.wind);
     for (const c of characters) this.shadows.character(c.root, 0.62 * (c.look.scale ?? 1), 0.5 * (c.look.scale ?? 1));
     this.shadows.bus(this.scene, bus);
     for (const { home, x, z } of this.lots.slots) if (home) this.shadows.add(x, z, home.model.size.w * 1.18, home.model.size.d * 1.25);

@@ -7,8 +7,11 @@ import type { SceneAssets } from "../scenery.ts";
 import type { Seat } from "./api.ts";
 import type { RiverShape } from "./river.ts";
 
-const BEDS = [-13.95, -12.5, -11.05];
-const BED_X0 = FARM.minX + 1.3, BED_X1 = FARM.maxX - 1.9;
+// Aisles of 1 m between the 0.95 m beds: walkable for the 0.28 m nav radius (2026-12-12; 0.5 m aisles
+// stranded Haru and the player at harvest spots). Beds stop short of the shed.
+const BEDS = [-14.45, -12.5, -10.55];
+const AISLE = 0.975;
+const BED_X0 = FARM.minX + 1.3, BED_X1 = FARM.maxX - 2.4;
 const PER_BED = 9;
 const PLANTS = BEDS.length * PER_BED;
 const BERRIES_PER_PLANT = 2;
@@ -22,8 +25,8 @@ function plantAt(i: number) {
 export function farmSeats(): { field: Seat; harvest: Seat[] } {
   const mid = (BED_X0 + BED_X1) / 2;
   return {
-    field: { x: mid, z: BEDS[2] + 0.75, look: { x: mid, z: BEDS[1] } },
-    harvest: BEDS.map((z, i) => ({ x: BED_X0 + 1.2 + i * 1.8, z: z + 0.72, look: { x: BED_X0 + 1.2 + i * 1.8, z } }))
+    field: { x: mid, z: BEDS[2] + 1.0, look: { x: mid, z: BEDS[1] } },
+    harvest: BEDS.map((z, i) => ({ x: BED_X0 + 1.2 + i * 1.8, z: z + AISLE, look: { x: BED_X0 + 1.2 + i * 1.8, z } }))
   };
 }
 
@@ -60,8 +63,9 @@ export class Farm {
     fixed.box(2.0, 0.07, 1.6, "#7e8a8c", { p: [shed.x, 1.48, shed.z + 0.05], r: [0.18, 0, 0] });
     fixed.cyl(0.02, 0.02, 1.3, "#7a5c41", { p: [shed.x + 0.95, 0.62, shed.z + 0.7], r: [0, 0, 0.22] }, 5);
     fixed.box(0.24, 0.05, 0.1, "#7d8686", { p: [shed.x + 1.08, 1.24, shed.z + 0.7] });
-    fixed.cyl(0.13, 0.15, 0.25, "#5f8f9a", { p: [BED_X1 + 0.55, 0.125, BEDS[0] - 0.7] }, 10);
-    fixed.cyl(0.018, 0.018, 0.3, "#5f8f9a", { p: [BED_X1 + 0.75, 0.24, BEDS[0] - 0.7], r: [0, 0, -0.9] }, 5);
+    // Watering can by the shed door.
+    fixed.cyl(0.13, 0.15, 0.25, "#5f8f9a", { p: [shed.x + 0.2, 0.125, shed.z + 1.05] }, 10);
+    fixed.cyl(0.018, 0.018, 0.3, "#5f8f9a", { p: [shed.x + 0.4, 0.24, shed.z + 1.05], r: [0, 0, -0.9] }, 5);
     const crow = { x: FARM.maxX - 0.8, z: -9.7 };
     fixed.cyl(0.03, 0.03, 1.5, "#7a5c41", { p: [crow.x, 0.75, crow.z] }, 5);
     fixed.box(1.0, 0.05, 0.05, "#7a5c41", { p: [crow.x, 1.15, crow.z] });

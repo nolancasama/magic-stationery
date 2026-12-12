@@ -67,9 +67,13 @@ export const WIDE_VIEW: View = {
   look: new THREE.Vector3(-0.8, 3.3, -10)
 };
 
+/**
+ * High oblique overview (2026-12-12): every lot, the farm, the bus stop, the land's north edge and the winter
+ * mountain's peak inside 92% of the frame at 16:9 and 4:3 (searched; see DESIGN_DECISIONS).
+ */
 export const TOWN_VIEW: View = {
-  pos: new THREE.Vector3(2, 30, 34),
-  look: new THREE.Vector3(1, 0, -10)
+  pos: new THREE.Vector3(-2, 30, 42),
+  look: new THREE.Vector3(4, 8, -6)
 };
 
 /** One permanent story landform, in front of the legacy distant ridges. */
@@ -151,4 +155,6 @@ export const RESERVES = {
 
 /** Bus-stop panorama: on when the player is south of `enter`, off north of `leave` (hysteresis). */
 export const PANORAMA_ZONE = { enter: 4.3, leave: 3.2 } as const;
-export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(1.5, 19, 27), look: new THREE.Vector3(1.5, 0, -9.5) };
+// Searched (2026-12-12): Cal clear of the debug panel and off the bottom edge at 1366x768; the shelter and
+// the farm in frame at 1024x768; the grove and the far lot below the hills.
+export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(-2, 18.5, 29), look: new THREE.Vector3(0.5, 0, -6) };

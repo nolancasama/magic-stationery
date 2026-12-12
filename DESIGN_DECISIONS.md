@@ -2038,3 +2038,42 @@ via the worker router, in separate worktrees with frozen interfaces (`src/season
   The resident seats provide a position and look target, so bench seating uses a 0.42 m seat height.
   The controller can observe the stages, current marker, residents, growth, harvest and picnic through
   `window.__ms.state().seasons.stories` and `window.__ms.state().seasons.spring`.
+
+### Integration, visual acceptance and fixes (Claude, 2026-12-12)
+Judged from rendered frames (`scripts/spring-shots.mjs`, Apple A18 Pro), presets `arrival` and `complete`,
+months 4/7/10/1, sun and rain.
+- **Sakura see-through:** trees in front of a person open a soft screen-space disc around that person
+  (per-person pixel centre, window depth and radius uniforms; ordered 4x4 dither on the rim). Only fragments
+  nearer than the person are cut. Rejected: the whole-tree dithered fade (read as pixel noise and emptied the
+  grove from the follow camera) and alpha blending (instance sorting).
+- **Town View** becomes a high oblique overview `(-2,30,42) → (4,8,-6)`. This supersedes the 2026-12-11
+  "slightly upward oblique camera": from 63 m south at 8 m height the drawn river, bridge, grove and lots were
+  grazing slivers. A search keeps every lot, the farm, the bus stop, the north edge of the land and the winter
+  mountain's peak inside 92% of the frame at 16:9 and 4:3. seasons.spec checks that framing instead of the
+  old "sky above half the frame".
+- **Bus-stop panorama** `(-2,18.5,29) → (0.5,0,-6)` (searched): Cal stays clear of the debug panel and off the
+  bottom edge at 1366×768, and the shelter and farm stay in frame at 1024×768. Before, Cal sat under the panel,
+  so a click on Cal went to the panel.
+- **Postcard view:** from the farm bank about 6 m downstream, looking back up the river at the bridge with the
+  grove behind it. The first version put the camera inside house 0.
+- **Farm aisles 1 m** (beds 0.95 m on 1.95 m centres, ending short of the shed). With 0.5 m aisles the 0.28 m
+  nav radius made two harvest spots unreachable, and Haru and the player stalled. `farm.test.ts` pins
+  reachability; it fails on the old layout.
+- **River ends:** the east run-out keeps a low valley in the outer hills and is carved past the fine grid,
+  because the water sits at a fixed level and was running under the east hill. In the north the river still
+  comes out of the hills, uncarved.
+- **Winter banks:** the lush bank tint fades to bare earth with snow cover. Snow sits thinner on the carved
+  slope, so the bank read as a green ring around the river.
+- **Bugs found only in frames:** the plank deck rendered black (vertexColors without a colour attribute).
+  River stones and reeds all sat at the origin as one 1 m "boulder" (`reveal` returned early on its first call).
+- **Spec harness (Codex's seasons.spec, first browser run):**
+  - The river is drawn on the overhead map with a real pointer drag through `data-map`; it was written against
+    a stub that used the shared drawing panel.
+  - The non-food precondition accepts any non-food label: the model reads the synthetic sun as "snowflake".
+  - The guided fallback offers apple and banana, the suggestions with verified trace examples, not a sandwich.
+  - The picnic game is continued through `eating-continue`.
+- **Draw calls (A18 Pro):** follow views 31–83, bus-stop panorama and Town View 118 with every resident in
+  view. Characters are about 60 of those (Cal alone 21); the river, bridge, grove and picnic are 3/4/4/6.
+  Chromebook cost is not measured.
+- **Deferred:** generated bare twigs for the winter sakura (the seasonal rule keeps the child's trunk; a typical
+  trunk that ends at the crown reads as a stump).

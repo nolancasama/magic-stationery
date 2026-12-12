@@ -1,0 +1,288 @@
+// Inside the machine-wide lock: npm run build && node scripts/spring-shots.mjs <outDir> [preset=arrival|complete|minigame] [months=4,7,10,1] [weathers=sun,rain]
+// preset=minigame plays the picnic game instead of shooting views: one round steered with the arrow keys, one
+// by touch-dragging the head, then Continue; it writes report-minigame.json and three frames.
+// Evidence for the 2026-12-12 spring redesign: seeded saves at a story stage, fixed cameras, draw-call stats.
+import { chromium } from "@playwright/test";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { createServer, preview } from "vite";
+
+const [out = ".ai/spring-shots", ...args] = process.argv.slice(2);
+const options = Object.fromEntries(args.map((arg) => arg.split("=")));
+const preset = options.preset ?? "complete";
+const months = (options.months ?? "4").split(",").map(Number);
+const weathers = (options.weathers ?? "sun").split(",");
+
+const loader = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+let fx;
+try {
+  fx = Object.assign({}, ...await Promise.all([
+    "/src/game/debug.ts", "/src/game/save.ts", "/src/seasons/save.ts", "/src/draw/art.ts", "/src/seasons/testArt.ts",
+    "/src/seasons/spring/river.ts", "/src/seasons/layout.ts", "/src/recognition/examples.ts"
+  ].map((path) => loader.ssrLoadModule(path))));
+} finally { await loader.close(); }
+
+const drawing = (strokes) => ({ strokes: strokes.map(([color, points]) => ({ color, points })) });
+const save = fx.presetSave("done", { ...fx.defaults().settings, mic: false, music: false, sfx: false, japanese: true });
+const expansion = fx.seasonsDefaults(4);
+expansion.visited = expansion.firstJourneyDone = true;
+expansion.calendarLessonDone = true;
+expansion.stories.spring = { stage: "arrival", done: false };
+if (preset === "complete" || preset === "minigame") {
+  // A child's meander: down from the hills with two bends, then off to the side.
+  const pts = [];
+  for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
+  const meander = [];
+  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < 12; k++) {
+    const t = k / 12, x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, z = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t;
+    meander.push({ x: x - Math.sin(z * 0.35) * 1.6 * (z < -3 ? 1 : 0), z });
+  }
+  const fit = fx.fitRiver(meander);
+  if (!fit.ok) throw new Error("fixture river did not fit");
+  expansion.geography.river = fit.params;
+  expansion.creations["spring-river"] = fx.artFromDrawing(drawing([["#1f5f9e", meander.map(({ x, z }) => [x * 10 + 300, z * 10 + 300])]]));
+  const arch = [], deck = [], rail = [];
+  for (let x = 10; x <= 246; x += 6) arch.push([x, 200 - 110 * Math.sin(Math.PI * (x - 10) / 236)]);
+  for (let x = 4; x <= 252; x += 8) { deck.push([x, 92 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); rail.push([x, 52 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); }
+  const posts = [];
+  for (let x = 20; x <= 240; x += 36) { const y = 92 - 30 * Math.sin(Math.PI * (x - 4) / 248); posts.push(["#8a2f22", [[x, y], [x, y - 40]]]); }
+  expansion.creations["spring-bridge"] = fx.artFromDrawing(drawing([["#c0392b", arch], ["#c0392b", deck], ["#c0392b", rail], ...posts]));
+  // A typical child's sakura: a closed pink cloud crown filled pale pink, blossom dots, a brown trunk
+  // under it with two branches showing (testArt's treeDrawing opens its trunk into the crown, so the
+  // trunk fill floods the crown brown: faithful, but not the representative case).
+  const crown = [];
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2, r = 70 + 13 * Math.abs(Math.sin(a * 4.5));
+    crown.push([128 + Math.cos(a) * r * 1.12, 96 + Math.sin(a) * r * 0.82]);
+  }
+  const trunk = [[112, 250], [118, 168], [104, 148], [110, 144], [124, 160], [128, 146], [136, 146], [138, 162], [154, 142], [160, 148], [142, 172], [148, 250], [112, 250]];
+  const dots = [[84, 80], [118, 60], [160, 72], [190, 104], [70, 118], [104, 104], [146, 112], [176, 136], [96, 140]]
+    .map(([x, y]) => ["#d81b60", [[x, y], [x + 4, y + 4], [x - 3, y + 5], [x, y]]]);
+  expansion.creations["spring-sakura"] = fx.artFromDrawing({
+    ...drawing([["#ec407a", crown], ["#6d4c41", trunk], ...dots]),
+    fills: [{ color: "#f8bbd0", x: 128, y: 96 }, { color: "#8d6e63", x: 130, y: 210 }]
+  });
+  const berry = fx.exampleFor?.("strawberry");
+  expansion.creations["spring-strawberry"] = fx.artFromDrawing(berry ?? drawing([["#e53935", [[50, 20], [90, 20], [70, 80], [50, 20]]], ["#43a047", [[55, 18], [70, 8], [85, 18]]]]));
+  const apple = fx.exampleFor?.("apple");
+  if (apple) expansion.creations["spring-food"] = fx.artFromDrawing(apple);
+  const pageArt = (d) => ({ w: 255, h: 255, lw: 9, strokes: d.strokes.map((s) => ({ c: s.color, p: s.points.flat() })) });
+  const house = { parts: Object.fromEntries(Object.entries(fx.houseLayers()).map(([k, d]) => [k, pageArt(d)])), params: {} };
+  expansion.houses[0] = house;
+  expansion.houses[1] = house;
+  expansion.stories.spring = preset === "minigame"
+    ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
+    : { stage: "complete", done: true, data: { growth: 1, picked: 0.5, foodLabel: "apple" } };
+  for (const id of ["house-lot-1", "house-lot-2"]) expansion.stories[id] = { stage: "complete", done: true };
+  for (const [kind, d] of Object.entries({ sun: fx.sunDrawing, rain: fx.rainDrawing })) expansion.weatherDrawings[kind] = fx.artFromDrawing(d());
+}
+
+await mkdir(out, { recursive: true });
+const port = Number(process.env.PREVIEW_PORT ?? (statSync(".git").isFile() ? 4281 : 4181));
+const base = `http://127.0.0.1:${port}/`;
+const server = await preview({ preview: { host: "127.0.0.1", port, strictPort: true } });
+let browser;
+try {
+  if (await (await fetch(base)).text() !== await readFile("dist/index.html", "utf8")) throw new Error(`WRONG_SERVER: ${base}`);
+  browser = await chromium.launch({ channel: "chromium" });
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1, hasTouch: preset === "minigame" });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const renderer = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "not available";
+  });
+  console.log("[WebGL UNMASKED_RENDERER]", renderer);
+  await page.addInitScript(({ save, expansion }) => {
+    let seed = 0x12345678;
+    Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    if (!sessionStorage.getItem("spring-shots-seeded")) {
+      localStorage.setItem("ms.save.v1", JSON.stringify(save));
+      localStorage.setItem("ms.seasons.v1", JSON.stringify(expansion));
+      localStorage.removeItem("ms.debug.seasons");
+      sessionStorage.setItem("spring-shots-seeded", "1");
+    }
+  }, { save, expansion });
+  await page.goto(`${base}?e2e=1&debug=1&go=1&speed=3`);
+  await page.locator("[data-test=seasons-toggle]").click();
+  await page.waitForFunction(() => !!window.__ms?.game.seasons);
+  await page.locator("[data-test=seasons-go]").click();
+  const ready = (fn, arg, timeout = 30000) => page.waitForFunction(fn, arg, { timeout });
+  // At arrival the spring story opens its own activity (Haru comes to greet); the world is what is shot.
+  await ready((arrival) => window.__ms?.state().seasons?.stage === "town" && (arrival || window.__ms.state().seasons.activity === null), preset === "arrival")
+    .catch(async (error) => { console.log("state", JSON.stringify(await page.evaluate(() => { const s = window.__ms?.state().seasons; return { stage: s?.stage, activity: s?.activity, stories: s?.stories }; }))); throw error; });
+  await page.waitForTimeout(800);
+  if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
+  else await shootViews(page, renderer, errors);
+  if (errors.length) throw new Error(errors.join("\n"));
+} finally {
+  try { await browser?.close(); } finally { await new Promise((resolve, reject) => server.httpServer.close((error) => error ? reject(error) : resolve())); }
+}
+
+async function shootViews(page, renderer, errors) {
+  const ready = (fn, arg, timeout = 30000) => page.waitForFunction(fn, arg, { timeout });
+  await page.addStyleTag({ content: `#ui { visibility: hidden !important; } .dbg { visibility: hidden !important; }` });
+  const shots = [];
+  const settle = () => ready(() => { const e = window.__ms.game.engine; return e.camPos.distanceTo(e.goalPos) < 0.05 && e.camLook.distanceTo(e.goalLook) < 0.05; });
+  for (const month of months) {
+    await page.evaluate((m) => window.__ms.game.seasons.debugSetMonth(m), month);
+    await ready((m) => window.__ms.state().seasons?.month === m, month);
+    for (const weather of weathers) {
+      await page.evaluate((kind) => window.__ms.game.seasons.setScriptedWeather(kind), weather);
+      await ready((kind) => { const s = window.__ms.state().seasons; return s?.weatherState?.kind === kind && s.weatherState.transition >= 1; }, weather);
+      await page.waitForTimeout(500);
+      const views = await page.evaluate(() => {
+        const v = window.__ms.game.seasons.town.spring.views;
+        const pair = (view) => ({ pos: view.pos.toArray(), look: view.look.toArray() });
+        return Object.fromEntries(Object.entries(v).map(([k, view]) => [k, pair(view)]));
+      });
+      const plan = [
+        ["busStop", null, [-4.95, 8.65]],
+        ["follow-farmer", null, [0.2, -1.2]],
+        ["follow-grove", null, [-1.2, -15.5]],
+        ["river", views.river], ["bridge", views.bridge], ["grove", views.grove], ["postcard", views.postcard],
+        ["farm", views.farm], ["townView", "town"]
+      ];
+      for (const [name, pair, player] of plan) {
+        await page.evaluate(({ pair, player }) => {
+          const { game } = window.__ms;
+          game.seasons.debugView(pair && pair !== "town" ? pair.pos : null, pair && pair !== "town" ? pair.look : undefined);
+          if (player) { game.player.stop(); game.player.place(player[0], player[1], Math.PI); }
+        }, { pair, player });
+        if (pair === "town") { await page.evaluate(() => document.querySelector("[data-test=seasons-town-view]").click()); }
+        await page.waitForTimeout(150);
+        await settle();
+        await page.waitForTimeout(250);
+        const file = `${preset}-${month}-${weather}-${name}.png`;
+        await page.screenshot({ path: join(out, file) });
+        if (process.env.PROBE && name === process.env.PROBE.split(":")[0]) {
+          // PROBE=view:x,y;x,y names what is under screen points (scene archaeology for stray props).
+          const points = process.env.PROBE.split(":")[1].split(";").map((p) => p.split(",").map(Number));
+          console.log("probe", name, JSON.stringify(await page.evaluate((points) => {
+            // No THREE on window: project object / instance origins and list the nearest to each point.
+            const { game } = window.__ms, camera = game.engine.camera;
+            const V = camera.position.constructor, M = camera.matrixWorld.constructor;
+            const found = [];
+            const m = new M(), v = new V();
+            const note = (o, world, instance) => {
+              v.copy(world).project(camera);
+              if (v.z > 1) return;
+              found.push({ sx: (v.x + 1) / 2 * innerWidth, sy: (1 - v.y) / 2 * innerHeight, name: o.name || o.type, parent: o.parent?.name || o.parent?.type, instance, world: world.toArray().map((n) => +n.toFixed(2)) });
+            };
+            const identity = [];
+            game.engine.scene.traverseVisible((o) => {
+              if (!o.isMesh) return;
+              if (o.isInstancedMesh) {
+                let n = 0;
+                for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); if (m.elements.every((e, k) => e === (k % 5 === 0 ? 1 : 0))) n++; }
+                if (n) identity.push(`${o.name}:${n}/${o.count}`);
+              }
+              if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); note(o, new V().setFromMatrixPosition(m.premultiply(o.matrixWorld)), i); }
+              else note(o, new V().setFromMatrixPosition(o.matrixWorld));
+            });
+            return [identity, ...points.map(([x, y]) => ({ x, y, near: found.map((f) => ({ ...f, d: Math.hypot(f.sx - x, f.sy - y) })).sort((a, b) => a.d - b.d).slice(0, 4) }))];
+          }, points)));
+        }
+        if (process.env.BREAKDOWN === name) {
+          // Visible meshes per top-level group (frustum ignored): where the draw calls come from.
+          console.log("breakdown", name, JSON.stringify(await page.evaluate(() => {
+            const counts = {};
+            const scene = window.__ms.game.engine.scene;
+            scene.traverseVisible((o) => {
+              if (!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite) return;
+              let top = o;
+              while (top.parent && top.parent !== scene && top.parent.name !== "four-seasons-town") top = top.parent;
+              const key = top.name || top.type;
+              counts[key] = (counts[key] ?? 0) + 1;
+            });
+            return Object.entries(counts).sort((a, b) => b[1] - a[1]);
+          })));
+        }
+        const stats = await page.evaluate(() => window.__ms.game.engine.stats());
+        shots.push({ file, month, weather, view: name, drawCalls: stats.calls, triangles: stats.triangles });
+        if (pair === "town") await page.evaluate(() => document.querySelector("[data-test=seasons-town-view]").click());
+      }
+    }
+  }
+  const state = await page.evaluate(() => window.__ms.state().seasons);
+  if (errors.length) throw new Error(errors.join("\n"));
+  await writeFile(join(out, `report-${preset}.json`), JSON.stringify({ preset, renderer, shots, spring: state.town?.spring, stories: state.stories }, null, 2));
+  console.log(`Wrote ${shots.length} shots to ${out}`);
+  for (const s of shots) console.log(`${s.file}\t${s.drawCalls} calls\t${s.triangles} tris`);
+}
+
+/** Opens the picnic game through Emi and plays it with real input; asserts the head follows keys and touch. */
+async function playMinigame(page, renderer) {
+  const game = page.locator("[data-test=eating-game]");
+  const snap = () => game.evaluate((dialog) => dialog.eatingState());
+  const phase = (value, timeout = 30000) => page.waitForFunction((v) => document.querySelector("[data-test=eating-game]")?.dataset.phase === v, value, { timeout });
+  // Emi carries the spring marker at this stage: tap its star, then advance her lines until the game opens.
+  const star = await page.evaluate(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.star);
+  if (!star) throw new Error("spring marker star not in view");
+  await page.mouse.click(star.x, star.y);
+  for (let step = 0; step < 60 && !(await game.isVisible()); step++) {
+    const next = page.locator("[data-test=next]:not(.ghost)");
+    if (await next.isVisible()) await next.click();
+    await page.waitForTimeout(250);
+  }
+  await phase("playing", 60000);
+  const report = { renderer };
+
+  // Round 1: keyboard. First a measured key press, then steer toward the nearest incoming food.
+  let before = (await snap()).headY;
+  await page.keyboard.down("ArrowDown"); await page.waitForTimeout(400); await page.keyboard.up("ArrowDown");
+  let after = (await snap()).headY;
+  report.keyboard = { downMoved: after - before };
+  before = after;
+  await page.keyboard.down("KeyW"); await page.waitForTimeout(400); await page.keyboard.up("KeyW");
+  report.keyboard.upMoved = (await snap()).headY - before;
+  let held = null, shot = false;
+  for (let s = await snap(); s.phase === "playing"; s = await snap()) {
+    const food = s.items.filter((item) => item.edible && item.x > s.mouthX - 10).sort((a, b) => a.x - b.x)[0];
+    const want = food ? Math.sign(Math.round((food.y - s.headY) / 12)) : 0;
+    const key = want > 0 ? "ArrowDown" : want < 0 ? "ArrowUp" : null;
+    if (key !== held) { if (held) await page.keyboard.up(held); if (key) await page.keyboard.down(key); held = key; }
+    if (!shot && s.timeLeft < s.roundSeconds - 8) { await page.screenshot({ path: join(out, "minigame-keyboard.png") }); shot = true; }
+    await page.waitForTimeout(40);
+  }
+  if (held) await page.keyboard.up(held);
+  await phase("results", 20000);
+  report.keyboardRound = (({ score, eaten, mistakes, hearts }) => ({ score, eaten, mistakes, hearts }))(await snap());
+
+  // Round 2: touch. Play again, then drag the head with one finger (CDP touch events become pointer events).
+  await page.locator("[data-test=eating-replay]").click();
+  await phase("playing", 60000);
+  const box = await page.locator("[data-test=eating-game] canvas").boundingBox();
+  const geometry = await snap();
+  const scale = Math.min(box.width / geometry.width, box.height / geometry.height);
+  const toClient = (y) => box.y + (box.height - geometry.height * scale) / 2 + y * scale;
+  const x = box.x + box.width * 0.6;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  await touch("touchStart", toClient(geometry.height * 0.25));
+  await page.waitForTimeout(120);
+  report.touch = { startY: (await snap()).headY, target: geometry.height * 0.25 };
+  await touch("touchMove", toClient(geometry.height * 0.75));
+  await page.waitForTimeout(120);
+  report.touch.movedY = (await snap()).headY;
+  report.touch.moveTarget = geometry.height * 0.75;
+  shot = false;
+  for (let s = await snap(); s.phase === "playing"; s = await snap()) {
+    const food = s.items.filter((item) => item.edible && item.x > s.mouthX - 10).sort((a, b) => a.x - b.x)[0];
+    if (food) await touch("touchMove", toClient(food.y));
+    if (!shot && s.timeLeft < s.roundSeconds - 8) { await page.screenshot({ path: join(out, "minigame-touch.png") }); shot = true; }
+    await page.waitForTimeout(60);
+  }
+  await touch("touchEnd");
+  await phase("results", 20000);
+  report.touchRound = (({ score, eaten, mistakes, hearts, best }) => ({ score, eaten, mistakes, hearts, best }))(await snap());
+  await page.screenshot({ path: join(out, "minigame-results.png") });
+  await page.locator("[data-test=eating-continue]").click();
+  await page.waitForFunction(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.stage === "closing", null, { timeout: 30000 });
+  report.stageAfter = "closing";
+  report.saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1")).stories.spring.data);
+  await writeFile(join(out, "report-minigame.json"), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report));
+}

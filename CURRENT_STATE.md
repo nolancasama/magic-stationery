@@ -9,6 +9,36 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
+## Four Seasons spring redesign 2026-12-12 (DESIGN_DECISIONS "Plan review: Four Seasons spring redesign")
+Still debug-only (`?debug=1` + Seasons toggle; own save `ms.seasons.v1`, the original save is only read).
+Branch `fs5`; Claude did the visual architecture, Codex the story and minigame slices (via the router).
+- **Geography** (`layout.ts`): countryside land x −26…26, z −24…10.3; road and bus stop on the south edge;
+  organic lots `LOTS_V2` (rotated, wall capsules); farm east of the river; hanami meadow; reserves (lake,
+  clothing store, valley, mountain). Grid districts and the canal are gone (`gen/districts.ts`, `gen/river.ts`).
+- **Spring world** `src/seasons/spring/` behind the frozen `api.ts` (`world.ts` = `SpringScenery`):
+  - river drawn on an overhead map (`riverPanel.ts`), fitted to a spine plus offsets (`river.ts`), carved into
+    the ground, water ribbon (`water.ts`), nav capsules with a bridge opening (`world/nav.ts`);
+  - bridge from the child's side-view drawing (`bridge.ts`); sakura grove with screen-space see-through
+    (`grove.ts`); farm (`farm.ts`); picnic (`picnic.ts`); paths and free ground (`land.ts`).
+- **Story** `stories/spring/` (Codex): arrival → river → bridge → arrivals → houses → sakura → strawberries →
+  hungry → hanami-rain → picnic → minigame → closing → complete. Haru is the farmer; Emi and Ren commission
+  lots 1–2; lots 3–4 open after Cal's closing. Sequential year: summer is "coming soon" after the closing.
+  Old saves migrate to arrival.
+- **Minigame** `minigame/` (Codex): the hanami eating game. Food labels in `food.ts`; original-town imports are
+  read-only.
+- **Cameras:** bus-stop panorama with hysteresis (`PANORAMA_VIEW` / `PANORAMA_ZONE`), Town View high oblique,
+  spring views (river, bridge, grove, postcard, farm).
+- **Evidence:** `scripts/spring-shots.mjs <dir> preset=arrival|complete|minigame [months=] [weathers=]`
+  (env `PROBE=view:x,y` names objects under a point, `BREAKDOWN=view` lists meshes per group). `preset=minigame`
+  plays a keyboard round and a touch round. Frames are in `.ai/spring-shots/` (local).
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit 1132/1132; frames judged (arrival,
+  complete × months 4/7/10/1 × sun/rain, postcard, Town View); minigame on real input (keys move the head ±180 px,
+  touch tracks the finger exactly, Continue → closing, best saved).
+- **Known:** draw calls are 118 at the bus-stop panorama and Town View with every resident in view (characters
+  are about 60, Cal 21); Chromebook cost is unmeasured. Winter sakura reads as stumps (generated twigs
+  deferred). `stories/hanami/` (unregistered) and the old grid constants in `layout.ts` (`PARK`, `HIGH_ROAD`,
+  `RIVER`, `BRIDGES`, …) remain unused by spring.
+
 ## My Alphabet Book 2026-12-11 (DESIGN_DECISIONS "Plan review: My Alphabet Book") — live on main
 Worktree `../ms-abc-book`, branch `abc-book` (commit 05d09b6, main merged in). Codex started it, the user paused
 it, Claude finished it while Codex was at its usage limit. Merged into main and pushed 2026-12-11.
@@ -60,7 +90,7 @@ Still debug-only. Branch `fs4` (worktree `../ms-fs4`; slices `../ms-fs4-{ground,
 - **Season look** `gen/season.ts` (palette + lighting), `gen/seasonDecor.ts`, seasonal sakura avenue (`tree.ts`).
 - **Weather/time** `gen/sky.ts`, `gen/puddles.ts`, `gen/ambient.ts`, `gen/timeOfDay.ts`; `SnowCover` accumulates,
   holds in winter, melts elsewhere, saved per season. Time of day is set only by `debugSetTimeOfDay` (no panel control yet).
-- **Districts** `gen/districts.ts` (park, farm + greenhouse + orchard, vendor noren, festival perimeter), `gen/river.ts` canal.
+- **Districts** (park, farm, festival perimeter) and the canal were replaced by the 2026-12-12 spring countryside.
 - **Verified** (MacBook, A18 Pro, 1 worker): typecheck; unit 1073/1073; `seasons-views` 166 shots judged against
   `../ms-fs4-shots/.ai/fs4-before` (local); draw calls flat (follow 67–94); seasons spec 8/8 (4.2 min).
 - **Deferred:** yard kit, time-of-day panel control, birds/insects, frozen canal.
@@ -670,6 +700,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Spring redesign 2026-12-12: Codex slices "spring story chain" (chain 026e6ff7…) and "eating minigame" were
+  reviewed, merged into `fs5` and accepted after browser acceptance. Worktrees `../ms-fs5-story`, `../ms-fs5-game`
+  can be removed. Nothing in flight.
 - Expansion 2026-12-06: wave-1 Codex slices x-zoo, x-bus, x-book, x-toys reviewed, accepted and merged (worktrees removed);
   wave 2 by Claude. Nothing in flight. Codex usage limit until 2026-12-07 02:40.
 - Engineering pass 2026-12-05: four Codex slices (`r-bike`, `r-zoo`, `r-disc`, `r-bus`) reviewed, accepted and merged;
@@ -691,6 +724,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-12) Four Seasons spring on a Chromebook: watch the bus-stop panorama with every resident (118 draw calls on
+  the A18 Pro); draw a river and a bridge with a finger; play the picnic game by touch. Follow-ups: winter sakura
+  twigs, batching character meshes if the panorama is slow, summer stories.
 - (2026-12-11) Alphabet Book on a Chromebook: make one volume with a finger and the microphone; check the letter sound
   plays on the first tap.
 - (2026-12-11) Four Seasons follow-ups (debug-only): residential yard kit, time-of-day debug-panel control, birds and

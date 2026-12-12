@@ -10,7 +10,7 @@ import type { HouseLots } from "../lots.ts";
 import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { BridgeParams, PicnicItem, Problem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
-import { BridgeView, checkBridgeArt } from "./bridge.ts";
+import { BridgeView, checkBridgeArt, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
@@ -44,6 +44,7 @@ export class SpringScenery implements SpringWorld {
   private river: RiverView | null = null;
   private bridge: BridgeView | null = null;
   private grove: SakuraGrove | null = null;
+  private readonly viewport = new THREE.Vector2();
   private readonly farm: Farm;
   private picnic: Picnic | null = null;
   private picnicItems: PicnicItem[] | null = null;
@@ -227,24 +228,35 @@ export class SpringScenery implements SpringWorld {
     };
   }
 
+  private postcardView(shape: RiverShape, site: BridgeSite) {
+    // The river point ~6 m downstream of the bridge (the N-S leg), stood on its farm-side bank.
+    let best = shape.points[0];
+    for (const p of shape.points) if (Math.abs(p.z - (site.centre.z + 6)) < Math.abs(best.z - (site.centre.z + 6)) && p.x < 12) best = p;
+    const out = best.width / 2 + 1.3;
+    return { pos: v(best.x - best.nx * out, 2.5, best.z - best.nz * out), look: v(site.centre.x - 0.8, 1.15, site.centre.z - 3.5) };
+  }
+
   get views(): SpringViews {
-    const site = (this.shape ?? new RiverShape(defaultRiverParams())).bridgeSite();
-    const plan = this.grove?.plan ?? grovePlan(this.shape ?? new RiverShape(defaultRiverParams()));
+    const shape = this.shape ?? new RiverShape(defaultRiverParams());
+    const site = shape.bridgeSite();
+    const plan = this.grove?.plan ?? grovePlan(shape);
     const lawn: XZ = plan.blankets[0] ?? { x: -0.5, z: -16 };
     return {
       river: { pos: v(-1, 24, 15), look: v(6, 0, -9) },
       bridge: { pos: v(site.centre.x - 1.2, 3.4, site.centre.z + 7.2), look: v(site.centre.x, 0.45, site.centre.z) },
       grove: { pos: v(lawn.x - 6.5, 5.2, lawn.z + 8.5), look: v(lawn.x + 1.2, 1.1, lawn.z - 1.2) },
-      // Sakura in front, the picnic lawn, the river and bridge to the right, houses and hills beyond.
-      postcard: { pos: v(-3.4, 2.7, -7.4), look: v(3.6, 1.1, -19) },
+      // From the farm bank downstream, back up the river: the child's bridge across the water, the sakura
+      // grove behind it on the far bank, petals riding the current toward the viewer, the valley beyond.
+      postcard: this.postcardView(shape, site),
       farm: { pos: v((L.FARM.minX + L.FARM.maxX) / 2 - 1, 6.5, L.FARM.maxZ + 6.5), look: v((L.FARM.minX + L.FARM.maxX) / 2, 0.3, -12.5) },
       panorama: L.PANORAMA_VIEW
     };
   }
 
-  update(dt: number, camera: THREE.Vector3, people: readonly THREE.Vector3[], wind: number) {
+  update(dt: number, people: readonly THREE.Vector3[], wind: number) {
     this.flowTime.value += dt;
-    this.grove?.update(dt, camera, people, wind);
+    const { camera, renderer } = this.g.engine;
+    this.grove?.update(dt, camera, renderer.getDrawingBufferSize(this.viewport), people, wind);
   }
 
   state() {

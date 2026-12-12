@@ -6,9 +6,11 @@ import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
-import { ARRIVAL, LAND, RIVER_SPINE } from "../../src/seasons/layout.ts";
+import { exampleFor } from "../../src/recognition/examples.ts";
+import { isFoodLabel } from "../../src/seasons/food.ts";
+import { ARRIVAL, BUS_STOP as SEASONS_BUS_STOP, FARM, LAND, LOTS_V2, RIVER_SPINE } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
-import { bareTreeDrawing, houseLayers, mountainDrawing, rainDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
+import { bareTreeDrawing, houseLayers, mountainDrawing, rainDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence, sentenceChoice, sentenceOption } from "./englishHelpers.ts";
 import { followsPlayer } from "../support/seasonsCamera.ts";
@@ -132,22 +134,28 @@ async function submitDrawing(page: Page, drawing: Drawing, label: string) {
   await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
 }
 
+const riverCanvas = (page: Page) => page.locator("[data-test=seasons-river-canvas]");
+
+/**
+ * Draws the river on the overhead map panel with a real pointer drag: down from the hills along the
+ * designer spine, then off to the east side. The canvas publishes its world bounds in data-map.
+ */
 async function drawRiver(page: Page) {
-  // The river panel uses the shared ink surface. Preserve the endpoints of the guide
-  // rather than using drawStrokes(), which centers and shrinks the drawing.
-  await page.evaluate(({ land, spine }) => {
-    const { draw } = (window as unknown as TestWindow).__ms.game;
-    const { width, height } = draw.canvasRect;
-    const map = (x: number, z: number): [number, number] => [
-      width * (0.06 + 0.88 * (x - land.minX) / (land.maxX - land.minX)),
-      height * (0.06 + 0.88 * (z - land.minZ) / (land.maxZ - land.minZ))
-    ];
-    const points = spine.filter(([x, z]) => x <= land.maxX && z >= land.minZ).map(([x, z]) => map(x, z));
-    points.push(map(land.maxX, -0.65));
-    draw.inject({ strokes: [{ color: "#1e88e5", points }] });
-    draw.pressFinish();
-  }, { land: LAND, spine: RIVER_SPINE });
-  await expect(drawCanvas(page), ready("the river stroke submits through the shared drawing surface").message).toBeHidden({ timeout: READY_TIMEOUT });
+  const canvas = riverCanvas(page);
+  await expect(canvas, ready("the river map is open").message).toBeVisible({ timeout: READY_TIMEOUT });
+  const [minX, maxX, minZ, maxZ] = (await canvas.getAttribute("data-map"))!.split(",").map(Number);
+  const box = (await canvas.boundingBox())!;
+  const client = (x: number, z: number) => [box.x + (x - minX) / (maxX - minX) * box.width, box.y + (z - minZ) / (maxZ - minZ) * box.height] as const;
+  const points = RIVER_SPINE.filter(([x, z]) => x <= LAND.maxX && z >= LAND.minZ - 3).map(([x, z]) => client(x, z));
+  points.push(client(LAND.maxX + 2, -0.65));
+  await page.mouse.move(...points[0]);
+  await page.mouse.down();
+  for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 6 });
+  await page.mouse.up();
+  await page.locator("[data-test=seasons-river-done]").click();
+  await expect(page.locator("[data-test=seasons-river-accept]"), ready("the drawn river fits and is previewed").message).toBeVisible();
+  await page.locator("[data-test=seasons-river-accept]").click();
+  await expect(canvas, ready("the river panel closes after Make the river!").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
 
 function bridgeDrawing(): Drawing {
@@ -174,7 +182,9 @@ async function finishSpringTurn(page: Page, stage: string, options: {
     const next = dialogue(page).locator("[data-test=next]:not(.ghost)");
     const ask = page.locator(".ask:not(.hidden)");
     const choice = choices[chosen] ? page.locator(`[data-test=${choices[chosen]}]`) : null;
-    const game = page.getByRole("button", { name: /^(play|start|stop|continue)(!|$|\s·)/i }).filter({ visible: true }).first();
+    // Other activities name their buttons "Play! · …"; the picnic game ends on its own Continue.
+    const game = page.getByRole("button", { name: /^(play|start|stop|continue)(!|$|\s·)/i })
+      .or(page.locator("[data-test=eating-continue]")).filter({ visible: true }).first();
     await expect.poll(async () => {
       const active = await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked);
       if (!active && (await spring(page))?.stage === stage) kind = "done";
@@ -378,10 +388,10 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
     await clickSpringRequest(page, "river", "spring-farmer");
     for (const line of ["Hello!", "I'm a farmer.", "My plants need water.", "I want a river."]) await nextLine(page, line);
     await answerQuestion(page, "Can you make a river?", "Let's make a river!");
-    await expect(drawCanvas(page), ready("the river panel uses the shared drawing surface").message).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(riverCanvas(page), ready("the river map panel opens").message).toBeVisible({ timeout: READY_TIMEOUT });
   }
   await openRiver();
-  await page.locator("[data-test=draw-close]").click();
+  await page.locator("[data-test=seasons-river-cancel]").click();
   await idle(page);
   expect(await spring(page)).toMatchObject({ stage: "river", done: false, marker: "spring-farmer" });
   expect((await persistedSeasons(page)).geography.river).toBeUndefined();
@@ -471,19 +481,24 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
 
   for (const [width, height] of [[1366, 768], [1280, 720], [1024, 768]]) {
     await page.setViewportSize({ width, height });
-    const framing = await page.evaluate(() => {
+    // Town View is a high oblique overview since the spring redesign (2026-12-12): every lot, the farm,
+    // the bus stop and the land's northern edge in frame, and the winter mountain beyond.
+    const framing = await page.evaluate((points) => {
       const { engine } = (window as unknown as TestWindow).__ms.game;
       const { camera } = engine;
-      const horizon = camera.getWorldDirection(camera.position.clone()).setY(0).normalize()
-        .multiplyScalar(100).add(camera.position).project(camera);
+      const inFrame = (p: { x: number; y: number; z: number }) => Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) < 1;
       const mountain = engine.scene.getObjectByName("winter-mountain-landform") as Mesh;
       mountain.geometry.computeBoundingBox();
       const peak = mountain.geometry.boundingBox!.getCenter(camera.position.clone());
       peak.y = mountain.geometry.boundingBox!.max.y;
       mountain.localToWorld(peak).project(camera);
-      return { skyFraction: (1 - horizon.y) / 2, mountainInFrame: Math.max(Math.abs(peak.x), Math.abs(peak.y), Math.abs(peak.z)) < 1 };
-    });
-    expect(framing.skyFraction).toBeGreaterThan(0.5);
+      return {
+        outOfFrame: points.filter(([x, z]) => !inFrame(camera.position.clone().set(x, 0, z).project(camera))),
+        mountainInFrame: inFrame(peak)
+      };
+    }, [...LOTS_V2.map(({ x, z }) => [x, z]), [FARM.minX, FARM.minZ], [FARM.maxX, FARM.maxZ], [SEASONS_BUS_STOP.x, SEASONS_BUS_STOP.z],
+      [LAND.minX + 4, LAND.minZ], [LAND.maxX - 4, LAND.minZ]]);
+    expect(framing.outOfFrame).toEqual([]);
     expect(framing.mountainInFrame).toBe(true);
     const bounds = await view.boundingBox();
     expect(bounds, ready("Town View control is visible")).not.toBeNull();
@@ -575,7 +590,8 @@ test("legacy houses are offered for reuse and the old ridge, tree and weather ar
   expect((await state(page)).seasons?.weather).toBe("sun");
   await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(12));
   await expect(hud(page), ready("winter is active").message).toContainText("December");
-  expect((await state(page)).seasons?.town?.trees[0].built).toBe(true);
+  // Legacy tree spots are not part of the countryside layout (2026-12-12); their drawings stay in the save.
+  expect(Object.keys((await persistedSeasons(page)).trees?.[0] ?? {}).length).toBeGreaterThan(0);
   await page.evaluate(() => {
     const seasons = (window as unknown as TestWindow).__ms.game.seasons!;
     seasons.debugSetMonth(3);
@@ -832,7 +848,8 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
 });
 
 test("two houses lead to sakura, a harvest, hanami and Cal opening summer", async ({ page }) => {
-  test.setTimeout(360_000);
+  // The whole spring chain, including one real 45–60 s picnic game round.
+  test.setTimeout(480_000);
   const expansion = seasonsDefaults(4);
   expansion.visited = expansion.firstJourneyDone = true;
   expansion.stories.spring = { stage: "houses", done: false };
@@ -890,24 +907,29 @@ test("two houses lead to sakura, a harvest, hanami and Cal opening summer", asyn
   expect((await state(page)).seasons).toMatchObject({ weather: "sun", spring: { strawberries: { growth: 1, picked: 1 } } });
   await shot(page, "spring-harvest");
 
-  await expect.poll(() => page.evaluate((drawing) => {
-    const { recognizer } = (window as unknown as TestWindow).__ms.game;
-    return recognizer?.recognize(drawing.strokes.map((stroke) => stroke.points)).ranked[0]?.label;
-  }, sunDrawing()), ready("the drawing model recognizes the sun used for the non-food attempts")).toBe("sun");
+  // The resident only needs a confident non-food guess; the model reads this sun as "sun" or "snowflake".
+  await expect.poll(async () => {
+    const label = await page.evaluate((drawing) => {
+      const { recognizer } = (window as unknown as TestWindow).__ms.game;
+      return recognizer?.recognize(drawing.strokes.map((stroke) => stroke.points)).ranked[0]?.label ?? null;
+    }, sunDrawing());
+    return label !== null && !isFoodLabel(label);
+  }, ready("the drawing model gives the non-food attempts a non-food label")).toBe(true);
   await clickSpringRequest(page, "hungry", "house-lot-1");
   const foodLines = await finishSpringTurn(page, "hanami-rain", {
     drawings: [
       { label: "first non-food attempt", drawing: sunDrawing() },
       { label: "second non-food attempt", drawing: sunDrawing() },
-      { label: "guided sandwich", drawing: sandwichDrawing() }
+      // The guided fallback offers the suggested foods with verified trace examples (apple, banana).
+      { label: "guided apple", drawing: exampleFor("apple")! }
     ],
-    choices: ["spring-food-sandwich"]
+    choices: ["spring-food-apple"]
   });
   expect(foodLines.filter((line) => line.includes("It's not food."))).toHaveLength(2);
   expect(foodLines).toContain("Delicious!");
   const food = await persistedSeasons(page);
   expect(food.creations["spring-food"]).toBeTruthy();
-  expect(food.stories.spring.data?.foodLabel).toBe("sandwich");
+  expect(food.stories.spring.data?.foodLabel).toBe("apple");
 
   await clickSpringRequest(page, "hanami-rain", "house-lot-1");
   await expect.poll(async () => (await state(page)).seasons?.weather, ready("rain interrupts the walk to the picnic")).toBe("rain");
@@ -959,6 +981,9 @@ test("two houses lead to sakura, a harvest, hanami and Cal opening summer", asyn
   expect(await spring(page)).toMatchObject({ done: true, marker: null });
   expect((await state(page)).seasons).toMatchObject({ month: 4, allowedMonths: [3, 4, 5, 6, 7, 8] });
 
+  // The open debug panel covers the sentence tiles at the left of the answer card.
+  const debugPanel = page.locator("[data-test=debug]");
+  if (!(await debugPanel.evaluate((panel) => panel.classList.contains("min")))) await debugPanel.locator(".dbg-head").click();
   await openCalTravel(page);
   await answerSentence(page, "wantToGoToJune");
   await nextLine(page, "What season is it?");

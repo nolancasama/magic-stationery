@@ -27,7 +27,7 @@ export const PATHS: readonly Path[] = [
   { points: [[0.3, -9.6], [-0.9, -11.6], [-2.6, -14.4], [-4.2, -17.4], front(3)], width: 0.8 },
   { points: [[-2.6, -14.4], [-5.8, -14.9], front(2)], width: 0.75 },
   // Farm side: field lanes (the bridge adds its own link when it is built).
-  { points: [[FARM.minX + 0.6, FARM.minZ + 1.2], [FARM.maxX - 0.4, FARM.minZ + 1.2]], width: 0.7 },
+  { points: [[FARM.minX + 0.6, FARM.minZ + 0.65], [FARM.maxX - 2.4, FARM.minZ + 0.65]], width: 0.6 },
   { points: [[FARM.minX + 0.6, FARM.maxZ - 0.5], [FARM.maxX - 0.4, FARM.maxZ - 0.5]], width: 0.7 }
 ];
 
