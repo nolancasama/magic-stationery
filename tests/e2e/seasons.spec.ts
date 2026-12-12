@@ -136,38 +136,80 @@ async function submitDrawing(page: Page, drawing: Drawing, label: string) {
   await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
 }
 
-const riverCanvas = (page: Page) => page.locator("[data-test=seasons-river-canvas]");
+/** Landscape mode (2026-12-13): river and bridge are drawn over the real 3D land, not on a panel. */
+const riverCanvas = (page: Page) => page.locator("[data-test=landscape-river] [data-test=landscape-canvas]");
+const bridgeMode = (page: Page) => page.locator("[data-test=landscape-bridge]");
+
+/** Waits until the held camera has arrived, then projects world points (x, z on the ground) to the page. */
+async function toScreen(page: Page, points: (readonly [number, number])[]) {
+  await expect.poll(() => page.evaluate(() => {
+    const engine = (window as unknown as TestWindow).__ms.game.engine as unknown as {
+      camPos: { distanceTo(v: unknown): number }; goalPos: unknown; camLook: { distanceTo(v: unknown): number }; goalLook: unknown };
+    return engine.camPos.distanceTo(engine.goalPos) < 0.05 && engine.camLook.distanceTo(engine.goalLook) < 0.05;
+  }), ready("the landscape camera has settled")).toBe(true);
+  return page.evaluate((points) => {
+    const camera = (window as unknown as TestWindow).__ms.game.engine.camera as unknown as {
+      position: { constructor: new (x: number, y: number, z: number) => { project(c: unknown): { x: number; y: number } } } };
+    const V = camera.position.constructor;
+    return points.map(([x, z]) => {
+      const v = new V(x, 0, z).project(camera);
+      return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight] as [number, number];
+    });
+  }, points);
+}
+
+async function drag(page: Page, world: (readonly [number, number])[], steps = 4) {
+  const points = await toScreen(page, world);
+  await page.mouse.move(...points[0]);
+  await page.mouse.down();
+  for (const point of points.slice(1)) await page.mouse.move(...point, { steps });
+  await page.mouse.up();
+}
 
 /**
- * Draws the river on the overhead map panel with a real pointer drag: down from the hills along the
- * designer spine, then off to the east side. The canvas publishes its world bounds in data-map.
+ * Paints the river onto the land with a real pointer drag: down from the hills along the designer
+ * spine, then off to the east side. Done previews it on the land; OK accepts it.
  */
 async function drawRiver(page: Page) {
   const canvas = riverCanvas(page);
-  await expect(canvas, ready("the river map is open").message).toBeVisible({ timeout: READY_TIMEOUT });
-  const [minX, maxX, minZ, maxZ] = (await canvas.getAttribute("data-map"))!.split(",").map(Number);
-  const box = (await canvas.boundingBox())!;
-  const client = (x: number, z: number) => [box.x + (x - minX) / (maxX - minX) * box.width, box.y + (z - minZ) / (maxZ - minZ) * box.height] as const;
-  const points = RIVER_SPINE.filter(([x, z]) => x <= LAND.maxX && z >= LAND.minZ - 3).map(([x, z]) => client(x, z));
-  points.push(client(LAND.maxX + 2, -0.65));
-  await page.mouse.move(...points[0]);
-  await page.mouse.down();
-  for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 6 });
-  await page.mouse.up();
-  await page.locator("[data-test=seasons-river-done]").click();
-  await expect(page.locator("[data-test=seasons-river-accept]"), ready("the drawn river fits and is previewed").message).toBeVisible();
-  await page.locator("[data-test=seasons-river-accept]").click();
-  await expect(canvas, ready("the river panel closes after Make the river!").message).toBeHidden({ timeout: READY_TIMEOUT });
+  await expect(canvas, ready("the river landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
+  const points: (readonly [number, number])[] = RIVER_SPINE.filter(([x, z]) => x <= LAND.maxX && z >= LAND.minZ - 3);
+  points.push([LAND.maxX + 2, -0.65]);
+  await drag(page, points, 6);
+  await page.locator("[data-test=landscape-done]").click();
+  await expect(page.locator("[data-test=landscape-ok]"), ready("the painted river fits and is previewed").message).toBeVisible();
+  await page.locator("[data-test=landscape-ok]").click();
+  await expect(canvas, ready("landscape mode closes after OK").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
 
-function bridgeDrawing(): Drawing {
-  return { strokes: [
-    { color: "#8d6e63", points: [[18, 103], [64, 80], [118, 69], [179, 77], [238, 103], [238, 138],
-      [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]] },
-    { color: "#8d6e63", points: [[64, 80], [64, 112]] },
-    { color: "#8d6e63", points: [[118, 69], [118, 103]] },
-    { color: "#8d6e63", points: [[179, 77], [179, 110]] }
-  ] };
+/**
+ * The bridge: keep the offered crossing (Build here), then draw the deck top-down over it: an outline,
+ * planks and two rails, in the deck frame the chosen site publishes (data-s on the canvas).
+ */
+async function drawBridge(page: Page) {
+  await expect(bridgeMode(page), ready("the bridge landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
+  await page.locator("[data-test=landscape-build-here]").click();
+  await expect(page.locator("[data-test=landscape-ink-0]"), ready("the bridge drawing tools appear").message).toBeVisible();
+  const site = await page.evaluate(() => {
+    const spring = (window as unknown as { __ms: { game: { seasons: { town: { spring: {
+      shape: { siteAt(s: number): { span: number; community: { x: number; z: number }; across: { x: number; z: number } } } } } } } } })
+      .__ms.game.seasons.town.spring;
+    const s = Number((document.querySelector("[data-test=landscape-bridge] [data-test=landscape-canvas]") as HTMLElement).dataset.s);
+    return spring.shape.siteAt(s);
+  });
+  const deck = (along: number, side: number) => {
+    const a = along - 0.8, c = side - 1.7;
+    return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c] as const;
+  };
+  const len = site.span + 1.6;
+  await page.locator("[data-test=landscape-pen-thick]").click();
+  await drag(page, [[0.5, 1.0], [len - 0.5, 0.9], [len - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]].map(([a, c]) => deck(a, c)), 6);
+  await page.locator("[data-test=landscape-pen-thin]").click();
+  for (let a = 0.9; a < len - 0.6; a += 0.6) await drag(page, [deck(a, 1.05), deck(a + 0.05, 2.35)], 2);
+  await page.locator("[data-test=landscape-pen-thick]").click();
+  await drag(page, [deck(0.6, 0.95), deck(len * 0.5, 0.75), deck(len - 0.5, 0.95)], 6);
+  await page.locator("[data-test=landscape-done]").click();
+  await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
 
 async function finishSpringTurn(page: Page, stage: string, options: {
@@ -175,9 +217,10 @@ async function finishSpringTurn(page: Page, stage: string, options: {
   answers?: { question: string; response: string | ((text: string) => string) }[];
   choices?: string[];
   untilSummerOffer?: boolean;
+  bridge?: boolean;
 } = {}) {
-  const { drawings = [], answers = [], choices = [], untilSummerOffer = false } = options;
-  let drawn = 0, answered = 0;
+  const { drawings = [], answers = [], choices = [], untilSummerOffer = false, bridge = false } = options;
+  let drawn = 0, answered = 0, bridged = 0;
   let chosen = 0;
   const lines: string[] = [];
   for (let step = 0; step < 35; step++) {
@@ -192,6 +235,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       const active = await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked);
       if (untilSummerOffer ? await summerOffer(page).isVisible() : !active && (await spring(page))?.stage === stage) kind = "done";
       else if (await choice?.isVisible()) kind = "choice";
+      else if (await bridgeMode(page).isVisible()) kind = "bridge";
       else if (await drawCanvas(page).isVisible()) kind = "draw";
       else if (await ask.isVisible()) kind = "ask";
       else if (await next.isVisible()) kind = "next";
@@ -204,6 +248,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
         expect(drawn).toBe(drawings.length);
         expect(answered).toBe(answers.length);
         expect(chosen).toBe(choices.length);
+        expect(bridged).toBe(bridge ? 1 : 0);
         return lines;
       case "draw": {
         const art = drawings[drawn++];
@@ -220,6 +265,10 @@ async function finishSpringTurn(page: Page, stage: string, options: {
         break;
       }
       case "choice": await choice!.click(); chosen++; break;
+      case "bridge":
+        expect(bridge && bridged === 0, ready("this is the expected bridge landscape mode").message).toBe(true);
+        await drawBridge(page); bridged++;
+        break;
       case "game-next": await game.click(); break;
       case "next":
         lines.push(await dialogue(page).locator(".en").innerText());
@@ -391,10 +440,10 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
     await clickSpringRequest(page, "river", "spring-farmer");
     for (const line of ["Hello!", "I'm a farmer.", "My plants need water.", "I want a river."]) await nextLine(page, line);
     await answerQuestion(page, "Can you make a river?", "Let's make a river!");
-    await expect(riverCanvas(page), ready("the river map panel opens").message).toBeVisible({ timeout: READY_TIMEOUT });
+    await expect(riverCanvas(page), ready("the river landscape mode opens").message).toBeVisible({ timeout: READY_TIMEOUT });
   }
   await openRiver();
-  await page.locator("[data-test=seasons-river-cancel]").click();
+  await page.locator("[data-test=landscape-cancel]").click();
   await idle(page);
   expect(await spring(page)).toMatchObject({ stage: "river", done: false, marker: "spring-farmer" });
   expect((await persistedSeasons(page)).geography.river).toBeUndefined();
@@ -404,12 +453,13 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   await finishSpringTurn(page, "bridge");
   const riverSave = await persistedSeasons(page);
   expect(riverSave.creations["spring-river"]).toBeTruthy();
-  expect(riverSave.geography.river?.offsets).toHaveLength(48);
+  expect(riverSave.geography.river).toMatchObject({ v: 2 });
+  expect(riverSave.geography.river?.offsets).toHaveLength(96);
   expect((await state(page)).seasons!.spring).toMatchObject({ river: true, bridge: false });
 
   await clickSpringRequest(page, "bridge", "spring-farmer");
   const [arrivalLines] = await Promise.all([
-    finishSpringTurn(page, "houses", { drawings: [{ label: "bridge", drawing: bridgeDrawing() }] }),
+    finishSpringTurn(page, "houses", { bridge: true }),
     expect.poll(() => page.evaluate(() => {
       const { game, state } = (window as unknown as TestWindow).__ms;
       const bus = game.engine.scene.getObjectByName("drawn-bus");
@@ -421,7 +471,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   const built = (await state(page)).seasons!;
   const houseSave = await persistedSeasons(page);
   expect(houseSave.creations["spring-bridge"]).toBeTruthy();
-  expect(houseSave.geography.bridge).toMatchObject({ v: 1, rise: expect.any(Number) });
+  expect(houseSave.geography.bridge).toMatchObject({ v: 2, s: expect.any(Number) });
   expect(built.spring).toMatchObject({ river: true, bridge: true, signs: true, residents: {
     "house-lot-1": { visible: true }, "house-lot-2": { visible: true }
   } });
@@ -865,7 +915,9 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   expansion.geography.river = { v: 1, offsets: Array(48).fill(0) };
   expansion.geography.bridge = { v: 1, rise: 0.2 };
   expansion.creations["spring-river"] = artFromDrawing({ strokes: [{ color: "#1e88e5", points: [[125, 10], [130, 85], [138, 156], [190, 183], [248, 184]] }] });
-  expansion.creations["spring-bridge"] = artFromDrawing(bridgeDrawing());
+  // A legacy (v1) side-view bridge drawing: this chain also covers loading older spring saves.
+  expansion.creations["spring-bridge"] = artFromDrawing({ strokes: [{ color: "#8d6e63", points: [[18, 103], [64, 80], [118, 69],
+    [179, 77], [238, 103], [238, 138], [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]] }] });
   expansion.creations["hanami-sakura"] = artFromDrawing(treeDrawing("#e91e63"));
   expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
   await seed(page, true, expansion);

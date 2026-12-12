@@ -9,6 +9,39 @@ Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Leve
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
+## Spring refinements, landscape creation and the move to summer 2026-12-13 (DESIGN_DECISIONS "Plan review: spring refinements, landscape creation and the move to summer") — IN PROGRESS on `fs6`, not yet on main
+Four Seasons is still debug-only, and `ms.save.v1` is only read. This is the user's 40-section plan, accepted with changes. Codex built the UI, house and story slices through the router. Claude built landscape mode, the visuals and the merges, and is doing acceptance. Commits on `fs6`: 4e4bf2e (UI), a1c04de (landscape), f1ed354 (story), b48fee5 (visuals) plus merges.
+- **Shared UI** (shows outside Four Seasons too):
+  - toys are handed over with "Here you are!" / 「はい、どうぞ！」 (`handOverToy`);
+  - the audio replay guard (`speech/audioGuard.ts`) shows "Please listen!" when the button is spammed;
+  - drawing bubbles fade (`ui/drawBubble.ts`).
+- **Landscape mode** (`spring/landscape.ts`): river and bridge are drawn on the real land.
+  - **River v2** (`river.ts` `fitRiverV2`): 96 stations, with painted widths 1.6–3.8 m.
+  - **Bridge v2** (`deck.ts` `BridgeDeck`): the child taps a crossing, which is checked by `checkCrossing`, then draws the deck from above. The deck is the drawing, merged into one mesh.
+  - Saves: `geography.river {v:2, offsets, widths}` and `geography.bridge {v:2, s}`. v1 saves still load.
+- **Houses:** 1, 2 or 3 floors (`HouseDesign.floors`).
+- **Story:**
+  - bus passengers get off through the door (`busExit.ts`);
+  - compulsory residents are pinned so they stay reachable (fixes Emi);
+  - the farmer's rain request is replaced by irrigation;
+  - strawberries are handed over by the spoken count, in a basket;
+  - food suggestions are open-ended.
+- **Finale** (`finale.ts`) plays on its own after the picnic game: close picnic and orbit, rain, the child's sun wish, the player's answer, sun, pull-back, a clean panorama with the HUD hidden (`body.ms-scenic`), then "Do you want to go to summer?". Yes starts a 12 s calendar time-lapse to August, with stop-motion residents, sakura dissolving to green and sun arcs; then "Summer stories are coming soon!". Not yet stays in spring. Old stages migrate: hanami-rain → picnic, closing → finale.
+- **Camera see-through** (`gen/seeThrough.ts`): one shared set of dither discs for houses, foliage, stems and sakura. The grove has a picnic clearing.
+- **Evidence:** `scripts/spring-shots.mjs <dir> preset=landscape|finale` (plus the earlier presets). Frames are in `.ai/fs6-shots/` (local).
+- **Verified so far** (MacBook, Apple A18 Pro ANGLE Metal):
+  - typecheck; unit tests (1168 after the merge; seasons 250).
+  - landscape run: 0 page errors; frames judged (painted river, preview, built river, chosen crossing, drawn deck, built bridge).
+  - finale run (32.9 s, 0 errors): frames judged for the close-up, rain with umbrellas, the sun question, sun and picnic, the panorama with the summer offer, the calendar June→July (sakura green, residents stepping) and August. Accepted. The house windows open during the lapse; this is the existing warm-day behaviour in `lots.ts`.
+- **Still to do before push:**
+  - the seasons spec is updated for landscape mode (river 96 / v2, bridge `{v:2, s}`, the `landscape-*` ids) but not yet run;
+  - mapped UI specs (toyStore, fixes, english), then all of Tier 1, because shared speech and UI changed;
+  - frames for occlusion during the sakura talk, irrigation, basket handover, Emi by the river, 1/2/3 floors and the bus exit;
+  - the audio guard is not yet wired into the seasons and landscape audio buttons;
+  - AGENTS.md test map;
+  - record the router outcomes;
+  - merge `fs6` into main, push, and check the Pages deploy.
+
 ## Four Seasons spring redesign 2026-12-12 (DESIGN_DECISIONS "Plan review: Four Seasons spring redesign")
 Still debug-only (`?debug=1` + Seasons toggle; own save `ms.seasons.v1`, the original save is only read).
 Branch `fs5`; Claude did the visual architecture, Codex the story and minigame slices (via the router).
@@ -705,6 +738,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Spring refinements 2026-12-13: the Codex slices UI (`../ms-fs6-ui`), house (`../ms-fs6-house`) and story (`../ms-fs6-story`) were reviewed and merged into `fs6`. Story acceptance is still with Claude (frames above). Outcomes are not yet recorded: `workers.js record-outcome` 5125efc8…, ade66259… (accept), and 475c7c43… after acceptance. Nothing in flight. The worktrees can be removed after the push.
 - Spring redesign 2026-12-12: Codex slices "spring story chain" (chain 026e6ff7…) and "eating minigame" were
   reviewed, merged into `fs5` and accepted after browser acceptance. Worktrees `../ms-fs5-story`, `../ms-fs5-game`
   can be removed. Nothing in flight.
@@ -729,6 +763,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-13) Finish the fs6 items under "Still to do before push" above, then merge into main and push. Then, on a Chromebook: paint a river and draw a bridge with a finger, watch the finale and the time-lapse for frame rate, and check the 3-floor house.
 - (2026-12-12) Four Seasons spring on a Chromebook: watch the bus-stop panorama with every resident (118 draw calls on
   the A18 Pro); draw a river and a bridge with a finger; play the picnic game by touch. Follow-ups: winter sakura
   twigs, batching character meshes if the panorama is slow, summer stories.

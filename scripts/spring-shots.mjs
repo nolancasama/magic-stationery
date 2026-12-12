@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (preset === "complete" || preset === "minigame") {
+if (preset === "complete" || preset === "minigame" || preset === "finale") {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -38,16 +38,26 @@ if (preset === "complete" || preset === "minigame") {
     const t = k / 12, x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, z = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t;
     meander.push({ x: x - Math.sin(z * 0.35) * 1.6 * (z < -3 ? 1 : 0), z });
   }
-  const fit = fx.fitRiver(meander);
+  // 2026-12-13: a painted (v2) river with one wide reach, and a top-down bridge at the default crossing.
+  const fit = fx.fitRiverV2(meander.map((p) => ({ ...p, r: p.z > -15 && p.z < -11 ? 1.7 : 1.2 })));
   if (!fit.ok) throw new Error("fixture river did not fit");
   expansion.geography.river = fit.params;
+  const site = new fx.RiverShape(fit.params).bridgeSite();
+  expansion.geography.bridge = { v: 2, s: site.s };
   expansion.creations["spring-river"] = fx.artFromDrawing(drawing([["#1f5f9e", meander.map(({ x, z }) => [x * 10 + 300, z * 10 + 300])]]));
   const arch = [], deck = [], rail = [];
   for (let x = 10; x <= 246; x += 6) arch.push([x, 200 - 110 * Math.sin(Math.PI * (x - 10) / 236)]);
   for (let x = 4; x <= 252; x += 8) { deck.push([x, 92 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); rail.push([x, 52 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); }
   const posts = [];
   for (let x = 20; x <= 240; x += 36) { const y = 92 - 30 * Math.sin(Math.PI * (x - 4) / 248); posts.push(["#8a2f22", [[x, y], [x, y - 40]]]); }
-  expansion.creations["spring-bridge"] = fx.artFromDrawing(drawing([["#c0392b", arch], ["#c0392b", deck], ["#c0392b", rail], ...posts]));
+  {
+    const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
+    const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
+    const strokes = [stroke("#b5793f", 16, [[0.5, 1.0], [L - 0.5, 0.9], [L - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]])];
+    for (let a = 0.9; a < L - 0.6; a += 0.38) strokes.push(stroke("#7a4a2b", 6, [[a, 1.05], [a + 0.05, 2.35]]));
+    strokes.push(stroke("#c0392b", 16, [[0.6, 0.95], [L * 0.5, 0.75], [L - 0.5, 0.95]]), stroke("#c0392b", 16, [[0.6, 2.45], [L * 0.5, 2.65], [L - 0.5, 2.45]]));
+    expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  }
   // A typical child's sakura: a closed pink cloud crown filled pale pink, blossom dots, a brown trunk
   // under it with two branches showing (testArt's treeDrawing opens its trunk into the crown, so the
   // trunk fill floods the crown brown: faithful, but not the representative case).
@@ -73,6 +83,8 @@ if (preset === "complete" || preset === "minigame") {
   expansion.houses[1] = house;
   expansion.stories.spring = preset === "minigame"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
+    : preset === "finale"
+    ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, foodLabel: "apple", best: 120, lastScore: 120 } }
     : { stage: "complete", done: true, data: { growth: 1, picked: 0.5, foodLabel: "apple" } };
   for (const id of ["house-lot-1", "house-lot-2"]) expansion.stories[id] = { stage: "complete", done: true };
   for (const [kind, d] of Object.entries({ sun: fx.sunDrawing, rain: fx.rainDrawing })) expansion.weatherDrawings[kind] = fx.artFromDrawing(d());
@@ -116,6 +128,7 @@ try {
   await page.waitForTimeout(800);
   if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
+  else if (preset === "finale") await playFinale(page, renderer, errors);
   else await shootViews(page, renderer, errors);
   if (errors.length) throw new Error(errors.join("\n"));
 } finally {
@@ -415,4 +428,50 @@ async function playLandscape(page, renderer, errors) {
     return { route: route.length };
   });
   console.log("walk", JSON.stringify(walk), "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=finale (2026-12-13): from the picnic game's end, the automatic finale: close picnic, pivot, rain, the
+ * child's wish and the player's answer, the sun (reused drawing), close-up, the pull-back, the clean panorama,
+ * the summer question (Yes), the calendar time-lapse and August. A frame about every 0.8 s plus named beats.
+ */
+async function playFinale(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `finale-${name}.png`) });
+  await page.evaluate(() => window.__ms.game.seasons.debugSetStoryStage("spring", "finale", {
+    ...window.__ms.state().seasons.stories.find((s) => s.id === "spring")?.data,
+    growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, foodLabel: "apple", best: 120, lastScore: 120
+  }));
+  const start = Date.now();
+  let frame = 0, last = 0, beats = new Set();
+  const log = [];
+  while (Date.now() - start < 150000) {
+    const now = Date.now();
+    const s = await page.evaluate(() => {
+      const st = window.__ms.state().seasons;
+      const spring = st.stories.find((x) => x.id === "spring");
+      return { stage: spring?.stage, done: spring?.done, weather: st.weather, camera: st.camera, month: st.month,
+        scenic: document.body.classList.contains("ms-scenic"),
+        reuse: !!document.querySelector("[data-test=seasons-weather-reuse]"),
+        ask: !!document.querySelector(".ask:not(.hidden)"),
+        next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
+        line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null,
+        offer: !!document.querySelector("[data-test=seasons-summer-offer] [data-test=seasons-summer-yes]:not([disabled])"),
+        lapse: document.querySelector("[data-test=seasons-calendar-lapse]")?.dataset.month ?? null };
+    });
+    if (now - last > 800) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (s.reuse) { await shot("beat-weather-choice"); await page.locator("[data-test=seasons-weather-reuse]").click(); continue; }
+    if (s.ask) {
+      await shot("beat-answer");
+      await page.evaluate(() => window.__ms.say("Let's make it sunny!"));
+      await page.waitForTimeout(300);
+      continue;
+    }
+    if (s.line && !beats.has(s.line)) { beats.add(s.line); await shot(`beat-line-${beats.size}`); }
+    if (s.next) { await page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)").click(); continue; }
+    if (s.offer && !beats.has("offer")) { beats.add("offer"); await page.waitForTimeout(700); await shot("beat-summer-offer"); await page.locator("[data-test=seasons-summer-yes]").click(); continue; }
+    if (s.stage === "complete" && s.done && s.month === 8 && s.camera !== "cinematic") { await page.waitForTimeout(800); await shot("beat-august"); break; }
+    await page.waitForTimeout(120);
+  }
+  await writeFile(join(out, "report-finale.json"), JSON.stringify({ renderer, errors, log }, null, 1));
+  console.log("finale frames", frame, "beats", [...beats].length, "renderer", renderer, "errors", errors.length);
 }
