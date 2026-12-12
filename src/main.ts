@@ -216,6 +216,8 @@ function exposeHooks(game: Game) {
   const api = {
     game,
     speechAttempts: () => game.asker.speechAttempts(),
+    /** Tests: e2e starts with the voice muted (no speechSynthesis calls); a replay test turns it on. */
+    ttsMuted: (on: boolean) => tts.setMuted(on),
     speechSummary: () => summarizeSpeechAttempts(game.asker.speechAttempts()),
     state: () => ({
       area: game.seasons?.active ? game.seasons.area : game.area,

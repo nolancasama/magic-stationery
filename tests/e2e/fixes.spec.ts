@@ -498,8 +498,10 @@ test("drawing instruction replay ignores repeated presses and warns silently", a
   await expect(listen, "HARNESS_PRECONDITION_FAILED - drawing instruction audio is available").toBeVisible();
   await expect(listen, "HARNESS_PRECONDITION_FAILED - opening instruction has finished").not.toHaveAttribute("aria-busy", "true", { timeout: 15000 });
   await page.evaluate(() => {
-    const w = window as unknown as { __replayCount: number };
+    const w = window as unknown as { __replayCount: number; __ms: { ttsMuted(on: boolean): void } };
     w.__replayCount = 0;
+    // e2e mutes the voice (no speechSynthesis calls at all); count real speak calls instead.
+    w.__ms.ttsMuted(false);
     window.speechSynthesis.speak = () => { w.__replayCount++; };
   });
   await listen.evaluate((button: HTMLButtonElement) => { for (let i = 0; i < 6; i++) button.click(); });
