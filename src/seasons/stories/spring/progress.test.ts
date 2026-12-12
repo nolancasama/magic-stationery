@@ -50,7 +50,7 @@ describe("spring story progress", () => {
   it("gathers only once both required houses are saved", () => {
     const save = seasonsDefaults(4);
     save.stories.spring = { stage: "houses", done: false };
-    const house = { parts: { walls: { w: 50, h: 50, lw: 3, strokes: [{ c: "#123456", p: [0, 0, 50, 50] }] } }, params: {} };
+    const house = { parts: { walls: { w: 50, h: 50, lw: 3, strokes: [{ c: "#123456", p: [0, 0, 50, 50] }] } }, params: {}, floors: 1 as const };
     save.houses[0] = house;
     expect(sanitizeSeasonsSave(save).stories.spring.stage).toBe("houses");
     save.houses[1] = house;
