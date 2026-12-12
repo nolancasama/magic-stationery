@@ -1,12 +1,14 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import type { Storage } from "../game/save.ts";
-import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth, type Month, type Season } from "./calendar.ts";
-import { SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
+import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth, yearOneSeasons, type Month, type Season } from "./calendar.ts";
+import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
+import { springStage } from "./stories/spring/progress.ts";
 import type { StoryProgress } from "./stories/types.ts";
 import type { BridgeParams, RiverParams } from "./spring/api.ts";
+import { defaultWeather, weatherAllowed } from "./weather.ts";
+
 // Literal kept here (not imported from layout.ts): the browser spec loads this module in Node without three.js.
 const RIVER_OFFSETS = 48;
-import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 export const SEASONS_SAVE_KEY = "ms.seasons.v1";
 export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow", "wind"] as const;
@@ -25,6 +27,8 @@ export interface HouseDesign {
 export interface CalendarSettings {
   allowedSeasons: Season[];
   startingMonth?: Month;
+  /** Distinguishes explicitly allowing all seasons from the original defaults. */
+  override?: boolean;
 }
 
 type PeriodData = { data?: Record<string, unknown> };
@@ -43,6 +47,8 @@ export interface SeasonsSave {
   calendarUnlocked: boolean;
   missions: MissionId[];
   houses: (HouseDesign | null)[];
+  /** House designs from before the spring chain, available to reuse when a lot is commissioned. */
+  legacyHouses?: (HouseDesign | null)[];
   mountains: (Art | null)[];
   trees: Partial<Record<Season, Art>>[];
   weatherDrawings: Partial<Record<Weather, Art>>;
@@ -140,13 +146,24 @@ export function sanitizeCalendarSettings(raw: unknown): CalendarSettings {
   const seasons = SEASONS.filter((season) => selected.includes(season));
   const allowedSeasons = seasons.length ? seasons : [...SEASONS];
   const startingMonth = saved.startingMonth;
-  return isMonth(startingMonth) && allowedSeasons.includes(seasonOfMonth(startingMonth))
-    ? { allowedSeasons, startingMonth }
-    : { allowedSeasons };
+  return {
+    allowedSeasons,
+    ...(isMonth(startingMonth) && allowedSeasons.includes(seasonOfMonth(startingMonth)) ? { startingMonth } : {}),
+    ...(saved.override === true && seasons.length ? { override: true } : {})
+  };
+}
+
+export function isTeacherOverride(teacher: CalendarSettings): boolean {
+  return teacher.override === true || teacher.startingMonth !== undefined || teacher.allowedSeasons.length !== SEASONS.length;
+}
+
+export function allowedTravelSeasons(state: SeasonsSave): Season[] {
+  if (isTeacherOverride(state.teacher)) return [...state.teacher.allowedSeasons];
+  return yearOneSeasons((season) => season === "spring" ? springStage(state.stories.spring) === "complete" : state.stories[season]?.done === true);
 }
 
 export function firstVisitMonth(month: Month, teacher: CalendarSettings): Month {
-  const allowed = monthsInSeasons(teacher.allowedSeasons);
+  const allowed = monthsInSeasons(isTeacherOverride(teacher) ? teacher.allowedSeasons : ["spring"]);
   return teacher.startingMonth ?? (allowed.includes(month) ? month : allowed[0]);
 }
 
@@ -179,10 +196,15 @@ export function sanitizeCreations(raw: unknown): Record<string, Art> {
 export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
   const records = object(raw);
   const stories: Record<string, StoryProgress> = {};
-  for (const id of STORY_IDS) {
+  for (const id of [...STORY_IDS, "hanami"]) {
     const saved = object(records[id]);
     if (typeof saved.stage !== "string" || !saved.stage.trim() || saved.stage.length > 80 || typeof saved.done !== "boolean") continue;
     stories[id] = { stage: saved.stage, done: saved.done, ...sanitizeData(saved.data) };
+    if (id === "spring") {
+      const stage = springStage(stories[id]);
+      stories[id].stage = stage;
+      stories[id].done = stage === "complete";
+    }
   }
   return stories;
 }
@@ -223,6 +245,7 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.missions = FIRST_SEASON_MISSIONS.filter((id) => missions.includes(id));
   state.calendarUnlocked = saved.calendarUnlocked === true || FIRST_SEASON_MISSIONS.every((id) => state.missions.includes(id));
   state.houses = artSlots(saved.houses, state.houses, sanitizeHouse);
+  if (Array.isArray(saved.legacyHouses)) state.legacyHouses = artSlots(saved.legacyHouses, state.houses, sanitizeHouse);
   state.mountains = artSlots(saved.mountains, state.mountains, sanitizeArt);
   state.trees = artSlots(saved.trees, state.trees, (spot) => drawingsById(spot, SEASONS));
   state.weatherDrawings = drawingsById(saved.weatherDrawings, WEATHER_KINDS);
@@ -232,7 +255,26 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.fireworks = drawingList(saved.fireworks);
   state.festival = drawingsById(saved.festival, SEASONS);
   state.geography = sanitizeGeography(saved.geography);
+  migrateSpringStory(state);
   return state;
+}
+
+function migrateSpringStory(state: SeasonsSave) {
+  if (state.stories.spring) return;
+  const oldHouseProgress = state.houses.some(Boolean) || HOUSE_STORY_IDS.some((id) => !!state.stories[id]);
+  const oldHanamiProgress = !!state.stories.hanami || Object.keys(state.creations).some((key) => key.startsWith("hanami-"));
+  if (!oldHouseProgress && !oldHanamiProgress) return;
+  if (!state.legacyHouses && oldHouseProgress) {
+    state.legacyHouses = state.houses;
+    state.houses = [null, null, null, null];
+    for (const id of HOUSE_STORY_IDS) delete state.stories[id];
+  }
+  state.stories.spring = { stage: "arrival", done: false };
+  if (!isTeacherOverride(state.teacher) && seasonOfMonth(state.month) !== "spring") {
+    state.month = firstVisitMonth(state.month, state.teacher);
+    state.weather = weatherForMonth(state, state.month);
+    if (state.visited) rememberSeasonWeather(state);
+  }
 }
 
 /** River offsets and bridge rise only; anything malformed is dropped (the art in `creations` is kept). */

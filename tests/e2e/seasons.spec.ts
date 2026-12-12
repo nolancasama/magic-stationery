@@ -6,10 +6,9 @@ import { presetSave } from "../../src/game/debug.ts";
 import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
-import { HOUSE_LOTS } from "../../src/seasons/layout.ts";
+import { ARRIVAL, LAND, RIVER_SPINE } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
-import { ARRIVAL } from "../../src/seasons/layout.ts";
-import { bareTreeDrawing, houseLayers, juiceDrawing, mountainDrawing, riceBallDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing, windDrawing } from "../../src/seasons/testArt.ts";
+import { bareTreeDrawing, houseLayers, mountainDrawing, rainDrawing, sandwichDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence, sentenceChoice, sentenceOption } from "./englishHelpers.ts";
 import { followsPlayer } from "../support/seasonsCamera.ts";
@@ -87,19 +86,146 @@ async function answer(page: Page, text: string) {
   await expect(page.locator(".ask:not(.hidden)"), ready("the speaking prompt is open").message).toBeVisible({ timeout: READY_TIMEOUT });
   expect(await page.evaluate((text) => (window as unknown as TestWindow).__ms.say(text), text)).toBe(true);
 }
-async function idle(page: Page, camera: "follow" | "townView" = "follow") {
-  await expect.poll(async () => {
-    const s = (await state(page)).seasons;
-    return s?.stage === "town" && s.camera === camera && s.activity === null;
-  }, ready("Seasons exploration resumes")).toBe(true);
+async function answerQuestion(page: Page, question: string, response: string | ((text: string) => string)) {
+  const line = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
+  await expect(line, ready(`the prompt asks “${question}”`).message).toContainText(question, { timeout: READY_TIMEOUT });
+  await answer(page, typeof response === "string" ? response : response(await line.evaluate((el) => el.firstChild?.textContent ?? "")));
+}
+async function idle(page: Page, camera?: "follow" | "townView") {
+  await expect.poll(() => page.evaluate((camera) => {
+    const { game, state } = (window as unknown as TestWindow).__ms;
+    const s = state().seasons;
+    return s?.stage === "town" && !game.seasons!.inputLocked && s.activity === null &&
+      (camera ? s.camera === camera : s.camera === "follow" || s.camera === "busStop");
+  }, camera), ready("Seasons exploration resumes")).toBe(true);
 }
 const persistedSeasons = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "null") as SeasonsSave);
+const spring = async (page: Page) => (await state(page)).seasons?.stories.find((story) => story.id === "spring");
+const drawCanvas = (page: Page) => page.locator("[data-test=draw-canvas]");
 
-async function openCalTravel(page: Page) {
+async function placePlayer(page: Page, at: { x: number; z: number }) {
+  await page.evaluate(({ x, z }) => {
+    const { player } = (window as unknown as TestWindow).__ms.game;
+    player.stop(); player.place(x, z);
+  }, at);
+  await settledCamera(page);
+}
+
+async function clickSpringRequest(page: Page, stage: string, marker: string) {
+  await idle(page);
+  await expect.poll(() => spring(page), ready(`spring reaches ${stage} with ${marker}'s request`)).toMatchObject({ stage, marker });
+  const residentPosition = async () => (await state(page)).seasons?.spring?.residents[marker];
+  await expect.poll(residentPosition, ready(`${marker} is present in town`)).toMatchObject({ visible: true });
+  const at = (await residentPosition())!;
+  await placePlayer(page, { x: at.x, z: at.z + 1.7 });
+  await expect.poll(async () => (await spring(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
+  const star = (await spring(page))!.star!;
+  await expect.poll(() => page.evaluate(({ x, y }) => {
+    const game = (window as unknown as TestWindow).__ms.game;
+    return document.elementFromPoint(x, y) === game.engine.canvas && game.seasons!.hits(x, y);
+  }, star), ready("the request star can be clicked")).toBe(true);
+  await page.mouse.click(star.x, star.y);
+}
+
+async function submitDrawing(page: Page, drawing: Drawing, label: string) {
+  await expect(drawCanvas(page), ready(`the ${label} drawing surface is ready`).message).toBeVisible({ timeout: READY_TIMEOUT });
+  await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
+}
+
+async function drawRiver(page: Page) {
+  // The river panel uses the shared ink surface. Preserve the endpoints of the guide
+  // rather than using drawStrokes(), which centers and shrinks the drawing.
+  await page.evaluate(({ land, spine }) => {
+    const { draw } = (window as unknown as TestWindow).__ms.game;
+    const { width, height } = draw.canvasRect;
+    const map = (x: number, z: number): [number, number] => [
+      width * (0.06 + 0.88 * (x - land.minX) / (land.maxX - land.minX)),
+      height * (0.06 + 0.88 * (z - land.minZ) / (land.maxZ - land.minZ))
+    ];
+    const points = spine.filter(([x, z]) => x <= land.maxX && z >= land.minZ).map(([x, z]) => map(x, z));
+    points.push(map(land.maxX, -0.65));
+    draw.inject({ strokes: [{ color: "#1e88e5", points }] });
+    draw.pressFinish();
+  }, { land: LAND, spine: RIVER_SPINE });
+  await expect(drawCanvas(page), ready("the river stroke submits through the shared drawing surface").message).toBeHidden({ timeout: READY_TIMEOUT });
+}
+
+function bridgeDrawing(): Drawing {
+  return { strokes: [
+    { color: "#8d6e63", points: [[18, 103], [64, 80], [118, 69], [179, 77], [238, 103], [238, 138],
+      [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]] },
+    { color: "#8d6e63", points: [[64, 80], [64, 112]] },
+    { color: "#8d6e63", points: [[118, 69], [118, 103]] },
+    { color: "#8d6e63", points: [[179, 77], [179, 110]] }
+  ] };
+}
+
+async function finishSpringTurn(page: Page, stage: string, options: {
+  drawings?: { label: string; drawing: Drawing }[];
+  answers?: { question: string; response: string | ((text: string) => string) }[];
+  choices?: string[];
+} = {}) {
+  const { drawings = [], answers = [], choices = [] } = options;
+  let drawn = 0, answered = 0;
+  let chosen = 0;
+  const lines: string[] = [];
+  for (let step = 0; step < 35; step++) {
+    let kind = "wait";
+    const next = dialogue(page).locator("[data-test=next]:not(.ghost)");
+    const ask = page.locator(".ask:not(.hidden)");
+    const choice = choices[chosen] ? page.locator(`[data-test=${choices[chosen]}]`) : null;
+    const game = page.getByRole("button", { name: /^(play|start|stop|continue)(!|$|\s·)/i }).filter({ visible: true }).first();
+    await expect.poll(async () => {
+      const active = await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked);
+      if (!active && (await spring(page))?.stage === stage) kind = "done";
+      else if (await choice?.isVisible()) kind = "choice";
+      else if (await drawCanvas(page).isVisible()) kind = "draw";
+      else if (await ask.isVisible()) kind = "ask";
+      else if (await next.isVisible()) kind = "next";
+      else if (await game.isVisible()) kind = "game-next";
+      else kind = "wait";
+      return kind;
+    }, ready(`the spring turn reaches its next interaction on the way to ${stage}`)).not.toBe("wait");
+    switch (kind) {
+      case "done":
+        expect(drawn).toBe(drawings.length);
+        expect(answered).toBe(answers.length);
+        expect(chosen).toBe(choices.length);
+        return lines;
+      case "draw": {
+        const art = drawings[drawn++];
+        expect(art, ready("this is the expected drawing request").message).toBeDefined();
+        await submitDrawing(page, art.drawing, art.label);
+        await expect(drawCanvas(page), ready(`the ${art.label} drawing closes after submitting`).message).toBeHidden({ timeout: READY_TIMEOUT });
+        break;
+      }
+      case "ask": {
+        const prompt = answers[answered++];
+        expect(prompt, ready("this is the expected speaking prompt").message).toBeDefined();
+        await answerQuestion(page, prompt.question, prompt.response);
+        await expect(ask, ready("the speaking prompt closes after the answer").message).toBeHidden({ timeout: READY_TIMEOUT });
+        break;
+      }
+      case "choice": await choice!.click(); chosen++; break;
+      case "game-next": await game.click(); break;
+      case "next":
+        lines.push(await dialogue(page).locator(".en").innerText());
+        await next.click();
+        break;
+    }
+  }
+  throw new Error(`HARNESS_PRECONDITION_FAILED - the spring turn did not return to exploration at ${stage}`);
+}
+
+async function clickCal(page: Page) {
   await expect.poll(async () => !!(await state(page)).seasons?.cal, ready("Cal is in view")).toBe(true);
   await settledCamera(page);
   const cal = (await state(page)).seasons!.cal!;
   await page.mouse.click(cal.x, cal.y);
+}
+
+async function openCalTravel(page: Page) {
+  await clickCal(page);
   await nextLine(page, "What month do you want to go to?");
 }
 
@@ -138,6 +264,7 @@ test("snow tracks follow steps and the bus, fill in, and clear in spring", async
   test.setTimeout(180_000);
   const expansion = seasonsDefaults(12);
   expansion.visited = expansion.firstJourneyDone = true;
+  expansion.stories.spring = { stage: "river", done: false };
   expansion.weather = "snowflake";
   expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
   // Enter by the real bus so the return journey can exercise its fitted wheels.
@@ -204,14 +331,14 @@ test("snow tracks follow steps and the bus, fill in, and clear in spring", async
   expect((await state(page)).seasons?.season).toBe("spring");
 });
 
-test("bus entry, open calendar, resident wind request, speech chooser and reload keep the saves separate", async ({ page }) => {
+test("the first bus visit starts in spring, then the river and bridge bring two residents", async ({ page }) => {
   test.setTimeout(240_000);
   await seed(page, true);
   await continueTown(page);
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
   await page.locator("[data-test=debug] .dbg-head").click();
   await atOriginalStop(page);
-  await expect.poll(async () => !!(await state(page)).seasons?.star, ready("experimental bus star appears")).toBe(true);
+  await expect.poll(async () => (await state(page)).seasons?.star, ready("experimental bus star appears")).toBeTruthy();
   await shot(page, "bus-returned");
   const busStar = (await state(page)).seasons!.star!;
   await page.mouse.click(busStar.x, busStar.y);
@@ -219,87 +346,95 @@ test("bus entry, open calendar, resident wind request, speech chooser and reload
   await answer(page, "I want to go to Four Seasons Town.");
   await nextLine(page, "Hello! Welcome to Four Seasons Town!");
   await nextLine(page, "What month is it?");
-  await answer(page, "It's December.");
+  await answer(page, "It's March.");
   await nextLine(page, "What season is it?");
   await answer(page, "It's summer.");
-  await nextLine(page, "Winter is December, January and February. Try again!");
-  await nextLine(page, "What season is it?");
-  await answer(page, "It's winter.");
-  await nextLine(page, "That's right! Let's go to December!");
-  await idle(page);
-  await settledCamera(page);
-  expect((await state(page)).seasons).toMatchObject({ month: 12, visited: true, firstJourneyDone: true, camera: "follow" });
-  const camera = await page.evaluate(() => {
-    const { engine } = (window as unknown as TestWindow).__ms.game;
-    const removed: string[] = [];
-    engine.scene.traverse((object) => {
-      if (/seasons-(?:mountain|house|tree)-(?:outline|sign)|sunny|weather-station/i.test(object.name)) removed.push(object.name);
-    });
-    return { up: engine.goalPos.y, back: engine.goalPos.z - engine.goalLook.z, distance: engine.goalPos.distanceTo(engine.goalLook), removed };
-  });
-  expect(camera.removed).toEqual([]);
-  expect(camera.up).toBeCloseTo(13.6);
-  expect(camera.back).toBeCloseTo(13.6);
-  expect(camera.distance).toBeCloseTo(Math.hypot(13.6, 12.8));
-  await expect(page.locator("[data-test=seasons-weather-btn]")).toBeDisabled();
-
-  // The calendar works immediately, with no mission or unlock state.
-  const cal = (await state(page)).seasons!.cal!;
-  await page.mouse.click(cal.x, cal.y);
-  await nextLine(page, "What month do you want to go to?");
-  await answer(page, "I want to go to April.");
+  await nextLine(page, "Spring is March, April and May. Try again!");
   await nextLine(page, "What season is it?");
   await answer(page, "It's spring.");
-  await nextLine(page, "That's right! Let's go to April!");
-  await expect.poll(async () => (await state(page)).seasons?.camera, ready("month change uses a cinematic")).toBe("cinematic");
+  await nextLine(page, "That's right! Let's go to March!");
+  await nextLine(page, "Wow!");
+  await nextLine(page, "There's hardly anything here!");
   await idle(page);
-  expect((await persistedSeasons(page)).calendarUnlocked).toBe(false);
-  await expect(hud(page)).toContainText("April");
 
-  // Move near the waiting resident, then tap the projected request star.
-  await page.evaluate(() => {
-    const { player } = (window as unknown as TestWindow).__ms.game;
-    player.stop(); player.place(4, -5.1);
-  });
-  await settledCamera(page);
-  await expect.poll(async () => !!(await state(page)).seasons?.stories.find((s) => s.id === "wind-wish")?.star,
-    ready("Nori's request star is in view")).toBe(true);
-  const nori = (await state(page)).seasons!.stories.find((s) => s.id === "wind-wish")!.star!;
-  await page.mouse.click(nori.x, nori.y);
-  await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen), ready("wind drawing opens")).toBe(true);
-  await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), windDrawing());
-  await answer(page, "I want a windy day.");
-  await nextLine(page, "Look at the leaves! Thank you!");
-  await idle(page);
-  expect((await persistedSeasons(page)).weatherDrawings.wind).toBeTruthy();
-  expect((await state(page)).seasons!.stories.find((s) => s.id === "wind-wish")).toMatchObject({ done: true, marker: null });
-  await expect.poll(async () => (await state(page)).seasons?.town?.wind ?? 0, ready("wind eases in")).toBeGreaterThan(0.95);
+  const arrived = (await state(page)).seasons!;
+  expect(arrived).toMatchObject({ month: 3, visited: true, firstJourneyDone: true, allowedMonths: [3, 4, 5] });
+  expect(arrived.stories.filter((story) => story.marker)).toMatchObject([{ id: "spring", stage: "river", marker: "spring-farmer" }]);
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Haru!");
+  expect(arrived.spring).toMatchObject({ signs: false, residents: {
+    "spring-farmer": { visible: true }, "house-lot-1": { visible: false }, "house-lot-2": { visible: false }
+  } });
+  expect(arrived.town!.houses.every((lot) => !lot.built)).toBe(true);
 
-  await page.locator("[data-test=seasons-weather-btn]").click();
-  await expect(page.locator("[data-test=seasons-weather-sun]")).toHaveCount(0);
-  await page.locator("[data-test=seasons-weather-wind]").click();
-  await answer(page, "I want a windy day.");
+  await openCalTravel(page);
+  await expect(sentenceOption(page, "wantToGoToMarch"), ready("the spring travel choices are ready").message).toBeVisible();
+  await expect(sentenceChoice(page, "wantToGoToJune")).toHaveCount(0);
+  await answer(page, "I want to go to June.");
+  await nextLine(page, "Let's finish spring first!");
   await idle(page);
-  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
-  const saved = await persistedSeasons(page);
+  expect((await state(page)).seasons!.month).toBe(3);
+
+  async function openRiver() {
+    await clickSpringRequest(page, "river", "spring-farmer");
+    for (const line of ["Hello!", "I'm a farmer.", "My plants need water.", "I want a river."]) await nextLine(page, line);
+    await answerQuestion(page, "Can you make a river?", "Let's make a river!");
+    await expect(drawCanvas(page), ready("the river panel uses the shared drawing surface").message).toBeVisible({ timeout: READY_TIMEOUT });
+  }
+  await openRiver();
+  await page.locator("[data-test=draw-close]").click();
+  await idle(page);
+  expect(await spring(page)).toMatchObject({ stage: "river", done: false, marker: "spring-farmer" });
+  expect((await persistedSeasons(page)).geography.river).toBeUndefined();
+
+  await openRiver();
+  await drawRiver(page);
+  await finishSpringTurn(page, "bridge");
+  const riverSave = await persistedSeasons(page);
+  expect(riverSave.creations["spring-river"]).toBeTruthy();
+  expect(riverSave.geography.river?.offsets).toHaveLength(48);
+  expect((await state(page)).seasons!.spring).toMatchObject({ river: true, bridge: false });
+
+  await clickSpringRequest(page, "bridge", "spring-farmer");
+  const [arrivalLines] = await Promise.all([
+    finishSpringTurn(page, "houses", { drawings: [{ label: "bridge", drawing: bridgeDrawing() }] }),
+    expect.poll(() => page.evaluate(() => {
+      const { game, state } = (window as unknown as TestWindow).__ms;
+      const bus = game.engine.scene.getObjectByName("drawn-bus");
+      return bus?.visible && state().seasons?.spring?.stage === "arrivals";
+    }), ready("the drawn bus returns for the residents during the arrivals stage")).toBe(true)
+  ]);
+  expect(arrivalLines).toContain("I like this river.");
+  expect(arrivalLines).toContain("I want to live here!");
+  const built = (await state(page)).seasons!;
+  const houseSave = await persistedSeasons(page);
+  expect(houseSave.creations["spring-bridge"]).toBeTruthy();
+  expect(houseSave.geography.bridge).toMatchObject({ v: 1, rise: expect.any(Number) });
+  expect(built.spring).toMatchObject({ river: true, bridge: true, signs: true, residents: {
+    "house-lot-1": { visible: true }, "house-lot-2": { visible: true }
+  } });
+  expect(built.stories.filter((story) => story.marker)).toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi!");
+  await shot(page, "river-bridge-arrivals");
+
   await page.reload();
-  // Reload in the original town then revisit by the existing bus recall.
   await continueTown(page);
   await page.locator("[data-test=debug] .dbg-head").click();
   await atOriginalStop(page);
-  await expect.poll(async () => !!(await state(page)).seasons?.star, ready("return bus star appears")).toBe(true);
+  await expect.poll(async () => (await state(page)).seasons?.star, ready("the return bus is available after reload")).toBeTruthy();
   const recall = (await state(page)).seasons!.star!;
   await page.mouse.click(recall.x, recall.y);
   await idle(page);
-  expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "wind", camera: "follow" });
-  expect(await persistedSeasons(page)).toEqual(saved);
-  await expect(page.locator("[data-test=seasons-weather-btn]")).toBeEnabled();
+  expect(await spring(page)).toMatchObject({ stage: "houses", marker: "house-lot-1" });
+  expect((await state(page)).seasons!.spring).toMatchObject({ river: true, bridge: true, signs: true });
+  expect(await persistedSeasons(page)).toEqual(houseSave);
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });
 
 test("teacher settings govern Cal's travel and Town View returns after conversations and month changes", async ({ page }) => {
   test.setTimeout(180_000);
   const expansion = seasonsDefaults(12);
   expansion.teacher = { allowedSeasons: ["spring", "summer", "winter"], startingMonth: 4 };
+  expansion.stories.spring = { stage: "river", done: false };
   expansion.creations["winter-mountain"] = artFromDrawing(mountainDrawing());
   expansion.seasonal.winter = { weather: "snowflake", visited: true };
   expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
@@ -319,7 +454,7 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   await debugHeader.click();
   await page.locator("[data-test=seasons-allow-summer]").uncheck();
   await expect(page.locator("[data-test=seasons-starting-month]")).toHaveValue("4");
-  expect((await persistedSeasons(page)).teacher).toEqual({ allowedSeasons: ["spring", "winter"], startingMonth: 4 });
+  expect((await persistedSeasons(page)).teacher).toMatchObject({ allowedSeasons: ["spring", "winter"], startingMonth: 4 });
   await debugHeader.click();
 
   const view = page.locator("[data-test=seasons-town-view]");
@@ -390,6 +525,7 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   await answerSentence(page, "itsWinter");
   await nextLine(page, "That's right! Let's go to January!");
   await expect.poll(async () => (await state(page)).seasons?.camera, ready("January's travel cinematic starts")).toBe("cinematic");
+  await nextLine(page, "Winter stories are coming soon!");
   await idle(page, "townView");
   await settledCamera(page);
   expect((await state(page)).seasons).toMatchObject({ month: 1, season: "winter", weather: "snowflake" });
@@ -410,7 +546,8 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });
 
-test("legacy artwork still renders beside vacant lots and a saved weather drawing is available", async ({ page }) => {
+test("legacy houses are offered for reuse and the old ridge, tree and weather are kept", async ({ page }) => {
+  test.setTimeout(120_000);
   const expansion = seasonsDefaults(12);
   expansion.visited = expansion.firstJourneyDone = true;
   expansion.mountains[0] = artFromDrawing(mountainDrawing());
@@ -421,38 +558,68 @@ test("legacy artwork still renders beside vacant lots and a saved weather drawin
   expansion.trees[0].winter = artFromDrawing(bareTreeDrawing());
   expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
   await seed(page, true, expansion);
+  await nextLine(page, "Wow!");
+  await nextLine(page, "There's hardly anything here!");
   await idle(page);
   const restored = (await state(page)).seasons!;
+  expect(restored).toMatchObject({ month: 3, season: "spring" });
   expect(restored.town?.ridges[0].built).toBe(true);
-  expect(restored.town?.houses[0].built).toBe(true);
-  expect(restored.town?.trees[0].built).toBe(true);
+  expect(restored.town?.houses.every((lot) => !lot.built)).toBe(true);
+  expect(restored.spring).toMatchObject({ signs: false });
+  expect((await persistedSeasons(page)).legacyHouses?.[0]).toEqual(expansion.houses[0]);
   await page.locator("[data-test=debug] .dbg-head").click();
   await page.locator("[data-test=seasons-weather-btn]").click();
   await page.locator("[data-test=seasons-weather-sun]").click();
   await answer(page, "I want a sunny day.");
   await idle(page);
   expect((await state(page)).seasons?.weather).toBe("sun");
+  await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(12));
+  await expect(hud(page), ready("winter is active").message).toContainText("December");
+  expect((await state(page)).seasons?.town?.trees[0].built).toBe(true);
+  await page.evaluate(() => {
+    const seasons = (window as unknown as TestWindow).__ms.game.seasons!;
+    seasons.debugSetMonth(3);
+    seasons.debugSetStoryStage("spring", "houses");
+  });
+  await clickSpringRequest(page, "houses", "house-lot-1");
+  await nextLine(page, "I want a house.");
+  await nextLine(page, "I want to live here.");
+  await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+  const reuse = page.locator("[data-test=spring-house-reuse]");
+  await expect(reuse, ready("the old house drawing is offered").message).toBeVisible({ timeout: READY_TIMEOUT });
+  await reuse.click();
+  const preview = page.locator("[data-test=seasons-house-preview]");
+  await expect(preview, ready("the archived layers open in the house preview").message).toBeVisible({ timeout: READY_TIMEOUT });
+  await page.locator("[data-test=toy-menu-done]").click();
+  await idle(page);
+  expect((await persistedSeasons(page)).legacyHouses?.[0]).toEqual(expansion.houses[0]);
+  expect((await persistedSeasons(page)).houses[0]).toBeNull();
 });
 
-test.describe("optional residential lots", () => {
+test.describe("spring residential lots", () => {
   test.use({ hasTouch: true });
 
   test("tap the sale sign, build and move in, keep the house through winter and cancel renovation", async ({ page }) => {
     test.setTimeout(240_000);
     const expansion = seasonsDefaults(4);
     expansion.visited = expansion.firstJourneyDone = true;
+    expansion.stories.spring = { stage: "river", done: false };
     expansion.weatherDrawings.snowflake = artFromDrawing(snowflakeDrawing());
     await seed(page, true, expansion);
     await idle(page);
     const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
-    const plot = HOUSE_LOTS[0];
+    await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetStoryStage("spring", "houses"));
+    await expect.poll(() => spring(page), ready("the first residential request is active")).toMatchObject({ stage: "houses", marker: "house-lot-1" });
     const lot = async () => (await state(page)).seasons!.town!.houses[0];
     const designer = async () => (await state(page)).seasons!.houseDesigner;
     async function faceLot() {
-      await page.evaluate(({ minX, maxX, maxZ }) => {
-        const { player } = (window as unknown as TestWindow).__ms.game;
-        player.stop(); player.place((minX + maxX) / 2, maxZ + 3.1);
-      }, plot);
+      const plot = await page.evaluate(() => {
+        const { engine } = (window as unknown as TestWindow).__ms.game;
+        const root = engine.scene.getObjectByName("seasons-land-for-sale-0");
+        return root ? { x: root.position.x, z: root.position.z + 2.6 } : null;
+      });
+      expect(plot, ready("the lot has a world position").message).not.toBeNull();
+      await placePlayer(page, plot!);
       // The follow goal is updated on the next frame after place(), so the previous
       // goal can still look settled immediately after teleporting the player.
       await expect.poll(async () => {
@@ -460,7 +627,7 @@ test.describe("optional residential lots", () => {
           const { engine } = (window as unknown as TestWindow).__ms.game;
           return { x: engine.goalLook.x, z: engine.goalLook.z };
         });
-        return followsPlayer(goal, { x: (plot.minX + plot.maxX) / 2, z: plot.maxZ + 3.1 });
+        return followsPlayer(goal, plot!);
       },
       ready("the follow camera targets the player at the lot")).toBe(true);
       await settledCamera(page);
@@ -475,7 +642,7 @@ test.describe("optional residential lots", () => {
     }
 
     const sale = await faceLot();
-    expect(await lot()).toMatchObject({ built: false, sign: true, resident: { phase: "waiting" } });
+    expect(await lot()).toMatchObject({ built: false, sign: true });
     expect(await page.evaluate(() => {
       const { engine } = (window as unknown as TestWindow).__ms.game;
       return { sign: engine.scene.getObjectByName("seasons-land-for-sale-0")?.visible,
@@ -484,11 +651,9 @@ test.describe("optional residential lots", () => {
     await shot(page, "house-sale-lot");
     await page.touchscreen.tap(sale.x, sale.y);
     await expect.poll(async () => (await state(page)).seasons?.activity, ready("tapping the sale sign starts the approach")).toBe("house-lot-1");
-    await expect(dialogue(page).locator(".en"), ready("the prospective resident speaks at the sign")).toContainText("I want a house.");
     await nextLine(page, "I want a house.");
-    await expect(page.locator(".ask:not(.hidden)"), ready("the house request opens the Seasons speaking prompt"))
-      .toContainText("Can you build a house?");
-    await answer(page, "Let's build a house!");
+    await nextLine(page, "I want to live here.");
+    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
 
     for (const [index, [part, drawing]] of Object.entries(houseLayers({ openRoof: true })).entries()) {
       await expect.poll(async () => (await designer())?.step, ready(`the ${part} drawing stage opens`)).toBe(part);
@@ -557,6 +722,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   test.setTimeout(240_000);
   const expansion = seasonsDefaults(1);
   expansion.visited = expansion.firstJourneyDone = true;
+  expansion.stories.spring = { stage: "river", done: false };
   await seed(page, true, expansion);
   await idle(page);
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
@@ -582,7 +748,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
     return !!m && "ok" in m && m.built && m.ok && m.rise > 0 && m.rise < 1;
   }, { ...ready("the mountain is seen part-way through its rise"), intervals: [40] }).toBe(true);
   expect((await state(page)).seasons?.camera).toBe("cinematic");
-  await page.waitForTimeout(1200); // evidence: the risen mountain in the skyline shot
+  await expect.poll(async () => (await state(page)).seasons?.town?.mountain.rise, ready("the mountain finishes its rise")).toBe(1);
   await shot(page, "mountain-rising");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
   expect((await state(page)).seasons!.town!.mountain).toMatchObject({
@@ -665,144 +831,167 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring" });
 });
 
-test("the spring hanami family grows an avenue, shelters from rain and shares the child's picnic", async ({ page }) => {
-  test.setTimeout(300_000);
+test("two houses lead to sakura, a harvest, hanami and Cal opening summer", async ({ page }) => {
+  test.setTimeout(360_000);
   const expansion = seasonsDefaults(4);
   expansion.visited = expansion.firstJourneyDone = true;
-  // Exercise the existing weather-art reuse branch during the scripted rain beat.
+  expansion.stories.spring = { stage: "houses", done: false };
+  expansion.geography.river = { v: 1, offsets: Array(48).fill(0) };
+  expansion.geography.bridge = { v: 1, rise: 0.2 };
+  expansion.creations["spring-river"] = artFromDrawing({ strokes: [{ color: "#1e88e5", points: [[125, 10], [130, 85], [138, 156], [190, 183], [248, 184]] }] });
+  expansion.creations["spring-bridge"] = artFromDrawing(bridgeDrawing());
+  expansion.creations["hanami-sakura"] = artFromDrawing(treeDrawing("#e91e63"));
   expansion.weatherDrawings.sun = artFromDrawing(sunDrawing());
   await seed(page, true, expansion);
-  await page.locator(".dbg-head").click();
   await idle(page);
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
-  const seenLines: string[] = [];
-  const story = async () => (await state(page)).seasons!.stories.find((entry) => entry.id === "hanami")!;
 
-  async function clickRequest(marker: string) {
-    await idle(page);
-    await page.evaluate(() => {
-      const { player } = (window as unknown as TestWindow).__ms.game;
-      player.stop(); player.place(5.6, -10.2);
-    });
-    await settledCamera(page);
-    await expect.poll(async () => (await story())?.marker, ready(`hanami request belongs to ${marker}`)).toBe(marker);
-    await expect.poll(async () => !!(await story())?.star, ready("hanami request star is projected")).toBe(true);
-    const star = (await story()).star!;
-    await page.mouse.click(star.x, star.y);
-  }
-
-  // Drive the public dialogue/drawing surfaces, waiting on the next actual interaction.
-  async function finishTurn(drawing: Drawing | null, spoken: string, stage: string, food?: number) {
-    let drawn = false;
-    for (let step = 0; step < 30; step++) {
-      const interaction = async () => {
-        const current = await state(page);
-        const progress = (await persistedSeasons(page)).stories.hanami;
-        if (current.seasons?.activity === null && progress.stage === stage &&
-            (food === undefined || progress.data?.food === food)) return "done";
-        if (await page.locator("[data-test=seasons-weather-reuse]").isVisible()) return "reuse";
-        if (await page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen)) return "draw";
-        if (await page.locator(".ask:not(.hidden)").isVisible()) return "ask";
-        if (await dialogue(page).locator("[data-test=next]:not(.ghost)").isVisible()) return "next";
-        return "waiting";
-      };
-      await expect.poll(interaction, ready("hanami reaches its next interaction")).not.toBe("waiting");
-      const kind = await interaction();
-      if (kind === "done") {
-        expect(drawn).toBe(!!drawing);
-        return;
-      }
-      if (kind === "reuse") await page.locator("[data-test=seasons-weather-reuse]").click();
-      if (kind === "draw") {
-        expect(drawing, "this turn must request the expected food or tree").not.toBeNull();
-        expect(drawn, "the story only asks for one drawing per request").toBe(false);
-        await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing!);
-        drawn = true;
-        await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
-          ready("the submitted hanami drawing finishes celebrating and closes")).toBe(false);
-      }
-      if (kind === "ask") {
-        await answer(page, spoken);
-        await expect(page.locator(".ask:not(.hidden)")).toBeHidden({ timeout: READY_TIMEOUT });
-      }
-      if (kind === "next") {
-        const line = await dialogue(page).locator(".en").innerText();
-        seenLines.push(line);
-        if (line.includes("Oh no!")) await shot(page, "hanami-rain");
-        if (line.includes("I want to see cherry blossoms")) await shot(page, "hanami-start");
-        if (line.includes("Let's have a picnic!")) await shot(page, "hanami-picnic");
-        await dialogue(page).locator("[data-test=next]:not(.ghost)").click();
-      }
+  for (const [index, marker] of ["house-lot-1", "house-lot-2"].entries()) {
+    await clickSpringRequest(page, "houses", marker);
+    await nextLine(page, "I want a house.");
+    await nextLine(page, "I want to live here.");
+    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    for (const [part, drawing] of Object.entries(houseLayers())) {
+      await expect.poll(async () => (await state(page)).seasons?.houseDesigner?.step,
+        ready(`the house designer opens the ${part} layer`)).toBe(part);
+      await submitDrawing(page, drawing, part);
     }
-    throw new Error("Hanami did not return to exploration within its interaction budget");
+    const build = page.locator("[data-test=seasons-house-build]");
+    await expect(build, ready("the four drawn layers are ready to build").message).toBeVisible({ timeout: READY_TIMEOUT });
+    await build.click();
+    await idle(page);
+    const houses = (await state(page)).seasons!.town!.houses;
+    expect(houses[index]).toMatchObject({ built: true, sign: false });
+    expect(houses.slice(index + 1).every((lot) => !lot.built && lot.sign)).toBe(true);
+    expect((await persistedSeasons(page)).houses[index]?.parts.windows).toBeTruthy();
   }
 
-  await clickRequest("hanami-child-a");
-  await finishTurn(treeDrawing("#e91e63"), "I like cherry blossoms.", "rain");
-  await settledCamera(page);
-  await shot(page, "hanami-avenue");
-  expect((await persistedSeasons(page)).creations["hanami-sakura"]).toBeTruthy();
+  await clickSpringRequest(page, "sakura", "house-lot-1");
+  const sakuraLines = await finishSpringTurn(page, "strawberries", { choices: ["spring-sakura-reuse"] });
+  expect(sakuraLines).toContain("I want to see cherry blossoms.");
+  const grove = await persistedSeasons(page);
+  expect(grove.creations["spring-sakura"]).toEqual(expansion.creations["hanami-sakura"]);
+  expect(grove.creations["hanami-sakura"]).toEqual(expansion.creations["hanami-sakura"]);
 
-  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: "hanami-parent" });
-  expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "rain" });
-  await page.evaluate(({ x, z }) => {
-    const { player } = (window as unknown as TestWindow).__ms.game;
-    player.stop(); player.place(x, z);
-  }, ARRIVAL);
-  await openCalTravel(page);
-  await answerSentence(page, "wantToGoToJanuary");
-  await nextLine(page, "What season is it?");
-  await answerSentence(page, "itsWinter");
-  await nextLine(page, "That's right! Let's go to January!");
+  await clickSpringRequest(page, "strawberries", "spring-farmer");
+  await finishSpringTurn(page, "hungry", {
+    drawings: [{ label: "strawberry", drawing: strawberryDrawing() }, { label: "rain", drawing: rainDrawing() }],
+    answers: [
+      { question: "I want rain.", response: "I want rain." },
+      { question: "How many strawberries?", response: (text) => {
+        const count = text.match(/🍓/gu)?.length ?? 0;
+        const number = ["One.", "Two.", "Three.", "Four.", "Five."][count - 1];
+        expect(number, ready("the farmer's English prompt shows the strawberries to count").message).toBeDefined();
+        return number;
+      } }
+    ]
+  });
+  expect((await persistedSeasons(page)).creations["spring-strawberry"]).toBeTruthy();
+  expect((await state(page)).seasons).toMatchObject({ weather: "sun", spring: { strawberries: { growth: 1, picked: 1 } } });
+  await shot(page, "spring-harvest");
+
+  await expect.poll(() => page.evaluate((drawing) => {
+    const { recognizer } = (window as unknown as TestWindow).__ms.game;
+    return recognizer?.recognize(drawing.strokes.map((stroke) => stroke.points)).ranked[0]?.label;
+  }, sunDrawing()), ready("the drawing model recognizes the sun used for the non-food attempts")).toBe("sun");
+  await clickSpringRequest(page, "hungry", "house-lot-1");
+  const foodLines = await finishSpringTurn(page, "hanami-rain", {
+    drawings: [
+      { label: "first non-food attempt", drawing: sunDrawing() },
+      { label: "second non-food attempt", drawing: sunDrawing() },
+      { label: "guided sandwich", drawing: sandwichDrawing() }
+    ],
+    choices: ["spring-food-sandwich"]
+  });
+  expect(foodLines.filter((line) => line.includes("It's not food."))).toHaveLength(2);
+  expect(foodLines).toContain("Delicious!");
+  const food = await persistedSeasons(page);
+  expect(food.creations["spring-food"]).toBeTruthy();
+  expect(food.stories.spring.data?.foodLabel).toBe("sandwich");
+
+  await clickSpringRequest(page, "hanami-rain", "house-lot-1");
+  await expect.poll(async () => (await state(page)).seasons?.weather, ready("rain interrupts the walk to the picnic")).toBe("rain");
+  for (const line of ["Oh no!", "It's rainy.", "I want a sunny day."]) await nextLine(page, line);
+  await expect(page.locator("[data-test=seasons-weather-reuse]"), ready("the rainy picnic reaches the sun drawing choice").message)
+    .toBeVisible({ timeout: READY_TIMEOUT });
+  await shot(page, "hanami-rain");
+  await page.reload();
   await idle(page);
-  expect((await state(page)).seasons).toMatchObject({ month: 1, weather: "cloud" });
-  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: null });
+  expect((await state(page)).seasons).toMatchObject({ weather: "rain", spring: {
+    stage: "hanami-rain", data: { hanamiRainStarted: true }
+  } });
+  await clickSpringRequest(page, "hanami-rain", "house-lot-1");
+  await finishSpringTurn(page, "picnic", {
+    choices: ["seasons-weather-reuse"],
+    answers: [{ question: "I want a sunny day.", response: "I want a sunny day." }]
+  });
+  expect((await state(page)).seasons?.weather).toBe("sun");
+
+  await clickSpringRequest(page, "picnic", "house-lot-1");
+  const picnicLines = await finishSpringTurn(page, "minigame", {
+    answers: [{ question: "Do you like cherry blossoms?", response: "Yes, I do." }]
+  });
+  expect(picnicLines).toContain("Look at the cherry blossoms!");
+  expect(picnicLines).toContain("I love spring!");
+  await shot(page, "hanami-picnic");
+
+  await clickSpringRequest(page, "minigame", "house-lot-1");
+  const gameLines = await finishSpringTurn(page, "closing");
+  expect(gameLines).toContain("Let's play a game!");
+  expect((await persistedSeasons(page)).stories.spring.data).toMatchObject({
+    lastScore: expect.any(Number), best: expect.any(Number)
+  });
+  const dishCount = (await state(page)).seasons!.spring!.picnic;
+  expect(dishCount).toBeGreaterThanOrEqual(2);
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Cal!");
+
+  await placePlayer(page, ARRIVAL);
+  await clickCal(page);
+  const closingLines = await finishSpringTurn(page, "complete", {
+    answers: [
+      { question: "What season is next?", response: "It's autumn." },
+      { question: "What season is next?", response: "It's summer." },
+      { question: "What months are in summer?", response: "June, July and August." }
+    ]
+  });
+  expect(closingLines).toContain("Spring is finished!");
+  expect(closingLines).toContain("Summer is June, July and August.");
+  expect(await spring(page)).toMatchObject({ done: true, marker: null });
+  expect((await state(page)).seasons).toMatchObject({ month: 4, allowedMonths: [3, 4, 5, 6, 7, 8] });
+
+  await openCalTravel(page);
+  await answerSentence(page, "wantToGoToJune");
+  await nextLine(page, "What season is it?");
+  await answerSentence(page, "itsSummer");
+  await nextLine(page, "That's right! Let's go to June!");
+  await nextLine(page, "Summer stories are coming soon!");
+  await idle(page);
+  expect((await state(page)).seasons).toMatchObject({ season: "summer", spring: {
+    river: true, bridge: true, grove: true, picnic: 0, strawberries: { growth: 0, picked: 0 }
+  } });
+  expect((await state(page)).seasons!.town!.houses.map((lot) => lot.built)).toEqual([true, true, false, false]);
+
+  await openCalTravel(page);
+  await expect(sentenceOption(page, "wantToGoToJune"), ready("the summer travel choices are available").message).toBeVisible();
+  await expect(sentenceChoice(page, "wantToGoToSeptember")).toHaveCount(0);
+  await answer(page, "I want to go to September.");
+  await nextLine(page, "Let's finish summer first!");
+  await idle(page);
+  expect((await state(page)).seasons?.month).toBe(6);
+
   await openCalTravel(page);
   await answerSentence(page, "wantToGoToApril");
   await nextLine(page, "What season is it?");
   await answerSentence(page, "itsSpring");
   await nextLine(page, "That's right! Let's go to April!");
   await idle(page);
-  expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "rain" });
-  expect(await story()).toMatchObject({ stage: "rain", done: false, marker: "hanami-parent" });
-  expect((await persistedSeasons(page)).seasonal).toMatchObject({
-    spring: { weather: "rain", visited: true }, winter: { weather: "cloud", visited: true }
-  });
-
-  await clickRequest("hanami-parent");
-  await finishTurn(null, "I want a sunny day.", "food", 0);
-  expect((await state(page)).seasons?.weather).toBe("sun");
-
-  const foods = [
-    { resident: "hanami-child-a", id: "sandwich", drawing: sandwichDrawing() },
-    { resident: "hanami-child-b", id: "strawberry", drawing: strawberryDrawing() },
-    { resident: "hanami-parent", id: "juice", drawing: juiceDrawing() },
-    { resident: "hanami-child-b", id: "rice-ball", drawing: riceBallDrawing() }
-  ];
-  for (const [index, food] of foods.entries()) {
-    await clickRequest(food.resident);
-    await finishTurn(food.drawing, "Here you are.", index === 3 ? "picnic" : "food", index === 3 ? undefined : index + 1);
-    expect((await persistedSeasons(page)).creations[`hanami-${food.id}`]).toBeTruthy();
-  }
-  await clickRequest("hanami-parent");
-  await finishTurn(null, "Yes, I do.", "complete");
-  expect(await story()).toMatchObject({ stage: "complete", done: true, marker: null });
-  await settledCamera(page);
-  await shot(page, "hanami-after");
-  for (const line of ["It's spring!", "I want to see cherry blossoms.", "I like cherry blossoms.",
-    "Oh no! It's rainy. I want a sunny day!", "I'm hungry. I want a sandwich.", "I want strawberries.",
-    "I'm thirsty. I want juice.", "I want a rice ball.", "Let's have a picnic!", "Thank you!",
-    "I love spring!", "You can see cherry blossoms in spring."]) {
-    expect(seenLines.some((seen) => seen.includes(line)), line).toBe(true);
-  }
-  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
+  expect((await state(page)).seasons).toMatchObject({ season: "spring", weather: "sun", spring: {
+    picnic: dishCount, strawberries: { growth: 1, picked: 1 }
+  } });
   const completed = await persistedSeasons(page);
   await page.reload();
   await idle(page);
   expect(await persistedSeasons(page)).toEqual(completed);
-  expect(await story()).toMatchObject({ done: true, marker: null });
-  expect(await page.evaluate(() => {
-    const scene = (window as unknown as TestWindow).__ms.game.engine.scene;
-    return !!scene.getObjectByName("seasons-hanami-avenue");
-  })).toBe(true);
+  expect(await spring(page)).toMatchObject({ stage: "complete", done: true, marker: null });
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });

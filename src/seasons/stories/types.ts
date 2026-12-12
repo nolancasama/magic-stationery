@@ -35,6 +35,8 @@ export interface WeatherRequest {
   who?: Speaker;
   en: string;
   ja?: string;
+  /** The story will apply the chosen weather once its creation shot is framed. */
+  deferChange?: boolean;
 }
 
 /** A fresh context is bound to one story; shared world values remain live getters. */
@@ -54,7 +56,7 @@ export interface StoryContext {
   complete(): void;
   persist(): void;
   requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
-  cinematic(views: View[], hold: number): Promise<void>;
+  cinematic(views: View[], hold: number, action?: () => Promise<void>): Promise<void>;
   /** Scripted weather for a story beat (no drawing; uses the child's saved drawing when there is one). */
   setWeather(kind: Weather): void;
 }
@@ -63,7 +65,9 @@ export interface Story {
   id: string;
   residents: readonly ResidentDef[];
   available(ctx: StoryContext): boolean;
+  residentActive?(ctx: StoryContext, residentId: string): boolean;
   marker(ctx: StoryContext): string | null;
+  request?(ctx: StoryContext): { en: string; ja: string };
   run(ctx: StoryContext, residentId: string): Promise<void>;
   update?(ctx: StoryContext, dt: number): void;
   sync?(ctx: StoryContext): void;
@@ -88,7 +92,7 @@ export interface StoryEngineOptions {
   ask(spec: AskSpec): Promise<PhraseId>;
   persist(): void;
   requestWeather(kind: Weather, request: WeatherRequest): Promise<boolean>;
-  cinematic(views: View[], hold: number): Promise<void>;
+  cinematic(views: View[], hold: number, action?: () => Promise<void>): Promise<void>;
   setWeather(kind: Weather): void;
 }
 
