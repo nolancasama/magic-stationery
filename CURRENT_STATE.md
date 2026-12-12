@@ -5,11 +5,11 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
-## Spring refinements, landscape creation and the move to summer 2026-12-13 (DESIGN_DECISIONS "Plan review: spring refinements, landscape creation and the move to summer") — IN PROGRESS on `fs6`, not yet on main
+## Spring refinements, landscape creation and the move to summer 2026-12-13 (DESIGN_DECISIONS "Plan review: spring refinements, landscape creation and the move to summer") — live on main
 Four Seasons is still debug-only, and `ms.save.v1` is only read. This is the user's 40-section plan, accepted with changes. Codex built the UI, house and story slices through the router. Claude built landscape mode, the visuals and the merges, and is doing acceptance. Commits on `fs6`: 4e4bf2e (UI), a1c04de (landscape), f1ed354 (story), b48fee5 (visuals) plus merges.
 - **Shared UI** (shows outside Four Seasons too):
   - toys are handed over with "Here you are!" / 「はい、どうぞ！」 (`handOverToy`);
@@ -33,14 +33,19 @@ Four Seasons is still debug-only, and `ms.save.v1` is only read. This is the use
   - typecheck; unit tests (1168 after the merge; seasons 250).
   - landscape run: 0 page errors; frames judged (painted river, preview, built river, chosen crossing, drawn deck, built bridge).
   - finale run (32.9 s, 0 errors): frames judged for the close-up, rain with umbrellas, the sun question, sun and picnic, the panorama with the summer offer, the calendar June→July (sakura green, residents stepping) and August. Accepted. The house windows open during the lapse; this is the existing warm-day behaviour in `lots.ts`.
-- **Still to do before push:**
-  - the seasons spec is updated for landscape mode (river 96 / v2, bridge `{v:2, s}`, the `landscape-*` ids) but not yet run;
-  - mapped UI specs (toyStore, fixes, english), then all of Tier 1, because shared speech and UI changed;
-  - frames for occlusion during the sakura talk, irrigation, basket handover, Emi by the river, 1/2/3 floors and the bus exit;
-  - the audio guard is not yet wired into the seasons and landscape audio buttons;
-  - AGENTS.md test map;
-  - record the router outcomes;
-  - merge `fs6` into main, push, and check the Pages deploy.
+- **Fixed in acceptance:** a tapped request now always reaches the talk. The approach recovers, then snaps as a last resort; before this, Emi was unreachable in about 1 run in 3. The landscape audio button uses the shared replay guard.
+- **Seasons spec:** reads the request star's screen position on every poll. With `MS_SHOTS`, it saves one frame per spoken line.
+- **Replay-guard test** (fixes.spec): it could never pass, because e2e mutes the voice. It now unmutes through `__ms.ttsMuted`. Shown passing on good code and failing with the guard bypassed.
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal):
+  - seasons spec 8/8 (7.8 min, 1 worker); the spring chain 4/4 after the approach fix.
+  - Tier 1: 86/88 (20.7 min, 2 workers). The two failures:
+    - the replay test, fixed as above, then 4/4;
+    - town.spec "middle choices", a known intermittent, which passed alone.
+  - fixes.spec "walking up to the exit" failed once on a rerun, then passed 2/2.
+- **Frames judged** (`.ai/fs6-spec-shots/`, local): Emi and Ren by the river, the landscape bridge, irrigation channels and strawberries, the picnic and basket.
+- **Not visually checked:** 1/2/3-floor houses (unit-tested only) and the bus passengers getting off (covered by the functional spec, no frame judged).
+- **Known look:** the spec's one-colour sakura fixture renders as flat brown cards with pink outlines. A real child's coloured drawing renders as pink blossoms (finale frames).
+- **Not verified:** Chromebook frame cost of the see-through and the time-lapse; a finger on a touchscreen in landscape mode; real children's river and bridge drawings.
 
 ## Four Seasons spring redesign 2026-12-12 (DESIGN_DECISIONS "Plan review: Four Seasons spring redesign")
 Still debug-only (`?debug=1` + Seasons toggle; own save `ms.seasons.v1`, the original save is only read).
@@ -738,7 +743,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
-- Spring refinements 2026-12-13: the Codex slices UI (`../ms-fs6-ui`), house (`../ms-fs6-house`) and story (`../ms-fs6-story`) were reviewed and merged into `fs6`. Story acceptance is still with Claude (frames above). Outcomes are not yet recorded: `workers.js record-outcome` 5125efc8…, ade66259… (accept), and 475c7c43… after acceptance. Nothing in flight. The worktrees can be removed after the push.
+- Spring refinements 2026-12-13: the Codex slices UI, house and story were reviewed, accepted (outcomes recorded) and merged. The approach fix was done by Claude after Codex hit its usage limit during the read-only diagnosis (the limit resets around 01:47). Nothing in flight. Worktrees `../ms-fs6-{ui,house,story}` can be removed (their `node_modules` are APFS clones).
 - Spring redesign 2026-12-12: Codex slices "spring story chain" (chain 026e6ff7…) and "eating minigame" were
   reviewed, merged into `fs5` and accepted after browser acceptance. Worktrees `../ms-fs5-story`, `../ms-fs5-game`
   can be removed. Nothing in flight.
@@ -763,7 +768,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
-- (2026-12-13) Finish the fs6 items under "Still to do before push" above, then merge into main and push. Then, on a Chromebook: paint a river and draw a bridge with a finger, watch the finale and the time-lapse for frame rate, and check the 3-floor house.
+- (2026-12-13) Judge frames of 1/2/3-floor houses and of the bus passengers getting off. Then, on a Chromebook: paint a river and draw a bridge with a finger, watch the finale and the time-lapse for frame rate, and check the 3-floor house.
 - (2026-12-12) Four Seasons spring on a Chromebook: watch the bus-stop panorama with every resident (118 draw calls on
   the A18 Pro); draw a river and a bridge with a finger; play the picnic game by touch. Follow-ups: winter sakura
   twigs, batching character meshes if the panorama is slow, summer stories.
