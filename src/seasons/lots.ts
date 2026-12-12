@@ -157,7 +157,7 @@ export class HouseLots {
       const provided = preview?.index === lot.index ? preview.model : undefined;
       if (!provided && (lot.home?.design ?? null) === design) continue;
       const model = provided ?? (saved?.walls ? buildHouse({ walls: saved.walls, roof: saved.roof ?? null,
-        door: saved.door ?? null, windows: saved.windows ?? null }) : null);
+        door: saved.door ?? null, windows: saved.windows ?? null, floors: design?.floors }) : null);
       const clearance = model?.doorClearance;
       changed = true;
       lot.home?.model.group.removeFromParent();
@@ -244,6 +244,7 @@ export class HouseLots {
   state() {
     return this.slots.map(({ home, sign, phase, entries, exits }) => ({
       built: !!home, sign: sign.visible, door: home?.door ?? 0, rise: home?.rise ?? 0,
+      size: home?.model.size ?? null,
       snow: home ? this.snow : 0, glow: !!home?.glow, windowsOpen: !!home?.windowsOpen,
       resident: { phase, entries, exits },
       navFront: home?.front.toArray() ?? null, navInside: home?.inside.toArray() ?? null

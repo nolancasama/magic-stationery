@@ -98,6 +98,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       const oldHome = lot.home;
       if (!oldHome && !requesting(ctx, index)) return;
       let saved = oldHome?.design.parts;
+      let savedFloors = oldHome?.design.floors ?? 1;
       if (oldHome) {
         const change = await shopMenu(g.ui, [`${name}'s house`, `${name}の いえ`], [
           { value: "change", test: "seasons-house-change", label: ["Change my house", "いえを かきなおす"] }
@@ -116,15 +117,15 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
             { value: "draw", test: "spring-house-redraw", label: ["Draw a new house", "あたらしい いえを かく"] }
           ], { cancel: ["Not now", "またね"] });
           if (!choice) return;
-          if (choice === "reuse") saved = legacy.parts;
+          if (choice === "reuse") { saved = legacy.parts; savedFloors = legacy.floors; }
         }
       }
       const result = await town.lots.designer.run(townDrawSpot(id, lot.approach), ctx.season,
-        town.weather.snowCoverage, saved);
+        town.weather.snowCoverage, saved, savedFloors);
       if (!result) return;
       const { walls, roof, door, windows } = result.parts;
       if (!roof || !door || !windows || !result.model.doorClearance) { result.model.dispose(); return; }
-      const design: HouseDesign = { parts: { walls, roof, door, windows }, params: {} };
+      const design: HouseDesign = { parts: { walls, roof, door, windows }, params: {}, floors: result.floors };
       ctx.save.houses[index] = design;
       town.syncDrawings(ctx.save, { index, model: result.model });
       ctx.complete();
