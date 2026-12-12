@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ORCHARD, PARK, RIVER } from "../layout.ts";
+import { FARM, HANAMI_MEADOW } from "../layout.ts";
 import type { Season } from "./season.ts";
 
 interface Vertex {
@@ -35,10 +35,11 @@ const INSECT: Triangle[] = [
   { vertices: [vertex(-0.025, 0, 0.09), vertex(0.025, 0, 0.09), vertex(0, 0.02, -0.13)], color: "#8a6344" },
 ];
 
-const PERCHES = [-2.1, -0.55, 1.3] as const;
-const INSECT_AREAS = [PARK, ORCHARD] as const;
+// Birds sit on the farm's east fence rail (2026-12-12 spring layout).
+const PERCHES = [-14.8, -12.3, -10.1] as const;
+const INSECT_AREAS = [HANAMI_MEADOW, FARM] as const;
 const FLIGHT_TIME = 4.6;
-const PERCH_X = RIVER.minX - 0.23;
+const PERCH_X = FARM.maxX + 0.2;
 const SCARE_DISTANCE = 2.3;
 
 /** Fixed storage for the river birds and summer insects, all drawn as one small mesh. */

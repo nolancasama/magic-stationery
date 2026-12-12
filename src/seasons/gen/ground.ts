@@ -1,27 +1,10 @@
 import * as THREE from "three";
-import type { Rect } from "../../world/nav.ts";
 import * as L from "../layout.ts";
+import type { Rect } from "../../world/nav.ts";
 import { outerHillHeight } from "../scenery.ts";
+import { pathWear, type Path } from "../spring/land.ts";
 
 const { lerp, smoothstep } = THREE.MathUtils;
-
-type Walkway = readonly [readonly [number, number], readonly [number, number], number];
-// Only the exposed gaps between existing surfaces need wear. Stops short of the lots themselves.
-const WALKWAYS: readonly Walkway[] = [
-  ...L.HOUSE_LOTS.flatMap((lot): Walkway[] => {
-    const x = (lot.minX + lot.maxX) / 2;
-    const front = [x, lot.maxZ] as const;
-    return lot.maxZ < L.HIGH_ROAD.minZ
-      ? [[front, [x + 0.16, L.HIGH_ROAD.minZ], 0.46]]
-      : [[front, [x + 0.28, 2.52], 0.48],
-        [[x, lot.minZ], [x + 0.16, L.HIGH_ROAD.maxZ], 0.42]];
-  }),
-  [[-13.1, 2.52], [-1.35, 2.66], 0.62],
-  [[-1.35, 2.66], [0, L.MAIN_ROAD.minZ], 0.62],
-  [[5.6, L.PARK.maxZ], [5.6, L.HIGH_ROAD.minZ], 0.51],
-  [[5.6, L.HIGH_ROAD.maxZ], [5.6, L.FESTIVAL_SQUARE.minZ], 0.57],
-  [[5.6, L.FESTIVAL_SQUARE.maxZ], [5.6, L.MAIN_ROAD.minZ], 0.58]
-];
 
 function noise(x: number, z: number, seed: number) {
   const ix = Math.floor(x), iz = Math.floor(z);
@@ -38,45 +21,43 @@ function rectDistance(x: number, z: number, rect: Rect) {
   return Math.hypot(Math.max(rect.minX - x, 0, x - rect.maxX), Math.max(rect.minZ - z, 0, z - rect.maxZ));
 }
 
-function wearAt(x: number, z: number, roughness: number) {
-  let wear = 0;
-  for (const [[ax, az], [bx, bz], width] of WALKWAYS) {
-    const dx = bx - ax, dz = bz - az;
-    const along = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
-    const distance = Math.hypot(x - ax - along * dx, z - az - along * dz);
-    wear = Math.max(wear, 1 - smoothstep(distance, width * 0.21, width * (0.73 + roughness * 0.55)));
-  }
-  return wear;
-}
-
 /** Linear RGB multipliers retain the seasonal tint and wetness of the parent material. */
-export function groundVariation(x: number, z: number, seed: number) {
-  const broad = noise(x * 0.13, z * 0.13, seed);
+export function groundVariation(x: number, z: number, seed: number, paths?: readonly Path[]) {
+  const broad = noise(x * 0.11, z * 0.11, seed);
   const tuft = noise(x * 0.52, z * 0.52, seed + 1);
   const fine = noise(x * 1.8, z * 1.8, seed + 2);
-  const vergeDistance = Math.min(...L.ROADS.map((road) => rectDistance(x, z, road)), rectDistance(x, z, L.PAVEMENT));
+  const meadow = noise(x * 0.045 + 3, z * 0.045, seed + 3);
+  const vergeDistance = Math.min(rectDistance(x, z, L.MAIN_ROAD), rectDistance(x, z, L.PAVEMENT));
   const verge = 1 - smoothstep(vergeDistance, 0.07, 0.62 + tuft * 0.38);
   const green = 0.33 * broad + 0.36 * tuft + 0.31 * verge;
-  const value = 0.92 + (broad - 0.5) * 0.23 + (tuft - 0.5) * 0.14 + (fine - 0.5) * 0.085;
-  const wear = wearAt(x, z, tuft) * 0.68;
-  return [lerp(value - green * 0.17, 0.99, wear), lerp(value + green * 0.015, 0.81, wear),
-    lerp(value - green * 0.09, 0.60, wear)] as const;
+  const value = 0.93 + (broad - 0.5) * 0.2 + (tuft - 0.5) * 0.13 + (fine - 0.5) * 0.08;
+  const wear = pathWear(x, z, paths) * (0.62 + tuft * 0.12);
+  // Large soft patches of warmer and cooler grass keep the open land from reading as one flat lawn.
+  const warm = (meadow - 0.5) * 0.12;
+  return [lerp(value - green * 0.17 + warm, 1.0, wear), lerp(value + green * 0.015 + warm * 0.3, 0.82, wear),
+    lerp(value - green * 0.09 - warm * 0.4, 0.6, wear)] as const;
 }
 
-function sampleAxis(min: number, nearMin: number, nearMax: number, max: number) {
+function sampleAxis(min: number, nearMin: number, nearMax: number, max: number, step: number) {
   const axis = [min];
-  for (const [from, to, step] of [[min, nearMin, 2.6], [nearMin, nearMax, 0.26], [nearMax, max, 2.6]]) {
-    const segments = Math.ceil((to - from) / step);
+  for (const [from, to, s] of [[min, nearMin, 2.6], [nearMin, nearMax, step], [nearMax, max, 2.6]]) {
+    const segments = Math.ceil((to - from) / s);
     for (let i = 1; i <= segments; i++) axis.push(lerp(from, to, i / segments));
   }
   return axis;
 }
 
-/** One indexed surface. The fine grid resolves footpaths; the coarse perimeter carries rolling fields. */
+/** Fine grid: the land plus the visible run of the river north (valley) and east. */
+export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 10, minZ: L.LAND.minZ - 16, maxZ: L.LAND.maxZ + 1.5 };
+
+/**
+ * One indexed surface. `aCarve` (metres down, scaled by the uCarve uniform) sinks the river channel and `aBank`
+ * (0..1) tints the banks; both are zero until the river exists (`carveGround`).
+ */
 export function buildGroundGeometry(seed: number) {
   const { minX, maxX, minZ, maxZ } = L.TERRAIN;
-  const xs = sampleAxis(minX, L.BOUNDS.minX, L.BOUNDS.maxX, maxX);
-  const zs = sampleAxis(minZ, L.BOUNDS.minZ, L.BOUNDS.maxZ, maxZ);
+  const xs = sampleAxis(minX, FINE.minX, FINE.maxX, maxX, 0.3);
+  const zs = sampleAxis(minZ, FINE.minZ, FINE.maxZ, maxZ, 0.3);
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   for (const z of zs) for (const x of xs) {
     const height = outerHillHeight(x, z);
@@ -89,9 +70,74 @@ export function buildGroundGeometry(seed: number) {
     indices.push(i, i + xs.length, i + 1, i + 1, i + xs.length, i + xs.length + 1);
   }
   const mesh = new THREE.BufferGeometry();
+  const count = positions.length / 3;
   mesh.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   mesh.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  mesh.setAttribute("aCarve", new THREE.Float32BufferAttribute(new Float32Array(count), 1));
+  mesh.setAttribute("aBank", new THREE.Float32BufferAttribute(new Float32Array(count), 1));
   mesh.setIndex(indices);
   mesh.computeVertexNormals();
+  mesh.userData.seed = seed;
   return mesh;
+}
+
+/** Fills the channel depth and bank tint from a carve function (0 = level ground, negative = down). */
+export function carveGround(geometry: THREE.BufferGeometry, carve: (x: number, z: number) => number, bank: (x: number, z: number) => number) {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const depth = geometry.getAttribute("aCarve") as THREE.BufferAttribute;
+  const tint = geometry.getAttribute("aBank") as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    if (x < FINE.minX || x > FINE.maxX || z < FINE.minZ || z > FINE.maxZ) continue;
+    depth.setX(i, -carve(x, z));
+    tint.setX(i, bank(x, z));
+  }
+  depth.needsUpdate = tint.needsUpdate = true;
+  // Normals for the carved shape: computed once on a carved copy of the positions, then restored.
+  const flat = Float32Array.from(position.array as Float32Array);
+  for (let i = 0; i < position.count; i++) position.setY(i, flat[i * 3 + 1] - depth.getX(i));
+  geometry.computeVertexNormals();
+  (position.array as Float32Array).set(flat);
+  position.needsUpdate = true;
+}
+
+/** Repaints path wear (e.g. the link to a new bridge) in a box, keeping the other colour terms. */
+export function repaintPaths(geometry: THREE.BufferGeometry, paths: readonly Path[], box: Rect) {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const color = geometry.getAttribute("color") as THREE.BufferAttribute;
+  const seed = geometry.userData.seed as number;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
+    const height = position.getY(i);
+    const c = groundVariation(x, z, seed, paths);
+    color.setXYZ(i, c[0] - height * 0.042, c[1] - height * 0.018, c[2] - height * 0.024);
+  }
+  color.needsUpdate = true;
+}
+
+/** Shader hook for the ground material: lowers carved vertices by uCarve and tints banks (damp earth, lush edge). */
+export function applyCarve<M extends THREE.Material>(material: M, uniform: { value: number }): M {
+  const compile = material.onBeforeCompile;
+  const key = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    compile.call(material, shader, renderer);
+    shader.uniforms.uCarve = uniform;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float aCarve;\nattribute float aBank;\nuniform float uCarve;\nvarying float vBank;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y -= aCarve * uCarve;\nvBank = aBank * uCarve;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vBank;")
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        // Lush green at the top of the bank, damp earth then dark wet stone toward the water.
+        vec3 lush = diffuseColor.rgb * vec3(0.82, 1.02, 0.78);
+        vec3 damp = vec3(0.36, 0.31, 0.24);
+        vec3 wet = vec3(0.22, 0.22, 0.2);
+        float b = clamp(vBank, 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, lush, smoothstep(0.0, 0.25, b));
+        diffuseColor.rgb = mix(diffuseColor.rgb, damp, smoothstep(0.3, 0.7, b));
+        diffuseColor.rgb = mix(diffuseColor.rgb, wet, smoothstep(0.75, 1.0, b));`);
+  };
+  material.customProgramCacheKey = () => `${key.call(material)}|seasons-carve`;
+  return material;
 }

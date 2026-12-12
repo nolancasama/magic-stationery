@@ -18,13 +18,34 @@ export interface Oval {
   rz: number;
 }
 
+/** A thick line (a river reach): blocked within `r` of the segment, except inside an opening. */
+export interface Capsule { ax: number; az: number; bx: number; bz: number; r: number }
+
+export interface NavExtras {
+  capsules?: Capsule[];
+  /** Areas (themselves capsules: a bridge deck's centre line and half-width) where capsules do not block. */
+  openings?: Capsule[];
+}
+
+function segmentDistance(x: number, z: number, c: Capsule) {
+  const dx = c.bx - c.ax, dz = c.bz - c.az;
+  const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - c.ax - dx * t, z - c.az - dz * t);
+}
+
 export class NavMap {
   readonly cell = 0.2;
   private cols: number;
   private rows: number;
   private blocked: Uint8Array;
 
-  constructor(readonly bounds: Rect, readonly obstacles: Rect[], readonly agentRadius = 0.28, readonly ovals: Oval[] = []) {
+  private readonly capsules: (Capsule & { minX: number; maxX: number; minZ: number; maxZ: number })[];
+  private readonly openings: Capsule[];
+
+  constructor(readonly bounds: Rect, readonly obstacles: Rect[], readonly agentRadius = 0.28, readonly ovals: Oval[] = [], extras: NavExtras = {}) {
+    this.capsules = (extras.capsules ?? []).map((c) => ({ ...c,
+      minX: Math.min(c.ax, c.bx) - c.r, maxX: Math.max(c.ax, c.bx) + c.r, minZ: Math.min(c.az, c.bz) - c.r, maxZ: Math.max(c.az, c.bz) + c.r }));
+    this.openings = extras.openings ?? [];
     this.cols = Math.ceil((bounds.maxX - bounds.minX) / this.cell);
     this.rows = Math.ceil((bounds.maxZ - bounds.minZ) / this.cell);
     this.blocked = new Uint8Array(this.cols * this.rows);
@@ -51,6 +72,12 @@ export class NavMap {
       const dx = (x - o.x) / (o.rx + radius);
       const dz = (z - o.z) / (o.rz + radius);
       if (dx * dx + dz * dz < 1) return true;
+    }
+    if (this.capsules.length && !this.openings.some((o) => segmentDistance(x, z, o) < o.r)) {
+      for (const c of this.capsules) {
+        if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) continue;
+        if (segmentDistance(x, z, c) < c.r + radius) return true;
+      }
     }
     return false;
   }

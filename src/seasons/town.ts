@@ -1,15 +1,13 @@
 import * as THREE from "three";
-import { renderArt, type Art } from "../draw/art.ts";
+import type { Art } from "../draw/art.ts";
 import type { Game } from "../game/game.ts";
 import { Parts, type Col } from "../world/parts.ts";
 import { signTexture } from "../world/signs.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 import { animSpeed } from "../world/tween.ts";
 import type { Season } from "./calendar.ts";
-import { buildAgriculture, buildFestival, buildPark, buildVendor, NOREN_TOP } from "./gen/districts.ts";
 import type { HouseModel } from "./gen/house.ts";
 import { buildMountain, buildRidge, type Ridge } from "./gen/mountain.ts";
-import { buildRiver } from "./gen/river.ts";
 import { SEASON_PALETTE } from "./gen/season.ts";
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
@@ -24,10 +22,10 @@ import type { DrawnBus } from "../world/town/bus.ts";
 import { ContactShadows } from "./gen/contactShadows.ts";
 import { SpringScenery } from "./spring/world.ts";
 import { addGroundDecor } from "./gen/decor.ts";
-import { buildGroundGeometry } from "./gen/ground.ts";
+import { applyCarve, buildGroundGeometry } from "./gen/ground.ts";
+import { farmObstacles } from "./spring/farm.ts";
 
 interface LandRidge { art: Art; model: Ridge }
-interface LandTree { art: Art; group: THREE.Group; assets: SceneAssets }
 
 const DRY_SPECULAR = new THREE.Color("#101010");
 const WET_SPECULAR = new THREE.Color("#777e89");
@@ -48,7 +46,7 @@ function patch(parts: Parts, r: Rect, top: number, color: Col) {
 export class SeasonsTown {
   readonly scene = countryScene();
   readonly root = new THREE.Group();
-  nav = L.seasonsNav();
+  nav: NavMap;
   readonly ground: THREE.Mesh;
   readonly busStop = new THREE.Group();
   readonly weather: TownWeather;
@@ -61,7 +59,9 @@ export class SeasonsTown {
   private readonly setHills: (season: Season) => void;
   private readonly decor: ReturnType<typeof addSeasonDecor>;
   private readonly civicMaterial = this.assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })));
-  private readonly groundPaint = this.assets.own(applySnowCover(new THREE.MeshPhongMaterial()));
+  /** 0 before the river's channel sinks, 1 once it has (animated by the river cinematic). */
+  private readonly carve = { value: 1 };
+  private readonly groundPaint = this.assets.own(applyCarve(applySnowCover(new THREE.MeshPhongMaterial()), this.carve));
   private readonly parkPaint = applySnowCover(this.colored());
   private readonly windTime = { value: 0 };
   private readonly windStrength = { value: 0 };
@@ -70,12 +70,15 @@ export class SeasonsTown {
   private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ridges: (LandRidge | undefined)[] = [];
   private winterMountain?: { art: Art; model: ReturnType<typeof buildMountain>; rise: number };
-  private readonly trees = L.TREE_SPOTS.map(() => new Map<Season, LandTree>());
   private season: Season = "spring";
   private generatorSnow = 0;
   private festivalDecor: string | null = null;
 
-  constructor(g: Game) {
+  private readonly people: THREE.Vector3[] = [];
+  private readonly onDeck = new Set<Character>();
+  private lastFrame = performance.now();
+
+  constructor(private readonly g: Game) {
     this.root.name = "four-seasons-town";
     this.scene.add(this.root);
     addSky(this.root, this.assets, [
@@ -83,17 +86,20 @@ export class SeasonsTown {
     ]);
     this.weather = new TownWeather(this.scene, this.root);
     this.lots = new HouseLots(g, this.root, this.assets);
-    this.spring = new SpringScenery(g);
     // One varied surface (2026-12-11 aesthetic pass): vertex-colour grass shades, worn paths, rolling fields outside.
     this.groundPaint.vertexColors = true;
     this.ground = new THREE.Mesh(this.assets.own(buildGroundGeometry(7)), this.groundPaint);
     this.root.add(this.ground);
     this.ground.name = "seasons-ground";
+    this.spring = new SpringScenery(g, {
+      root: this.root, assets: this.assets, ground: this.ground, carve: this.carve,
+      windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav()
+    });
+    this.nav = this.makeNav();
     addGroundDecor(this.root, this.assets);
     this.shadows = new ContactShadows(this.root, this.assets);
     this.setHills = addDistantHills(this.root, this.assets);
     this.buildStreets();
-    this.buildDistricts();
     this.decor = addSeasonDecor(this.root, this.assets, this.windTime, this.windStrength);
     this.setSeason("spring");
   }
@@ -109,6 +115,7 @@ export class SeasonsTown {
     this.lighting.setSeason(season);
     this.setHills(season);
     this.decor.setSeason(season);
+    this.spring.setSeason(season);
     this.updateGeneratorSeason(snowUniform.value);
   }
 
@@ -116,6 +123,19 @@ export class SeasonsTown {
 
   /** Soft contact shadows under the people and the bus, plus the built houses (once a frame, one draw call). */
   updateShadows(characters: readonly Character[], bus: DrawnBus | null) {
+    // Spring scenery and walkers' height (the bridge deck) ride on this once-a-frame call (2026-12-12).
+    this.people.length = 0;
+    for (const c of characters) {
+      if (!c.root.parent || !c.root.visible) continue;
+      // Only walkers on the deck (or just off it) are lifted; bus boarding owns the height elsewhere.
+      const deck = this.spring.heightAt(c.root.position.x, c.root.position.z);
+      if (deck > 0) { c.root.position.y = deck; this.onDeck.add(c); }
+      else if (this.onDeck.delete(c)) c.root.position.y = 0;
+      this.people.push(c.root.position);
+    }
+    const dt = Math.min(0.1, (performance.now() - this.lastFrame) / 1000);
+    this.lastFrame = performance.now();
+    this.spring.update(dt, this.g.engine.camPos, this.people, this.wind);
     for (const c of characters) this.shadows.character(c.root, 0.62 * (c.look.scale ?? 1), 0.5 * (c.look.scale ?? 1));
     this.shadows.bus(this.scene, bus);
     for (const { home, x, z } of this.lots.slots) if (home) this.shadows.add(x, z, home.model.size.w * 1.18, home.model.size.d * 1.25);
@@ -162,13 +182,18 @@ export class SeasonsTown {
       this.weather.setMountainSnowArea(null);
     }
     this.lots.sync(save.houses, preview);
-    for (let index = 0; index < L.TREE_SPOTS.length; index++) this.syncTree(index, save.trees[index]);
-    const trees = L.TREE_SPOTS.filter((_, index) => this.trees[index].has(this.season)).map((spot) => ({ ...spot, y: 2 }));
-    const obstacles = this.lots.obstacles();
-    this.nav = new NavMap(L.BOUNDS, [...L.FIXED_OBSTACLES, ...obstacles], 0.28,
-      trees.map(({ x, z }) => ({ x, z, rx: 0.33, rz: 0.33 })));
-    this.weather.setSeasonalTrees(trees);
+    this.spring.sync(save, this.season);
+    this.rebuildNav();
+    this.weather.setSeasonalTrees([]);
   }
+
+  /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
+  private makeNav() {
+    const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
+    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], this.spring.navExtras());
+  }
+
+  rebuildNav() { this.nav = this.makeNav(); }
 
   mountainView() { return L.MOUNTAIN_VIEW; }
 
@@ -218,47 +243,6 @@ export class SeasonsTown {
     return true;
   }
 
-  private syncTree(index: number, appearances: SeasonsSave["trees"][number]) {
-    const variants = this.trees[index];
-    for (const [season, variant] of variants) {
-      variant.group.removeFromParent();
-      if (variant.art === appearances[season]) continue;
-      variant.assets.dispose();
-      variants.delete(season);
-    }
-    const art = appearances[this.season];
-    if (!art) return false;
-    let tree = variants.get(this.season);
-    if (!tree) {
-      tree = this.makeTree(index, art);
-      variants.set(this.season, tree);
-    }
-    this.root.add(tree.group);
-    return true;
-  }
-
-  private makeTree(index: number, art: Art): LandTree {
-    const assets = new SceneAssets();
-    const { canvas, aspect } = renderArt(art);
-    const map = assets.own(new THREE.CanvasTexture(canvas));
-    map.colorSpace = THREE.SRGBColorSpace;
-    const height = Math.min(2.95, 3.1 / aspect);
-    const geometry = assets.own(new THREE.PlaneGeometry(height * aspect, height));
-    const group = new THREE.Group();
-    group.name = `seasons-tree-${index}`;
-    const { x, z } = L.TREE_SPOTS[index];
-    group.position.set(x, 0.02, z);
-    group.rotation.y = Math.atan2(L.WIDE_VIEW.pos.x - L.WIDE_VIEW.look.x, L.WIDE_VIEW.pos.z - L.WIDE_VIEW.look.z);
-    for (const [side, color] of [[1, "#ffffff"], [-1, "#c9c2b8"]] as const) {
-      const material = assets.own(this.sway(applySnowCover(new THREE.MeshLambertMaterial({ map, color, alphaTest: 0.22, side: THREE.DoubleSide }))));
-      const face = new THREE.Mesh(geometry, material);
-      face.rotation.x = -0.29;
-      face.position.set(0, height * 0.48, side * 0.034);
-      group.add(face);
-    }
-    return { art, group, assets };
-  }
-
   state() {
     const palette = SEASON_PALETTE[this.season];
     return {
@@ -267,7 +251,7 @@ export class SeasonsTown {
         ...this.winterMountain.model.validation } : { built: false, rise: 0 },
       ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], season: this.season, palette: palette.mountainLow })),
       houses: this.lots.state(),
-      trees: this.trees.map((variants) => ({ built: variants.has(this.season), season: this.season }))
+      spring: this.spring.state()
     };
   }
 
@@ -276,7 +260,7 @@ export class SeasonsTown {
     for (const ridge of this.ridges) ridge?.model.dispose();
     this.winterMountain?.model.dispose();
     this.lots.dispose();
-    for (const variants of this.trees) for (const tree of variants.values()) tree.assets.dispose();
+    this.spring.dispose();
     this.root.removeFromParent();
     this.root.clear();
     this.assets.dispose();
@@ -341,20 +325,15 @@ export class SeasonsTown {
 
   private buildStreets() {
     const street = new Parts();
-    L.ROADS.forEach((road, i) => patch(street, road, 0.014 + i * 0.002, i === 0 ? "#919a9b" : "#a4aaa6"));
+    patch(street, L.MAIN_ROAD, 0.014, "#919a9b");
     patch(street, L.PAVEMENT, 0.027, "#d5cbbb");
     for (let x = -46; x <= 46; x += 2.7) {
       patch(street, L.rect(x, 5.26, 1.1, 0.055), 0.035, "#e7e3cd");
     }
-    for (let x = -1.05; x <= 1.05; x += 0.42) {
-      patch(street, L.rect(x, 6.56, 0.22, 1.14), 0.038, "#e8e5d9");
+    // Zebra crossing where the footpath from the bus stop meets the road.
+    for (let x = -5.3; x <= -3.2; x += 0.42) {
+      patch(street, L.rect(x, 5.56, 0.22, 3.0), 0.038, "#e8e5d9");
     }
-    patch(street, L.FESTIVAL_SQUARE, 0.03, "#d6cbb1");
-    const plaza = L.FESTIVAL_SQUARE;
-    for (const x of [plaza.minX + 0.18, plaza.maxX - 0.18]) {
-      patch(street, L.rect(x, center(plaza).z, 0.055, plaza.maxZ - plaza.minZ - 0.35), 0.033, "#e5dbc3");
-    }
-
     this.parts(this.root, street, applySnowCover(this.colored())).name = "seasons-streets";
     const stop = new Parts();
     const { x, z } = L.BUS_SHELTER;
@@ -373,19 +352,4 @@ export class SeasonsTown {
     this.root.add(this.busStop);
   }
 
-  private buildDistricts() {
-    const civic = new Parts(), lawn = new Parts(), foliage = new Parts();
-    const seedlings = new Parts(), cloth = new Parts();
-    buildRiver(civic, this.root, this.assets, this.windTime);
-    buildPark(civic, lawn, foliage);
-    buildAgriculture(civic, seedlings);
-    buildVendor(civic, cloth);
-    buildFestival(civic);
-    this.parts(this.root, civic).name = "seasons-district-props";
-    this.parts(this.root, lawn, this.parkPaint).name = "seasons-park-lawn";
-    this.parts(this.root, foliage, this.foliagePaint).name = "seasons-park-foliage";
-    this.parts(this.root, seedlings, this.seedlingPaint).name = "seasons-seedlings";
-    const clothPaint = this.sway(applySnowCover(this.colored({ side: THREE.DoubleSide })), NOREN_TOP);
-    this.parts(this.root, cloth, clothPaint).name = "seasons-vendor-noren";
-  }
 }

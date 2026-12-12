@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Parts } from "../../world/parts.ts";
-import * as L from "../layout.ts";
+import { freeGround, openMeadow } from "../spring/land.ts";
 import { outerHillHeight, type SceneAssets } from "../scenery.ts";
 import { applySnowCover } from "./snowCover.ts";
 
@@ -14,11 +14,9 @@ interface Planting {
   color: string;
 }
 
-const FORBIDDEN = [...L.ROADS, L.PAVEMENT, L.RIVER, L.PARK, L.FESTIVAL_SQUARE, ...L.HOUSE_LOTS,
-  ...L.FIELDS, L.ORCHARD, L.GREENHOUSE, L.VENDOR, L.STATION];
-
+// 2026-12-12 spring layout: decor grows on free countryside only (never where the child's river could run).
 function openGround(x: number, z: number, margin: number) {
-  return !FORBIDDEN.some((r) => x > r.minX - margin && x < r.maxX + margin && z > r.minZ - margin && z < r.maxZ + margin);
+  return freeGround(x, z, margin);
 }
 
 function plantBatch(root: THREE.Group, assets: SceneAssets, name: string, geometry: THREE.BufferGeometry,
@@ -55,6 +53,17 @@ function lowGrowth() {
   return growth.build();
 }
 
+/** A few blooms on short stems; the instance colour tints the petals (stems are dark so they stay green-brown). */
+function wildflower() {
+  const flower = new Parts();
+  for (let i = 0; i < 3; i++) {
+    const a = i * 2.1, r = 0.06 + i * 0.025;
+    flower.cyl(0.006, 0.008, 0.16 + i * 0.03, "#3d4a2c", { p: [Math.cos(a) * r, 0.08 + i * 0.015, Math.sin(a) * r] }, 3);
+    flower.disc(0.035, "#ffffff", { p: [Math.cos(a) * r, 0.17 + i * 0.03, Math.sin(a) * r], r: [-1.2, a, 0] }, 6);
+  }
+  return flower.build();
+}
+
 /** Low clover and grass use the same accumulation uniform as their material's snow cover. */
 function grassMaterial() {
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -75,41 +84,46 @@ export function addGroundDecor(root: THREE.Group, assets: SceneAssets) {
   const shrubColors = ["#597957", "#6f8757", "#7f9461"];
   const stoneColors = ["#96998d", "#a9a696", "#898e84"];
   const grassColors = ["#7b9a58", "#92a568", "#688c55", "#a0ae76"];
-  const borders = [
-    [-19.95, -15.1], [-20.2, -7.65], [-20.3, -2.8], [-18.3, 1.65], [-16.75, 0.2],
-    [-10.2, -8.65], [-16.1, -16.4], [-8.2, -16.85], [-3.4, -15.4], [-2.75, -9.15],
-    [1.98, -15.95], [10.0, -10.9], [10.06, -3.55], [14.4, 2.95], [19.7, 2.3],
-    [20.25, -1.9], [20.55, -8.65], [19.9, -15.8], [-16.1, 10.5], [-10.9, 10.95],
-    [-4.8, 11.5], [2.7, 10.7], [8.0, 10.46], [16.7, 10.5], [20.3, 9.05]
-  ];
+  const flowers: Planting[] = [];
+  const flowerColors = ["#f3d55b", "#ffffff", "#b99ae0", "#f2a2bd", "#f6c26b"];
   function place(items: Planting[], x: number, z: number, scale: number, lift: number, palette: string[], margin = scale) {
     if (!openGround(x, z, margin)) return;
     items.push({ x, z, width: scale, height: lift, depth: scale * (0.75 + random() * 0.42),
       angle: random() * Math.PI * 2, color: palette[Math.floor(random() * palette.length)] });
   }
-  for (const [index, [x, z]] of borders.entries()) {
-    if (index % 3 !== 1) {
-      for (let i = 0; i < 3; i++) {
-        const scale = 0.23 + random() * 0.28;
-        place(solid, x + (random() - 0.5) * 1.35, z + (random() - 0.5) * 0.68, scale, scale * 0.56, shrubColors);
-      }
+  const span = { minX: -29, maxX: 34, minZ: -27, maxZ: 11.5 };
+  const at = () => [span.minX + random() * (span.maxX - span.minX), span.minZ + random() * (span.maxZ - span.minZ)] as const;
+  // Shrub clumps and stones: loose groups, more toward the land's edges, none on reserved open meadows.
+  for (let n = 0; n < 70; n++) {
+    const [x, z] = at();
+    const edge = Math.max(Math.abs(x) / 26, (-z) / 24, z > 8 ? 1 : 0);
+    if (openMeadow(x, z) || random() > 0.35 + edge * 0.6) continue;
+    for (let i = 0; i < 2 + Math.floor(random() * 3); i++) {
+      const scale = 0.22 + random() * 0.3;
+      place(solid, x + (random() - 0.5) * 1.5, z + (random() - 0.5) * 0.8, scale, scale * 0.56, shrubColors);
     }
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       const scale = 0.06 + random() * 0.13;
-      place(solid, x + (random() - 0.5) * 2.2, z + (random() - 0.5) * 1.65, scale, scale * 0.38, stoneColors);
+      place(solid, x + (random() - 0.5) * 2.4, z + (random() - 0.5) * 1.7, scale, scale * 0.38, stoneColors);
     }
   }
-  const grassCenters = [...borders, [-8.7, 10.4], [-6.2, 10.75], [-1.6, 11.25], [6.0, 10.4],
-    [-4.3, 1.12], [-8.6, 0.65], [-14.8, 2.86], [3.67, 3.16], [7.46, 3.19], [-11.35, -7.2],
-    [-3.85, -7.1], [9.93, -7.1], [14.3, -6.97], [18.35, -7.1], [16.8, -3.55]];
-  for (const [x, z] of grassCenters) {
-    for (let i = 0; i < 13; i++) {
-      const scale = 0.43 + random() * 0.6;
-      place(grass, x + (random() - 0.5) * 2.75, z + (random() - 0.5) * 1.45, scale, scale * 0.72, grassColors, 0.26);
+  // Grass tufts everywhere free; wildflower patches in the meadows (generic specks, not the child's flowers).
+  for (let n = 0; n < 900; n++) {
+    const [x, z] = at();
+    const scale = 0.4 + random() * 0.6;
+    place(grass, x, z, scale, scale * 0.72, grassColors, 0.2);
+  }
+  for (let n = 0; n < 46; n++) {
+    const [cx, cz] = at();
+    const palette = [flowerColors[n % flowerColors.length]];
+    for (let i = 0; i < 9; i++) {
+      const scale = 0.7 + random() * 0.5;
+      place(flowers, cx + (random() - 0.5) * 2.2, cz + (random() - 0.5) * 1.4, scale, scale, palette, 0.15);
     }
   }
   const stoneAndShrub = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.57, 0);
   plantBatch(root, assets, "seasons-verge-stones-and-shrubs", stoneAndShrub,
     applySnowCover(new THREE.MeshLambertMaterial({ flatShading: true })), solid);
   plantBatch(root, assets, "seasons-short-grass-and-clover", lowGrowth(), grassMaterial(), grass);
+  plantBatch(root, assets, "seasons-wildflowers", wildflower(), grassMaterial(), flowers);
 }

@@ -2,7 +2,8 @@ import * as THREE from "three";
 import type { View } from "../world/areas/room.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 
-export const BOUNDS: Rect = { minX: -19.8, maxX: 19.8, minZ: -17.5, maxZ: 10.3 };
+/** Walkable land (2026-12-12: the countryside; was the grid town x ±19.8, z -17.5…). */
+export const BOUNDS: Rect = { minX: -26, maxX: 26, minZ: -24, maxZ: 10.3 };
 export const MAIN_ROAD: Rect = { minX: -66, maxX: 66, minZ: 3.65, maxZ: 7.45 };
 export const HIGH_ROAD: Rect = { minX: -19.8, maxX: 19.8, minZ: -6.65, maxZ: -4.3 };
 export const CROSS_ROAD: Rect = { minX: -1.35, maxX: 1.35, minZ: -17.5, maxZ: MAIN_ROAD.minZ };
@@ -20,10 +21,10 @@ export function rect(x: number, z: number, width: number, depth: number): Rect {
   return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
 }
 
-export const HOUSE_LOTS = [
-  rect(-13.1, -10.0, 4.7, 4.55), rect(-6.65, -10.0, 4.7, 4.55),
-  rect(-13.1, -0.97, 4.7, 4.65), rect(-6.65, -0.97, 4.7, 4.65)
-] as const;
+/** Axis-aligned bounds of the organic lots (LOTS_V2, defined below), for code that wants a rect. */
+export const HOUSE_LOTS: readonly Rect[] = [
+  rect(-3.6, -7.6, 4.7, 4.6), rect(-14.2, -3.4, 4.7, 4.6), rect(-10.6, -14.4, 4.7, 4.6), rect(-4.8, -20.6, 4.7, 4.6)
+];
 export const FESTIVAL_SQUARE = rect(6.2, -0.35, 7.45, 6.6);
 export const PARK = rect(5.6, -11.8, 7.65, 9.3);
 export const TREE_SPOTS = [
@@ -67,15 +68,15 @@ export const WIDE_VIEW: View = {
 };
 
 export const TOWN_VIEW: View = {
-  pos: new THREE.Vector3(8, 8, 63),
-  look: new THREE.Vector3(0, 9, -14)
+  pos: new THREE.Vector3(2, 30, 34),
+  look: new THREE.Vector3(1, 0, -10)
 };
 
 /** One permanent story landform, in front of the legacy distant ridges. */
-export const WINTER_MOUNTAIN = { x: 0, z: -35, width: 38, height: 18, depth: 22 };
+export const WINTER_MOUNTAIN = { x: -24, z: -52, width: 40, height: 19, depth: 22 };
 export const MOUNTAIN_VIEW: View = {
-  pos: new THREE.Vector3(3, 12, 35),
-  look: new THREE.Vector3(0, 8, -29)
+  pos: new THREE.Vector3(-6, 12, 30),
+  look: new THREE.Vector3(-20, 8, -46)
 };
 
 /** Keep the opening composition for central streets, and pan in the outer districts. */
@@ -125,7 +126,7 @@ export const RIVER_WIDTH = { min: 2.2, max: 3.0 } as const;
 /** Bridge crossing: the spine point nearest this, on the north-south leg (seen side-on from the follow camera). */
 export const BRIDGE_AT = { x: 5.4, z: -12 } as const;
 /** Farm pocket (north-east of the river). */
-export const FARM = rect(14, -12.5, 9, 7.5);
+export const FARM = rect(15, -12.5, 9, 7.5);
 /** Hanami meadow on the west bank, north of the bridge; the grove follows the river's actual bank. */
 export const HANAMI_MEADOW = rect(-0.2, -16.8, 7.6, 9.4);
 export const FARMER_START = { x: 1.6, z: -4.2 } as const;

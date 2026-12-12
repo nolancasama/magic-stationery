@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SPINE } from "../layout.ts";
+import { BANK, BED_Y, fitRiver, RiverShape, shapeOffsets } from "./river.ts";
+
+/** Points along the spine inside the land, shifted sideways (x) by `dx` and wiggled. */
+function drawn(dx: (t: number) => number, from = 0, to = 1) {
+  const pts: { x: number; z: number }[] = [];
+  const inside = RIVER_SPINE.filter(([x, z]) => z > LAND.minZ - 4 && x < LAND.maxX + 4);
+  for (let i = 0; i < inside.length - 1; i++) {
+    for (let k = 0; k < 10; k++) {
+      const t = (i + k / 10) / (inside.length - 1);
+      if (t < from || t > to) continue;
+      const [ax, az] = inside[i], [bx, bz] = inside[i + 1];
+      pts.push({ x: ax + (bx - ax) * k / 10 - dx(t) * 0.0, z: az + (bz - az) * k / 10 });
+      const last = pts[pts.length - 1];
+      // Sideways in world terms: west on the north-south leg, south on the east leg.
+      if (Math.abs(bz - az) > Math.abs(bx - ax)) last.x -= dx(t); else last.z += dx(t);
+    }
+  }
+  return pts;
+}
+
+const extremes = [
+  () => 7, () => -7, (t: number) => Math.sin(t * 40) * 6, (t: number) => (t < 0.5 ? 7 : -7), () => 0
+];
+
+describe("river fit", () => {
+  it("follows the spine for a drawing along it and keeps the ends fixed", () => {
+    const fit = fitRiver(drawn(() => 0));
+    expect(fit.ok).toBe(true);
+    if (!fit.ok) return;
+    expect(fit.params.offsets).toHaveLength(RIVER_OFFSETS);
+    for (const o of fit.params.offsets) expect(Math.abs(o)).toBeLessThan(0.25);
+    expect(fit.params.offsets[0]).toBe(0);
+    expect(fit.params.offsets[RIVER_OFFSETS - 1]).toBe(0);
+  });
+
+  it("keeps a drawn meander recognisable", () => {
+    const fit = fitRiver(drawn((t) => Math.sin(t * Math.PI * 3) * 1.6));
+    expect(fit.ok).toBe(true);
+    if (!fit.ok) return;
+    const o = fit.params.offsets;
+    const signs = new Set(o.slice(4, 30).map((v) => Math.sign(Math.round(v * 2))));
+    expect(signs.has(1) && signs.has(-1)).toBe(true);
+    expect(Math.max(...o.map(Math.abs))).toBeGreaterThan(0.8);
+  });
+
+  it("refuses a drawing that covers too little of the way, fills small gaps", () => {
+    expect(fitRiver(drawn(() => 0, 0, 0.3)).ok).toBe(false);
+    expect(fitRiver([]).ok).toBe(false);
+    const gappy = drawn(() => 0.5).filter((_, i) => i % 7 !== 3 && (i < 20 || i > 26));
+    expect(fitRiver(gappy).ok).toBe(true);
+  });
+
+  it("limits bends and stays inside the corridor", () => {
+    const o = shapeOffsets(Array.from({ length: RIVER_OFFSETS }, (_, k) => (k % 2 ? 9 : -9)));
+    for (let k = 1; k < o.length - 1; k++) expect(Math.abs(o[k - 1] - 2 * o[k] + o[k + 1])).toBeLessThan(0.5);
+    for (const v of o) expect(Math.abs(v)).toBeLessThanOrEqual(2.11);
+  });
+});
+
+describe("river shape is always playable", () => {
+  for (const [index, dx] of extremes.entries()) {
+    const fit = fitRiver(drawn(dx));
+    if (!fit.ok) throw new Error("extreme drawing should still fit");
+    const river = new RiverShape(fit.params);
+
+    it(`case ${index}: never reaches the road, lots, the farmer or the meadow's walkable middle`, () => {
+      for (const p of river.points) {
+        if (p.x < LAND.minX || p.x > LAND.maxX || p.z < LAND.minZ) continue;
+        expect(p.z + p.width / 2 + BANK).toBeLessThan(MAIN_ROAD.minZ - 0.6);
+      }
+      const free = (x: number, z: number, r: number) => river.capsules().every((c) => {
+        const dx = c.bx - c.ax, dz = c.bz - c.az;
+        const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz)));
+        return Math.hypot(x - c.ax - dx * t, z - c.az - dz * t) > c.r + r;
+      });
+      for (const lot of LOTS_V2) expect(free(lot.x, lot.z, Math.hypot(lot.w, lot.d) / 2)).toBe(true);
+      expect(free(FARMER_START.x, FARMER_START.z, 0.5)).toBe(true);
+      expect(free((HANAMI_MEADOW.minX + HANAMI_MEADOW.maxX) / 2 - 1.5, (HANAMI_MEADOW.minZ + HANAMI_MEADOW.maxZ) / 2, 1.5)).toBe(true);
+    });
+
+    it(`case ${index}: farm is across the water, community on the near side`, () => {
+      const farm = river.nearest((FARM.minX + FARM.maxX) / 2, (FARM.minZ + FARM.maxZ) / 2, 30)!;
+      expect(farm.d).toBeLessThan(0);
+      for (const lot of LOTS_V2) expect(river.nearest(lot.x, lot.z, 40)!.d).toBeGreaterThan(0);
+      const site = river.bridgeSite();
+      expect(site.community.x).toBeLessThan(site.farm.x);
+      expect(site.span).toBeGreaterThan(3.4);
+      expect(site.span).toBeLessThan(5.6);
+    });
+  }
+
+  it("carves a bed under the water and level ground away from it", () => {
+    const river = new RiverShape({ v: 1, offsets: new Array(RIVER_OFFSETS).fill(0) });
+    const p = river.points[Math.floor(river.points.length / 3)];
+    expect(river.carve(p.x, p.z)).toBeCloseTo(BED_Y);
+    expect(river.carve(p.x + p.nx * (p.width / 2 + BANK + 0.4), p.z + p.nz * (p.width / 2 + BANK + 0.4))).toBe(0);
+  });
+});

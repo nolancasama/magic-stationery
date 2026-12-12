@@ -40,10 +40,12 @@ export function outerHillHeight(x: number, z: number) {
   return height;
 }
 
+// Rings the land (x -26…26, z -24…) and leaves a valley notch north of x ≈ 4 where the river comes from
+// (2026-12-12; the autumn valley/waterfall reserve). Nothing rises inside the walkable land.
 const OUTER_HILLS = [
-  [-36, -13, 15.6, 13, 2.1], [-57, -19, 22, 21, 3.2],
-  [32, -14, 11.6, 13, 1.8], [53, -20, 20, 20, 2.8],
-  [-24, -38, 28, 16, 2.3], [39, -42, 23, 21, 2.7],
+  [-45, -8, 18, 22, 2.6], [-62, -22, 22, 21, 3.4],
+  [45, -9, 18, 20, 2.3], [62, -22, 20, 20, 3],
+  [-23, -41, 24, 16, 3.2], [31, -41, 15, 16, 3], [6, -64, 22, 13, 3.6],
   [-30, 28, 23, 16, 1.5], [34, 29, 19, 14, 1.4], [-2, 38, 12, 9, 1.1]
 ] as const;
 

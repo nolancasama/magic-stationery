@@ -1,80 +1,262 @@
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
 import type { Game } from "../../game/game.ts";
-import { townDrawSpot } from "../../game/town/common.ts";
+import type { Capsule } from "../../world/nav.ts";
+import { animate } from "../../world/tween.ts";
+import type { Season } from "../calendar.ts";
+import { carveGround, repaintPaths } from "../gen/ground.ts";
 import * as L from "../layout.ts";
-import type { BridgeParams, PicnicItem, Problem, RiverParams, SpringSpots, SpringViews, SpringWorld } from "./api.ts";
+import type { HouseLots } from "../lots.ts";
+import type { SeasonsSave } from "../save.ts";
+import type { SceneAssets } from "../scenery.ts";
+import type { BridgeParams, PicnicItem, Problem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
+import { BridgeView, checkBridgeArt } from "./bridge.ts";
+import { Farm, farmSeats } from "./farm.ts";
+import { grovePlan, SakuraGrove } from "./grove.ts";
+import { JUNCTION, PATHS, type Path } from "./land.ts";
+import { Picnic } from "./picnic.ts";
+import { BANK, defaultRiverParams, RiverShape } from "./river.ts";
+import { drawRiverPanel } from "./riverPanel.ts";
+import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const seat = (x: number, z: number, lx: number, lz: number) => ({ x, z, look: { x: lx, z: lz } });
+const seat = (x: number, z: number, lx: number, lz: number): Seat => ({ x, z, look: { x: lx, z: lz } });
+
+/** What the town gives the spring scenery. */
+export interface SpringHost {
+  root: THREE.Group;
+  assets: SceneAssets;
+  ground: THREE.Mesh;
+  carve: { value: number };
+  windTime: { value: number };
+  windStrength: { value: number };
+  lots: HouseLots;
+  /** Rebuild navigation (river, bridge or houses changed). */
+  rebuildNav(): void;
+}
 
 /**
- * Spring world. INTERFACE STUB (2026-12-12): behaviour is minimal so the story chain can run end to end;
- * the visual pass replaces the internals (not the API) with the river, bridge, grove, farm and picnic scenery.
+ * Spring geography and scenery (2026-12-12): the child's river, bridge and sakura grove, the farm and the picnic.
+ * Stories drive it through `SpringWorld` (api.ts); the town restores it from the save through `sync`.
  */
 export class SpringScenery implements SpringWorld {
-  riverBuilt = false;
-  bridgeBuilt = false;
-  groveBuilt = false;
-  strawberries = { art: null as Art | null, growth: 0, picked: 0 };
-  picnic: PicnicItem[] | null = null;
-  signs = false;
+  private shape: RiverShape | null = null;
+  private river: RiverView | null = null;
+  private bridge: BridgeView | null = null;
+  private grove: SakuraGrove | null = null;
+  private readonly farm: Farm;
+  private picnic: Picnic | null = null;
+  private picnicItems: PicnicItem[] | null = null;
+  private riverArt: Art | null = null;
+  private bridgeArt: Art | null = null;
+  private groveArt: Art | null = null;
+  private season: Season = "spring";
+  private signs = false;
+  private paths: Path[] = [...PATHS];
+  private readonly flowTime = { value: 0 };
+  private strawberries = { art: null as Art | null, growth: 0, picked: 0 };
 
-  readonly views: SpringViews = {
-    river: { pos: v(-2, 20, 16), look: v(6, 0, -10) },
-    bridge: { pos: v(4.2, 4.2, 0.5), look: v(5.4, 0.6, -12) },
-    grove: { pos: v(-4, 6.5, -6), look: v(1.5, 0.8, -16.5) },
-    postcard: { pos: v(-6.5, 4.6, -6.5), look: v(4, 1.2, -15) },
-    farm: { pos: v(12, 9, 0), look: v(14, 0, -12.5) },
-    panorama: L.PANORAMA_VIEW
-  };
-
-  /** Called by the town when navigation must be rebuilt. */
-  onChange: () => void = () => {};
-
-  constructor(private readonly g: Game) {}
-
-  async drawRiver(): Promise<{ art: Art; params: RiverParams } | null> {
-    const { artFromDrawing } = await import("../../draw/art.ts");
-    const out = await this.g.drawFree(townDrawSpot("seasons-river", L.FARMER_START, this.views.river), {
-      title: "Draw a river!", ja: "かわを かこう！", say: "Draw a river!", validate: () => null
-    });
-    if (!out) return null;
-    return { art: artFromDrawing(out.drawing), params: { v: 1, offsets: new Array(L.RIVER_OFFSETS).fill(0) } };
+  constructor(private readonly g: Game, private readonly host: SpringHost) {
+    this.farm = new Farm(host.assets);
+    host.root.add(this.farm.root);
   }
 
-  async buildRiver(_art: Art, _params: RiverParams, _animate: boolean) { this.riverBuilt = true; this.onChange(); }
-  checkBridge(_art: Art): Problem | null { return null; }
-  async buildBridge(_art: Art, _animate: boolean): Promise<BridgeParams> { this.bridgeBuilt = true; this.onChange(); return { v: 1, rise: 0.2 }; }
-  async plantGrove(_art: Art, _animate: boolean) { this.groveBuilt = true; }
-  setStrawberries(art: Art | null, growth: number, picked: number) { this.strawberries = { art, growth, picked }; }
-  setPicnic(items: PicnicItem[] | null) { this.picnic = items; }
-  setSigns(visible: boolean) { this.signs = visible; }
+  get riverBuilt() { return !!this.shape; }
+  get bridgeBuilt() { return !!this.bridge; }
+  get groveBuilt() { return !!this.grove; }
 
+  // ───────────── river ─────────────
+  drawRiver() { return drawRiverPanel(this.g); }
+
+  async buildRiver(art: Art, params: RiverParams, animate_: boolean) {
+    this.clearRiver();
+    const shape = this.shape = new RiverShape(params);
+    this.riverArt = art;
+    carveGround(this.host.ground.geometry, (x, z) => shape.carve(x, z), (x, z) => {
+      const near = shape.nearest(x, z, 4);
+      if (!near) return 0;
+      const t = (near.distance - (near.point.width / 2 - 0.35)) / (BANK + 0.95);
+      return THREE.MathUtils.clamp(1 - t, 0, 1);
+    });
+    const avoid = (x: number, z: number) => {
+      const site = shape.bridgeSite();
+      return Math.hypot(x - site.centre.x, z - site.centre.z) < site.span / 2 + 0.9;
+    };
+    this.river = new RiverView(shape, this.host.assets, this.flowTime, avoid);
+    this.host.root.add(this.river.group);
+    this.farm.setRiver(shape);
+    // A walk along the west bank: from the bend up through the meadow.
+    const walk = shape.bank(-22.4, -3.6, 1.55, 1.2).map((p) => [p.x, p.z] as const);
+    if (walk.length > 1) this.addPath({ points: walk, width: 0.7 });
+    this.host.rebuildNav();
+    if (!animate_) { this.host.carve.value = 1; return; }
+    const start = shape.points.find((p) => p.z > -40)?.s ?? 0;
+    this.river.fill.value = start;
+    this.river.reveal(0);
+    this.host.carve.value = 0;
+    await animate(1.4, (k) => { this.host.carve.value = k * k * (3 - 2 * k); });
+    const end = shape.points.find((p) => p.x > L.LAND.maxX + 8)?.s ?? shape.length;
+    await animate(2.8, (k) => { this.river!.fill.value = start + (end - start + 4) * k; });
+    this.river.fill.value = 1e4;
+    await animate(0.7, (k) => this.river?.reveal(k));
+  }
+
+  private clearRiver() {
+    this.river?.group.removeFromParent();
+    this.river = null;
+    this.shape = null;
+  }
+
+  // ───────────── bridge ─────────────
+  checkBridge(art: Art): Problem | null { return checkBridgeArt(art); }
+
+  async buildBridge(art: Art, animate_: boolean, rise?: number): Promise<BridgeParams> {
+    if (!this.shape) await this.buildRiver(this.riverArt ?? art, defaultRiverParams(), false);
+    const site = this.shape!.bridgeSite();
+    this.bridge?.group.removeFromParent();
+    this.bridge = new BridgeView(art, site, this.host.assets, rise);
+    this.bridgeArt = art;
+    this.host.root.add(this.bridge.group);
+    this.addPath({ points: [[0.4, -12], [(0.4 + site.community.x) / 2, (site.community.z - 12) / 2], [site.community.x, site.community.z]], width: 0.85 });
+    this.addPath({ points: [[site.farm.x, site.farm.z], [L.FARM.minX + 0.6, L.FARM.maxZ - 0.5]], width: 0.8 });
+    this.host.rebuildNav();
+    if (animate_) {
+      this.bridge.setProgress(0);
+      const bridge = this.bridge;
+      await animate(2.4, (k) => bridge.setProgress(k));
+    }
+    return { v: 1, rise: this.bridge.rise };
+  }
+
+  // ───────────── grove, farm, picnic, signs ─────────────
+  async plantGrove(art: Art, animate_: boolean) {
+    const shape = this.shape ?? new RiverShape(defaultRiverParams());
+    if (!this.grove || this.grove.shape !== shape) {
+      this.grove?.dispose();
+      this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength);
+      this.host.root.add(this.grove.root);
+      this.picnic?.root.removeFromParent();
+      this.picnic?.dispose();
+      this.picnic = new Picnic(this.grove.plan.blankets, this.host.assets);
+      this.host.root.add(this.picnic.root);
+      this.picnic.set(this.picnicItems);
+    }
+    this.groveArt = art;
+    this.grove.setArt(art, this.season);
+    if (animate_) {
+      this.grove.grow();
+      await animate(3.4, () => {});
+    }
+  }
+
+  setStrawberries(art: Art | null, growth: number, picked: number) {
+    this.strawberries = { art, growth, picked };
+    this.farm.setStrawberries(this.season === "spring" ? art : null, growth, picked);
+  }
+
+  setPicnic(items: PicnicItem[] | null) {
+    this.picnicItems = items;
+    this.picnic?.set(items);
+  }
+
+  setSigns(visible: boolean) {
+    this.signs = visible;
+    this.host.lots.setSignsVisible(visible);
+    this.host.rebuildNav();
+  }
+
+  // ───────────── restore, season, nav ─────────────
+  /** Rebuild permanent landforms from the save (load, reload, month change). Never animates. */
+  sync(save: SeasonsSave, season: Season) {
+    this.season = season;
+    const river = save.creations["spring-river"], params = save.geography.river;
+    if (river && params && (river !== this.riverArt || !this.shape)) void this.buildRiver(river, params, false);
+    const bridge = save.creations["spring-bridge"];
+    if (bridge && this.shape && bridge !== this.bridgeArt) void this.buildBridge(bridge, false, save.geography.bridge?.rise);
+    const sakura = save.creations["spring-sakura"];
+    if (sakura) void this.plantGrove(sakura, false);
+    else if (this.grove) this.grove.setArt(this.groveArt!, season);
+    this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
+    if (season !== "spring") this.picnic?.set(null);
+    else this.picnic?.set(this.picnicItems);
+  }
+
+  setSeason(season: Season) {
+    this.season = season;
+    if (this.grove && this.groveArt) this.grove.setArt(this.groveArt, season);
+    this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
+  }
+
+  navExtras(): { capsules: Capsule[]; openings: Capsule[] } {
+    const capsules = this.shape?.capsules() ?? [];
+    const openings: Capsule[] = [];
+    if (this.bridge) {
+      const { community: a, farm: b } = this.bridge.site;
+      openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.55 });
+    }
+    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings };
+  }
+
+  /** Walkers stand on the bridge deck; elsewhere the walkable land is level. */
+  heightAt(x: number, z: number) { return this.bridge?.heightAt(x, z) ?? 0; }
+
+  private addPath(path: Path) {
+    this.paths.push(path);
+    const xs = path.points.map((p) => p[0]), zs = path.points.map((p) => p[1]);
+    repaintPaths(this.host.ground.geometry, this.paths, {
+      minX: Math.min(...xs) - 1.5, maxX: Math.max(...xs) + 1.5, minZ: Math.min(...zs) - 1.5, maxZ: Math.max(...zs) + 1.5
+    });
+  }
+
+  // ───────────── spots and views ─────────────
   spots(): SpringSpots {
-    const m = L.HANAMI_MEADOW;
-    const cx = (m.minX + m.maxX) / 2, cz = (m.minZ + m.maxZ) / 2;
-    const look = { x: cx + 1, z: cz };
+    const shape = this.shape ?? new RiverShape(defaultRiverParams());
+    const plan = this.grove?.plan ?? grovePlan(shape);
+    const farm = farmSeats();
+    const site = this.shape?.bridgeSite();
     return {
-      farmerStart: seat(L.FARMER_START.x, L.FARMER_START.z, -5.45, 6),
-      farmField: seat(14, -12.5, 14, -14),
-      harvest: [seat(12.4, -11.2, 12.4, -12.4), seat(14, -11.2, 14, -12.4), seat(15.6, -11.2, 15.6, -12.4)],
-      arrivals: [seat(-3.5, 2.2, 4, -6), seat(-2.2, 1.6, 4, -6), seat(-4.6, 1.4, 4, -6)],
-      riverbank: [seat(2.2, -13.5, 6, -13.5), seat(2.4, -15.2, 6, -15.2), seat(1.8, -17, 6, -17)],
-      picnic: [seat(0.4, -15.2, cx + 0.5, -15.9), seat(1.6, -15.4, cx + 0.5, -15.9), seat(0.9, -16.6, cx + 0.5, -15.9),
-        seat(-0.6, -17.6, cx, -18.3), seat(0.6, -18.9, cx, -18.3)],
-      shelter: [seat(-2, -14, look.x, look.z), seat(-2.4, -15.4, look.x, look.z), seat(-1.8, -16.8, look.x, look.z)],
-      benches: [seat(2.6, -12.4, 6, -12.4), seat(2.2, -19.6, 6, -19.6)],
-      bridge: this.riverBuilt ? { community: { x: 2.9, z: -12 }, farm: { x: 8, z: -12 } } : null
+      farmerStart: seat(L.FARMER_START.x, L.FARMER_START.z, L.BUS_STOP.x, L.BUS_STOP.z),
+      farmField: farm.field,
+      harvest: farm.harvest,
+      arrivals: [seat(JUNCTION[0] + 0.6, JUNCTION[1] - 0.4, 5, -10), seat(JUNCTION[0] - 0.6, JUNCTION[1] - 0.9, 5, -10), seat(JUNCTION[0] + 1.6, JUNCTION[1] - 1.2, 5, -10)],
+      riverbank: plan.riverbank,
+      picnic: plan.picnic,
+      shelter: plan.shelter,
+      benches: plan.benches,
+      bridge: site ? { community: site.community, farm: site.farm } : null
     };
   }
 
-  state() {
-    return { river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt,
-      strawberries: { growth: this.strawberries.growth, picked: this.strawberries.picked, art: !!this.strawberries.art },
-      picnic: this.picnic?.length ?? 0, signs: this.signs };
+  get views(): SpringViews {
+    const site = (this.shape ?? new RiverShape(defaultRiverParams())).bridgeSite();
+    const plan = this.grove?.plan ?? grovePlan(this.shape ?? new RiverShape(defaultRiverParams()));
+    const lawn: XZ = plan.blankets[0] ?? { x: -0.5, z: -16 };
+    return {
+      river: { pos: v(-1, 24, 15), look: v(6, 0, -9) },
+      bridge: { pos: v(site.centre.x - 1.2, 3.4, site.centre.z + 7.2), look: v(site.centre.x, 0.45, site.centre.z) },
+      grove: { pos: v(lawn.x - 6.5, 5.2, lawn.z + 8.5), look: v(lawn.x + 1.2, 1.1, lawn.z - 1.2) },
+      // Sakura in front, the picnic lawn, the river and bridge to the right, houses and hills beyond.
+      postcard: { pos: v(-3.4, 2.7, -7.4), look: v(3.6, 1.1, -19) },
+      farm: { pos: v((L.FARM.minX + L.FARM.maxX) / 2 - 1, 6.5, L.FARM.maxZ + 6.5), look: v((L.FARM.minX + L.FARM.maxX) / 2, 0.3, -12.5) },
+      panorama: L.PANORAMA_VIEW
+    };
   }
 
-  update(_dt: number) {}
-  dispose() {}
+  update(dt: number, camera: THREE.Vector3, people: readonly THREE.Vector3[], wind: number) {
+    this.flowTime.value += dt;
+    this.grove?.update(dt, camera, people, wind);
+  }
+
+  state() {
+    return {
+      river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt, signs: this.signs,
+      rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0,
+      bridgeSite: this.shape?.bridgeSite() ?? null
+    };
+  }
+
+  dispose() {
+    this.grove?.dispose();
+    this.picnic?.dispose();
+  }
 }

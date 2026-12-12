@@ -4,7 +4,8 @@ import { animSpeed, ease } from "../world/tween.ts";
 import { buildHouse, type HouseModel } from "./gen/house.ts";
 import type { Season } from "./gen/season.ts";
 import { applySnowCover } from "./gen/snowCover.ts";
-import { HOUSE_LOTS, rect } from "./layout.ts";
+import { LOTS_V2, rect } from "./layout.ts";
+import type { Capsule } from "../world/nav.ts";
 import type { HouseDesign, Weather } from "./save.ts";
 import type { SceneAssets } from "./scenery.ts";
 import { HOUSE_STORY_IDS } from "./stories/ids.ts";
@@ -38,14 +39,23 @@ export class HouseLot {
   entries = 0;
   exits = 0;
 
+  /** Rotation about y (0 = door faces south, toward the usual camera). */
+  readonly heading: number;
+  /** Walls of the built house as thin capsules (rotated lots cannot use axis-aligned rects). */
+  walls: Capsule[] = [];
+
   constructor(readonly index: number, readonly storyId: typeof HOUSE_STORY_IDS[number]) {
-    const lot = HOUSE_LOTS[index];
-    this.x = (lot.minX + lot.maxX) / 2;
-    this.z = (lot.minZ + lot.maxZ) / 2;
-    this.signPosition = new THREE.Vector3(this.x, 0.87, lot.maxZ - 0.06);
-    this.signObstacle = rect(this.x, this.signPosition.z, 1.15, 0.21);
+    const lot = LOTS_V2[index];
+    this.x = lot.x;
+    this.z = lot.z;
+    this.heading = lot.heading;
+    const reach = lot.d / 2 - 0.06;
+    this.signPosition = new THREE.Vector3(this.x + Math.sin(lot.heading) * reach, 0.87, this.z + Math.cos(lot.heading) * reach);
+    this.signObstacle = rect(this.signPosition.x, this.signPosition.z, 0.9, 0.3);
     this.sign.name = `seasons-land-for-sale-${index}`;
     this.sign.position.copy(this.signPosition).setY(0);
+    // Signs face the camera a little more than the lot does, so they stay legible.
+    this.sign.rotation.y = lot.heading * 0.5;
   }
 
   get approach() { return this.home?.front ?? this.signPosition; }
@@ -53,7 +63,7 @@ export class HouseLot {
 
   pickPoint() {
     const { home } = this;
-    return home ? new THREE.Vector3(home.front.x, 0.95, this.z + home.model.size.d / 2 + 0.01) : this.signPosition;
+    return home ? home.model.group.localToWorld(new THREE.Vector3(0, 0.95, home.model.size.d / 2 + 0.01)) : this.signPosition;
   }
 }
 
@@ -92,6 +102,8 @@ export class HouseLots {
   private readonly garden: THREE.InstancedMesh;
   private season: Season = "spring";
   private snow = 0;
+  /** Land-for-sale signs appear only when the story reaches the houses (2026-12-12). */
+  private signsVisible = false;
 
   constructor(g: Game, private readonly root: THREE.Group, assets: SceneAssets) {
     this.designer = new HouseDesigner(g);
@@ -117,7 +129,14 @@ export class HouseLots {
     root.add(this.garden);
   }
 
-  roots() { return this.slots.map((lot) => lot.target); }
+  roots() { return this.slots.filter((lot) => lot.home || this.signsVisible).map((lot) => lot.target); }
+
+  setSignsVisible(visible: boolean) {
+    this.signsVisible = visible;
+    for (const lot of this.slots) lot.sign.visible = visible && !lot.home;
+  }
+
+  wallCapsules(): Capsule[] { return this.slots.flatMap((lot) => lot.walls); }
 
   hit(object: THREE.Object3D) {
     for (let node: THREE.Object3D | null = object; node; node = node.parent) {
@@ -127,7 +146,8 @@ export class HouseLots {
     return null;
   }
 
-  obstacles() { return this.slots.flatMap((lot) => lot.home?.obstacles ?? [lot.signObstacle]); }
+  /** Rect obstacles: the visible signs only (built houses use wall capsules). */
+  obstacles() { return this.slots.flatMap((lot) => !lot.home && this.signsVisible ? [lot.signObstacle] : []); }
 
   sync(designs: readonly (HouseDesign | null)[], preview?: { index: number; model: HouseModel }) {
     let changed = false;
@@ -144,7 +164,8 @@ export class HouseLots {
       lot.home?.model.dispose();
       const grow = !lot.home && !!provided;
       lot.home = null;
-      lot.sign.visible = true;
+      lot.walls = [];
+      lot.sign.visible = this.signsVisible;
       lot.phase = "waiting";
       lot.entries = lot.exits = 0;
       if (!design || !model || !clearance) { model?.dispose(); continue; }
@@ -152,6 +173,8 @@ export class HouseLots {
       const { x, z } = lot;
       model.group.name = `seasons-house-${lot.index}`;
       model.group.position.set(x, 0, z);
+      model.group.rotation.y = lot.heading;
+      model.group.updateMatrixWorld(true);
       model.group.scale.y = grow ? 0.02 : 1;
       model.setSeason(this.season, this.snow);
       model.group.traverse((object) => {
@@ -163,16 +186,19 @@ export class HouseLots {
       const front = model.group.localToWorld(model.navFront.clone());
       const inside = model.group.localToWorld(model.navInside.clone());
       const { w, d } = model.size;
-      const left = x - w / 2, right = x + w / 2, back = z - d / 2, face = z + d / 2;
-      const wall = 0.1;
-      const obstacles = [
-        { minX: left, maxX: left + wall, minZ: back, maxZ: face },
-        { minX: right - wall, maxX: right, minZ: back, maxZ: face },
-        { minX: left, maxX: right, minZ: back, maxZ: back + wall },
-        { minX: left, maxX: x + clearance.left, minZ: face - wall, maxZ: face },
-        { minX: x + clearance.right, maxX: right, minZ: face - wall, maxZ: face }
+      // Walls in the house's own frame, turned into world capsules; the doorway gap stays open.
+      const corner = (lx: number, lz: number) => model.group.localToWorld(new THREE.Vector3(lx, 0, lz));
+      const wall = (ax: number, az: number, bx: number, bz: number): Capsule => {
+        const a = corner(ax, az), b = corner(bx, bz);
+        return { ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.06 };
+      };
+      lot.walls = [
+        wall(-w / 2, -d / 2, -w / 2, d / 2), wall(w / 2, -d / 2, w / 2, d / 2), wall(-w / 2, -d / 2, w / 2, -d / 2),
+        wall(-w / 2, d / 2, clearance.left, d / 2), wall(clearance.right, d / 2, w / 2, d / 2)
       ];
-      const idle = new THREE.Vector3(x + (front.x < x ? 1 : -1) * (w / 2 + 0.25), 0, front.z + 0.35);
+      const obstacles: ReturnType<typeof rect>[] = [];
+      // Where the resident lingers outside: beside the door, away from it, just in front of the wall.
+      const idle = corner((model.navFront.x < 0 ? 1 : -1) * (w / 2 + 0.25), d / 2 + 0.35);
       lot.home = { design, model, front, inside, idle, obstacles, rise: grow ? 0 : 1,
         door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false };
       lot.sign.visible = false;

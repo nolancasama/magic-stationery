@@ -4,6 +4,7 @@ import type { Game } from "../game/game.ts";
 import { FOLLOW } from "../world/areas/townLayout.ts";
 import { followsPlayer } from "../../tests/support/seasonsCamera.ts";
 import { HOUSE_LOTS } from "./layout.ts";
+import { lotFront } from "./spring/land.ts";
 import { HouseLots } from "./lots.ts";
 import { SceneAssets } from "./scenery.ts";
 
@@ -28,8 +29,9 @@ describe("residential sale signs", () => {
     for (const [index, lot] of lots.slots.entries()) {
       const bounds = HOUSE_LOTS[index];
       const world = lot.sign.getWorldPosition(new THREE.Vector3());
-      expect(world.x).toBeCloseTo((bounds.minX + bounds.maxX) / 2);
-      expect(world.z).toBeCloseTo(bounds.maxZ - 0.06);
+      const front = lotFront(index, -0.06);
+      expect(world.x).toBeCloseTo(front.x);
+      expect(world.z).toBeCloseTo(front.z);
       expect(world.y).toBe(0);
 
       const target = lot.pickPoint();

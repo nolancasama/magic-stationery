@@ -10,24 +10,28 @@ type Uniform = { value: number };
 type Plant = { x: number; z: number; height: number; grove: number; kind: "tree" | "shrub" | "evergreen" };
 
 // Groves sit beyond the playable plots and leave the roads, river and building approaches open.
+// 2026-12-12 spring layout: groves at the edges of the countryside and flanking the river's valley entrance.
 const PLANTS: readonly Plant[] = [
-  { x: -19.3, z: -19.8, height: 2.8, grove: 0, kind: "tree" },
-  { x: -16.6, z: -19, height: 2.3, grove: 0, kind: "tree" },
-  { x: -15.9, z: -18.3, height: 0.58, grove: 0, kind: "shrub" },
-  { x: -9.8, z: -19, height: 2.75, grove: 1, kind: "evergreen" },
-  { x: -8.35, z: -19.7, height: 2.2, grove: 1, kind: "tree" },
-  { x: -8.3, z: -17.9, height: 0.53, grove: 1, kind: "shrub" },
-  { x: 3, z: -18.65, height: 2.65, grove: 2, kind: "tree" },
-  { x: 5, z: -19.1, height: 2.4, grove: 2, kind: "tree" },
-  { x: 3.95, z: -18.15, height: 0.62, grove: 2, kind: "shrub" },
-  { x: 8.6, z: -19.65, height: 2.9, grove: 3, kind: "evergreen" },
-  { x: 9.95, z: -18.25, height: 1.95, grove: 3, kind: "tree" },
-  { x: 9.5, z: -17.8, height: 0.48, grove: 3, kind: "shrub" },
-  { x: 20.8, z: -9.5, height: 2.5, grove: 1, kind: "tree" },
-  { x: 22.3, z: -7.6, height: 1.8, grove: 1, kind: "evergreen" },
-  { x: 20.4, z: -7.25, height: 0.64, grove: 1, kind: "shrub" },
+  { x: -23.2, z: -21.2, height: 2.9, grove: 0, kind: "tree" },
+  { x: -20.6, z: -22.6, height: 2.3, grove: 0, kind: "evergreen" },
+  { x: -21.8, z: -19.8, height: 0.6, grove: 0, kind: "shrub" },
+  { x: -24.6, z: -8.8, height: 2.6, grove: 1, kind: "tree" },
+  { x: -24, z: -6.2, height: 0.55, grove: 1, kind: "shrub" },
+  { x: -9.4, z: -23.4, height: 2.7, grove: 2, kind: "evergreen" },
+  { x: -1.9, z: -23.3, height: 2.4, grove: 2, kind: "tree" },
+  { x: -3.1, z: -27.5, height: 3.1, grove: 3, kind: "evergreen" },
+  { x: -5.6, z: -29.6, height: 2.8, grove: 3, kind: "tree" },
+  { x: 11.6, z: -27.6, height: 2.9, grove: 3, kind: "tree" },
+  { x: 14, z: -30.2, height: 3.2, grove: 3, kind: "evergreen" },
+  { x: 13.2, z: -19.6, height: 2.5, grove: 1, kind: "evergreen" },
+  { x: 22.6, z: -14.4, height: 2.8, grove: 1, kind: "tree" },
+  { x: 23.6, z: -11.2, height: 2.2, grove: 2, kind: "evergreen" },
+  { x: 22, z: -18.6, height: 0.62, grove: 2, kind: "shrub" },
+  { x: -8.3, z: 2.3, height: 2.6, grove: 0, kind: "tree" },
   { x: -15.4, z: 11.8, height: 1.95, grove: 3, kind: "tree" },
   { x: -16.6, z: 12.5, height: 0.63, grove: 3, kind: "shrub" },
+  { x: 9, z: 12, height: 2.3, grove: 1, kind: "tree" },
+  { x: 15.5, z: 11.6, height: 0.6, grove: 1, kind: "shrub" },
 ];
 
 function noise(index: number, channel: number) {
@@ -201,7 +205,7 @@ export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime:
   }
 
   function update() {
-    const hasAvenue = !!creations?.["hanami-sakura"];
+    const hasAvenue = false; // the riverside grove has its own fallen petals (2026-12-12)
     if (lastAvenue !== hasAvenue) {
       lastAvenue = hasAvenue;
       scatterForSeason(hasAvenue);
@@ -211,7 +215,7 @@ export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime:
 
   return {
     setSeason(next: Season) { season = next; setGroves(next); lastAvenue = undefined; update(); },
-    setCreations(art: Readonly<Record<string, Art>>) { creations = art; update(); },
+    setCreations(art: Readonly<Record<string, Art>>) { creations = art; void creations; update(); },
     update,
   };
 }

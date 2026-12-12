@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { BOUNDS, CROSS_ROAD, FESTIVAL_SQUARE, HIGH_ROAD, MAIN_ROAD, PAVEMENT, RIVER } from "../layout.ts";
+import { LAND, MAIN_ROAD, PAVEMENT } from "../layout.ts";
+import { PATHS, riverZone } from "../spring/land.ts";
 
 interface PuddleSite {
   x: number;
@@ -11,22 +12,20 @@ interface PuddleSite {
 
 function puddleSites(): PuddleSite[] {
   const sites: PuddleSite[] = [];
-  for (const road of [MAIN_ROAD, HIGH_ROAD, PAVEMENT]) {
+  for (const road of [MAIN_ROAD, PAVEMENT]) {
     const pavement = road === PAVEMENT;
-    for (let x = Math.max(road.minX, BOUNDS.minX) + 1.3; x < road.maxX - 0.8 && x < BOUNDS.maxX - 0.8; x += 2.7) {
-      // Keep puddles on the shoulders and clear of both bridges and the crossing.
-      if (x > RIVER.minX - 1.3 && x < RIVER.maxX + 1.3 || Math.abs(x) < 2.1) continue;
+    for (let x = Math.max(road.minX, LAND.minX) + 1.3; x < road.maxX - 0.8 && x < LAND.maxX - 0.8; x += 2.9) {
       const edge = Math.sin(x * 1.8) > 0 ? road.maxZ - 0.55 : road.minZ + 0.55;
       sites.push({ x, y: pavement ? 0.039 : 0.03, z: edge, width: 0.5 + Math.abs(Math.sin(x * 3.7)) * 0.38, depth: 0.24 + Math.abs(Math.cos(x)) * 0.18 });
     }
   }
-  for (let z = CROSS_ROAD.minZ + 1; z < CROSS_ROAD.maxZ - 0.8; z += 2.6) {
-    if (z > HIGH_ROAD.minZ - 0.8 && z < HIGH_ROAD.maxZ + 0.8) continue;
-    sites.push({ x: Math.sin(z * 1.3) * 0.64, y: 0.03, z, width: 0.36, depth: 0.6 });
-  }
-  for (const x of [FESTIVAL_SQUARE.minX + 0.85, FESTIVAL_SQUARE.maxX - 0.85]) {
-    for (const z of [FESTIVAL_SQUARE.minZ + 1.1, FESTIVAL_SQUARE.maxZ - 1.1]) {
-      sites.push({ x, y: 0.042, z, width: 0.53, depth: 0.36 });
+  // Earth paths collect puddles in their dips (2026-12-12 spring layout); skip the river's possible course.
+  for (const { points } of PATHS) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      const [ax, az] = points[i], [bx, bz] = points[i + 1];
+      const x = (ax + bx) / 2, z = (az + bz) / 2;
+      if (riverZone(x, z, 0.2) || Math.hypot(bx - ax, bz - az) < 1.6) continue;
+      sites.push({ x, y: 0.018, z, width: 0.42 + Math.abs(Math.sin(x * 2.1)) * 0.3, depth: 0.26 + Math.abs(Math.cos(z)) * 0.14 });
     }
   }
   return sites;
