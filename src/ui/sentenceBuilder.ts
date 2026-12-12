@@ -12,7 +12,7 @@ interface BuilderOptions {
   context: BuildContext;
   corrected: Set<CorrectionCategory>;
   japanese: boolean;
-  listen(text: string): void;
+  listen(text: string, button: HTMLButtonElement): void;
   support(id: PhraseId, amount: SupportUsed): void;
   accept(id: PhraseId): void;
   onCorrection(open: boolean): void;
@@ -63,7 +63,7 @@ export class SentenceBuilder {
       this.render();
       if (this.typing) this.input.focus();
     }, { "data-test": "sentence-type-toggle" });
-    this.listen = this.button("🔊", () => options.listen(this.answer()), { "aria-label": "Listen to my answer" });
+    this.listen = this.button("🔊", (event) => options.listen(this.answer(), event.currentTarget as HTMLButtonElement), { "aria-label": "Listen to my answer" });
     this.checkButton = this.button("Check", () => this.check(), { class: "sentence-check", "data-test": "sentence-check" });
     this.undo = this.button("Undo", () => {
       this.placed = this.history.pop() ?? [];
@@ -230,7 +230,7 @@ export class SentenceBuilder {
         japanese ? h("div", { class: "ja" }, feedback.ja) : null,
         h("div", { class: "sentence-example" },
           ...words.map((word, index) => index === feedback.highlight ? acknowledge : h("span", {}, word)),
-          this.button("🔊", () => listen(`${feedback.en} ${feedback.example}`), { "aria-label": "Listen to the example" })
+          this.button("🔊", (event) => listen(`${feedback.en} ${feedback.example}`, event.currentTarget as HTMLButtonElement), { "aria-label": "Listen to the example" })
         ),
         h("div", { class: "sentence-feedback-action" }, japanese ? "Tap the highlighted word. / いろの ついた ことばを タップ！" : "Tap the highlighted word.")
       )

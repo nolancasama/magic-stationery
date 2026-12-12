@@ -19,6 +19,7 @@ import { endsWithPlease, isCredibleSpeech, isSpeechPrefix, judgeSpeech } from ".
 import { HARD_ERRORS, recognition, type ListenHandle, type RecognitionTiming } from "../speech/recognition.ts";
 import { PHRASE_SUPPORT, speakingLevel, starter, type PhrasePractice, type SupportUsed } from "../speech/support.ts";
 import { tts } from "../speech/tts.ts";
+import { audioKey, audioReplayGuard, guardAudioButton } from "../speech/audioGuard.ts";
 import { portraitOf, voiceOf, type Speaker } from "./dialogue.ts";
 import { h } from "./dom.ts";
 import { SentenceBuilder } from "./sentenceBuilder.ts";
@@ -306,7 +307,7 @@ export class AskPrompt {
   private modelButton(id: PhraseId) {
     return h("button", {
       type: "button", class: "listen", "aria-label": "Listen",
-      onclick: () => { audio.click(); this.noteSupport(id, "full"); void this.speakModel(PHRASES[id].en); }
+      onclick: (event: MouseEvent) => { audio.click(); this.noteSupport(id, "full"); void this.speakModelButton(event.currentTarget as HTMLButtonElement, PHRASES[id].en); }
     }, "🔊");
   }
 
@@ -332,7 +333,7 @@ export class AskPrompt {
       if (tap && shown === "none") continue;
       this.noteSupport(id, shown);
       const text = shown === "full" ? p.en : shown === "partial" ? starter(p.en, support) : support.goal?.en;
-      const ja = shown === "none" && this.env.japanese() ? support.goal?.ja : undefined;
+      const ja = this.env.japanese() ? shown === "none" ? support.goal?.ja : shown === "full" ? p.ja : undefined : undefined;
       const listen = (shown === "full" && ((!tap && level === "learn") || this.hintStep >= 3)) || this.choiceModelHelp;
       const choice = shown === "partial" && ids.length > 1 ? labels[index] : undefined;
       this.cards.appendChild(h("div", { class: "say-card", "data-phrase": tap ? undefined : id, "data-level": level },
@@ -391,7 +392,7 @@ export class AskPrompt {
           countNoun: spec.countNoun,
           sceneAlternatives: spec.distractors?.map((option) => PHRASES[option])
         },
-        listen: (text) => { void this.speakModel(text); },
+        listen: (text, button) => { void this.speakModelButton(button, text); },
         support: (phrase, amount) => this.noteSupport(phrase, amount),
         accept: (phrase) => this.acceptBuild(phrase),
         onCorrection: (open) => {
@@ -427,7 +428,7 @@ export class AskPrompt {
       e.stopPropagation();
       audio.click();
       record(hint.say, "partial");
-      void this.speakModel(hint.say);
+      void this.speakModelButton(listen, hint.say);
     });
     this.hintEl.append(h("span", {}, "💡 ", hint.en), this.env.japanese() ? h("span", { class: "ja" }, hint.ja) : "", listen);
   }
@@ -438,6 +439,10 @@ export class AskPrompt {
   }
 
   private async speakModel(text: string) {
+    await guardAudioButton(undefined, audioKey(text, voiceOf("narrator")), () => this.playModel(text));
+  }
+
+  private async playModel(text: string) {
     if (this.acceptTimer) return;
     if (this.sessionId) {
       this.clearSession();
@@ -448,6 +453,10 @@ export class AskPrompt {
     audio.duck(true);
     await tts.speak(text, voiceOf("narrator"));
     audio.duck(false);
+  }
+
+  private speakModelButton(button: HTMLButtonElement, text: string) {
+    return guardAudioButton(button, audioKey(text, voiceOf("narrator")), () => this.playModel(text));
   }
 
   /**
@@ -833,6 +842,7 @@ export class AskPrompt {
   }
 
   private finish(id?: PhraseId) {
+    audioReplayGuard.clearPanel(this.el);
     window.clearTimeout(this.acceptTimer);
     this.acceptTimer = 0;
     this.clearSession();

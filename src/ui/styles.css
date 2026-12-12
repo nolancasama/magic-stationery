@@ -285,8 +285,13 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 .paper-wrap.fill-cursor canvas.ink { cursor: cell; }
 .pen-bubble {
   position: absolute; left: 14px; top: 12px; max-width: 70%; padding: 8px 14px; border-radius: 16px; background: #fff; box-shadow: 0 3px 12px rgba(0,0,0,.15);
-  font-size: 20px; font-weight: 800; pointer-events: none; display: flex; align-items: center; gap: 8px; transition: transform .2s;
+  font-size: 20px; font-weight: 800; pointer-events: none; display: flex; align-items: center; gap: 8px; transition: transform .2s, opacity .45s;
 }
+.pen-bubble.bubble-hidden { opacity: 0; }
+.pen-bubble.bubble-immediate { transition: none; }
+.pen-bubble.at-bottom { top: auto; bottom: 12px; }
+.audio-playing { outline: 3px solid #9b65de; outline-offset: 2px; }
+.audio-listen-warning { position: fixed; z-index: 10000; left: 50%; bottom: 24px; transform: translateX(-50%); border-radius: 16px; padding: 9px 16px; color: #4b3465; background: #fff7df; box-shadow: 0 3px 12px #0003; font-weight: 800; pointer-events: none; }
 .pen-bubble .ja { font-size: 13px; color: var(--ink-soft); display: block; }
 .pen-bubble.yes { background: #e9fbf2; color: #13865a; }
 .pen-bubble.pop { transform: scale(1.08); }

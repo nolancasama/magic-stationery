@@ -121,7 +121,7 @@ interface Api {
     asker: { ask(spec: unknown): Promise<string> };
     player: { position: { x: number; z: number }; drive: { x: number; y: number } };
     cast: Record<string, { position: { x: number; z: number }; heading: number; head: { rotation: { y: number } }; lookTarget: unknown }>;
-    draw: { open(spec: unknown): void; next(): Promise<unknown>; isOpen: boolean; drawing: { strokes: { width?: number }[] }; canvasRect: DOMRect };
+    draw: { open(spec: unknown): void; next(): Promise<unknown>; isOpen: boolean; drawing: { strokes: { width?: number; points: [number, number][] }[] }; canvasRect: DOMRect };
     room: unknown;
     canWalk: boolean;
   };
@@ -485,6 +485,60 @@ test("pen widths: four sizes, selected one marked, each line keeps its own width
   await page.click("[data-test=draw-undo]");
   expect(await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.draw.drawing.strokes.length)).toBe(3);
   await page.screenshot({ path: "test-results/pen-widths.png" });
+});
+
+test("drawing instruction replay ignores repeated presses and warns silently", async ({ page }) => {
+  await openStore(page);
+  await page.evaluate(() => {
+    const d = (window as unknown as { __ms: Api }).__ms.game.draw;
+    d.open({ word: "pencil", wordWithArticle: "a pencil", ja: "えんぴつ", help: 0, example: null, touchpadPen: false });
+    void d.next();
+  });
+  const listen = page.locator('.draw-head button[aria-label="Listen"]');
+  await expect(listen, "HARNESS_PRECONDITION_FAILED - drawing instruction audio is available").toBeVisible();
+  await expect(listen, "HARNESS_PRECONDITION_FAILED - opening instruction has finished").not.toHaveAttribute("aria-busy", "true", { timeout: 15000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __replayCount: number };
+    w.__replayCount = 0;
+    window.speechSynthesis.speak = () => { w.__replayCount++; };
+  });
+  await listen.evaluate((button: HTMLButtonElement) => { for (let i = 0; i < 6; i++) button.click(); });
+  await expect(listen).toHaveAttribute("aria-busy", "true");
+  const warning = page.locator('[data-test="audio-listen-warning"]');
+  await expect(warning).toHaveCount(1);
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("Please listen!");
+  expect(await page.evaluate(() => (window as unknown as { __replayCount: number }).__replayCount)).toBe(1);
+});
+
+test("the fading drawing bubble never blocks a touch stroke", async ({ page }) => {
+  await openStore(page);
+  await page.evaluate(() => {
+    const d = (window as unknown as { __ms: Api }).__ms.game.draw;
+    d.open({ word: "pencil", wordWithArticle: "a pencil", ja: "えんぴつ", help: 0, example: null, touchpadPen: false });
+    void d.next();
+  });
+  const bubble = page.locator(".pen-bubble");
+  const canvas = page.locator("[data-test=draw-canvas]");
+  await expect(bubble, "HARNESS_PRECONDITION_FAILED - drawing bubble starts visible").toHaveAttribute("data-visibility", "visible");
+  await expect(canvas, "HARNESS_PRECONDITION_FAILED - drawing canvas is visible").toBeVisible();
+  const b = await bubble.boundingBox();
+  const c = await canvas.boundingBox();
+  if (!b || !c) throw new Error("HARNESS_PRECONDITION_FAILED - bubble and canvas have bounds");
+  const x = Math.max(b.x + 10, c.x + 10);
+  const y = Math.max(b.y + 10, c.y + 10);
+  expect(x + 40, "HARNESS_PRECONDITION_FAILED - bubble overlaps the canvas").toBeLessThan(Math.min(b.x + b.width, c.x + c.width));
+  expect(y, "HARNESS_PRECONDITION_FAILED - bubble overlaps the canvas").toBeLessThan(Math.min(b.y + b.height, c.y + c.height));
+  // This assertion exercises the bubble's timed fade rather than waiting for readiness.
+  await expect(bubble).toHaveAttribute("data-visibility", "hidden", { timeout: 7000 });
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 20, y: y + 10 }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + 40, y: y + 20 }] });
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  const strokes = await page.evaluate(() => (window as unknown as { __ms: Api }).__ms.game.draw.drawing.strokes);
+  expect(strokes).toHaveLength(1);
+  expect(strokes[0].points.length).toBeGreaterThanOrEqual(3);
 });
 
 test("the shopkeeper looks at the player from different sides, turning her head before her body", async ({ page }) => {

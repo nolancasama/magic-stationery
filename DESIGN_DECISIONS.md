@@ -2095,6 +2095,12 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
   pointer comes within a margin of them or a stroke starts, and may return after ~10 s idle if nothing is drawn
   under them. Rejection feedback is placed away from the problem point. The fixed instruction strip (English,
   Japanese, audio) and Next/Finish stay visible at 1366 × 768.
+- The shared audio guard accepts promise-based playback as well as speech; recorded phonics uses the same
+  button guard. A silent warning counts only presses ignored during playback, separately from microphone logic.
+- Four Seasons house construction uses the shared drawing panel's instruction button, so that button is guarded
+  there automatically. No separate audio replay button was found in `src/seasons/ui/houseDesigner.ts` or
+  `src/seasons/spring/riverPanel.ts`; any new or independently implemented Four Seasons audio buttons still need
+  wiring by the controller with `guardAudioButton`.
 
 ### Landscape creation (Part B) — accepted with changes
 - §6 **Camera:** a near-top-down *perspective* camera (high, steep) over the real town, not a true orthographic

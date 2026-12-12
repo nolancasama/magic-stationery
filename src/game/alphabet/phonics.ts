@@ -23,6 +23,22 @@ export function loadPhonics(soundId: string): Promise<HTMLAudioElement | undefin
 export async function playPhonics(clip: HTMLAudioElement | undefined): Promise<void> {
   if (!clip || clip.error) return;
   clip.currentTime = 0;
-  // Autoplay may be blocked until the child taps the sound button.
-  await clip.play().catch(() => {});
+  await new Promise<void>((resolve) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      clip.removeEventListener("ended", finish);
+      clip.removeEventListener("error", finish);
+      clip.removeEventListener("pause", finish);
+      resolve();
+    };
+    // Guard against browsers that never deliver an end event.
+    const timer = setTimeout(finish, 10000);
+    clip.addEventListener("ended", finish);
+    clip.addEventListener("error", finish);
+    clip.addEventListener("pause", finish);
+    void clip.play().catch(finish);
+  });
 }

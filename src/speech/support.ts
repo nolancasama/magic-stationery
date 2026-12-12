@@ -16,8 +16,8 @@ const like = (word: string, ja: string): SpeakingSupport => ({
 const want = (word: string, ja: string): SpeakingSupport => ({
   goal: { en: `Ask for ${word}!`, ja: `${ja}が ほしいと つたえよう！` }, frame: "I want ___, please."
 });
-const give = (frame: string): SpeakingSupport => ({
-  goal: { en: "Give it to them!", ja: "どうぞ、と いいながら わたそう！" }, frame
+const give = (line: string, ja: string, frame: string): SpeakingSupport => ({
+  goal: { en: `Say: ${line}`, ja }, frame
 });
 const tellTime = (frame: string): SpeakingSupport => ({
   goal: { en: "Look at the clock and tell the time!", ja: "とけいを みて、なんじか つたえよう！" }, frame
@@ -26,9 +26,9 @@ const tellTime = (frame: string): SpeakingSupport => ({
 export const PHRASE_SUPPORT: Partial<Record<PhraseId, SpeakingSupport>> = {
   doYouHavePen: { goal: { en: "Ask for a pen!", ja: "ペンが あるか きいてみよう！" }, frame: "Do you have a ___?" },
   doYouHavePencil: { goal: { en: "Ask for a pencil!", ja: "えんぴつが あるか きいてみよう！" }, frame: "Do you have a ___?" },
-  thisIsForYou: give("This is for ___."),
-  hereYouAre: give("Here you ___."),
-  yesHereYouAre: give("Yes, I do. Here you ___."),
+  thisIsForYou: give("This is for you.", "これを どうぞ。", "This is for ___."),
+  hereYouAre: give("Here you are!", "はい、どうぞ！", "Here you ___."),
+  yesHereYouAre: give("Yes, I do. Here you are.", "はい、もっています。どうぞ。", "Yes, I do. Here you ___."),
   whatTimeIsIt: { goal: { en: "Ask what time it is!", ja: "なんじか きいてみよう！" }, frame: "What ___ is it?" },
   itsSeven: tellTime("It's ___ o'clock."),
   itsEight: tellTime("It's ___ o'clock."),
