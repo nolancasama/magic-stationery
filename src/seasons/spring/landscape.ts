@@ -1,0 +1,638 @@
+/**
+ * Landscape creation mode (2026-12-13): the child draws on the real town, seen from high above, instead of on a
+ * separate map. A transparent canvas lies over the 3D view; pointer positions become ground points by intersecting
+ * the camera ray with the level ground (y = 0); strokes are kept in world metres and re-projected every frame, so
+ * the camera may still be gliding while the child draws. Nothing in the world changes until a creation is accepted.
+ *
+ * Reusable pieces: `LandscapeMode` (camera hold, overlay, projection, buttons, the fading tip). The river and the
+ * bridge flows below are its first two uses.
+ */
+import * as THREE from "three";
+import type { Art } from "../../draw/art.ts";
+import type { Game } from "../../game/game.ts";
+import { tts } from "../../speech/tts.ts";
+import { h } from "../../ui/dom.ts";
+import type { View } from "../../world/areas/room.ts";
+import type { NavMap } from "../../world/nav.ts";
+import { BUS_STOP, FARM, FARMER_START, LAND, MAIN_ROAD, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
+import type { BridgeParams, RiverParams, XZ } from "./api.ts";
+import { checkCrossing, checkDeckArt, crossingMap, DECK_PX, DECK_WIDTH, deckLength, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
+import { corridorAt, fitRiverV2, RiverShape, type Dab } from "./river.ts";
+
+export interface LandscapeHost {
+  g: Game;
+  /** Hold the camera on a view (null releases it to the normal follow). */
+  holdCamera(view: View | null, snap?: boolean): void;
+}
+
+const CSS = `
+.ls-root { position: absolute; inset: 0; z-index: 38; pointer-events: none; }
+.ls-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: auto; touch-action: none; }
+.ls-canvas.draw { cursor: crosshair; }
+.ls-canvas.erase { cursor: cell; }
+.ls-strip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  background: var(--panel, #fffaf0); border-radius: 18px; box-shadow: var(--shadow); padding: 6px 8px 6px 16px;
+  pointer-events: auto; max-width: calc(100vw - 24px); }
+.ls-strip .en { font-weight: 800; font-size: 18px; }
+.ls-strip .ja { font-size: 13px; color: var(--ink-soft, #6b6155); font-weight: 700; }
+.ls-strip button { min-width: 44px; min-height: 44px; border-radius: 14px; font-size: 20px; }
+.ls-mode { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); padding: 4px 14px; border-radius: 14px;
+  font-weight: 800; font-size: 14px; color: #fff; background: #3d8ea0; pointer-events: none; }
+.ls-mode.explore { background: #6b8f4e; }
+.ls-mode.erase { background: #a0603d; }
+.ls-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap;
+  justify-content: center; pointer-events: auto; max-width: calc(100vw - 24px); }
+.ls-bar button { min-height: 48px; min-width: 88px; border-radius: 14px; font-weight: 800; font-size: 15px; }
+.ls-bar button small { display: block; font-size: 11px; font-weight: 700; }
+.ls-bar button.primary { background: #3d8ea0; color: #fff; }
+.ls-bar button[aria-pressed="true"] { outline: 3px solid #3d8ea0; }
+.ls-bar .swatch { min-width: 44px; width: 44px; border: 3px solid #fff; box-shadow: 0 0 0 1px #0003; }
+.ls-bar .swatch[aria-pressed="true"] { outline: 3px solid #222; }
+.ls-tip { position: absolute; left: 50%; top: 120px; transform: translateX(-50%); padding: 8px 16px; border-radius: 16px;
+  background: rgba(255, 250, 240, 0.94); box-shadow: var(--shadow); font-weight: 800; text-align: center;
+  pointer-events: none; transition: opacity 0.45s; max-width: min(560px, calc(100vw - 40px)); }
+.ls-tip small { display: block; font-size: 13px; font-weight: 700; color: var(--ink-soft, #6b6155); }
+.ls-tip.problem { background: rgba(255, 238, 226, 0.96); color: #9a3d2e; }
+.ls-tip.hidden { opacity: 0; }
+`;
+
+type Button = HTMLButtonElement;
+
+/** Camera hold, overlay canvas, projection, instruction strip, button bar and the self-hiding tip. */
+export class LandscapeMode {
+  readonly canvas = h("canvas", { class: "ls-canvas", "data-test": "landscape-canvas" }) as HTMLCanvasElement;
+  readonly pen = this.canvas.getContext("2d")!;
+  readonly bar = h("div", { class: "ls-bar" });
+  private readonly root: HTMLElement;
+  private readonly strip = h("div", { class: "ls-strip" });
+  private readonly modeTag = h("div", { class: "ls-mode", "data-test": "landscape-mode" });
+  private readonly tip = h("div", { class: "ls-tip hidden", "data-test": "landscape-tip" });
+  private readonly ray = new THREE.Raycaster();
+  private readonly ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private readonly ndc = new THREE.Vector2();
+  private readonly hit = new THREE.Vector3();
+  private readonly v = new THREE.Vector3();
+  private stopFrame: () => void;
+  private tipTimer = 0;
+  private idleTimer = 0;
+  private tipWords: [string, string] | null = null;
+  private pointerDown = false;
+  /** Redraws the overlay; set by the flow. */
+  render: () => void = () => {};
+
+  constructor(readonly host: LandscapeHost, test: string) {
+    const { g } = host;
+    this.root = h("div", { class: "ls-root", "data-test": test }, h("style", {}, CSS), this.canvas, this.strip, this.modeTag, this.tip, this.bar);
+    g.ui.append(this.root);
+    this.stopFrame = g.engine.onUpdate(() => { this.resize(); this.render(); });
+    this.canvas.addEventListener("pointerdown", () => { this.pointerDown = true; this.hideTip(); this.touchIdle(); }, true);
+    const up = () => { this.pointerDown = false; this.touchIdle(); };
+    this.canvas.addEventListener("pointerup", up, true);
+    this.canvas.addEventListener("pointercancel", up, true);
+    this.canvas.addEventListener("pointermove", (e) => {
+      // The tip steps aside when the pointer comes near it (never under a stroke).
+      if (this.tip.classList.contains("hidden")) return;
+      const r = this.tip.getBoundingClientRect(), m = 56;
+      if (e.clientX > r.left - m && e.clientX < r.right + m && e.clientY > r.top - m && e.clientY < r.bottom + m) this.hideTip();
+    });
+  }
+
+  private resize() {
+    const r = this.canvas.getBoundingClientRect();
+    const w = Math.round(r.width * Math.min(2, devicePixelRatio)), hh = Math.round(r.height * Math.min(2, devicePixelRatio));
+    if (this.canvas.width !== w || this.canvas.height !== hh) { this.canvas.width = w; this.canvas.height = hh; }
+  }
+
+  /** Instruction strip: English, Japanese and a replay button. */
+  instruct(en: string, ja: string) {
+    const play = h("button", { type: "button", "data-test": "landscape-audio", "aria-label": "Listen" }, "🔊") as Button;
+    play.addEventListener("click", () => { void tts.speak(en); });
+    this.strip.replaceChildren(h("div", {}, h("div", { class: "en" }, en), h("div", { class: "ja", lang: "ja" }, ja)), play);
+    void tts.speak(en);
+  }
+
+  setMode(mode: "draw" | "erase" | "explore" | "check", en: string, ja: string) {
+    this.modeTag.className = `ls-mode ${mode}`;
+    this.modeTag.textContent = `${en} · ${ja}`;
+    this.canvas.classList.toggle("draw", mode === "draw");
+    this.canvas.classList.toggle("erase", mode === "erase");
+  }
+
+  /** A floating tip over the land: shown ~4 s, hidden at once by a stroke or a near pointer, back after ~10 s idle. */
+  showTip(en: string, ja: string, problem = false) {
+    this.tipWords = problem ? null : [en, ja];
+    this.tip.className = `ls-tip${problem ? " problem" : ""}`;
+    this.tip.replaceChildren(en, h("small", { lang: "ja" }, ja));
+    clearTimeout(this.tipTimer);
+    this.tipTimer = window.setTimeout(() => this.hideTip(), problem ? 6000 : 4000);
+  }
+
+  hideTip() {
+    clearTimeout(this.tipTimer);
+    this.tip.classList.add("hidden");
+  }
+
+  private touchIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => {
+      if (!this.pointerDown && this.tipWords) this.showTip(...this.tipWords);
+    }, 10000);
+  }
+
+  button(test: string, en: string, ja: string, primary = false): Button {
+    const b = h("button", { type: "button", "data-test": test, class: primary ? "primary" : "" }, en, h("small", { lang: "ja" }, ja)) as Button;
+    return b;
+  }
+
+  /** Ground point under a client position, or null above the horizon. */
+  toGround(clientX: number, clientY: number): XZ | null {
+    const r = this.canvas.getBoundingClientRect();
+    this.ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, this.host.g.engine.camera);
+    return this.ray.ray.intersectPlane(this.ground, this.hit) ? { x: this.hit.x, z: this.hit.z } : null;
+  }
+
+  /** Canvas pixels of a ground point. */
+  toScreen(x: number, z: number, y = 0): [number, number] {
+    this.v.set(x, y, z).project(this.host.g.engine.camera);
+    return [(this.v.x + 1) / 2 * this.canvas.width, (1 - this.v.y) / 2 * this.canvas.height];
+  }
+
+  /** Canvas pixels per metre around a ground point. */
+  scaleAt(x: number, z: number) {
+    const [ax, ay] = this.toScreen(x - 0.5, z), [bx, by] = this.toScreen(x + 0.5, z);
+    return Math.hypot(bx - ax, by - ay);
+  }
+
+  /** A ground polyline, `width` metres wide. */
+  line(points: readonly XZ[], width: number, colour: string, alpha = 1) {
+    if (!points.length) return;
+    const pen = this.pen;
+    pen.save();
+    pen.globalAlpha = alpha;
+    pen.strokeStyle = colour;
+    pen.lineCap = pen.lineJoin = "round";
+    pen.lineWidth = Math.max(1, width * this.scaleAt(points[0].x, points[0].z));
+    pen.beginPath();
+    points.forEach((p, i) => { const [x, y] = this.toScreen(p.x, p.z); if (i) pen.lineTo(x, y); else pen.moveTo(x, y); });
+    if (points.length === 1) { const [x, y] = this.toScreen(points[0].x, points[0].z); pen.lineTo(x + 0.1, y); }
+    pen.stroke();
+    pen.restore();
+  }
+
+  label(x: number, z: number, en: string, ja: string) {
+    const [px, py] = this.toScreen(x, z);
+    const pen = this.pen, k = this.canvas.width / this.canvas.getBoundingClientRect().width;
+    pen.save();
+    pen.font = `800 ${Math.round(15 * k)}px sans-serif`;
+    pen.textAlign = "center";
+    pen.lineWidth = 4 * k; pen.strokeStyle = "rgba(255,255,255,0.9)"; pen.strokeText(`${en} ${ja}`, px, py);
+    pen.fillStyle = "#3b3128"; pen.fillText(`${en} ${ja}`, px, py);
+    pen.restore();
+  }
+
+  clear() { this.pen.clearRect(0, 0, this.canvas.width, this.canvas.height); }
+
+  close() {
+    this.stopFrame();
+    clearTimeout(this.tipTimer);
+    clearTimeout(this.idleTimer);
+    this.root.remove();
+    this.host.holdCamera(null);
+  }
+}
+
+// ───────────── views ─────────────
+
+/** The whole land from high above (slightly tilted so houses and people still read as upright). */
+export function landView(): View {
+  const cx = (LAND.minX + LAND.maxX) / 2 + 1.5, cz = (LAND.minZ + MAIN_ROAD.maxZ) / 2 - 1;
+  return { pos: new THREE.Vector3(cx, 52, cz + 9), look: new THREE.Vector3(cx, 0, cz) };
+}
+
+function overView(x: number, z: number, height: number): View {
+  return { pos: new THREE.Vector3(x, height, z + height * 0.28), look: new THREE.Vector3(x, 0, z) };
+}
+
+// ───────────── the river ─────────────
+
+interface PaintStroke { erase: boolean; r: number; points: XZ[] }
+
+const WATER = "#2f78b7";
+const BRUSHES = { normal: 1.2, wide: 1.8 } as const;
+const ERASER = 1.5;
+
+/** Paint that survives later erasing, as dabs for the fit. */
+export function liveDabs(strokes: readonly PaintStroke[]): Dab[] {
+  const out: Dab[] = [];
+  strokes.forEach((stroke, index) => {
+    if (stroke.erase) return;
+    for (const p of densify(stroke.points, 0.3)) {
+      const erased = strokes.slice(index + 1).some((later) => later.erase
+        && later.points.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < later.r));
+      if (!erased) out.push({ x: p.x, z: p.z, r: stroke.r });
+    }
+  });
+  return out;
+}
+
+function densify(points: readonly XZ[], step: number): XZ[] {
+  const out: XZ[] = [];
+  for (let i = 0; i < points.length; i++) {
+    out.push(points[i]);
+    const next = points[i + 1];
+    if (!next) break;
+    const n = Math.floor(Math.hypot(next.x - points[i].x, next.z - points[i].z) / step);
+    for (let k = 1; k < n; k++) out.push({ x: points[i].x + (next.x - points[i].x) * k / n, z: points[i].z + (next.z - points[i].z) * k / n });
+  }
+  return out;
+}
+
+/** World → art pixels for the saved river drawing (the same frame the old map panel used). */
+const ART_MAP = { minX: LAND.minX - 2, maxX: LAND.maxX + 4, minZ: LAND.minZ - 5, maxZ: MAIN_ROAD.maxZ + 1.5 };
+const ART_W = 840, ART_H = Math.round(ART_W * (ART_MAP.maxZ - ART_MAP.minZ) / (ART_MAP.maxX - ART_MAP.minX));
+const ART_SCALE = ART_W / (ART_MAP.maxX - ART_MAP.minX);
+const toArt = (p: XZ) => [(p.x - ART_MAP.minX) * ART_SCALE, (p.z - ART_MAP.minZ) * ART_SCALE] as const;
+
+export function riverArt(strokes: readonly PaintStroke[]): Art {
+  return {
+    w: ART_W, h: ART_H, lw: 9,
+    strokes: strokes.filter((s) => !s.erase && s.points.length).map((s) => ({
+      c: WATER, w: Math.round(s.r * 2 * ART_SCALE), p: s.points.flatMap((p) => toArt(p).map((v) => Math.round(v * 10) / 10))
+    }))
+  };
+}
+
+/** The river flow: paint on the land, preview the fitted river on the land, accept or redraw. */
+export function drawRiverOnLand(host: LandscapeHost): Promise<{ art: Art; params: RiverParams } | null> {
+  return new Promise((resolve) => {
+    const mode = new LandscapeMode(host, "landscape-river");
+    host.holdCamera(landView());
+    const strokes: PaintStroke[] = [];
+    let current: PaintStroke | null = null;
+    let tool: "normal" | "wide" | "erase" = "normal";
+    let fitted: RiverShape | null = null;
+    let fittedParams: RiverParams | null = null;
+    const pointer = new Map<number, true>();
+
+    const paintB = mode.button("landscape-brush", "Water", "みず");
+    const wideB = mode.button("landscape-brush-wide", "Wide", "ふとい");
+    const eraseB = mode.button("landscape-erase", "Erase", "けしゴム");
+    const undoB = mode.button("landscape-undo", "Undo", "もどす");
+    const clearB = mode.button("landscape-clear", "Clear", "ぜんぶ けす");
+    const cancelB = mode.button("landscape-cancel", "Cancel", "やめる");
+    const doneB = mode.button("landscape-done", "Done", "できた", true);
+    const againB = mode.button("landscape-again", "Draw again", "かきなおす");
+    const okB = mode.button("landscape-ok", "Make the river!", "かわを つくる！", true);
+    const drawing = [paintB, wideB, eraseB, undoB, clearB, cancelB, doneB];
+    const checking = [againB, okB];
+
+    function setTool(next: typeof tool) {
+      tool = next;
+      paintB.setAttribute("aria-pressed", String(tool === "normal"));
+      wideB.setAttribute("aria-pressed", String(tool === "wide"));
+      eraseB.setAttribute("aria-pressed", String(tool === "erase"));
+      if (tool === "erase") mode.setMode("erase", "Erase", "けしゴム");
+      else mode.setMode("draw", "Draw mode", "かく モード");
+    }
+    function showDrawing() {
+      fitted = null; fittedParams = null;
+      mode.bar.replaceChildren(...drawing);
+      setTool(tool === "erase" ? "normal" : tool);
+    }
+
+    mode.render = () => {
+      mode.clear();
+      const pen = mode.pen;
+      if (!fitted) {
+        // Faint corridor where the river can go, from the hills down to the right edge.
+        const band: XZ[] = [];
+        for (let i = 0; i < RIVER_SPINE.length; i++) band.push({ x: RIVER_SPINE[i][0], z: RIVER_SPINE[i][1] });
+        mode.line(band, (corridorAt(40) + RIVER_WIDTH.max / 2) * 2, "#ffffff", 0.16);
+        mode.label(FARM.minX + (FARM.maxX - FARM.minX) / 2, FARM.minZ - 1, "Farm", "はたけ");
+        mode.label(BUS_STOP.x, BUS_STOP.z + 2.6, "Bus stop", "バスてい");
+        mode.label(FARMER_START.x, FARMER_START.z + 2, "Farmer", "のうか");
+        const entry = RIVER_SPINE.find(([, z]) => z > LAND.minZ - 3) ?? RIVER_SPINE[0];
+        mode.label(entry[0], LAND.minZ - 1.5, "From the hills ↓", "やまから");
+      }
+      // The child's paint: water strokes, erasers cut them (in order).
+      const layer = pen;
+      layer.save();
+      for (const stroke of current ? [...strokes, current] : strokes) {
+        layer.globalCompositeOperation = stroke.erase ? "destination-out" : "source-over";
+        mode.line(stroke.points, stroke.r * 2, stroke.erase ? "#000" : WATER, stroke.erase ? 1 : fitted ? 0.35 : 0.82);
+      }
+      layer.restore();
+      if (fitted) {
+        // The river it will become, on the land.
+        pen.save();
+        pen.globalAlpha = 0.78;
+        pen.fillStyle = "#3f8fb8";
+        pen.beginPath();
+        const left = fitted.points.map((p) => mode.toScreen(p.x + p.nx * p.width / 2, p.z + p.nz * p.width / 2));
+        const right = fitted.points.map((p) => mode.toScreen(p.x - p.nx * p.width / 2, p.z - p.nz * p.width / 2)).reverse();
+        [...left, ...right].forEach(([x, y], i) => i ? pen.lineTo(x, y) : pen.moveTo(x, y));
+        pen.closePath();
+        pen.fill();
+        pen.restore();
+      }
+    };
+
+    mode.canvas.addEventListener("pointerdown", (e) => {
+      if (fitted || pointer.size) return;
+      const p = mode.toGround(e.clientX, e.clientY);
+      if (!p) return;
+      pointer.set(e.pointerId, true);
+      mode.canvas.setPointerCapture(e.pointerId);
+      current = { erase: tool === "erase", r: tool === "erase" ? ERASER : BRUSHES[tool === "wide" ? "wide" : "normal"], points: [p] };
+    });
+    mode.canvas.addEventListener("pointermove", (e) => {
+      if (!current || !pointer.has(e.pointerId)) return;
+      const p = mode.toGround(e.clientX, e.clientY);
+      const last = current.points[current.points.length - 1];
+      if (p && Math.hypot(p.x - last.x, p.z - last.z) > 0.25) current.points.push(p);
+    });
+    const end = (e: PointerEvent) => {
+      if (!pointer.delete(e.pointerId)) return;
+      if (current?.points.length) strokes.push(current);
+      current = null;
+    };
+    mode.canvas.addEventListener("pointerup", end);
+    mode.canvas.addEventListener("pointercancel", end);
+
+    function finish(result: { art: Art; params: RiverParams } | null) {
+      mode.close();
+      resolve(result);
+    }
+    paintB.addEventListener("click", () => setTool("normal"));
+    wideB.addEventListener("click", () => setTool("wide"));
+    eraseB.addEventListener("click", () => setTool("erase"));
+    undoB.addEventListener("click", () => { strokes.pop(); });
+    clearB.addEventListener("click", () => { strokes.length = 0; });
+    cancelB.addEventListener("click", () => finish(null));
+    doneB.addEventListener("click", () => {
+      const fit = fitRiverV2(liveDabs(strokes));
+      if (!fit.ok) {
+        mode.showTip("Paint one long river from the hills to the side!", "やまから よこまで ながい かわを かこう！", true);
+        return;
+      }
+      fittedParams = fit.params;
+      fitted = new RiverShape(fit.params);
+      mode.bar.replaceChildren(...checking);
+      mode.setMode("check", "Your river", "きみの かわ");
+      mode.showTip("This is your river. Make it?", "これが きみの かわだよ。つくる？");
+    });
+    againB.addEventListener("click", () => { strokes.length = 0; showDrawing(); });
+    okB.addEventListener("click", () => { if (fittedParams) finish({ art: riverArt(strokes), params: fittedParams }); });
+
+    showDrawing();
+    mode.instruct("Draw a river from the hills!", "やまから かわを かこう！");
+    mode.showTip("Paint the river on the land. Start at the hills!", "やまから はじめて、じめんに かわを かこう！");
+  });
+}
+
+// ───────────── the bridge ─────────────
+
+const INKS = ["#7a4a2b", "#b5793f", "#c0392b", "#2f6db5", "#3f8f4a", "#e0b43a", "#6d6d6d", "#222222"];
+const PENS = { thin: 6, thick: 16, paint: 34 } as const;
+
+/**
+ * Choose a crossing (explore: tap or drag along the river, the child walks there, the nearest valid crossing
+ * glows; arrow keys step along), then draw the bridge from above over it (draw mode).
+ */
+export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: NavMap, startS: number): Promise<{ art: Art; params: BridgeParams } | null> {
+  return new Promise((resolve) => {
+    const mode = new LandscapeMode(host, "landscape-bridge");
+    const map = crossingMap(shape, nav);
+    let s = nearestValid(startS);
+    let phase: "choose" | "draw" = "choose";
+    let problem: { en: string; ja: string } | null = null;
+
+    function nearestValid(target: number) {
+      let best = target, bestD = Infinity;
+      for (const c of map) if (c.ok && Math.abs(c.s - target) < bestD) { bestD = Math.abs(c.s - target); best = c.s; }
+      return best;
+    }
+    const site = () => shape.siteAt(s);
+    const mark = () => { mode.canvas.dataset.s = s.toFixed(2); };
+    mark();
+
+    // ── choose ──
+    const buildB = mode.button("landscape-build-here", "Build here!", "ここに つくる！", true);
+    const cancelB = mode.button("landscape-cancel", "Cancel", "やめる");
+    function follow(snap = false) {
+      const { centre } = site();
+      host.holdCamera(overView(centre.x, centre.z, 15), snap);
+    }
+    function choose(next: number, walk: boolean) {
+      const c = shape.siteAt(next);
+      problem = checkCrossing(shape, next, nav);
+      if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
+      s = c.s;
+      mark();
+      buildB.disabled = false;
+      follow();
+      if (walk) void host.g.player.walkTo(c.community.x, c.community.z);
+    }
+    function showChoose() {
+      phase = "choose";
+      mode.bar.replaceChildren(cancelB, buildB);
+      mode.setMode("explore", "Choose a place", "ばしょを えらぶ");
+      mode.showTip("Walk along the river. Where do you want the bridge?", "かわに そって あるこう。どこに はしを つくる？");
+      follow();
+    }
+
+    // ── draw ──
+    const strokes: { c: string; w: number; p: number[] }[] = [];
+    let current: { c: string; w: number; p: number[] } | null = null;
+    let ink = INKS[0];
+    let size: keyof typeof PENS = "thick";
+    let erasing = false;
+    const swatches = INKS.map((colour, i) => {
+      const b = h("button", { type: "button", class: "swatch", "data-test": `landscape-ink-${i}`, style: `background:${colour}`, "aria-label": colour }) as Button;
+      b.addEventListener("click", () => { ink = colour; erasing = false; syncPens(); });
+      return b;
+    });
+    const sizeB = (key: keyof typeof PENS, en: string, ja: string) => {
+      const b = mode.button(`landscape-pen-${key}`, en, ja);
+      b.addEventListener("click", () => { size = key; erasing = false; syncPens(); });
+      return b;
+    };
+    const thinB = sizeB("thin", "Thin", "ほそい"), thickB = sizeB("thick", "Thick", "ふとい"), paintB = sizeB("paint", "Paint", "ぬる");
+    const eraseB = mode.button("landscape-erase", "Erase", "けしゴム");
+    const undoB = mode.button("landscape-undo", "Undo", "もどす");
+    const clearB = mode.button("landscape-clear", "Clear", "ぜんぶ けす");
+    const backB = mode.button("landscape-back", "Move", "ばしょを かえる");
+    const doneB = mode.button("landscape-done", "Done", "できた", true);
+    eraseB.addEventListener("click", () => { erasing = true; syncPens(); });
+    function syncPens() {
+      swatches.forEach((b, i) => b.setAttribute("aria-pressed", String(!erasing && INKS[i] === ink)));
+      thinB.setAttribute("aria-pressed", String(!erasing && size === "thin"));
+      thickB.setAttribute("aria-pressed", String(!erasing && size === "thick"));
+      paintB.setAttribute("aria-pressed", String(!erasing && size === "paint"));
+      eraseB.setAttribute("aria-pressed", String(erasing));
+      if (erasing) mode.setMode("erase", "Erase", "けしゴム");
+      else mode.setMode("draw", "Draw mode", "かく モード");
+    }
+    function showDraw() {
+      phase = "draw";
+      const c = site();
+      host.holdCamera(overView(c.centre.x, c.centre.z, 7.5 + c.span * 0.55));
+      mode.bar.replaceChildren(backB, ...swatches, thinB, thickB, paintB, eraseB, undoB, clearB, doneB);
+      syncPens();
+      mode.showTip("Draw your bridge from one bank to the other!", "こちらの きしから むこうの きしまで はしを かこう！");
+      void host.g.player.walkTo(c.community.x + c.across.x * 1.2, c.community.z + c.across.z * 1.2);
+    }
+
+    mode.render = () => {
+      mode.clear();
+      const pen = mode.pen;
+      if (phase === "choose") {
+        // Valid stretches glow softly along the river; the chosen crossing is a bright band.
+        let run: XZ[] = [];
+        const flush = () => { if (run.length > 1) mode.line(run, 0.5, "#fff6c9", 0.5); run = []; };
+        for (const c of map) { if (c.ok) { const p = shape.at(c.s); run.push({ x: p.x, z: p.z }); } else flush(); }
+        flush();
+        const c = site();
+        mode.line([c.community, c.farm], WALK_HALF * 2 + 0.2, "#ffe27a", 0.85);
+        return;
+      }
+      const c = site();
+      // Guides: the deck area, the walking strip and both ends.
+      const corner = (px: number, py: number) => fromDeck(c, px, py);
+      const L = deckLength(c) * DECK_PX, W = DECK_WIDTH * DECK_PX;
+      pen.save();
+      pen.setLineDash([8, 8]);
+      pen.strokeStyle = "rgba(255,255,255,0.7)";
+      pen.lineWidth = 2;
+      pen.beginPath();
+      [[0, 0], [L, 0], [L, W], [0, W]].forEach(([px, py], i) => { const p = corner(px, py); const [x, y] = mode.toScreen(p.x, p.z); if (i) pen.lineTo(x, y); else pen.moveTo(x, y); });
+      pen.closePath(); pen.stroke();
+      pen.restore();
+      mode.line([c.community, c.farm], WALK_HALF * 2, "#ffffff", 0.18);
+      for (const end of [c.community, c.farm]) {
+        const [x, y] = mode.toScreen(end.x, end.z);
+        pen.save(); pen.fillStyle = "rgba(255,226,122,0.8)"; pen.beginPath(); pen.arc(x, y, 0.35 * mode.scaleAt(end.x, end.z), 0, Math.PI * 2); pen.fill(); pen.restore();
+      }
+      // The child's drawing (deck frame → screen).
+      const k = mode.scaleAt(c.centre.x, c.centre.z) / DECK_PX;
+      pen.save();
+      pen.lineCap = pen.lineJoin = "round";
+      for (const stroke of current ? [...strokes, current] : strokes) {
+        pen.globalCompositeOperation = stroke.c === "erase" ? "destination-out" : "source-over";
+        pen.strokeStyle = stroke.c === "erase" ? "#000" : stroke.c;
+        pen.lineWidth = Math.max(1, stroke.w * k);
+        pen.beginPath();
+        for (let i = 0; i + 1 < stroke.p.length; i += 2) {
+          const p = corner(stroke.p[i], stroke.p[i + 1]);
+          const [x, y] = mode.toScreen(p.x, p.z, 0.14);
+          if (i) pen.lineTo(x, y); else pen.moveTo(x, y);
+        }
+        if (stroke.p.length <= 2) { const p = corner(stroke.p[0], stroke.p[1]); const [x, y] = mode.toScreen(p.x, p.z, 0.14); pen.lineTo(x + 0.1, y); }
+        pen.stroke();
+      }
+      pen.restore();
+    };
+
+    const deckPoint = (e: PointerEvent) => {
+      const g = mode.toGround(e.clientX, e.clientY);
+      return g ? toDeck(site(), g.x, g.z) : null;
+    };
+    let dragging = false;
+    mode.canvas.addEventListener("pointerdown", (e) => {
+      mode.canvas.setPointerCapture(e.pointerId);
+      if (phase === "choose") {
+        dragging = true;
+        const g = mode.toGround(e.clientX, e.clientY);
+        const near = g && shape.nearest(g.x, g.z, 6);
+        if (near) choose(near.point.s, true);
+        return;
+      }
+      const p = deckPoint(e);
+      if (!p || current) return;
+      current = { c: erasing ? "erase" : ink, w: erasing ? 40 : PENS[size], p: [Math.round(p[0]), Math.round(p[1])] };
+    });
+    mode.canvas.addEventListener("pointermove", (e) => {
+      if (phase === "choose") {
+        if (!dragging) return;
+        const g = mode.toGround(e.clientX, e.clientY);
+        const near = g && shape.nearest(g.x, g.z, 6);
+        if (near && Math.abs(near.point.s - s) > 0.4 && !checkCrossing(shape, near.point.s, nav)) { s = near.point.s; mark(); follow(); }
+        return;
+      }
+      if (!current) return;
+      const p = deckPoint(e);
+      if (!p) return;
+      const n = current.p.length;
+      if (Math.hypot(p[0] - current.p[n - 2], p[1] - current.p[n - 1]) > 3) current.p.push(Math.round(p[0]), Math.round(p[1]));
+    });
+    const end = () => {
+      if (phase === "choose") {
+        if (dragging) void host.g.player.walkTo(site().community.x, site().community.z);
+        dragging = false;
+        return;
+      }
+      if (current) strokes.push(current);
+      current = null;
+    };
+    mode.canvas.addEventListener("pointerup", end);
+    mode.canvas.addEventListener("pointercancel", end);
+    const keys = (e: KeyboardEvent) => {
+      if (phase !== "choose" || (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+      e.preventDefault();
+      const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -0.5 : 0.5;
+      let next = s + step;
+      while (next > 0 && next < shape.length && checkCrossing(shape, next, nav)) next += step;
+      if (next > 0 && next < shape.length) choose(next, true);
+      mark();
+    };
+    window.addEventListener("keydown", keys, true);
+
+    /** Erase strokes become gaps in the art: the saved art keeps only ink. */
+    function finalArt(): Art {
+      const c = site();
+      const w = Math.round(deckLength(c) * DECK_PX), hh = Math.round(DECK_WIDTH * DECK_PX);
+      const kept: { c: string; w: number; p: number[] }[] = [];
+      strokes.forEach((stroke, index) => {
+        if (stroke.c === "erase") return;
+        // Split a stroke where a later eraser passed over it.
+        const erasers = strokes.slice(index + 1).filter((x) => x.c === "erase");
+        let run: number[] = [];
+        for (let i = 0; i + 1 < stroke.p.length; i += 2) {
+          const hitByEraser = erasers.some((er) => {
+            for (let j = 0; j + 1 < er.p.length; j += 2) if (Math.hypot(er.p[j] - stroke.p[i], er.p[j + 1] - stroke.p[i + 1]) < er.w / 2) return true;
+            return false;
+          });
+          if (hitByEraser) { if (run.length) kept.push({ ...stroke, p: run }); run = []; }
+          else run.push(stroke.p[i], stroke.p[i + 1]);
+        }
+        if (run.length) kept.push({ ...stroke, p: run });
+      });
+      return { w, h: hh, lw: PENS.thick, strokes: kept };
+    }
+
+    function finish(result: { art: Art; params: BridgeParams } | null) {
+      window.removeEventListener("keydown", keys, true);
+      mode.close();
+      resolve(result);
+    }
+    cancelB.addEventListener("click", () => finish(null));
+    buildB.addEventListener("click", () => {
+      problem = checkCrossing(shape, s, nav);
+      if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
+      showDraw();
+    });
+    backB.addEventListener("click", () => { strokes.length = 0; showChoose(); });
+    undoB.addEventListener("click", () => { strokes.pop(); });
+    clearB.addEventListener("click", () => { strokes.length = 0; });
+    doneB.addEventListener("click", () => {
+      const art = finalArt();
+      const issue = checkDeckArt(art, site());
+      if (issue) { mode.showTip(issue.en, issue.ja, true); return; }
+      finish({ art, params: { v: 2, s } });
+    });
+
+    mode.instruct("Make a bridge!", "はしを つくろう！");
+    showChoose();
+  });
+}

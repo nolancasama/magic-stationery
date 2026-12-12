@@ -156,15 +156,27 @@ export class RiverView {
     this.reveal(1);
   }
 
+  private clear: { x: number; z: number; r: number } | null = null;
+
+  /** No stones or reeds within `r` of a point (the bridge, once its place is known). */
+  clearAround(at: { x: number; z: number }, r: number) {
+    this.clear = { x: at.x, z: at.z, r };
+    const shown = Math.max(0, this.shown);
+    this.shown = -1;
+    this.reveal(shown);
+  }
+
   /** 0 hides stones and reeds, 1 shows them (they pop up downstream with the reveal). */
   reveal(amount: number) {
     if (amount === this.shown) return;
     this.shown = amount;
+    const clear = this.clear;
     const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     for (const [mesh, list] of [[this.stones, this.stoneMatrices], [this.reeds, this.reedMatrices]] as const) {
       list.forEach((matrix, i) => {
         matrix.decompose(p, q, s);
-        const k = THREE.MathUtils.clamp(amount * 1.6 - (i / list.length) * 0.6, 0, 1);
+        let k = THREE.MathUtils.clamp(amount * 1.6 - (i / list.length) * 0.6, 0, 1);
+        if (clear && Math.hypot(p.x - clear.x, p.z - clear.z) < clear.r) k = 0;
         mesh.setMatrixAt(i, m.compose(p, q, s.multiplyScalar(Math.max(0.001, 1 - (1 - k) ** 3))));
       });
       mesh.instanceMatrix.needsUpdate = true;

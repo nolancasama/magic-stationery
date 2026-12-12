@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SPINE } from "../layout.ts";
-import { BANK, BED_Y, fitRiver, RiverShape, shapeOffsets } from "./river.ts";
+import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
+import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
 
 /** Points along the spine inside the land, shifted sideways (x) by `dx` and wiggled. */
 function drawn(dx: (t: number) => number, from = 0, to = 1) {
@@ -96,5 +96,62 @@ describe("river shape is always playable", () => {
     const p = river.points[Math.floor(river.points.length / 3)];
     expect(river.carve(p.x, p.z)).toBeCloseTo(BED_Y);
     expect(river.carve(p.x + p.nx * (p.width / 2 + BANK + 0.4), p.z + p.nz * (p.width / 2 + BANK + 0.4))).toBe(0);
+  });
+});
+
+describe("river fit v2 (painted on the land)", () => {
+  const dabs = (dx: (t: number) => number, r = 1.2) => drawn(dx).map((p) => ({ ...p, r }));
+
+  it("keeps the brush width and follows the spine for a straight stroke", () => {
+    const fit = fitRiverV2(dabs(() => 0));
+    expect(fit.ok).toBe(true);
+    if (!fit.ok || fit.params.v !== 2) throw new Error("v2 expected");
+    expect(fit.params.offsets).toHaveLength(RIVER_STATIONS_V2);
+    expect(fit.params.widths).toHaveLength(RIVER_STATIONS_V2);
+    for (const o of fit.params.offsets) expect(Math.abs(o)).toBeLessThan(0.3);
+    const inner = fit.params.widths.slice(10, -10);
+    for (const w of inner) expect(w).toBeGreaterThan(2.1);
+    for (const w of inner) expect(w).toBeLessThan(2.7);
+  });
+
+  it("keeps the child's wide and narrow stretches", () => {
+    const fit = fitRiverV2(drawn(() => 0).map((p, i, all) => ({ ...p, r: i < all.length / 2 ? 0.8 : 1.8 })));
+    if (!fit.ok || fit.params.v !== 2) throw new Error("v2 expected");
+    const w = fit.params.widths, n = w.length;
+    const early = w.slice(12, n / 2 - 8), late = w.slice(n / 2 + 8, n - 12);
+    expect(Math.max(...early)).toBeLessThan(2.0);
+    expect(Math.min(...late)).toBeGreaterThan(3.0);
+  });
+
+  it("keeps more of a meander than v1 and stays in the corridor", () => {
+    const wave = (t: number) => Math.sin(t * Math.PI * 5) * 1.8;
+    const v1 = fitRiver(drawn(wave)), v2 = fitRiverV2(dabs(wave));
+    if (!v1.ok || !v2.ok || v2.params.v !== 2) throw new Error("fits expected");
+    const amp = (o: number[]) => Math.max(...o.map(Math.abs));
+    expect(amp(v2.params.offsets)).toBeGreaterThan(amp(v1.params.offsets));
+    for (let k = 0; k < RIVER_STATIONS_V2; k++) {
+      const s = stationS(k, RIVER_STATIONS_V2);
+      expect(Math.abs(v2.params.offsets[k]) + v2.params.widths[k] / 2).toBeLessThanOrEqual(corridorAt(s) + RIVER_WIDTH.max / 2 + 0.002);
+    }
+    expect(v2.params.offsets[0]).toBe(0);
+    expect(v2.params.offsets[RIVER_STATIONS_V2 - 1]).toBe(0);
+  });
+
+  it("refuses too little paint and ignores far scribbles", () => {
+    expect(fitRiverV2(dabs(() => 0).slice(0, 20)).ok).toBe(false);
+    const clean = fitRiverV2(dabs(() => 0));
+    const noisy = fitRiverV2([...dabs(() => 0), { x: -24, z: -2, r: 1.2 }, { x: -20, z: 2, r: 1.2 }]);
+    if (!clean.ok || !noisy.ok) throw new Error("fits expected");
+    expect(noisy.params.offsets).toEqual(clean.params.offsets);
+  });
+
+  it("builds a shape whose widths follow the painted widths", () => {
+    const fit = fitRiverV2(drawn(() => 0).map((p, i, all) => ({ ...p, r: i < all.length / 2 ? 0.8 : 1.8 })));
+    if (!fit.ok) throw new Error("fit expected");
+    const shape = new RiverShape(fit.params);
+    const inLand = shape.points.filter((p) => p.z > LAND.minZ && p.x < LAND.maxX);
+    const widths = inLand.map((p) => p.width);
+    expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(1.2);
+    expect(shape.maxWidth).toBeLessThanOrEqual(WIDTH_V2.max);
   });
 });

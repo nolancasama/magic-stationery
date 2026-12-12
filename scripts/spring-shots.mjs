@@ -28,7 +28,7 @@ const save = fx.presetSave("done", { ...fx.defaults().settings, mic: false, musi
 const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
-expansion.stories.spring = { stage: "arrival", done: false };
+expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
 if (preset === "complete" || preset === "minigame") {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
@@ -115,6 +115,7 @@ try {
     .catch(async (error) => { console.log("state", JSON.stringify(await page.evaluate(() => { const s = window.__ms?.state().seasons; return { stage: s?.stage, activity: s?.activity, stories: s?.stories }; }))); throw error; });
   await page.waitForTimeout(800);
   if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
+  else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else await shootViews(page, renderer, errors);
   if (errors.length) throw new Error(errors.join("\n"));
 } finally {
@@ -285,4 +286,133 @@ async function playMinigame(page, renderer) {
   report.saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1")).stories.spring.data);
   await writeFile(join(out, "report-minigame.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
+}
+
+/**
+ * preset=landscape (2026-12-13): the river painted on the real land with mouse drags (a meander, one wide
+ * stretch, an eraser pass), the preview, the build; then a crossing tapped away from the default, the bridge
+ * drawn from above (deck outline, planks, rails in three colours) and built. Frames at every step.
+ */
+async function playLandscape(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `landscape-${name}.png`) });
+  const settle = () => page.waitForFunction(() => { const e = window.__ms.game.engine; return e.camPos.distanceTo(e.goalPos) < 0.05 && e.camLook.distanceTo(e.goalLook) < 0.05; }, null, { timeout: 20000 });
+  const screen = (points) => page.evaluate((points) => {
+    const { game } = window.__ms, camera = game.engine.camera, V = camera.position.constructor;
+    return points.map(([x, z, y = 0]) => { const v = new V(x, y, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; });
+  }, points);
+  const drag = async (world, steps = 4) => {
+    const pts = await screen(world);
+    await page.mouse.move(pts[0][0], pts[0][1]);
+    await page.mouse.down();
+    for (const [x, y] of pts.slice(1)) await page.mouse.move(x, y, { steps });
+    await page.mouse.up();
+  };
+  await page.evaluate(() => { window.__riverResult = window.__ms.game.seasons.town.spring.drawRiver(); });
+  await page.locator("[data-test=landscape-river]").waitFor();
+  await page.waitForTimeout(400);
+  await settle();
+  await shot("1-river-empty");
+  // Down from the hills with two bends, then east along the spine's last leg.
+  const spine = fx.RIVER_SPINE.filter(([x, z]) => z > fx.LAND.minZ - 4 && x < fx.LAND.maxX + 4);
+  const meander = [];
+  for (let i = 0; i < spine.length - 1; i++) for (let k = 0; k < 6; k++) {
+    const t = k / 6, x = spine[i][0] + (spine[i + 1][0] - spine[i][0]) * t, z = spine[i][1] + (spine[i + 1][1] - spine[i][1]) * t;
+    meander.push([x - (z < -3 ? Math.sin(z * 0.4) * 1.9 : 0), z + (z >= -3 ? Math.sin(x * 0.5) * 0.6 : 0)]);
+  }
+  meander.push(spine[spine.length - 1]);
+  await drag(meander);
+  // A wide pool: the Wide brush over part of the north–south leg.
+  await page.locator("[data-test=landscape-brush-wide]").click();
+  await drag(meander.filter(([, z]) => z > -16 && z < -11));
+  // A stray mark, then erased.
+  await page.locator("[data-test=landscape-brush]").click();
+  await drag([[-18, -6], [-16, -5]]);
+  await page.locator("[data-test=landscape-erase]").click();
+  await drag([[-18.5, -6.2], [-15.5, -4.8]]);
+  await shot("2-river-painted");
+  await page.locator("[data-test=landscape-done]").click();
+  await page.waitForTimeout(300);
+  await shot("3-river-preview");
+  await page.locator("[data-test=landscape-ok]").click();
+  const river = await page.evaluate(async () => {
+    const result = await window.__riverResult;
+    const world = window.__ms.game.seasons.town.spring;
+    await world.buildRiver(result.art, result.params, false);
+    return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length };
+  });
+  console.log("river", JSON.stringify(river));
+  await page.evaluate(() => { const v = window.__ms.game.seasons.town.spring.views.river; window.__ms.game.seasons.debugView(v.pos.toArray(), v.look.toArray()); });
+  await page.waitForTimeout(300); await settle(); await page.waitForTimeout(300);
+  await shot("4-river-built");
+  await page.evaluate(() => window.__ms.game.seasons.debugView(null));
+  // The bridge: choose a crossing further north than the default, then draw over it.
+  await page.evaluate(() => { window.__bridgeResult = window.__ms.game.seasons.town.spring.designBridge(); });
+  await page.locator("[data-test=landscape-bridge]").waitFor();
+  await page.waitForTimeout(500); await settle();
+  await shot("5-bridge-choose");
+  // A narrow, straight stretch north of the default crossing (the child's own pick, not the default).
+  const target = await page.evaluate(() => {
+    const shape = window.__ms.game.seasons.town.spring.shape;
+    const def = shape.bridgeSite().s;
+    const p = shape.points.filter((q) => q.s < def - 3 && q.z > -19 && Math.abs(q.tz) > 0.8 && q.width < 3)
+      .sort((a, b) => a.width - b.width)[0] ?? shape.points[0];
+    return [p.x, p.z];
+  });
+  const [tap] = await screen([target]);
+  await page.mouse.click(tap[0], tap[1]);
+  await page.waitForTimeout(600); await settle();
+  await shot("6-bridge-chosen");
+  await page.locator("[data-test=landscape-build-here]").click();
+  await page.waitForTimeout(600); await settle();
+  const site = await page.evaluate(() => {
+    const shape = window.__ms.game.seasons.town.spring.shape;
+    return shape.siteAt(Number(document.querySelector("[data-test=landscape-canvas]").dataset.s));
+  });
+  console.log("crossing", JSON.stringify({ s: site.s, water: site.water, tapped: target }));
+  // Deck frame (m): along from 0.8 before the community end, across 0…3.4.
+  const deckWorld = (along, side) => {
+    const a = along - 0.8, c = side - 1.7;
+    return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c];
+  };
+  const len = site.span + 1.6;
+  const outline = [[0.5, 1.0], [len - 0.5, 0.9], [len - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]].map(([a, c]) => deckWorld(a, c));
+  await page.locator("[data-test=landscape-ink-1]").click();
+  await page.locator("[data-test=landscape-pen-thick]").click();
+  await drag(outline, 6);
+  await page.locator("[data-test=landscape-ink-0]").click();
+  await page.locator("[data-test=landscape-pen-thin]").click();
+  for (let a = 0.9; a < len - 0.6; a += 0.38) await drag([deckWorld(a, 1.05), deckWorld(a + 0.05, 2.35)], 2);
+  await page.locator("[data-test=landscape-ink-2]").click();
+  await page.locator("[data-test=landscape-pen-thick]").click();
+  await drag([deckWorld(0.6, 0.95), deckWorld(len * 0.5, 0.75), deckWorld(len - 0.5, 0.95)], 6);
+  await drag([deckWorld(0.6, 2.45), deckWorld(len * 0.5, 2.65), deckWorld(len - 0.5, 2.45)], 6);
+  await shot("7-bridge-drawn");
+  await page.locator("[data-test=landscape-done]").click();
+  const bridge = await page.evaluate(async () => {
+    const result = await window.__bridgeResult;
+    if (!result) return null;
+    const world = window.__ms.game.seasons.town.spring;
+    await world.buildBridge(result.art, result.params, false);
+    return { params: result.params, strokes: result.art.strokes.length, size: [result.art.w, result.art.h] };
+  });
+  console.log("bridge", JSON.stringify(bridge));
+  const views = await page.evaluate(() => {
+    const w = window.__ms.game.seasons.town.spring, site = w.bridge.site;
+    const v = w.views;
+    return { bridge: [v.bridge.pos.toArray(), v.bridge.look.toArray()],
+      oblique: [[site.centre.x + 5.5, 4.2, site.centre.z + 6], [site.centre.x, 0.2, site.centre.z]] };
+  });
+  for (const [name, [pos, look]] of Object.entries(views)) {
+    await page.evaluate(({ pos, look }) => window.__ms.game.seasons.debugView(pos, look), { pos, look });
+    await page.waitForTimeout(300); await settle(); await page.waitForTimeout(300);
+    await shot(`8-bridge-built-${name}`);
+  }
+  const walk = await page.evaluate(async () => {
+    const { game } = window.__ms, w = game.seasons.town.spring, site = w.bridge.site;
+    game.seasons.debugView(null);
+    game.player.place(site.community.x, site.community.z, 0);
+    const route = game.seasons.town.nav.route(site.community.x, site.community.z, site.farm.x - site.across.x * 2, site.farm.z - site.across.z * 2);
+    return { route: route.length };
+  });
+  console.log("walk", JSON.stringify(walk), "renderer", renderer, "errors", errors.length);
 }

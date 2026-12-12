@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Art } from "../draw/art.ts";
 import type { Game } from "../game/game.ts";
+import type { View } from "../world/areas/room.ts";
 import { Parts, type Col } from "../world/parts.ts";
 import { signTexture } from "../world/signs.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
@@ -95,7 +96,12 @@ export class SeasonsTown {
     this.ground.name = "seasons-ground";
     this.spring = new SpringScenery(g, {
       root: this.root, assets: this.assets, ground: this.ground, carve: this.carve,
-      windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav()
+      windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav(),
+      nav: () => this.nav,
+      holdCamera: (view, snap) => {
+        this.cameraHold = view;
+        if (view) g.focus(view, snap);
+      }
     });
     this.nav = this.makeNav();
     addGroundDecor(this.root, this.assets);
@@ -121,6 +127,8 @@ export class SeasonsTown {
     this.updateGeneratorSeason(snowUniform.value);
   }
 
+  /** A landscape activity holds the camera here (the controller's follow camera yields to it). */
+  cameraHold: View | null = null;
   private blend: { from: Season; to: Season; t: number } | null = null;
   private lapse: number | null = null;
 

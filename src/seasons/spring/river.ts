@@ -8,7 +8,7 @@
  *
  * Signed offsets are positive toward the community side (west of the north–south leg, south of the east leg).
  */
-import { BRIDGE_AT, LAND, RIVER_CORRIDOR, RIVER_OFFSETS, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
+import { BRIDGE_AT, LAND, RIVER_CORRIDOR, RIVER_OFFSETS, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
 import type { RiverParams, XZ } from "./api.ts";
 
 /** Water edge to the top of the bank, where the ground is level again and walking is blocked. */
@@ -67,7 +67,7 @@ function spineAt(s: number): Sample {
   return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, s, tx: a.tx + (b.tx - a.tx) * t, tz: a.tz + (b.tz - a.tz) * t };
 }
 
-export function stationS(k: number) { return ACTIVE.s0 + (ACTIVE.s1 - ACTIVE.s0) * k / (RIVER_OFFSETS - 1); }
+export function stationS(k: number, stations = RIVER_OFFSETS) { return ACTIVE.s0 + (ACTIVE.s1 - ACTIVE.s0) * k / (stations - 1); }
 
 /** How far sideways the drawing may move the river here: wide on the north–south leg, narrow by the road. */
 export function corridorAt(s: number) {
@@ -151,15 +151,101 @@ export function shapeOffsets(raw: readonly number[]): number[] {
 }
 const MAX_BEND = 0.42;
 
+// ───────────── v2: painted on the land (2026-12-13) ─────────────
+
+/** One brush dab of the water brush, world metres. */
+export interface Dab extends XZ { r: number }
+/** The child's widths are kept inside these (narrower is a ditch, wider floods the banks). */
+export const WIDTH_V2 = { min: 1.6, max: 3.8 } as const;
+/** How far the water may reach from the spine: the v1 corridor plus its widest half-river. */
+const reachAt = (s: number) => corridorAt(s) + RIVER_WIDTH.max / 2;
+const MAX_BEND_V2 = 0.84;
+const MAX_WIDTH_STEP = 0.32;
+const END_EASE = 5;
+
+/**
+ * Fits painted dabs to a v2 river: per station, the painted span across the spine gives the centre and the width.
+ * Kept: bends (bend limit twice v1's), width changes, small irregularities. Corrected: gaps (linear), the ends
+ * (eased into the fixed entry and exit), and anything beyond the corridor.
+ */
+export function fitRiverV2(dabs: readonly Dab[]): RiverFit {
+  const n = RIVER_STATIONS_V2;
+  const lo = new Float64Array(n).fill(Infinity), hi = new Float64Array(n).fill(-Infinity);
+  const spacing = (ACTIVE.s1 - ACTIVE.s0) / (n - 1);
+  for (const { x, z, r } of dabs) {
+    const p = project(x, z);
+    if (p.distance > reachAt(p.s) * 2 + 3) continue; // a stray mark far from any river: ignore, don't distort
+    // Only the dab's middle counts: its rim would read as a narrow river where the stroke merely ended.
+    const f = (p.s - ACTIVE.s0) / spacing, reach = r * 0.7 / spacing;
+    for (let k = Math.ceil(f - reach); k <= Math.floor(f + reach); k++) {
+      if (k < 0 || k >= n) continue;
+      const along = (k - f) * spacing, half = Math.sqrt(Math.max(0, r * r - along * along));
+      lo[k] = Math.min(lo[k], p.d - half);
+      hi[k] = Math.max(hi[k], p.d + half);
+    }
+  }
+  const known: number[] = [];
+  for (let k = 0; k < n; k++) if (Number.isFinite(lo[k])) known.push(k);
+  const coverage = known.length / n;
+  if (coverage < 0.45) return { ok: false, coverage };
+  const centre = Array.from({ length: n }, (_, k) => Number.isFinite(lo[k]) ? (lo[k] + hi[k]) / 2 : NaN);
+  const width = Array.from({ length: n }, (_, k) => Number.isFinite(lo[k]) ? hi[k] - lo[k] : NaN);
+  for (const list of [centre, width]) {
+    for (let k = 0; k < n; k++) {
+      if (!Number.isNaN(list[k])) continue;
+      const prev = known.filter((i) => i < k).pop(), next = known.find((i) => i > k);
+      list[k] = prev === undefined ? list[next!] : next === undefined ? list[prev] : list[prev] + (list[next] - list[prev]) * (k - prev) / (next - prev);
+    }
+  }
+  const { offsets, widths } = shapeV2(centre, width);
+  return { ok: true, params: { v: 2, offsets, widths }, coverage };
+}
+
+/** Clamp, ease the ends and limit bends and width steps. Safe to re-run on load. */
+export function shapeV2(centre: readonly number[], width: readonly number[]) {
+  const n = centre.length;
+  const mid = (RIVER_WIDTH.min + RIVER_WIDTH.max) / 2;
+  const ease = (k: number) => {
+    const edge = Math.min(k, n - 1 - k) / END_EASE;
+    return edge >= 1 ? 1 : edge * edge * (3 - 2 * edge);
+  };
+  const w = width.map((value, k) => {
+    const e = ease(k), v = Number.isFinite(value) ? value : mid;
+    return Math.max(WIDTH_V2.min, Math.min(WIDTH_V2.max, mid + (v - mid) * e));
+  });
+  for (let pass = 0; pass < 4; pass++) {
+    for (let k = 1; k < n; k++) w[k] = Math.max(w[k - 1] - MAX_WIDTH_STEP, Math.min(w[k - 1] + MAX_WIDTH_STEP, w[k]));
+    for (let k = n - 2; k >= 0; k--) w[k] = Math.max(w[k + 1] - MAX_WIDTH_STEP, Math.min(w[k + 1] + MAX_WIDTH_STEP, w[k]));
+  }
+  let o = centre.map((value) => Number.isFinite(value) ? value : 0);
+  for (let pass = 0; pass < 24; pass++) {
+    for (let k = 0; k < n; k++) {
+      const s = stationS(k, n);
+      const limit = Math.max(0, Math.min(corridorAt(s) * 1.15, reachAt(s) - w[k] / 2)) * ease(k);
+      o[k] = Math.max(-limit, Math.min(limit, o[k]));
+    }
+    let calm = true;
+    for (let k = 1; k < n - 1; k++) {
+      const bend = o[k - 1] - 2 * o[k] + o[k + 1];
+      if (Math.abs(bend) > MAX_BEND_V2) { o[k] += (bend - Math.sign(bend) * MAX_BEND_V2) * 0.5; calm = false; }
+    }
+    if (calm && pass > 2) break;
+  }
+  o = o.map((value) => Math.round(value * 1000) / 1000);
+  return { offsets: o, widths: w.map((value) => Math.round(value * 1000) / 1000) };
+}
+
 export interface RiverPoint { x: number; z: number; s: number; tx: number; tz: number; nx: number; nz: number; width: number }
 
-function offsetAt(offsets: readonly number[], s: number) {
-  if (s <= ACTIVE.s0 || s >= ACTIVE.s1) return 0;
-  const f = (s - ACTIVE.s0) / (ACTIVE.s1 - ACTIVE.s0) * (RIVER_OFFSETS - 1);
-  const i = Math.min(RIVER_OFFSETS - 2, Math.floor(f)), t = f - i;
-  const u = t * t * (3 - 2 * t);
-  return offsets[i] + (offsets[i + 1] - offsets[i]) * u;
+/** Station values along the river (offsets or widths); `outside` beyond the land. */
+function stationAt(values: readonly number[], s: number, outside: number, smoothstep = true) {
+  if (s <= ACTIVE.s0 || s >= ACTIVE.s1) return outside;
+  const f = (s - ACTIVE.s0) / (ACTIVE.s1 - ACTIVE.s0) * (values.length - 1);
+  const i = Math.min(values.length - 2, Math.floor(f)), t = f - i;
+  const u = smoothstep ? t * t * (3 - 2 * t) : t;
+  return values[i] + (values[i + 1] - values[i]) * u;
 }
+const offsetAt = (offsets: readonly number[], s: number) => stationAt(offsets, s, 0);
 
 /** Gentle seeded width variation (2.2–3.0 m), narrower where the river runs close to the road. */
 function widthAt(s: number, seed: number) {
@@ -173,6 +259,8 @@ function widthAt(s: number, seed: number) {
 export class RiverShape {
   readonly points: RiverPoint[] = [];
   readonly length: number;
+  /** Widest water anywhere (carving and nav reach). */
+  readonly maxWidth: number;
   private readonly grid = new Map<number, number[]>();
 
   constructor(readonly params: RiverParams) {
@@ -183,10 +271,14 @@ export class RiverShape {
       raw.push([p.x - p.tz * d, p.z + p.tx * d]);
     }
     const centre = resample(raw, 0.35);
+    const mid = (RIVER_WIDTH.min + RIVER_WIDTH.max) / 2;
     for (const c of centre) {
-      this.points.push({ ...c, nx: -c.tz, nz: c.tx, width: widthAt(c.s, seed) });
+      // The resampled centre's s is close to the spine's (offsets are small against the spine's length).
+      const width = params.v === 2 ? stationAt(params.widths, c.s, mid, false) : widthAt(c.s, seed);
+      this.points.push({ ...c, nx: -c.tz, nz: c.tx, width });
     }
     this.length = centre[centre.length - 1].s;
+    this.maxWidth = Math.max(...this.points.map((p) => p.width));
     this.points.forEach((p, i) => {
       const key = this.cell(p.x, p.z);
       (this.grid.get(key) ?? this.grid.set(key, []).get(key)!).push(i);
@@ -213,7 +305,7 @@ export class RiverShape {
 
   /** Ground height for the carved channel: level ground, a soft bank, then the bed. */
   carve(x: number, z: number): number {
-    const near = this.nearest(x, z, RIVER_WIDTH.max / 2 + BANK + 0.6);
+    const near = this.nearest(x, z, this.maxWidth / 2 + BANK + 0.6);
     if (!near) return 0;
     const half = near.point.width / 2;
     const t = (near.distance - (half - 0.35)) / (BANK + 0.35);
@@ -239,15 +331,22 @@ export class RiverShape {
     return out;
   }
 
-  /** The fixed crossing: the river point nearest BRIDGE_AT; ends are on level ground past each bank. */
+  /** The v1 fixed crossing: the river point nearest BRIDGE_AT. */
   bridgeSite() {
     let best = this.points[0], bestD = Infinity;
     for (const p of this.points) {
       const d = (p.x - BRIDGE_AT.x) ** 2 + (p.z - BRIDGE_AT.z) ** 2;
       if (d < bestD) { bestD = d; best = p; }
     }
+    return this.siteAt(best.s);
+  }
+
+  /** A crossing at arc length s; its ends are on level ground just past each bank. */
+  siteAt(s: number) {
+    const best = this.at(s);
     const reach = best.width / 2 + BANK + 0.55;
     return {
+      s: best.s,
       centre: { x: best.x, z: best.z },
       /** Unit vector across the river, pointing to the community side. */
       across: { x: best.nx, z: best.nz },

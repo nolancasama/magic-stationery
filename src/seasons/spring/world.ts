@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
 import type { Game } from "../../game/game.ts";
-import type { Capsule } from "../../world/nav.ts";
+import type { Capsule, NavMap } from "../../world/nav.ts";
 import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
 import { carveGround, repaintPaths } from "../gen/ground.ts";
@@ -9,19 +9,17 @@ import * as L from "../layout.ts";
 import type { HouseLots } from "../lots.ts";
 import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
-import { artFromDrawing } from "../../draw/art.ts";
-import { drawingBounds, type Drawing } from "../../draw/drawing.ts";
-import { townDrawSpot } from "../../game/town/common.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
-import type { BridgeParams, FinaleViews, PicnicItem, Problem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
-import { BridgeView, bridgeRise, checkBridgeArt, type BridgeSite } from "./bridge.ts";
+import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
+import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
 import { Picnic } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape } from "./river.ts";
-import { drawRiverPanel } from "./riverPanel.ts";
+import { BridgeDeck } from "./deck.ts";
+import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
 import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -38,6 +36,10 @@ export interface SpringHost {
   lots: HouseLots;
   /** Rebuild navigation (river, bridge or houses changed). */
   rebuildNav(): void;
+  /** The current navigation (for checking bridge crossings). */
+  nav(): NavMap;
+  /** Hold the camera on a view during a landscape activity; null returns it to the story's camera. */
+  holdCamera(view: View | null, snap?: boolean): void;
 }
 
 /**
@@ -47,7 +49,7 @@ export interface SpringHost {
 export class SpringScenery implements SpringWorld {
   private shape: RiverShape | null = null;
   private river: RiverView | null = null;
-  private bridge: BridgeView | null = null;
+  private bridge: BridgeView | BridgeDeck | null = null;
   private grove: SakuraGrove | null = null;
   private readonly viewport = new THREE.Vector2();
   private readonly farm: Farm;
@@ -74,7 +76,11 @@ export class SpringScenery implements SpringWorld {
   get groveBuilt() { return !!this.grove; }
 
   // ───────────── river ─────────────
-  drawRiver() { return drawRiverPanel(this.g); }
+  drawRiver() { return drawRiverOnLand(this.landscapeHost()); }
+
+  private landscapeHost(): LandscapeHost {
+    return { g: this.g, holdCamera: (view, snap) => this.host.holdCamera(view, snap) };
+  }
 
   async buildRiver(art: Art, params: RiverParams, animate_: boolean) {
     this.clearRiver();
@@ -86,11 +92,7 @@ export class SpringScenery implements SpringWorld {
       const t = (near.distance - (near.point.width / 2 - 0.35)) / (BANK + 0.95);
       return THREE.MathUtils.clamp(1 - t, 0, 1);
     });
-    const avoid = (x: number, z: number) => {
-      const site = shape.bridgeSite();
-      return Math.hypot(x - site.centre.x, z - site.centre.z) < site.span / 2 + 0.9;
-    };
-    this.river = new RiverView(shape, this.host.assets, this.flowTime, avoid);
+    this.river = new RiverView(shape, this.host.assets, this.flowTime, () => false);
     this.host.root.add(this.river.group);
     this.farm.setRiver(shape);
     // A walk along the west bank: from the bend up through the meadow.
@@ -116,39 +118,48 @@ export class SpringScenery implements SpringWorld {
   }
 
   // ───────────── bridge ─────────────
-  /** Interim (2026-12-13 freeze): side-view drawing at the fixed site until the landscape bridge lands. */
+  /** Choose a crossing along the river, then draw the bridge over it from above (landscape mode). */
   async designBridge(): Promise<{ art: Art; params: BridgeParams } | null> {
     if (!this.shape) return null;
-    const out = await this.g.drawFree(townDrawSpot("spring-bridge", this.shape.bridgeSite().community, this.views.bridge), {
-      title: "Draw a bridge!", ja: "はしを かこう！", say: "Draw a bridge!",
-      validate: (drawing: Drawing) => {
-        const problem: Problem | null = checkBridgeArt(artFromDrawing(drawing));
-        if (!problem) return null;
-        const b = drawingBounds(drawing);
-        return { ...problem, at: [b.minX + b.w / 2, b.minY + b.h / 2] };
-      }
-    });
-    if (!out) return null;
-    const art = artFromDrawing(out.drawing);
-    return { art, params: { v: 1, rise: bridgeRise(art) } };
+    const start = this.shape.bridgeSite().s;
+    return designBridgeOnLand(this.landscapeHost(), this.shape, this.host.nav(), start);
   }
 
   async buildBridge(art: Art, params: BridgeParams | null, animate_: boolean) {
-    const rise = params?.v === 1 ? params.rise : undefined;
     if (!this.shape) await this.buildRiver(this.riverArt ?? art, defaultRiverParams(), false);
-    const site = this.shape!.bridgeSite();
+    const shape = this.shape!;
     this.bridge?.group.removeFromParent();
-    this.bridge = new BridgeView(art, site, this.host.assets, rise);
+    let site: BridgeSite;
+    if (params?.v === 2) {
+      // The child's crossing and their top-down drawing (2026-12-13).
+      site = shape.siteAt(params.s);
+      this.bridge = new BridgeDeck(art, site, this.host.assets);
+      const nav = this.host.nav();
+      const toTown = nav.route(site.community.x, site.community.z, JUNCTION[0], JUNCTION[1]);
+      const toFarm = nav.route(site.farm.x, site.farm.z, L.FARM.minX + 0.6, L.FARM.maxZ - 0.5);
+      if (toTown.length) this.addPath({ points: [[site.community.x, site.community.z], ...toTown], width: 0.85 });
+      if (toFarm.length) this.addPath({ points: [[site.farm.x, site.farm.z], ...toFarm], width: 0.8 });
+    } else {
+      // v1 saves: side-view art at the fixed site, as built on 2026-12-12.
+      site = shape.bridgeSite();
+      this.bridge = new BridgeView(art, site, this.host.assets, params?.v === 1 ? params.rise : undefined);
+      this.addPath({ points: [[0.4, -12], [(0.4 + site.community.x) / 2, (site.community.z - 12) / 2], [site.community.x, site.community.z]], width: 0.85 });
+      this.addPath({ points: [[site.farm.x, site.farm.z], [L.FARM.minX + 0.6, L.FARM.maxZ - 0.5]], width: 0.8 });
+    }
     this.bridgeArt = art;
     this.host.root.add(this.bridge.group);
-    this.addPath({ points: [[0.4, -12], [(0.4 + site.community.x) / 2, (site.community.z - 12) / 2], [site.community.x, site.community.z]], width: 0.85 });
-    this.addPath({ points: [[site.farm.x, site.farm.z], [L.FARM.minX + 0.6, L.FARM.maxZ - 0.5]], width: 0.8 });
+    this.river?.clearAround(site.centre, site.span / 2 + 0.9);
     this.host.rebuildNav();
     if (animate_) {
       this.bridge.setProgress(0);
       const bridge = this.bridge;
       await animate(2.4, (k) => bridge.setProgress(k));
     }
+  }
+
+  /** Where the bridge stands (or would stand by default). */
+  private site(): BridgeSite | null {
+    return this.bridge?.site ?? this.shape?.bridgeSite() ?? null;
   }
 
   // ───────────── grove, farm, picnic, signs ─────────────
@@ -261,7 +272,7 @@ export class SpringScenery implements SpringWorld {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
     const plan = this.grove?.plan ?? grovePlan(shape);
     const farm = farmSeats();
-    const site = this.shape?.bridgeSite();
+    const site = this.shape ? this.site() : null;
     return {
       farmerStart: seat(L.FARMER_START.x, L.FARMER_START.z, L.BUS_STOP.x, L.BUS_STOP.z),
       farmField: farm.field,
@@ -286,7 +297,7 @@ export class SpringScenery implements SpringWorld {
 
   get views(): SpringViews {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
-    const site = shape.bridgeSite();
+    const site = this.site() ?? shape.bridgeSite();
     const plan = this.grove?.plan ?? grovePlan(shape);
     const lawn: XZ = plan.blankets[0] ?? { x: -0.5, z: -16 };
     return {
@@ -312,7 +323,7 @@ export class SpringScenery implements SpringWorld {
       river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt, signs: this.signs,
       rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0,
       irrigation: this.irrigation, basket: this.basket,
-      bridgeSite: this.shape?.bridgeSite() ?? null
+      bridgeSite: this.shape ? this.site() : null
     };
   }
 
