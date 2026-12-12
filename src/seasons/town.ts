@@ -43,6 +43,8 @@ function patch(parts: Parts, r: Rect, top: number, color: Col) {
   parts.box(r.maxX - r.minX, 0.04, r.maxZ - r.minZ, color, { p: [x, top - 0.02, z] });
 }
 
+const BLEND_COLOUR = new THREE.Color();
+
 export class SeasonsTown {
   readonly scene = countryScene();
   readonly root = new THREE.Group();
@@ -119,6 +121,31 @@ export class SeasonsTown {
     this.updateGeneratorSeason(snowUniform.value);
   }
 
+  private blend: { from: Season; to: Season; t: number } | null = null;
+  private lapse: number | null = null;
+
+  /**
+   * The seasonal time-lapse (2026-12-13): the land eases from one season's look to the next (`t` 0…1) without
+   * changing the saved month. At t = 1 the town is fully in `to`; the story then saves the month as usual.
+   */
+  blendSeason(from: Season, to: Season, t: number) {
+    if (t >= 1) {
+      this.blend = null;
+      if (this.season !== to) this.setSeason(to);
+      return;
+    }
+    if (this.season !== from) this.setSeason(from);
+    this.blend = { from, to, t: Math.max(0, t) };
+    const a = SEASON_PALETTE[from], b = SEASON_PALETTE[to];
+    this.parkPaint.color.set(a.grass).lerp(BLEND_COLOUR.set(b.grass), t);
+    this.foliagePaint.color.set(a.grass).lerp(BLEND_COLOUR.set(b.grass), t);
+  }
+
+  /** Fast days during the time-lapse: `phase` counts days (fraction = time of day); null restores normal light. */
+  timeLapse(phase: number | null) { this.lapse = phase; }
+
+  get lapsePhase() { return this.lapse; }
+
   get wind() { return this.weather.wind; }
 
   /** Soft contact shadows under the people and the bus, plus the built houses (once a frame, one draw call). */
@@ -162,7 +189,9 @@ export class SeasonsTown {
     this.windTime.value += dt;
     this.windStrength.value = this.wind;
     const wetness = this.weather.wetness;
-    this.groundPaint.color.set(SEASON_PALETTE[this.season].ground).multiplyScalar(1 - wetness * 0.33);
+    this.groundPaint.color.set(SEASON_PALETTE[this.season].ground);
+    if (this.blend) this.groundPaint.color.lerp(BLEND_COLOUR.set(SEASON_PALETTE[this.blend.to].ground), this.blend.t);
+    this.groundPaint.color.multiplyScalar(1 - wetness * 0.33);
     this.groundPaint.specular.copy(DRY_SPECULAR).lerp(WET_SPECULAR, wetness);
     this.groundPaint.shininess = 18 + wetness * 35;
     const snow = Math.floor(snowUniform.value * 32) / 32;
