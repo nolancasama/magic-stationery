@@ -5,7 +5,7 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
@@ -31,7 +31,9 @@ Branch `fs5`; Claude did the visual architecture, Codex the story and minigame s
 - **Evidence:** `scripts/spring-shots.mjs <dir> preset=arrival|complete|minigame [months=] [weathers=]`
   (env `PROBE=view:x,y` names objects under a point, `BREAKDOWN=view` lists meshes per group). `preset=minigame`
   plays a keyboard round and a touch round. Frames are in `.ai/spring-shots/` (local).
-- **Verified** (MacBook, Apple A18 Pro ANGLE Metal, 1 worker): typecheck; unit 1132/1132; frames judged (arrival,
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal): typecheck; unit 1132/1132; seasons spec 8/8 (1 worker, 7.6 min);
+  Tier 1 84/86 (2 workers, 21.7 min), and the two failures (bike.spec Hana's loop, town.spec Taro talk) pass
+  alone 11/11; frames judged (arrival,
   complete × months 4/7/10/1 × sun/rain, postcard, Town View); minigame on real input (keys move the head ±180 px,
   touch tracks the finger exactly, Continue → closing, best saved).
 - **Known:** draw calls are 118 at the bus-stop panorama and Town View with every resident in view (characters
@@ -668,6 +670,9 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   3.78 → 3.53 s; wrong final 1.83 → 1.33 s. Real Chrome engine latency unmeasured.
 
 ## Known Issues
+- Tier 1 with 2 workers (2026-12-12): bike.spec "Hana finishes the loop" and town.spec "middle choices… quick
+  travel" (Taro's talk never reached "talking") each failed once and passed alone. Load-related; neither touches
+  changed code.
 - Mic spam: a classmate's clear English caught by the mic is still a credible transcript and can count as a miss
   (no level meter by decision, 2026-12-08). Unmeasured on a real Chromebook in a classroom.
 - afterTalk.spec "Penny stays through the store finale…" fails at the `ken` talk (npc null after 5 s) on 2026-12-08, also on the unchanged eddd1b9; not investigated.
