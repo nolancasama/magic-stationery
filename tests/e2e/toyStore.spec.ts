@@ -361,7 +361,12 @@ async function startOrder(page: Page, kind: ToyKind) {
 }
 
 async function finishOrder(page: Page, kind: ToyKind, { art, species }: { art: Art; species?: string }, last = false) {
-  await answer(page, "hereYouAre");
+  await throughDialogue(page, () => sentenceOption(page, "hereYouAre").isVisible(), "the handover answer is ready");
+  expect(await page.evaluate((toyKind) => !!(window as unknown as Harness).__ms.game.toys.scene.getObjectByName(`toy-handover-${toyKind}`), kind),
+    "the toy has not been handed over before the answer").toBe(false);
+  await answerSentence(page, "hereYouAre");
+  await expect.poll(() => page.evaluate((toyKind) => !!(window as unknown as Harness).__ms.game.toys.scene.getObjectByName(`toy-handover-${toyKind}`), kind),
+    { intervals: [25, 50], message: "the toy moves to the customer after the answer" }).toBe(true);
   await answer(page, "youreWelcome");
   if (last) {
     await line(page, "Wonderful! My toy store is full!");

@@ -5,6 +5,7 @@
 import { audio } from "../audio/audio.ts";
 import { CAST, NARRATOR_VOICE, PEN_VOICE, type CastId, type GuestCastId } from "../game/cast.ts";
 import { tts, type Voice } from "../speech/tts.ts";
+import { audioKey, audioReplayGuard, guardAudioButton } from "../speech/audioGuard.ts";
 import { portraitSvg, type Look } from "../world/characters.ts";
 import { h, nextPress } from "./dom.ts";
 
@@ -102,7 +103,7 @@ export class Dialogue {
     this.replay.addEventListener("click", (e) => {
       e.stopPropagation();
       audio.click();
-      if (this.current) void this.speak(this.current.who, this.current.en);
+      if (this.current) void this.guardedSpeak(this.current.who, this.current.en);
     });
     parent.appendChild(this.el);
   }
@@ -113,7 +114,12 @@ export class Dialogue {
     this.onSpeaking?.(who, false);
   }
 
+  private guardedSpeak(who: Speaker, en: string) {
+    return guardAudioButton(this.replay, audioKey(plain(en), voiceOf(who)), () => this.speak(who, en));
+  }
+
   show(who: Speaker, en: string, ja?: string) {
+    audioReplayGuard.clearPanel(this.el);
     this.current = { who, en };
     this.portrait.innerHTML = portraitOf(who);
     this.who.textContent = nameOf(who);
@@ -128,7 +134,7 @@ export class Dialogue {
     if (signal?.aborted) return;
     this.show(who, en, ja);
     this.next.classList.add("ghost");
-    const spoken = this.speak(who, en);
+    const spoken = this.guardedSpeak(who, en);
     let cancel: (() => void) | undefined;
     const cancelled = new Promise<void>((resolve) => {
       cancel = resolve;
@@ -157,10 +163,11 @@ export class Dialogue {
   async announce(who: Speaker, en: string, ja?: string): Promise<void> {
     this.show(who, en, ja);
     this.next.classList.add("ghost");
-    await this.speak(who, en);
+    await this.guardedSpeak(who, en);
   }
 
   hide() {
+    audioReplayGuard.clearPanel(this.el);
     this.el.classList.add("hidden");
     this.current = null;
   }

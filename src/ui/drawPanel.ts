@@ -15,6 +15,8 @@ import { PEN_VOICE } from "../game/cast.ts";
 import { eraseArt } from "../game/bike/erase.ts";
 import { artToDrawing } from "../draw/art.ts";
 import { h } from "./dom.ts";
+import { DrawBubbleVisibility } from "./drawBubble.ts";
+import { audioKey, audioReplayGuard, guardAudioButton } from "../speech/audioGuard.ts";
 
 export interface DrawSpec {
   /** "pencil" — shown big. */
@@ -121,6 +123,9 @@ export class DrawPanel {
   private ink: HTMLCanvasElement;
   private stencil: HTMLCanvasElement;
   private bubble: HTMLDivElement;
+  private bubbleVisibility: DrawBubbleVisibility;
+  private lastProximityCheck = 0;
+  private listenBtn: HTMLButtonElement;
   private padHint: HTMLDivElement;
   private paperTag: HTMLDivElement;
   private example: HTMLDivElement;
@@ -161,7 +166,7 @@ export class DrawPanel {
   constructor(parent: HTMLElement, private deps: DrawDeps) {
     this.title = h("div", { class: "title" });
     this.titleJa = h("div", { class: "ja" });
-    const listen = h("button", { class: "round-btn", "aria-label": "Listen" }, "🔊");
+    const listen = this.listenBtn = h("button", { class: "round-btn", "aria-label": "Listen", "data-test": "draw-listen" }, "🔊");
     listen.addEventListener("click", () => {
       audio.click();
       this.speakPrompt();
@@ -190,6 +195,11 @@ export class DrawPanel {
     this.stencil = h("canvas", { class: "stencil" });
     this.ink = h("canvas", { class: "ink", "data-test": "draw-canvas" });
     this.bubble = h("div", { class: "pen-bubble" });
+    this.bubbleVisibility = new DrawBubbleVisibility((visible, immediate) => {
+      this.bubble.dataset.visibility = visible ? "visible" : "hidden";
+      this.bubble.classList.toggle("bubble-hidden", !visible);
+      this.bubble.classList.toggle("bubble-immediate", immediate);
+    }, () => this.inkUnderBubble());
     this.padHint = h("div", { class: "pad-hint" });
     this.paperTag = h("div", { class: "paper-tag hidden", "data-test": "paper-tag" });
     this.wrap = h("div", { class: "paper-wrap pen-cursor" }, h("div", { class: "paper-lines" }), this.stencil, this.ink, this.bubble, this.padHint, this.paperTag);
@@ -322,6 +332,7 @@ export class DrawPanel {
         : `Draw ${spec.wordWithArticle.replace(spec.word, `<span class="word">${spec.word}</span>`)}!`;
     this.titleJa.textContent = this.deps.japanese() ? (fr ? fr.ja : wr ? wr.ja : cw ? `${cw.ja}の ${spec.ja}を かこう！` : spec.promptJa ?? `「${spec.ja}」を かこう！`) : "";
     this.veil.classList.remove("hidden");
+    this.bubbleVisibility.start();
     const paper = spec.paper;
     this.wrap.style.background = paper ? paper.color : "";
     this.wrap.classList.toggle("tinted", !!paper);
@@ -393,7 +404,21 @@ export class DrawPanel {
     const spec = this.spec;
     if (!spec) return;
     const text = spec.free ? spec.free.say : spec.writing ? spec.writing.say : spec.colorWord ? `Draw a ${spec.colorWord.en} ${spec.word}!` : `Draw ${spec.wordWithArticle}!`;
-    void tts.speak(text, PEN_VOICE);
+    void guardAudioButton(this.listenBtn, audioKey(text, PEN_VOICE), () => tts.speak(text, PEN_VOICE));
+  }
+
+  /** Read the actual ink layer only when considering an idle return. */
+  private inkUnderBubble(): boolean {
+    const bubble = this.bubble.getBoundingClientRect();
+    const canvas = this.canvasRect;
+    const x = Math.max(0, Math.floor((bubble.left - canvas.left) * this.dpr));
+    const y = Math.max(0, Math.floor((bubble.top - canvas.top) * this.dpr));
+    const right = Math.min(this.ink.width, Math.ceil((bubble.right - canvas.left) * this.dpr));
+    const bottom = Math.min(this.ink.height, Math.ceil((bubble.bottom - canvas.top) * this.dpr));
+    if (right <= x || bottom <= y) return false;
+    const pixels = this.ink.getContext("2d")!.getImageData(x, y, right - x, bottom - y).data;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return true;
+    return false;
   }
 
   /** Wait for Finish or Close. */
@@ -459,6 +484,7 @@ export class DrawPanel {
         this.eraseLast = null;
         this.eraseSaved = false;
       }
+      this.bubbleVisibility.strokeEnd();
       if (!this.current) return;
       this.current = null;
       audio.scratchStop();
@@ -470,10 +496,16 @@ export class DrawPanel {
       audio.unlock();
       // A second finger (or a resting palm) never hijacks the line being drawn.
       if ((this.current || this.eraseLast) && !this.padMode && e.pointerId !== this.pointerId) return;
+      this.bubbleVisibility.strokeStart();
+      if (this.problem) {
+        this.problem = null;
+        this.drawStencil();
+      }
       this.pointerId = e.pointerId;
       const p = this.pos(e);
       if (this.fillMode) {
         this.tryFill(p);
+        this.bubbleVisibility.strokeEnd();
         return;
       }
       if (this.padMode) {
@@ -487,6 +519,12 @@ export class DrawPanel {
       start(p);
     });
     this.ink.addEventListener("pointermove", (e) => {
+      const proximityTime = performance.now();
+      if (proximityTime - this.lastProximityCheck >= 80) {
+        this.lastProximityCheck = proximityTime;
+        const r = this.bubble.getBoundingClientRect();
+        this.bubbleVisibility.input(e.clientX >= r.left - 48 && e.clientX <= r.right + 48 && e.clientY >= r.top - 48 && e.clientY <= r.bottom + 48);
+      }
       if (this.eraseLast && e.pointerId === this.pointerId) {
         this.eraseTo(this.pos(e));
         return;
@@ -802,11 +840,13 @@ export class DrawPanel {
 
   setBubble(en: string, ja: string, tone: "" | "yes" = "") {
     const show = this.deps.japanese() && ja;
-    this.bubble.className = "pen-bubble" + (tone ? " " + tone : "");
+    this.bubble.classList.toggle("yes", tone === "yes");
+    this.bubble.classList.remove("at-bottom");
     this.bubble.innerHTML = `<svg viewBox="0 0 40 40"><g transform="rotate(35 20 20)"><rect x="16" y="4" width="8" height="26" rx="3" fill="#3f51b5"/><rect x="16" y="8" width="8" height="3" fill="#f4c542"/><path d="M16 30 L24 30 L20 37Z" fill="#f4c542"/></g></svg><span>${en}${show ? `<span class="ja">${ja}</span>` : ""}</span>`;
     this.bubble.classList.remove("pop");
     void this.bubble.offsetWidth;
     this.bubble.classList.add("pop");
+    this.bubbleVisibility.show();
   }
 
   feedback(en: string, ja: string) {
@@ -857,7 +897,11 @@ export class DrawPanel {
       this.problem = this.spec.free.validate(drawing);
       this.drawStencil();
       if (this.problem) {
+        window.clearTimeout(this.guessTimer);
         this.feedback(this.problem.en, this.problem.ja);
+        const { height } = this.canvasRect;
+        this.bubble.classList.toggle("at-bottom", this.problem.at[1] < height / 2);
+        this.bubbleVisibility.show(true);
         void tts.speak(this.problem.en, PEN_VOICE);
         return;
       }
@@ -882,6 +926,8 @@ export class DrawPanel {
   }
 
   async leave(): Promise<void> {
+    this.bubbleVisibility.stop();
+    audioReplayGuard.clearPanel(this.panel);
     this.panel.classList.add("leaving");
     await new Promise((r) => window.setTimeout(r, 330));
     this.veil.classList.add("hidden");
@@ -890,6 +936,8 @@ export class DrawPanel {
   }
 
   hide() {
+    this.bubbleVisibility.stop();
+    audioReplayGuard.clearPanel(this.panel);
     this.veil.classList.add("hidden");
     window.clearTimeout(this.guessTimer);
     this.resolve = null;

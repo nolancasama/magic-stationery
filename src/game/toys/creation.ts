@@ -75,3 +75,21 @@ export async function createToy(g: Game, kind: ToyKind, drawing: DrawOutcome, de
     ball?.dispose();
   }
 }
+
+/** Show the finished toy passing from the player to the customer after the answer. */
+export async function handOverToy(g: Game, kind: ToyKind, design: Design, customer: NpcId) {
+  const toy = cutout(toyPicture(kind, design), kind === "car" ? 0.42 : 0.55);
+  toy.mesh.name = `toy-handover-${kind}`;
+  const start = g.player.position.clone().add(new THREE.Vector3(0, 1.1, 0));
+  const end = g.cast[customer].position.clone().add(new THREE.Vector3(0, 1.1, 0));
+  toy.mesh.position.copy(start);
+  g.toys.scene.add(toy.mesh);
+  try {
+    await animate(0.65, (progress) => {
+      toy.mesh.position.lerpVectors(start, end, ease.out(progress));
+      toy.mesh.position.y += arc(progress) * 0.16;
+    });
+  } finally {
+    toy.dispose();
+  }
+}

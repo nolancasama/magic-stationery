@@ -15,7 +15,7 @@ import { animate, wait } from "../../world/tween.ts";
 import type { DrawOutcome, Game, NpcId } from "../game.ts";
 import { MAX_DESIGNS, TOY_KINDS, toyUnits, type CreatedToyDesign, type Design, type ToyKind } from "../save.ts";
 import { playCar } from "../toys/car.ts";
-import { createToy } from "../toys/creation.ts";
+import { createToy, handOverToy } from "../toys/creation.ts";
 import { withFreeDesign } from "../toys/designs.ts";
 import { shopState } from "../toys/harness.ts";
 import { playKendama } from "../toys/kendama.ts";
@@ -355,8 +355,10 @@ async function serve(g: Game, kind: ToyKind) {
       ? ["I win!", "かった！"]
       : ["Good race!", "いい レースだったね！"]);
     if (kind === "kendama") await g.say("player", "I did it!", "できた！");
-    await sayAnswer(g, who, "hereYouAre", ["Give the toy to the customer.", "おもちゃを わたそう。"], "わたすときは「Here you are.」");
+    await g.ask({ kind: "command", options: ["hereYouAre"], model: true,
+      help: "わたすときは「Here you are.」（はい、どうぞ！）" });
     g.player.emote("give", 1);
+    await handOverToy(g, kind, design, who);
     const animal = kind === "plush" ? speciesName(design.species) : undefined;
     await g.say(who, animal ? `Thank you! I love my ${animal.en}!` : "Thank you!",
       animal ? `ありがとう！ この ${animal.ja}、だいすき！` : "ありがとう！");

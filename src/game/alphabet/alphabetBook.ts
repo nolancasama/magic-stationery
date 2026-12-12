@@ -14,6 +14,7 @@ import { judge, judgeWord, POLICY, type Verdict } from "../../recognition/policy
 import { hasMinimumInk } from "../../recognition/strokes.ts";
 import type { TargetId } from "../../recognition/vocab.ts";
 import { alphabetPhraseId } from "../../speech/phrases.ts";
+import { audioKey, guardAudioButton } from "../../speech/audioGuard.ts";
 import { tts } from "../../speech/tts.ts";
 import { h } from "../../ui/dom.ts";
 import { bookstoreLayout, type BookstoreArea } from "../../world/areas/bookstore.ts";
@@ -90,9 +91,9 @@ function pageCanvas(page: PictureBookPage, width = 300) {
   return canvas;
 }
 
-function speaker(test: string, label: string, onClick: () => void) {
+function speaker(test: string, label: string, key: string, onClick: () => Promise<void>) {
   const button = h("button", { type: "button", class: "abc-speaker", "data-test": test, "aria-label": `Listen: ${label}` }, "🔊 ", label);
-  button.addEventListener("click", () => { audio.click(); onClick(); });
+  button.addEventListener("click", () => { audio.click(); void guardAudioButton(button, key, onClick); });
   return button;
 }
 
@@ -113,13 +114,13 @@ async function saySound(g: Game, letter: AlphabetLetter, clip?: Promise<HTMLAudi
 function letterCard(g: Game, letter: AlphabetLetter): Promise<WordPictureChoice | null> {
   phase = "card";
   const clip = loadPhonics(letter.soundAudio);
-  const sound = speaker("abc-sound", `/${letter.lower}/`, () => void saySound(g, letter, clip));
+  const sound = speaker("abc-sound", `/${letter.lower}/`, `phonics:${letter.soundAudio}`, () => saySound(g, letter, clip));
   sound.hidden = true;
   void clip.then((ready) => { sound.hidden = !ready; });
   const choices = h("div", { class: "abc-choices" });
   const dialog = h("dialog", { class: "toy-menu abc-card", "data-test": `abc-card-${letter.id}` },
     h("div", { class: "abc-letter", "aria-label": `${letter.upper} ${letter.lower}` }, letter.upper, " ", letter.lower),
-    h("div", { class: "abc-sounds" }, speaker("abc-name", letter.upper, () => void sayName(g, letter)), sound),
+    h("div", { class: "abc-sounds" }, speaker("abc-name", letter.upper, audioKey(letter.upper), () => sayName(g, letter)), sound),
     h("h2", {}, "Choose a word!", h("span", { class: "ja" }, "ことばを えらぼう！")),
     choices);
   return new Promise((resolve) => {
@@ -128,7 +129,7 @@ function letterCard(g: Game, letter: AlphabetLetter): Promise<WordPictureChoice 
       const pick = h("button", { type: "button", class: "abc-choice", "data-test": `abc-word-${choice.word}` },
         h("span", { class: "abc-picture", "aria-hidden": "true" }, choice.picture), highlighted(choice), h("span", { class: "ja" }, choice.ja));
       pick.addEventListener("click", () => { audio.click(); finish(choice); });
-      choices.append(h("div", { class: "abc-choice-card" }, pick, speaker(`abc-say-${choice.word}`, choice.word, () => void sayWord(g, choice.word))));
+      choices.append(h("div", { class: "abc-choice-card" }, pick, speaker(`abc-say-${choice.word}`, choice.word, audioKey(choice.word), () => sayWord(g, choice.word))));
     }
     const stop = h("button", { type: "button", class: "toy-menu-done", "data-test": "abc-stop" }, "Stop for now", h("span", { class: "ja" }, "きょうは おわり"));
     stop.addEventListener("click", () => { audio.click(); finish(null); });
@@ -138,7 +139,10 @@ function letterCard(g: Game, letter: AlphabetLetter): Promise<WordPictureChoice 
     g.ui.append(dialog);
     dialog.showModal();
     // Letter name, then its sound: once on opening, again from the buttons.
-    void (async () => { await sayName(g, letter); await saySound(g, letter, clip); })();
+    void (async () => {
+      await guardAudioButton(undefined, audioKey(letter.upper), () => sayName(g, letter));
+      await guardAudioButton(undefined, `phonics:${letter.soundAudio}`, () => saySound(g, letter, clip));
+    })();
   });
 }
 
@@ -217,10 +221,10 @@ function browseControls(g: Game, volume: AlphabetVolume) {
     if (!entry) return null;
     const { letter, page } = entry;
     return h("div", { class: "abc-browse-buttons" },
-      speaker("abc-browse-name", letter.upper, () => void sayName(g, letter)),
-      speaker("abc-browse-sound", `/${letter.lower}/`, () => void saySound(g, letter)),
-      speaker("abc-browse-word", page.word, () => void sayWord(g, page.word)),
-      speaker("abc-browse-sentence", "Sentence", () => void saySentence(g, page.sentence)));
+      speaker("abc-browse-name", letter.upper, audioKey(letter.upper), () => sayName(g, letter)),
+      speaker("abc-browse-sound", `/${letter.lower}/`, `phonics:${letter.soundAudio}`, () => saySound(g, letter)),
+      speaker("abc-browse-word", page.word, audioKey(page.word), () => sayWord(g, page.word)),
+      speaker("abc-browse-sentence", "Sentence", audioKey(page.sentence), () => saySentence(g, page.sentence)));
   };
 }
 
