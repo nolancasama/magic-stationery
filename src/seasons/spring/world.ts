@@ -388,7 +388,10 @@ export class SpringScenery implements SpringWorld {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
     if (!this.grove || this.grove.shape !== shape) {
       this.grove?.dispose();
-      this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength);
+      // Sakura come after the bridge: only the real crossing is kept clear, so the avenue lines both banks.
+      const site = this.bridge?.site;
+      this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength,
+        site ? [site.community, site.farm, site.centre] : null);
       this.host.root.add(this.grove.root);
       this.picnic?.root.removeFromParent();
       this.picnic?.dispose();
