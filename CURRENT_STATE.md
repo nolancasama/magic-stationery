@@ -5,9 +5,22 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-13 Four Seasons summer: lake, matsuri, fireworks (debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Four Seasons summer: lake, matsuri, fireworks 2026-12-13 (DESIGN_DECISIONS "Plan review: Four Seasons summer — lake, matsuri, fireworks" + its implementation/acceptance subsections)
+Still debug-only; `ms.save.v1` read-only. Branch `fs7`: Claude built the world (frozen `summer/api.ts`), Codex built the story chain and the yukata designer through the router; Claude reviewed, integrated and did acceptance.
+- **Story** (`stories/summer/`, stages arrival → lake → swim → festival → yukata → food → stalls → fireworks → evening → matsuri → finale → complete): Ren asks for a lake; the child paints it in landscape mode (`summer/landscapeLake.ts`, fitted by `lake.ts`, saved as `geography.lake` RLE); swimming with a drawn ring; Haru's festival; yukata designer (`yukataDesigner.ts`, worn via `yukataWear.ts`); "What food do you like?" sets stall 1 (recognised drawing), stall 2 is any drawn food, stall 3 reuses spring food; 1–3 free firework drawings; evening blend (`gen/timeOfDay.ts presetFor`), matsuri free play with stall shopping; finale (crowd placed behind a fade, close faces → crowd and sky → pull-back panorama, ~14 launches) then "Autumn stories are coming soon!". Daytime residents wear Graphic Shop shirts from the original save.
+- **World** (`summer/world.ts`): carved lake with shallows, ripples, reeds and stones, firework reflections (`water.ts`); stalls with signs and food (`festival.ts`), lanterns with halos, ground light pools and warm frames at night; drawn fireworks (`fireworks.ts`, one Points draw per burst, spray, synthesised sound); bridge deck arch (`spring/deck.ts`); walkable bounds extended to x 36 and the east hill flattened.
+- **Evidence:** `scripts/summer-shots.mjs <dir> preset=scenery|landscape|finale` (finale plays the real story from the matsuri stage at speed 1). Frames judged in `.ai/fs7-shots/`, `.ai/fs7-finale/` (local).
+- **Draw calls (A18 Pro):** lake views 24–47, night festival follow 72, matsuri with every resident 111, finale panorama ~108, sky shots ~30.
+- **Verified** (MacBook, Apple A18 Pro ANGLE Metal): typecheck; unit tests 1197; yukata.spec 1/1; seasons.spec summer chain + mid-matsuri reload 2/2 (real lake painting and real designer); Tier 1 (2 workers, 20.9 min) 87/91. The 4 failures:
+  - afterTalk "far away" and bike "Hana's town ride": known load intermittents.
+  - seasons "teacher settings": passed alone.
+  - seasons spring chain: farmer's request tap missed about 1 run in 2, because the farmer walks between the star read and the tap. The spec helper now confirms the talk started and taps again.
+  - After that fix: seasons.spec 10/10 (9.6 min, 1 worker).
+- **Not verified:** Chromebook frame cost (matsuri 111 calls; the lake shader; firework bursts); painting a lake with a finger; real children's firework drawings (only fixtures); the lake fill animation was only seen in posed frames.
 
 ## Spring refinements, landscape creation and the move to summer 2026-12-13 (DESIGN_DECISIONS "Plan review: spring refinements, landscape creation and the move to summer") — live on main
 Four Seasons is still debug-only, and `ms.save.v1` is only read. This is the user's 40-section plan, accepted with changes. Codex built the UI, house and story slices through the router. Claude built landscape mode, the visuals and the merges, and is doing acceptance. Commits on `fs6`: 4e4bf2e (UI), a1c04de (landscape), f1ed354 (story), b48fee5 (visuals) plus merges.
@@ -743,6 +756,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Summer 2026-12-13: Codex slices "summer story chain" (chain 43e078f7…) and "yukata designer" (chain 5057dd14…) reviewed, accepted (outcomes recorded) and merged into `fs7`. Claude changed the finale gather and the camera after acceptance. Nothing in flight. Worktrees `../ms-fs7-story`, `../ms-fs7-yukata` can be removed.
 - Spring refinements 2026-12-13: the Codex slices UI, house and story were reviewed, accepted (outcomes recorded) and merged. The approach fix was done by Claude after Codex hit its usage limit during the read-only diagnosis (the limit resets around 01:47). Nothing in flight. Worktrees `../ms-fs6-{ui,house,story}` can be removed (their `node_modules` are APFS clones).
 - Spring redesign 2026-12-12: Codex slices "spring story chain" (chain 026e6ff7…) and "eating minigame" were
   reviewed, merged into `fs5` and accepted after browser acceptance. Worktrees `../ms-fs5-story`, `../ms-fs5-game`
@@ -768,6 +782,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-13) Summer on a Chromebook: paint the lake with a finger, watch the matsuri with every resident (111 draw calls on the A18 Pro) and the fireworks finale for frame rate; draw real fireworks. Follow-ups: batch resident meshes if the matsuri is slow; autumn stories.
 - (2026-12-13) Judge frames of 1/2/3-floor houses and of the bus passengers getting off. Then, on a Chromebook: paint a river and draw a bridge with a finger, watch the finale and the time-lapse for frame rate, and check the 3-floor house.
 - (2026-12-12) Four Seasons spring on a Chromebook: watch the bus-stop panorama with every resident (118 draw calls on
   the A18 Pro); draw a river and a bridge with a finger; play the picnic game by touch. Follow-ups: winter sakura

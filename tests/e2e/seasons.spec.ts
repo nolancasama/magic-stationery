@@ -119,7 +119,21 @@ async function placePlayer(page: Page, at: { x: number; z: number }) {
   await settledCamera(page);
 }
 
+/**
+ * Taps a resident's request star and confirms the activity started (input locked). A resident on a routine
+ * can walk between the star read and the tap, so the tap lands on the ground (2026-12-13: the farmer at the
+ * strawberries turn, about 1 run in 2); then the player is placed again and the star tapped again, as a child would.
+ */
 async function clickRequest(page: Page, storyId: "spring" | "summer", stage: string, marker: string) {
+  for (let attempt = 1; ; attempt++) {
+    await tapRequest(page, storyId, stage, marker);
+    const started = await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked),
+      { timeout: 6000 }).toBe(true).then(() => true, () => false);
+    if (started || attempt === 3) return;
+  }
+}
+
+async function tapRequest(page: Page, storyId: "spring" | "summer", stage: string, marker: string) {
   await idle(page);
   const story = storyId === "spring" ? spring : summer;
   await expect.poll(() => story(page), ready(`${storyId} reaches ${stage} with ${marker}'s request`)).toMatchObject({ stage, marker });

@@ -2321,3 +2321,20 @@ No clothing store, no autumn. Frozen interface: `src/seasons/summer/api.ts` (`Su
   two free attempts and guided choices as spring. The third stall reads the spring picnic art.
 - Matsuri life ticks about four times a second and keeps at most four shopping trips in progress. The finale
   samples its camera paths once, keeps at most four launches in flight and returns to daytime festival free play.
+
+### Summer acceptance changes (Claude, 2026-12-13)
+
+- **Finale start:** the crowd is placed at the shore viewing spots behind a short fade, not walked there.
+  - Why: with everyone walking, the fireworks waited about 20 s on the festival view.
+  - A spot inside an obstacle still falls back to walking.
+- **Fireworks sit lower and farther away**, at 7 m (±1.5 m) beyond the lake's far shore, instead of 13.5 m over the water.
+  - Why: the town camera's 38° lens cannot hold faces, the lake and bursts that are 12 m away and 13.5 m up in one frame.
+  - The crowd-to-sky shot is now low (1.6 m) at the east end of the shore, tilted about 9° up. The heads and the lake form the bottom band; the bursts fill the top.
+  - Rejected: widening the camera FOV for the scene. It is engine-global and would change every other view.
+- **Launch side** now comes from the index hash.
+  - Why: the finale passes fractional indexes, so `index % 2` sent every burst to one side.
+- **Night readability:**
+  - lanterns at each stall's front corners;
+  - additive light pools on the ground;
+  - a faint warm glow on the stall frames, driven by `litUniform`.
+- **Fireworks:** 220 shape points, larger sparks, and 70 outward spray sparks that fade and fall faster than the drawn shape. Still one Points draw per burst.
