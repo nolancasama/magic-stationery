@@ -133,7 +133,7 @@ describe("Kai's winter mountain and snow wishes", () => {
     expect(f.ctx.requestWeather).not.toHaveBeenCalled();
     expect(f.ctx.cinematic).not.toHaveBeenCalled();
     expect(f.ctx.complete).not.toHaveBeenCalled();
-    expect(f.ctx.say).not.toHaveBeenCalled();
+    expect(f.ctx.say).toHaveBeenCalledWith("guest:kai", "The ski area is coming soon!", "スキーじょうは もうすぐ できるよ！");
   });
 
   it("registers Kai only for December to February with a hat and a request marker", () => {

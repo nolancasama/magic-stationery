@@ -49,7 +49,7 @@ export interface DrawSpec {
   writing?: { title: string; ja: string; say: string };
   /**
    * Free drawing (2026-12-02: toy store and graphics shop designs): anything is accepted, the pen
-   * never guesses, Finish is always ready. `base` is already on the paper and stays (Undo and Clear
+   * only guesses when requested, Finish is always ready. `base` is already on the paper and stays (Undo and Clear
    * leave it): a customer's recognised picture, with decorations added around it.
    */
   free?: FreeDrawing;
@@ -71,6 +71,7 @@ export interface FreeDrawing {
   title: string;
   ja: string;
   say: string;
+  guess?: (drawing: Drawing) => Guess | null;
   base?: Drawing;
   editableBase?: boolean;
   /** Fit the (locked) base into this part of the paper (fractions of width / height). */
@@ -95,6 +96,8 @@ export interface DrawingProblem {
 export interface Guess {
   text: string;
   isTarget: boolean;
+  message?: string;
+  ja?: string;
 }
 
 export type DrawEvent = { kind: "finish" | "assist"; drawing: Drawing; rect: DOMRect } | { kind: "cancel" };
@@ -870,14 +873,15 @@ export class DrawPanel {
   }
 
   private runGuess(pause: boolean) {
-    if (!this.spec || this.spec.free || !this.strokes.length) return;
-    const g = this.deps.guess(this.drawing);
-    this.finishBtn.classList.toggle("ready", !!g?.isTarget);
+    if (!this.spec || !this.strokes.length) return;
+    const free = this.spec.free;
+    const g = free ? free.guess?.(this.drawing) : this.deps.guess(this.drawing);
+    if (!free) this.finishBtn.classList.toggle("ready", !!g?.isTarget);
     if (!g) return;
-    const text = g.isTarget ? `I know! It's ${g.text}!` : `Is it ${g.text}?`;
+    const text = g.message ?? (g.isTarget ? `I know! It's ${g.text}!` : `Is it ${g.text}?`);
     if (text === this.lastGuessText) return;
     this.lastGuessText = text;
-    this.setBubble(text, g.isTarget ? "わかった！ ✨ を おしてね！" : "", g.isTarget ? "yes" : "");
+    this.setBubble(text, g.ja ?? (g.isTarget ? "わかった！ ✨ を おしてね！" : ""), g.isTarget ? "yes" : "");
     const now = performance.now();
     if (pause && now - this.lastSpoken > 2500) {
       this.lastSpoken = now;
