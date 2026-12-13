@@ -22,7 +22,7 @@ import { animate, ease, wait } from "../world/tween.ts";
 import { CalendarRobot } from "./cal.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
-import { ARRIVAL, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
 import { allowedTravelSeasons, firstVisitMonth, isTeacherOverride, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
@@ -83,7 +83,8 @@ export class SeasonsExpansion {
   private defaultDrawCalls: number | null = null;
   private readonly sparkle = new TownSparkles();
   private readonly pill = h("div", { class: "seasons-pill passthrough", "data-test": "seasons-hud", hidden: true });
-  private readonly returnPoint = new THREE.Vector3(BUS_SIGN.x, 1.46, BUS_SIGN.z + 0.053);
+  private readonly returnPoint = new THREE.Vector3(BUS_SIGN.x, 2.3, BUS_SIGN.z);
+  private readonly arrivalMotion = { phase: "idle", busX: null as number | null, door: 0 };
   private stories: StoryEngine | null = null;
   private unregisterCal: (() => void) | null = null;
   private readonly requests = new TownSparkles<string>();
@@ -524,6 +525,12 @@ export class SeasonsExpansion {
 
   private async enterSecondTown(bus: DrawnBus | null, byBus: boolean, journey?: SeasonsTravel, reset = false) {
     const { g } = this;
+    const poseArrival = (x: number, door: number) => {
+      bus?.pose(x, ARRIVAL_BUS.z, door, this.arrivalMotion.busX === null ? 0 : this.arrivalMotion.busX - x);
+      this.arrivalMotion.busX = x;
+      this.arrivalMotion.door = door;
+    };
+    Object.assign(this.arrivalMotion, { phase: "fade", busX: null, door: 0 });
     const needsLesson = !(this.save.calendarLessonDone ?? this.save.visited);
     if (!this.save.visited) {
       const startingMonth = firstVisitMonth(this.save.month, this.save.teacher);
@@ -541,13 +548,14 @@ export class SeasonsExpansion {
       this.tracks = new SnowTracks(town.scene);
       this.cal = new CalendarRobot(this.save.month);
       town.scene.add(this.cal.root, g.player.root);
-      g.player.root.visible = true;
+      g.player.root.visible = !bus;
       g.player.place(ARRIVAL.x, ARRIVAL.z, ARRIVAL.heading);
       g.player.collide = (x, z, r) => town.nav.collides(x, z, r);
       g.player.router = (ax, az, x, z) => town.nav.route(ax, az, x, z);
       g.player.speed = 3.3;
       g.engine.setScene(town.scene);
-      g.focus(this.restingView(), true);
+      this.atBusStop = true;
+      g.focus(PANORAMA_VIEW, true);
       g.hud.setVisible(true);
       g.hud.townBtn.title = "Return by bus";
       g.hud.townBtn.setAttribute("aria-label", "Return by bus");
@@ -572,26 +580,58 @@ export class SeasonsExpansion {
       });
       if (bus) {
         town.scene.add(bus.root);
-        this.park({ bus, ...ARRIVAL_BUS });
+        const body = busFootprint(bus.fit, ARRIVAL_BUS.x, ARRIVAL_BUS.z);
+        const right = arrivalRoadRightEdge(Math.max(1366 / 768, g.engine.camera.aspect), g.engine.camera.fov);
+        poseArrival(right + (ARRIVAL_BUS.x - body.minX) + 1.5, 0);
+        bus.root.visible = true;
       }
       this.save.visited = true;
       if (byBus) this.save.firstJourneyDone = true;
       this.persist();
       this.updateObjective();
     });
-    // Give the arrival view time to open around Cal and the child's bus.
-    await wait(1.5);
     if (bus) {
-      await animate(0.68, (t) => bus.pose(ARRIVAL_BUS.x, ARRIVAL_BUS.z, 1 - t, 0));
-      let last = ARRIVAL_BUS.x;
+      this.arrivalMotion.phase = "approach";
+      const start = this.arrivalMotion.busX!;
+      await animate(3.8, (t) => poseArrival(ARRIVAL_BUS.x + (start - ARRIVAL_BUS.x) * (1 - ease.out(t)), 0));
+      this.arrivalMotion.phase = "opening";
+      await animate(0.68, (t) => poseArrival(ARRIVAL_BUS.x, ease.inOut(t)));
+      this.arrivalMotion.phase = "exiting";
+      const { player } = g;
+      const door = bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2));
+      const heading = bus.root.rotation.y;
+      const path = springBusExitPath(door, heading, bus.fit.door.w, player.radius, 0);
+      const speed = player.speed, drive = player.driveCollide;
+      player.stop();
+      player.drive.set(0, 0);
+      player.place(path.inside.x, path.inside.z, heading);
+      player.position.y = door.y;
+      player.speed = 1.5;
+      player.tuckArms = true;
+      player.driveCollide = () => false;
+      const stopHeight = g.engine.onUpdate(() => {
+        player.position.y = path.heightAt(player.position.x, player.position.z);
+      });
+      player.root.visible = true;
+      try { await player.walkTo(path.clear.x, path.clear.z); }
+      finally {
+        stopHeight();
+        player.position.y = 0;
+        player.speed = speed;
+        player.tuckArms = false;
+        player.driveCollide = drive;
+      }
+      this.arrivalMotion.phase = "closing";
+      await animate(0.68, (t) => poseArrival(ARRIVAL_BUS.x, 1 - ease.inOut(t)));
+      this.arrivalMotion.phase = "departure";
       await animate(1.4, (t) => {
         const x = ARRIVAL_BUS.x - 9 * t * t;
-        bus.pose(x, ARRIVAL_BUS.z, 0, last - x);
-        last = x;
+        poseArrival(x, 0);
       });
       bus.root.visible = false;
       bus.root.removeFromParent();
-    }
+    } else await wait(1.5); // No-bus debug visit keeps the opening panorama pause.
+    this.arrivalMotion.phase = "complete";
     this.stage = "town";
     if (needsLesson) {
       await this.talkToCal(true);
@@ -1092,6 +1132,7 @@ export class SeasonsExpansion {
     const springData = springProgress?.data;
     return {
       stage: this.stage, prompt: this.prompt, travelProgress: this.travelProgress,
+      arrivalMotion: { ...this.arrivalMotion },
       star: star && !this.active && this.g.seasonsBusReady ? project(star.position) : null,
       stop: this.town && this.canInteract ? project(this.returnPoint) : null,
       cal: this.cal && this.canInteract ? project(this.cal.root.position.clone().setY(1.2)) : null,

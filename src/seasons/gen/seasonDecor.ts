@@ -6,13 +6,15 @@ import type { SceneAssets } from "../scenery.ts";
 import { avenuePlacements } from "../stories/hanamiGeometry.ts";
 import { seasonPalette, type Season } from "./season.ts";
 import { applySnowCover, snowUniform } from "./snowCover.ts";
+import { picnicLawn } from "../spring/land.ts";
+import { RESERVES } from "../layout.ts";
 
 type Uniform = { value: number };
 type Plant = { x: number; z: number; height: number; grove: number; kind: "tree" | "shrub" | "evergreen" };
 
 // Groves sit beyond the playable plots and leave the roads, river and building approaches open.
 // 2026-12-12 spring layout: groves at the edges of the countryside and flanking the river's valley entrance.
-const PLANTS: readonly Plant[] = [
+const PLANTS: readonly Plant[] = ([
   { x: -23.2, z: -21.2, height: 2.9, grove: 0, kind: "tree" },
   { x: -20.6, z: -22.6, height: 2.3, grove: 0, kind: "evergreen" },
   { x: -21.8, z: -19.8, height: 0.6, grove: 0, kind: "shrub" },
@@ -33,7 +35,12 @@ const PLANTS: readonly Plant[] = [
   { x: -16.6, z: 12.5, height: 0.63, grove: 3, kind: "shrub" },
   { x: 9, z: 12, height: 2.3, grove: 1, kind: "tree" },
   { x: 15.5, z: 11.6, height: 0.6, grove: 1, kind: "shrub" },
-];
+] satisfies Plant[]).filter(({ x, z, height }) => {
+  const reach = height * 0.45;
+  const valley = RESERVES.valley;
+  return !picnicLawn(x, z, reach) && !(x > valley.minX - reach && x < valley.maxX + reach &&
+    z > valley.minZ - reach && z < valley.maxZ + reach);
+});
 
 function noise(index: number, channel: number) {
   const n = Math.sin(index * 127.1 + channel * 311.7) * 43758.5453;
@@ -176,6 +183,7 @@ export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime:
     scatter.count = 0;
     if (!spring && season !== "autumn") return;
     function place(x: number, z: number, scale: number) {
+      if (picnicLawn(x, z, scale)) return;
       const i = scatter.count++;
       transform.position.set(x, 0.058 + noise(i, 4) * 0.012, z);
       transform.rotation.y = noise(i, 5) * Math.PI * 2;
