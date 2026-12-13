@@ -198,9 +198,9 @@ export const summer: Story = {
       case "matsuri":
         await ctx.say(ren, "Let's watch the fireworks!", "はなびを みよう！");
         advance(ctx, stage);
-        await summerFinale(ctx, () => life.gatherForFireworks());
+        await summerFinale(ctx, () => life.gatherForFireworks(true));
         break;
-      case "finale": await summerFinale(ctx, () => life.gatherForFireworks()); break;
+      case "finale": await summerFinale(ctx, () => life.gatherForFireworks(true)); break;
     }
   },
   update: (ctx, dt) => lives.get(ctx)?.update(dt),

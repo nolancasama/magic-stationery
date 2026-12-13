@@ -148,7 +148,7 @@ describe("summer checkpoints", () => {
     expect(world.launchFirework).toHaveBeenCalledWith(save.creations[fireworkKey(1)], expect.objectContaining({ scale: expect.any(Number) }));
     expect(camera.clean).toHaveBeenCalledWith(true);
     expect(camera.set).toHaveBeenLastCalledWith(expect.objectContaining({ pos: new Vector3(1, 0, 0) }), true);
-    expect(cover.fade.mock.calls).toEqual([[true], [false]]);
+    expect(cover.fade.mock.calls).toEqual([[true], [false], [true], [false]]);
     expect(person.lookTarget).toBeNull();
     expect(say).toHaveBeenCalledWith("guest:house-lot-2", "Autumn stories are coming soon!", expect.any(String));
     expect(save.stories.summer).toMatchObject({ stage: "complete", done: true });

@@ -205,6 +205,40 @@ async function drawRiver(page: Page) {
 }
 
 /**
+ * The lake: one wide-brush outline loop east of the farm with a real pointer drag (the fit fills it),
+ * Done previews the fitted lake on the land, then "Make the lake!" accepts it.
+ */
+async function paintLake(page: Page) {
+  const mode = page.locator("[data-test=landscape-lake]");
+  await expect(mode, ready("the lake landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
+  const loop = Array.from({ length: 41 }, (_, i) => {
+    const a = i / 40 * Math.PI * 2;
+    return [27.5 + Math.cos(a) * (5.5 + Math.sin(a * 3)), -16.8 + Math.sin(a) * 4.4] as const;
+  });
+  await drag(page, loop, 3);
+  await page.locator("[data-test=landscape-done]").click();
+  await expect(page.locator("[data-test=landscape-ok]"), ready("the painted lake fits and is previewed").message).toBeVisible();
+  await page.locator("[data-test=landscape-ok]").click();
+  await expect(mode, ready("landscape mode closes after the lake is accepted").message).toBeHidden({ timeout: READY_TIMEOUT });
+}
+
+/** The yukata designer: a cloth colour, two stamps on the template, Done. */
+async function designYukata(page: Page) {
+  const dialog = page.locator("[data-test=yukata-designer]");
+  const canvas = dialog.locator("[data-test=yukata-canvas]");
+  await expect(canvas, ready("the yukata designer is open").message).toBeVisible({ timeout: READY_TIMEOUT });
+  const box = (await canvas.boundingBox())!;
+  await dialog.locator("[data-test=yukata-cloth-pink]").click();
+  for (const [motif, x, y] of [["star", 240, 175], ["flower", 375, 160]] as const) {
+    await dialog.locator(`[data-test=yukata-stamp-${motif}]`).click();
+    await page.mouse.click(box.x + x * box.width / 480, box.y + y * box.height / 600);
+  }
+  await expect(dialog).toHaveAttribute("data-paint-groups", "2");
+  await dialog.locator("[data-test=yukata-done]").click();
+  await expect(dialog).toHaveCount(0);
+}
+
+/**
  * The bridge: keep the offered crossing (Build here), then draw the deck top-down over it: an outline,
  * planks and two rails, in the deck frame the chosen site publishes (data-s on the canvas).
  */
@@ -1200,7 +1234,7 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
   await clickSummerRequest(page, "arrival", REN);
   for (const line of ["It's hot!", "I want to swim.", "I want a lake."]) await nextLine(page, line);
   await answerQuestion(page, "Can you make a lake?", "Let's make a lake!");
-  // The interim drawLake() accepts immediately. Integration will paint and accept the landscape here.
+  await paintLake(page);
   await answerQuestion(page, "What's this?", "It's a lake.");
   await nextLine(page, "A lake! Let's go swimming!");
   await idle(page);
@@ -1220,7 +1254,7 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
   await clickSummerRequest(page, "yukata", EMI);
   await nextLine(page, "I want a yukata.");
   await nextLine(page, "Can you make a yukata?");
-  // The interim designYukata() supplies art synchronously. Integration will use the designer here.
+  await designYukata(page);
   await nextLine(page, "Thank you! I like my yukata!");
   await idle(page);
   expect(await summerWorld(page)).toMatchObject({ yukata: 1 });

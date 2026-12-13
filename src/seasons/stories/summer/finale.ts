@@ -40,9 +40,12 @@ export async function summerFinale(ctx: StoryContext, gather: () => Promise<Char
   const world = ctx.town.summer;
   const art = fireworkArt(ctx.save);
   try {
+    // A short fade covers everyone taking their places on the shore, so the show starts at once.
+    await cover.fade(true);
     await ctx.scene(async (camera) => {
       camera.set(world.views.festival);
       const people = await gather();
+      await cover.fade(false);
       const sky = world.fireworkSky;
       const look = new Vector3(sky.x, sky.y, sky.z);
       const actors = people.map((person, i) => {

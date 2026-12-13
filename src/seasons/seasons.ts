@@ -35,6 +35,7 @@ import { ARRIVING_RESIDENTS, EMI, FARMER, springResidentState, springSceneryStat
 import { automaticSpringStage, springStage } from "./stories/spring/progress.ts";
 import { KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
 import { seedSummerStage } from "./testArt.ts";
+import { designYukata } from "./summer/yukataDesigner.ts";
 import { reachableSpot, restoreSpringWorld, routeReaches, walkTo } from "./stories/spring/world.ts";
 import type { SceneCamera, WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
@@ -1083,7 +1084,6 @@ export class SeasonsExpansion {
 
   async debugDesignYukata() {
     if (new URLSearchParams(window.location.search).get("debug") !== "1") return null;
-    const { designYukata } = await import("./summer/yukataDesigner.ts");
     return designYukata(this.g);
   }
 

@@ -14,14 +14,14 @@ import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
 import { repaintPaths } from "../gen/ground.ts";
 import { eveningBlend } from "../gen/timeOfDay.ts";
-import { FARM, FESTIVAL_ZONE, LAKE_ZONE } from "../layout.ts";
+import { BOUNDS, FARM, FESTIVAL_ZONE, LAKE_ZONE } from "../layout.ts";
 import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
 import { PATHS, type Path } from "../spring/land.ts";
 import type { TownWeather } from "../weather.ts";
 import type { FireworkOptions, FireworkViews, LakeParams, Seat, StallItem, SummerSpots, SummerViews, SummerWorld, XZ, YukataDesign } from "./api.ts";
 import { fallbackFood, Lanterns, Stalls } from "./festival.ts";
-import { FESTIVAL_ENTRY, festivalSeats, STALLS, stallCapsule, stallFront, stallKeeper } from "./festivalPlan.ts";
+import { FESTIVAL_ENTRY, festivalSeats, LANTERN_POLES, STALLS, stallCapsule, stallFront, stallKeeper } from "./festivalPlan.ts";
 import { Fireworks } from "./fireworks.ts";
 import { decodeLake, defaultLakeParams, lakeSeats, shoreRing, type LakeMask } from "./lake.ts";
 import { drawLakeOnLand } from "./landscapeLake.ts";
@@ -230,9 +230,10 @@ export class SummerScenery implements SummerWorld {
   // ───────────── fireworks ─────────────
   get fireworkSky() {
     const m = this.mask;
-    if (!m) return { x: 27.5, y: 13.5, z: -19 };
+    if (!m) return { x: 27.5, y: 7, z: -24 };
+    // Low over the far shore: far enough from the crowd that one camera holds faces, the lake and the bursts.
     const c = m.centroid(), b = m.bounds();
-    return { x: c.x, y: 13.5, z: Math.min(c.z - 1.5, b.minZ + 2.5) - 3 };
+    return { x: c.x, y: 7, z: Math.min(c.z - 3, b.minZ - 2.5) };
   }
 
   launchFirework(art: Art, options: FireworkOptions = {}) {
@@ -240,10 +241,11 @@ export class SummerScenery implements SummerWorld {
     const index = options.index ?? 0;
     // A fixed spread of launch points along the far shore and burst heights, picked by `index`.
     const k = (Math.sin(index * 12.9898 + 1.7) * 43758.5453) % 1;
-    const spread = Math.abs(k), side = index % 2 ? 1 : -1;
+    // The side comes from the hash too: callers pass fractional indexes, so `index % 2` would put them all on one side.
+    const spread = Math.abs(k), side = k >= 0 ? 1 : -1;
     const dx = options.at ? options.at.x - sky.x : side * (1 + spread * 6.5);
     const launch = options.at ? v(options.at.x, 0, options.at.z) : v(sky.x + dx, LAKE_Y, sky.z + 1.5);
-    const burst = v(launch.x + (spread - 0.5) * 1.2, sky.y + (spread - 0.5) * 4, launch.z - 0.5);
+    const burst = v(launch.x + (spread - 0.5) * 1.2, sky.y + (spread - 0.5) * 3, launch.z - 0.5);
     this.launched++;
     return this.fireworks.launch(art, launch, burst, options.scale ?? 1);
   }
@@ -258,18 +260,22 @@ export class SummerScenery implements SummerWorld {
     const sky = this.fireworkSky, c = this.crowdCentre();
     // Close: from the water's edge looking back at the faces, lanterns and stalls behind them.
     const crowd0: View = { pos: v(c.x + 0.8, 1.35, c.z - 2.7), look: v(c.x, 1.2, c.z + 0.3) };
-    // Then over their heads to behind them, looking up at the sky over the lake.
-    const crowd1: View = { pos: v(c.x - 0.6, 2.2, c.z + 3.1), look: v(sky.x, sky.y * 0.72, sky.z) };
+    // Then round to the east end of the shore, looking back across the crowd's heads and the lake at the sky.
+    // North of the lantern strings (poles at z ≈ -8.9), so no pole or lantern sits in front of the sky.
+    const behind = Math.min(c.z + 1.2, Math.min(...LANTERN_POLES.map((p) => p.z)) - 0.9);
+    // Low (1.6 m) and tilted only ~9° up: the 38° lens then holds the lake's reflections along the bottom and the bursts above.
+    const at1 = v(Math.min(c.x + 8, BOUNDS.maxX - 0.5), 1.6, behind);
+    const far = Math.hypot(sky.x - 1 - at1.x, sky.z + 2 - at1.z);
+    const crowd1: View = { pos: at1, look: v(sky.x - 1, at1.y + far * Math.tan(THREE.MathUtils.degToRad(9)), sky.z + 2) };
     const pull1: View = { pos: v(9, 17, 12), look: v(sky.x - 2, 5.5, sky.z + 4) };
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     return {
       crowd: (t) => {
         const k = t * t * (3 - 2 * t);
-        // Swing round the group (an arc, not a straight cut through them).
+        // Along the water's edge to the east end, bowed out over the lake so it never cuts through the group.
         pos.lerpVectors(crowd0.pos, crowd1.pos, k);
-        // Arc round the side of the group and over the heads, never through them.
-        pos.x -= Math.sin(k * Math.PI) * 3;
-        pos.y += Math.sin(k * Math.PI) * 1.1;
+        pos.z -= Math.sin(k * Math.PI) * 1.5;
+        pos.y += Math.sin(k * Math.PI) * 0.8;
         look.lerpVectors(crowd0.look, crowd1.look, k);
         return { pos: pos.clone(), look: look.clone() };
       },

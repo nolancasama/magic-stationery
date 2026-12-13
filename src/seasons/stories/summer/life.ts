@@ -328,12 +328,19 @@ export class SummerLife {
     ctx.setStage("matsuri");
   }
 
-  async gatherForFireworks() {
+  /**
+   * Everyone to the viewing spots on the shore. `place` (behind the finale's fade) puts them there at once,
+   * instead of a long walk that would hold the fireworks back; a spot inside an obstacle falls back to the walk.
+   */
+  async gatherForFireworks(place = false) {
     this.stopShopping();
     const { ctx, locations: spots } = this;
     const people = [...this.people, ctx.g.player];
-    await Promise.all(people.map((person, i) => this.walk(person,
-      person === ctx.g.player ? spots.playerViewing : spots.viewing[i % spots.viewing.length])));
+    await Promise.all(people.map((person, i) => {
+      const spot = person === ctx.g.player ? spots.playerViewing : spots.viewing[i % spots.viewing.length];
+      if (place && !ctx.town.nav.collides(spot.x, spot.z, person.radius)) { moveTo(person, spot); return true; }
+      return this.walk(person, spot);
+    }));
     return people;
   }
 

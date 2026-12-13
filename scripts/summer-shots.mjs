@@ -1,4 +1,4 @@
-// Inside the machine-wide lock: npm run build && node scripts/summer-shots.mjs <outDir> [preset=scenery|landscape]
+// Inside the machine-wide lock: npm run build && node scripts/summer-shots.mjs <outDir> [preset=scenery|landscape|finale]
 // Evidence for the 2026-12-13 summer visuals: a spring-complete town in August, then the summer world driven directly
 // (lake creation, recreation, stalls, lanterns, evening, yukata, fireworks, finale cameras). preset=landscape paints
 // a lake in landscape mode with real pointer drags. Frames, draw calls and the renderer go to <outDir>.
@@ -123,7 +123,7 @@ try {
       sessionStorage.setItem("summer-shots-seeded", "1");
     }
   }, { save, expansion });
-  await page.goto(`${base}?e2e=1&debug=1&go=1`);
+  await page.goto(`${base}?e2e=1&debug=1&go=1${preset === "finale" ? "&speed=1" : ""}`);
   await page.locator("[data-test=seasons-toggle]").click();
   await page.waitForFunction(() => !!window.__ms?.game.seasons);
   await page.locator("[data-test=seasons-go]").click();
@@ -142,7 +142,29 @@ try {
   const settle = () => page.waitForFunction(() => { const e = window.__ms.game.engine; return e.camPos.distanceTo(e.goalPos) < 0.05 && e.camLook.distanceTo(e.goalLook) < 0.05; }, null, { timeout: 15000 }).catch(() => {});
   const hideUi = () => page.addStyleTag({ content: `#ui > *:not(.ls-root):not([data-test=landscape-lake]) { visibility: hidden !important; } .dbg { visibility: hidden !important; }` });
 
-  if (preset === "landscape") {
+  if (preset === "finale") {
+    // The real story finale from the matsuri stage at normal speed: Ren's line, then a frame every 2.5 s.
+    await page.evaluate(() => window.__ms.game.seasons.debugSetStoryStage("summer", "matsuri"));
+    await page.waitForFunction(() => window.__ms.state().seasons?.summer?.stage === "matsuri" && window.__ms.state().seasons?.town?.summer?.evening === 1, null, { timeout: 30000 });
+    await page.waitForTimeout(2500);
+    await shoot("matsuri");
+    console.log(JSON.stringify(await page.evaluate(() => {
+      const w = window.__ms.game.seasons.town.summer, r = (v) => v && [+v.x.toFixed(1), +v.y.toFixed(1), +v.z.toFixed(1)];
+      const fv = w.fireworkViews(), sp = w.spots();
+      return { sky: r(w.fireworkSky), viewing: sp.viewing.slice(0, 8).map((s) => [+s.x.toFixed(1), +s.z.toFixed(1)]), player: [sp.playerViewing.x, sp.playerViewing.z],
+        crowd0: [r(fv.crowd(0).pos), r(fv.crowd(0).look)], crowd1: [r(fv.crowd(1).pos), r(fv.crowd(1).look)], pull1: [r(fv.pull(1).pos), r(fv.pull(1).look)],
+        lake: w.state().lake };
+    })));
+    void page.evaluate(() => window.__ms.game.seasons.stories.run("house-lot-2", "summer")).catch(() => {});
+    const next = page.locator(".dialogue [data-test=next]:not(.ghost)");
+    await next.waitFor({ timeout: 15000 });
+    await next.click();
+    await hideUi();
+    for (let t = 0; t <= 45; t += 2.5) {
+      await shoot(`finale-${String(Math.round(t * 10)).padStart(3, "0")}`);
+      await page.waitForTimeout(2380);
+    }
+  } else if (preset === "landscape") {
     const opened = page.evaluate(() => window.__ms.game.seasons.town.summer.drawLake().then((r) => { window.__lake = r; return !!r; }));
     await page.locator("[data-test=landscape-lake]").waitFor();
     await page.waitForTimeout(1500);
