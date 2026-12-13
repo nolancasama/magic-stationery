@@ -323,9 +323,10 @@ async function finishSpringTurn(page: Page, stage: string, options: {
   answers?: { question: string; response: string | ((text: string) => string) }[];
   choices?: string[];
   untilSummerOffer?: boolean;
+  untilEatingGame?: boolean;
   bridge?: boolean;
 } = {}) {
-  const { drawings = [], answers = [], choices = [], untilSummerOffer = false, bridge = false } = options;
+  const { drawings = [], answers = [], choices = [], untilSummerOffer = false, untilEatingGame = false, bridge = false } = options;
   let drawn = 0, answered = 0, bridged = 0;
   let chosen = 0;
   const lines: string[] = [];
@@ -339,7 +340,8 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       .or(page.locator("[data-test=eating-continue]")).filter({ visible: true }).first();
     await expect.poll(async () => {
       const active = await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked);
-      if (untilSummerOffer ? await summerOffer(page).isVisible() : !active && (await spring(page))?.stage === stage) kind = "done";
+      if (untilEatingGame ? await page.locator("[data-test=eating-game]").isVisible()
+        : untilSummerOffer ? await summerOffer(page).isVisible() : !active && (await spring(page))?.stage === stage) kind = "done";
       else if (await choice?.isVisible()) kind = "choice";
       else if (await bridgeMode(page).isVisible()) kind = "bridge";
       else if (bridge && !active && await page.evaluate(() => ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.bridgeTest.phase === "testing")) kind = "bridge-test";
@@ -380,6 +382,12 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       case "game-next": await game.click(); break;
       case "next":
         lines.push(await dialogue(page).locator(".en").innerText());
+        if (untilEatingGame && lines[lines.length - 1]?.includes("Look at the cherry blossoms!")) {
+          expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.player.seated),
+            "the child sits with the residents during the picnic dialogue").toBe(true);
+          expect((await state(page)).seasons?.spring?.basket).toMatchObject({ holder: "picnic", count: 3 });
+          await shot(page, "hanami-picnic");
+        }
         // Evidence only (MS_SHOTS): one frame per spoken line, named by the stage it leads to.
         await shot(page, `turn-${stage}-${String(++turnFrame).padStart(3, "0")}`);
         await next.click();
@@ -1211,13 +1219,29 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   await expect(suggestions, ready("the open food drawing shows suggestions").message).toBeVisible({ timeout: READY_TIMEOUT });
   await expect(suggestions).toContainText(/apple/i);
   await expect(suggestions).toContainText(/banana/i);
-  const foodLines = await finishSpringTurn(page, "picnic", {
+  await page.evaluate(() => {
+    const monitor = window as unknown as TestWindow & { __springPicnicMonitor: { repeatedObjective: boolean; unlocked: boolean; observer: MutationObserver } };
+    const check = () => {
+      const stage = monitor.__ms.state().seasons?.spring?.stage;
+      if (stage !== "picnic" && stage !== "minigame") return;
+      const objective = document.querySelector("[data-test=objective] .en");
+      if (objective?.textContent?.trim() === "Talk to Emi!" && objective.getClientRects().length > 0)
+        monitor.__springPicnicMonitor.repeatedObjective = true;
+      if (!monitor.__ms.game.seasons!.inputLocked) monitor.__springPicnicMonitor.unlocked = true;
+    };
+    const observer = new MutationObserver(check);
+    monitor.__springPicnicMonitor = { repeatedObjective: false, unlocked: false, observer };
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const foodLines = await finishSpringTurn(page, "minigame", {
+    untilEatingGame: true,
     drawings: [
       { label: "first non-food attempt", drawing: nonFood },
       { label: "second non-food attempt", drawing: nonFood },
       { label: "guided apple", drawing: exampleFor("apple")! }
     ],
-    choices: ["spring-food-apple"]
+    choices: ["spring-food-apple"],
+    answers: [{ question: "Do you like cherry blossoms?", response: "Yes, I do." }]
   });
   expect(foodLines.filter((line) => line.includes("It's not food."))).toHaveLength(2);
   expect(foodLines).toContain("Delicious!");
@@ -1225,20 +1249,20 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   expect(food.creations["spring-food"]).toBeTruthy();
   expect(food.stories.spring.data?.foodLabel).toBe("apple");
 
-  await clickSpringRequest(page, "picnic", "house-lot-1");
-  const picnicLines = await finishSpringTurn(page, "minigame", {
-    answers: [{ question: "Do you like cherry blossoms?", response: "Yes, I do." }]
-  });
+  const picnicLines = foodLines;
   expect(picnicLines).toContain("Look at the cherry blossoms!");
   // 2026-12-13 fs7: the question is now asked aloud and answered; after the sun Ren only says "Thank you!".
   expect(picnicLines).toContain("Do you like cherry blossoms?");
   expect(picnicLines).toContain("Me too!");
   expect(picnicLines).not.toContain("I love spring!");
   expect((await state(page)).seasons?.spring?.basket).toMatchObject({ holder: "picnic", count: 3 });
-  await shot(page, "hanami-picnic");
-
-  await clickSpringRequest(page, "minigame", "house-lot-1");
-  await nextLine(page, "Let's play a game!");
+  expect(picnicLines).toContain("Let's play a game!");
+  expect(await page.evaluate(() => {
+    const monitor = (window as unknown as { __springPicnicMonitor: { repeatedObjective: boolean; unlocked: boolean; observer: MutationObserver } }).__springPicnicMonitor;
+    monitor.observer.disconnect();
+    return { repeatedObjective: monitor.repeatedObjective, unlocked: monitor.unlocked };
+  }), "food, picnic and the eating game stay in one locked event without a second Emi objective")
+    .toEqual({ repeatedObjective: false, unlocked: false });
   const eatingGame = page.locator("[data-test=eating-game]");
   await expect(eatingGame, ready("the picnic game starts").message).toBeVisible({ timeout: READY_TIMEOUT });
   await expect(eatingGame.locator("[data-test=eating-continue]"), ready("the game reaches its results").message)

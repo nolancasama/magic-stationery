@@ -7,6 +7,7 @@ import { houseStories, leaveHouseForSpring } from "../houses.ts";
 import type { StoryContext } from "../types.ts";
 import { EMI, REN, SpringLife } from "./life.ts";
 import { reachableSpot, routeReaches } from "./world.ts";
+import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
 
 function character() {
   const position = new Vector3();
@@ -14,6 +15,7 @@ function character() {
   return {
     position, radius: 0.26, root: { visible: true }, moving: false, holdPosition: false,
     place, stop: vi.fn(), standUp: vi.fn(), setBase: vi.fn(), emote: vi.fn(), faceTo: vi.fn(),
+    sitAt: vi.fn((x: number, z: number) => place(x, z)),
     faceHeading: vi.fn(), go: vi.fn(async (x: number, z: number) => { place(x, z); return true; }),
     walkTo: vi.fn(async (x: number, z: number) => { place(x, z); })
   };
@@ -27,6 +29,7 @@ function fixture(stage: string) {
   const lot = { storyId: EMI, home, phase: "outside" as ResidentPhase, entries: 0, exits: 0 };
   const seat = (x: number, z: number) => ({ x, z, look: { x: 4, z: z + 1 } });
   const riverbank = [seat(3, 3), seat(4, 4)];
+  const picnic = [seat(-1, 0), seat(1, 0), seat(0, -1), seat(0, 1)];
   const nav = new NavMap({ minX: -6, maxX: 6, minZ: -6, maxZ: 6 }, []);
   const ctx = {
     g: { player }, season: "spring", weather: "sun", save, progress, busy: false,
@@ -34,14 +37,52 @@ function fixture(stage: string) {
     town: { nav, lots: { slots: [lot, { storyId: REN, phase: "outside" }],
       trackResidents: vi.fn(), waitingSpot: () => home.front,
       beginPassage: () => home.door === 1, endPassage: vi.fn() }, spring: {
-      spots: () => ({ riverbank, farmerStart: seat(3, -2), farmField: seat(-3, 2) }),
+      spots: () => ({ riverbank, picnic, farmerStart: seat(3, -2), farmField: seat(-3, 2) }),
+      views: { postcard: {} }, setPicnic: vi.fn(),
       setSigns: vi.fn(), setStrawberries: vi.fn(), setIrrigation: vi.fn(), setBasket: vi.fn()
     } }
   } as unknown as StoryContext;
-  return { ctx, lot, home, progress, emi, ren, riverbank };
+  return { ctx, lot, home, progress, emi, ren, player, picnic, riverbank };
 }
 
 describe("compulsory spring residents", () => {
+  it("puts the just-saved food on the blanket when hungry advances to picnic", () => {
+    const { ctx, progress } = fixture("hungry");
+    const life = new SpringLife(ctx);
+    life.sync(EMI);
+    const art = { w: 100, h: 100, lw: 4, strokes: [] };
+    ctx.save.creations["spring-food"] = art;
+    progress.stage = "picnic";
+    life.sync(EMI);
+    expect(ctx.town.spring.setPicnic).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({ art, label: "sandwich" })
+    ]));
+  });
+
+  it("walks the player to the reserved place, ground-seats everyone, and restores standing control", async () => {
+    const { ctx, player, picnic } = fixture("picnic");
+    const life = new SpringLife(ctx);
+    const camera = { set: vi.fn(), clean: vi.fn() };
+    await life.arriveForPicnic(camera);
+    expect(player.go).toHaveBeenCalledExactlyOnceWith(picnic[3].x, picnic[3].z);
+    expect(player.sitAt).toHaveBeenCalledWith(picnic[3].x, picnic[3].z,
+      picnic[3].look.x, picnic[3].look.z, PICNIC_BLANKET_TOP_Y, "ground");
+    for (const [index, person] of life.picnicPeople.entries()) {
+      expect(person.position).toMatchObject({ x: picnic[index].x, z: picnic[index].z });
+    }
+    expect(life.picnicPeople).toContain(player);
+    life.releasePlayer();
+    expect(player.standUp).toHaveBeenCalled();
+    expect(player.setBase).toHaveBeenLastCalledWith("idle");
+  });
+
+  it.each(["picnic", "minigame", "finale", "complete"])("reload at %s leaves the player standing until the story takes control", (stage) => {
+    const { ctx, player } = fixture(stage);
+    const life = new SpringLife(ctx);
+    life.sync(null);
+    expect(player.standUp).toHaveBeenCalled();
+    expect(player.sitAt).not.toHaveBeenCalled();
+  });
   it("reproduces the indoor Emi state and uses the house door before handing her to the story", async () => {
     const { ctx, lot, home, progress, emi } = fixture("houses");
     const house = houseStories[0];

@@ -7,7 +7,8 @@ import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
-import type { StoryContext } from "../types.ts";
+import type { SceneCamera, StoryContext } from "../types.ts";
+import { goWithin } from "./direct.ts";
 import { animate } from "../../../world/tween.ts";
 import { itemPicture } from "../../minigame/pictures.ts";
 import { atLeast, savedStrawberryCount, springStage, type SpringStage } from "./progress.ts";
@@ -32,6 +33,7 @@ export class SpringLife {
   readonly farmer: Character;
   readonly residents: Character[];
   readonly people: Character[];
+  get picnicPeople() { return [...this.people, this.ctx.g.player]; }
   private props?: HanamiScenery;
   private readonly umbrellas: Object3D[] = [];
   private stage?: SpringStage;
@@ -67,6 +69,7 @@ export class SpringLife {
     const stage = springStage(ctx.progress);
     const inSpring = ctx.season === "spring";
     const firstInSpring = inSpring && !this.inSpring;
+    if (firstInSpring && atLeast(stage, "picnic")) this.releasePlayer();
     const changed = stage !== this.stage || inSpring !== this.inSpring;
     this.inSpring = inSpring;
 
@@ -217,7 +220,7 @@ export class SpringLife {
   }
 
   cover(open: boolean) {
-    this.people.forEach((person, index) => {
+    (this.ctx.busy ? this.picnicPeople : this.people).forEach((person, index) => {
       let umbrella = this.umbrellas[index];
       if (open && !umbrella) {
         this.props ??= new HanamiScenery(this.ctx.town.scene);
@@ -243,7 +246,31 @@ export class SpringLife {
 
   sitForPicnic() {
     const { picnic } = this.ctx.town.spring.spots();
-    this.people.forEach((person, index) => this.sitOnBlanket(person, picnic[index]));
+    this.picnicPeople.forEach((person, index) => this.sitOnBlanket(person, picnic[index]));
+  }
+
+  /** Walk under the conversation camera; failed walks are placed only while a cut hides the child. */
+  async arriveForPicnic(camera: SceneCamera) {
+    const { ctx } = this, player = ctx.g.player;
+    const spot = ctx.town.spring.spots().picnic[this.people.length];
+    player.standUp();
+    const arrived = await goWithin(player, spot, 7);
+    // A walk that did not arrive is finished by the cut to the picnic shot itself (placed in the same frame as
+    // the cut, never inside a shot; 2026-12-13 acceptance replaced an interim cut to empty sky).
+    if (!arrived || Math.hypot(player.position.x - spot.x, player.position.z - spot.z) > 0.12) {
+      player.stop();
+      player.place(spot.x, spot.z);
+    }
+    camera.set(ctx.town.spring.views.postcard, true);
+    this.sitForPicnic();
+  }
+
+  releasePlayer() {
+    const player = this.ctx.g.player;
+    player.stop();
+    player.standUp();
+    player.setBase("idle");
+    this.umbrellas[this.people.length]?.removeFromParent();
   }
 
   /** A hand-to-mouth bite or sip; reaching changes only the arm, retaining blanket seating. */
@@ -345,6 +372,7 @@ export class SpringLife {
   }
 
   dispose() {
+    this.releasePlayer();
     this.generation++;
     for (const clear of this.picnicBites) clear();
     for (const material of this.picnicPaint.values()) { material.map?.dispose(); material.dispose(); }
