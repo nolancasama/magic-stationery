@@ -2310,3 +2310,14 @@ No clothing store, no autumn. Frozen interface: `src/seasons/summer/api.ts` (`Su
 - Brush and stamp paths split where they leave the cloth or cross the obi. The preview clips stroke edges to the
   garment and keeps folds, collar and obi separate from the saved art.
 - The designer uses a native modal and redraws its canvas on changes, with pixel density capped at 2.
+
+### Summer story implementation
+
+- Summer borrows Emi, Ren, Haru and any residents of built lots 3–4. Three summer residents run the stalls.
+  House routines yield while summer is active, and compulsory speakers stay outdoors on reachable ground.
+- Accepted drawings and spoken food choices checkpoint before the next beat. A reload rebuilds the lake through
+  the world, restores the current stall and clothing state, and leaves previously saved drawings in place.
+- Favorite food uses the shared drawing panel's hint and magic-assist ladder. The second stall uses the same
+  two free attempts and guided choices as spring. The third stall reads the spring picnic art.
+- Matsuri life ticks about four times a second and keeps at most four shopping trips in progress. The finale
+  samples its camera paths once, keeps at most four launches in flight and returns to daytime festival free play.

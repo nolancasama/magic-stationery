@@ -33,6 +33,8 @@ import { STORIES } from "./stories/index.ts";
 import { canUnloadSpringBus, springBusExitPath, springServiceBus } from "./stories/spring/busExit.ts";
 import { ARRIVING_RESIDENTS, EMI, FARMER, springResidentState, springSceneryState } from "./stories/spring/life.ts";
 import { automaticSpringStage, springStage } from "./stories/spring/progress.ts";
+import { KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
+import { seedSummerStage } from "./testArt.ts";
 import { reachableSpot, restoreSpringWorld, routeReaches, walkTo } from "./stories/spring/world.ts";
 import type { SceneCamera, WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
@@ -611,6 +613,7 @@ export class SeasonsExpansion {
       }
       await this.continueSpring();
     }
+    await this.continueSummer();
   }
 
   async returnToOriginal() {
@@ -729,7 +732,7 @@ export class SeasonsExpansion {
     }
     await g.say("guest:cal", `That's right! Let's go to ${monthName(month)}!`, `せいかい！ ${month}がつへ いこう！`);
     await this.changeMonth(month, !initial);
-    if (season !== "spring" && !initial) {
+    if ((season === "autumn" || season === "winter") && !initial) {
       await g.say("guest:cal", `${seasonName(season)} stories are coming soon!`, `${seasonJapanese(season)}の おはなしは もうすぐだよ！`);
     }
     this.updateObjective();
@@ -895,7 +898,7 @@ export class SeasonsExpansion {
     if (id && this.stories) {
       const request = this.stories.markerRequests().find((request) => request.residentId === id);
       const springHouse = request?.storyId === "spring" && springStage(this.save.stories.spring) === "houses";
-      const storyId = lot || springHouse ? undefined : request?.storyId ??
+      const storyId = lot ? lot.storyId : springHouse ? undefined : request?.storyId ??
         (id === EMI && seasonOfMonth(this.save.month) === "spring" && springStage(this.save.stories.spring) === "complete" ? "spring" : undefined);
       this.requests.pulse(id);
       void this.runActivity(id, async () => {
@@ -905,7 +908,7 @@ export class SeasonsExpansion {
         const from = g.player.position;
         if (Math.hypot(from.x - p.x, from.z - p.z) > 2) {
           const target = { x: p.x + 1.1, z: p.z + 0.8 };
-          const approach = request?.storyId === "spring" ? reachableSpot(town.nav, target, from, g.player.radius,
+          const approach = request?.storyId === "spring" || request?.storyId === "summer" ? reachableSpot(town.nav, target, from, g.player.radius,
             undefined, (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 0.85
               && Math.hypot(p.x - spot.x, p.z - spot.z) <= 2) : target;
           if (!approach || !await g.player.go(approach.x, approach.z)) {
@@ -970,6 +973,14 @@ export class SeasonsExpansion {
     finally { this.activity = null; }
   }
 
+  private async continueSummer() {
+    if (!summerAvailable(seasonOfMonth(this.save.month), this.save) || summerStage(this.save.stories.summer) !== "evening") return;
+    this.activity = REN;
+    this.g.objective(null);
+    try { await this.stories?.run(REN, "summer"); }
+    finally { this.activity = null; }
+  }
+
   private async runActivity(id: string, run: () => Promise<void>) {
     if (this.busy || !this.town) return;
     this.setBusy(true);
@@ -978,6 +989,7 @@ export class SeasonsExpansion {
     try {
       await run();
       await this.continueSpring();
+      await this.continueSummer();
     }
     finally {
       this.activity = null;
@@ -1077,6 +1089,13 @@ export class SeasonsExpansion {
 
   debugSetStoryStage(id: string, stage: string, data?: Record<string, unknown>) {
     if (this.busy) return;
+    if (id === "summer") {
+      if (!this.stories || !SUMMER_STAGES.includes(stage as SummerStage)) return;
+      const entry = seedSummerStage(this.save, stage as SummerStage);
+      this.switchMonth(8, () => this.stories?.debugSetStage(id, stage, { ...entry, ...data }));
+      this.updateObjective();
+      return;
+    }
     this.stories?.debugSetStage(id, stage, data);
     this.updateObjective();
     if (id === "spring" && automaticSpringStage(springStage(this.save.stories.spring))) {
@@ -1123,6 +1142,15 @@ export class SeasonsExpansion {
           const { x, z } = resident.position;
           return [[id, { x, z, visible: resident.root.visible && resident.root.parent !== null,
             ...springResidentState(springWorld, id) }]];
+        }))
+      } : null,
+      summer: this.town ? {
+        stage: summerStage(this.save.stories.summer),
+        residents: Object.fromEntries([...ARRIVING_RESIDENTS, FARMER, "house-lot-3", "house-lot-4", ...KEEPERS].flatMap((id) => {
+          const resident = this.stories?.resident(id);
+          if (!resident) return [];
+          const { x, z } = resident.position;
+          return [[id, { x, z, visible: resident.root.visible && resident.root.parent !== null }]];
         }))
       } : null,
       town: this.town?.state() ?? null,

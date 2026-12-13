@@ -7,11 +7,14 @@ import type { Game } from "../../src/game/game.ts";
 import { defaults } from "../../src/game/save.ts";
 import type { busDebug } from "../../src/game/town/bus.ts";
 import { exampleFor } from "../../src/recognition/examples.ts";
+import { POLICY } from "../../src/recognition/policy.ts";
 import { SHAPE_LABELS } from "../../src/recognition/vocab.ts";
 import { isFoodLabel } from "../../src/seasons/food.ts";
 import { ARRIVAL, BUS_STOP as SEASONS_BUS_STOP, FARM, LAND, LOTS_V2, RIVER_SPINE } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
-import { bareTreeDrawing, houseLayers, mountainDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
+import { bareTreeDrawing, houseLayers, mountainDrawing, sandwichDrawing, seedSummerStage, strawberryDrawing,
+  snowflakeDrawing, sunDrawing, swimmingRingDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
+import type { SeasonsTown } from "../../src/seasons/town.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence, sentenceChoice, sentenceOption } from "./englishHelpers.ts";
 import { followsPlayer } from "../support/seasonsCamera.ts";
@@ -104,6 +107,7 @@ async function idle(page: Page, camera?: "follow" | "townView") {
 }
 const persistedSeasons = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "null") as SeasonsSave);
 const spring = async (page: Page) => (await state(page)).seasons?.stories.find((story) => story.id === "spring");
+const summer = async (page: Page) => (await state(page)).seasons?.stories.find((story) => story.id === "summer");
 const drawCanvas = (page: Page) => page.locator("[data-test=draw-canvas]");
 const summerOffer = (page: Page) => page.locator("[data-test=seasons-summer-offer]");
 
@@ -115,18 +119,27 @@ async function placePlayer(page: Page, at: { x: number; z: number }) {
   await settledCamera(page);
 }
 
-async function clickSpringRequest(page: Page, stage: string, marker: string) {
+async function clickRequest(page: Page, storyId: "spring" | "summer", stage: string, marker: string) {
   await idle(page);
-  await expect.poll(() => spring(page), ready(`spring reaches ${stage} with ${marker}'s request`)).toMatchObject({ stage, marker });
-  const residentPosition = async () => (await state(page)).seasons?.spring?.residents[marker];
+  const story = storyId === "spring" ? spring : summer;
+  await expect.poll(() => story(page), ready(`${storyId} reaches ${stage} with ${marker}'s request`)).toMatchObject({ stage, marker });
+  const residentPosition = async () => (await state(page)).seasons?.[storyId]?.residents[marker];
   await expect.poll(residentPosition, ready(`${marker} is present in town`)).toMatchObject({ visible: true });
   const at = (await residentPosition())!;
-  await placePlayer(page, { x: at.x, z: at.z + 1.7 });
-  await expect.poll(async () => (await spring(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
+  const near = storyId === "spring" ? { x: at.x, z: at.z + 1.7 } : await page.evaluate(({ x, z }) => {
+    const { player, seasons } = (window as unknown as TestWindow).__ms.game;
+    const { nav } = (seasons as unknown as { town: SeasonsTown }).town;
+    return [[0, 1.7], [1.3, 1.1], [-1.3, 1.1], [1.7, 0], [-1.7, 0], [0, -1.7]]
+      .map(([dx, dz]) => ({ x: x + dx, z: z + dz }))
+      .find((point) => !nav.collides(point.x, point.z, player.radius));
+  }, at);
+  expect(near, ready(`there is walkable ground next to ${marker}`).message).toBeDefined();
+  await placePlayer(page, near!);
+  await expect.poll(async () => (await story(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
   // Re-read the star each poll: the camera may still be easing after the player is placed (2026-12-13 race).
   let star = { x: 0, y: 0 };
   await expect.poll(async () => {
-    const latest = (await spring(page))?.star;
+    const latest = (await story(page))?.star;
     if (!latest) return false;
     star = latest;
     return page.evaluate(({ x, y }) => {
@@ -136,6 +149,9 @@ async function clickSpringRequest(page: Page, stage: string, marker: string) {
   }, ready("the request star can be clicked")).toBe(true);
   await page.mouse.click(star.x, star.y);
 }
+
+const clickSpringRequest = (page: Page, stage: string, marker: string) => clickRequest(page, "spring", stage, marker);
+const clickSummerRequest = (page: Page, stage: string, marker: string) => clickRequest(page, "summer", stage, marker);
 
 async function submitDrawing(page: Page, drawing: Drawing, label: string) {
   await expect(drawCanvas(page), ready(`the ${label} drawing surface is ready`).message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -1089,8 +1105,8 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   await nextLine(page, "What season is it?");
   await answerSentence(page, "itsSummer");
   await nextLine(page, "That's right! Let's go to June!");
-  await nextLine(page, "Summer stories are coming soon!");
   await idle(page);
+  expect(await summer(page)).toMatchObject({ stage: "arrival", done: false, marker: "house-lot-2" });
   expect((await state(page)).seasons).toMatchObject({ season: "summer", spring: {
     river: true, bridge: true, grove: true, picnic: 0, strawberries: { growth: 0, picked: 0 }
   } });
@@ -1147,4 +1163,170 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   expect(await persistedSeasons(page)).toEqual(august);
   await expect(summerOffer(page)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
+});
+
+function augustAfterSpring() {
+  const save = seasonsDefaults(8);
+  save.visited = save.firstJourneyDone = save.calendarUnlocked = true;
+  save.stories.spring = { stage: "complete", done: true, data: { augustArrived: true, foodLabel: "sandwich" } };
+  save.geography.river = { v: 1, offsets: Array(48).fill(0) };
+  save.geography.bridge = { v: 1, rise: 0.2 };
+  save.creations["spring-river"] = artFromDrawing({ strokes: [{ color: "#1e88e5", points: [[20, 0], [20, 85], [110, 150]] }] });
+  save.creations["spring-bridge"] = artFromDrawing({ strokes: [{ color: "#8d6e63", points: [
+    [18, 103], [64, 80], [118, 69], [179, 77], [238, 103], [238, 138], [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]
+  ] }] });
+  save.creations["spring-food"] = artFromDrawing(sandwichDrawing());
+  save.creations["spring-strawberry"] = artFromDrawing(strawberryDrawing());
+  const parts = Object.fromEntries(Object.entries(houseLayers()).map(([part, drawing]) => [part, {
+    w: 255, h: 255, lw: artFromDrawing(drawing).lw, strokes: drawing.strokes.map(({ color, points }) => ({ c: color, p: points.flat() }))
+  }]));
+  save.houses[0] = save.houses[1] = { floors: 1, parts, params: {} };
+  return save;
+}
+
+const REN = "house-lot-2";
+const EMI = "house-lot-1";
+const HARU = "spring-farmer";
+const summerWorld = async (page: Page) => (await state(page)).seasons?.town?.summer;
+
+test("the whole August story makes a lake, opens the matsuri and ends with the child's fireworks", async ({ page }) => {
+  test.setTimeout(360_000);
+  const expansion = augustAfterSpring();
+  await seed(page, true, expansion);
+  await idle(page);
+  const original = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
+  expect((await state(page)).seasons).toMatchObject({ season: "summer", month: 8, allowedMonths: [3, 4, 5, 6, 7, 8] });
+
+  await clickSummerRequest(page, "arrival", REN);
+  for (const line of ["It's hot!", "I want to swim.", "I want a lake."]) await nextLine(page, line);
+  await answerQuestion(page, "Can you make a lake?", "Let's make a lake!");
+  // The interim drawLake() accepts immediately. Integration will paint and accept the landscape here.
+  await answerQuestion(page, "What's this?", "It's a lake.");
+  await nextLine(page, "A lake! Let's go swimming!");
+  await idle(page);
+  expect(await summerWorld(page)).toMatchObject({ lake: { built: true }, swimmers: 2 });
+  expect((await persistedSeasons(page)).geography.lake).toMatchObject({ v: 1 });
+
+  await clickSummerRequest(page, "swim", EMI);
+  for (const line of ["I want to swim.", "I want a swimming ring.", "Can you make a swimming ring?"]) await nextLine(page, line);
+  await submitDrawing(page, swimmingRingDrawing(), "swimming ring");
+  await nextLine(page, "Thank you! Let's swim!");
+  await clickSummerRequest(page, "festival", HARU);
+  for (const line of ["Let's have a festival!", "I want a matsuri.", "I want to wear a yukata.",
+    "I want to eat good food.", "I want to see fireworks."]) await nextLine(page, line);
+  await idle(page);
+  expect(await summerWorld(page)).toMatchObject({ stalls: { count: 3, open: false }, lanterns: true, evening: 0 });
+
+  await clickSummerRequest(page, "yukata", EMI);
+  await nextLine(page, "I want a yukata.");
+  await nextLine(page, "Can you make a yukata?");
+  // The interim designYukata() supplies art synchronously. Integration will use the designer here.
+  await nextLine(page, "Thank you! I like my yukata!");
+  await idle(page);
+  expect(await summerWorld(page)).toMatchObject({ yukata: 1 });
+
+  const apple = exampleFor("apple")!;
+  const berry = strawberryDrawing();
+  await expect.poll(() => page.evaluate((drawing) => {
+    const { recognizer } = (window as unknown as TestWindow).__ms.game;
+    const best = recognizer?.recognize(drawing.strokes.map((stroke) => stroke.points)).ranked[0];
+    return best?.label === "strawberry" ? best.p : 0;
+  }, berry), ready("the model confidently recognises the strawberry fixture")).toBeGreaterThanOrEqual(POLICY.acceptScore);
+
+  await clickSummerRequest(page, "food", EMI);
+  await expect(page.locator(".ask:not(.hidden) .q"), ready("Emi asks the food question").message).toContainText("What food do you like?");
+  for (const phrase of ["iLikePizza", "iLikeIceCream", "iLikeHamburgers", "iLikeHotDogs", "iLikeDonuts", "iLikeCake",
+    "iLikeCookies", "iLikeWatermelon", "iLikeStrawberries", "iLikeBananas", "iLikeApples"] as const) {
+    await expect(sentenceOption(page, phrase), ready(`the food question offers ${phrase}`).message).toBeVisible();
+  }
+  await answer(page, "I like apples.");
+  await submitDrawing(page, apple, "favorite food");
+  await clickSummerRequest(page, "stalls", HARU);
+  await nextLine(page, "Can you make some food?");
+  await submitDrawing(page, berry, "second stall's food");
+  await idle(page);
+  expect(await summerWorld(page)).toMatchObject({ stalls: { open: false, labels: ["apple", "strawberry", "sandwich"] } });
+
+  await clickSummerRequest(page, "fireworks", REN);
+  await nextLine(page, "I want to see fireworks.");
+  await nextLine(page, "Can you make fireworks?");
+  const skyPaper = page.locator("[data-test=paper-tag]");
+  await expect(skyPaper, ready("the firework panel opens on night sky paper").message).toBeVisible();
+  expect(await skyPaper.textContent()).toContain("Night sky");
+  await submitDrawing(page, sunDrawing(), "firework");
+  const no = page.locator("[data-test=summer-firework-no]");
+  await expect(no, ready("the first saved firework offers another drawing").message).toBeVisible();
+  await no.click();
+  await nextLine(page, "Tonight!");
+  await idle(page);
+  expect(await summer(page)).toMatchObject({ stage: "matsuri", marker: REN });
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Enjoy the festival! Talk to Ren when you're ready.");
+  expect(await summerWorld(page)).toMatchObject({ stalls: { open: true }, lanterns: true, evening: 1, yukata: 7, fireworks: 0 });
+  const beforeShow = await persistedSeasons(page);
+  expect(Object.keys(beforeShow.creations).filter((key) => key.startsWith("summer-")).sort()).toEqual([
+    "summer-firework-0", "summer-food-0", "summer-food-1", "summer-lake", "summer-ring", "summer-yukata"
+  ]);
+  expect(beforeShow.creations["spring-food"]).toEqual(expansion.creations["spring-food"]);
+  await shot(page, "summer-matsuri");
+
+  // Use a clear ground tap while the festival is open, before choosing to start the finale.
+  await settledCamera(page);
+  const walk = await page.evaluate(() => {
+    const { engine, player, seasons } = (window as unknown as TestWindow).__ms.game;
+    const { nav } = (seasons as unknown as { town: SeasonsTown }).town;
+    const { x, z } = player.position;
+    for (const [dx, dz] of [[1.8, 0], [-1.8, 0], [0, 1.8], [0, -1.8]]) {
+      if (!nav.clearLine(x, z, x + dx, z + dz, player.radius)) continue;
+      const screen = engine.toScreen(player.position.clone().set(x + dx, 0, z + dz));
+      if (screen && document.elementFromPoint(screen.x, screen.y) === engine.canvas && !seasons!.hits(screen.x, screen.y)) {
+        return { x: screen.x, y: screen.y, from: { x, z } };
+      }
+    }
+    return null;
+  });
+  expect(walk, ready("the open festival has a ground tap in frame").message).toBeTruthy();
+  await page.mouse.click(walk!.x, walk!.y);
+  await expect.poll(() => page.evaluate(({ x, z }) => {
+    const { position } = (window as unknown as TestWindow).__ms.game.player;
+    return Math.hypot(position.x - x, position.z - z);
+  }, walk!.from)).toBeGreaterThan(0.5);
+
+  await clickSummerRequest(page, "matsuri", REN);
+  await nextLine(page, "Let's watch the fireworks!");
+  await expect.poll(() => summer(page), ready("Ren starts the finale after free play")).toMatchObject({ stage: "finale" });
+  await expect(page.locator("body"), ready("the finale switches to the clean panorama").message).toHaveClass(/(?:^|\s)ms-scenic(?:\s|$)/, { timeout: READY_TIMEOUT });
+  await shot(page, "summer-fireworks");
+  await nextLine(page, "Autumn stories are coming soon!");
+  await idle(page);
+  expect(await summer(page)).toMatchObject({ stage: "complete", done: true, marker: null });
+  expect((await summerWorld(page))!.fireworks).toBeGreaterThanOrEqual(6);
+  expect(await summerWorld(page)).toMatchObject({ stalls: { open: true }, evening: 0 });
+  expect((await state(page)).seasons?.allowedMonths).toContain(9);
+  expect((await persistedSeasons(page)).creations).toEqual(beforeShow.creations);
+  expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(original);
+});
+
+test("reloading mid-matsuri restores the open evening festival without repeating rewards", async ({ page }) => {
+  const expansion = augustAfterSpring();
+  const data = seedSummerStage(expansion, "matsuri");
+  expansion.stories.summer = { stage: "matsuri", done: false, data: { ...data, food0: "apple", food1: "strawberry" } };
+  expansion.creations["summer-food-0"] = artFromDrawing(exampleFor("apple")!);
+  expansion.creations["summer-food-1"] = artFromDrawing(strawberryDrawing());
+  await seed(page, true, expansion);
+
+  async function checkOpenFestival() {
+    await idle(page);
+    await expect.poll(() => summer(page), ready("the saved matsuri returns to free exploration")).toMatchObject({ stage: "matsuri", marker: REN });
+    expect(await summerWorld(page)).toMatchObject({ lake: { built: true }, stalls: { count: 3, open: true,
+      labels: ["apple", "strawberry", "sandwich"] }, lanterns: true, evening: 1, yukata: 7, fireworks: 0 });
+    await expect(page.locator("[data-test=objective] .en")).toHaveText("Enjoy the festival! Talk to Ren when you're ready.");
+  }
+  await checkOpenFestival();
+  const before = await persistedSeasons(page);
+  await page.reload();
+  await checkOpenFestival();
+  expect(await persistedSeasons(page)).toEqual(before);
+  await clickSummerRequest(page, "matsuri", REN);
+  await expect(dialogue(page).locator(".en"), ready("Ren still offers the finale after reload").message)
+    .toContainText("Let's watch the fireworks!");
 });

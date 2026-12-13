@@ -3,6 +3,7 @@ import type { Storage } from "../game/save.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth, yearOneSeasons, type Month, type Season } from "./calendar.ts";
 import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
 import { springStage } from "./stories/spring/progress.ts";
+import { summerStage } from "./stories/summer/progress.ts";
 import type { StoryProgress } from "./stories/types.ts";
 import type { BridgeParams, RiverParams } from "./spring/api.ts";
 import type { LakeParams } from "./summer/api.ts";
@@ -206,6 +207,11 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
     stories[id] = { stage: saved.stage, done: saved.done, ...sanitizeData(saved.data) };
     if (id === "spring") {
       const stage = springStage(stories[id]);
+      stories[id].stage = stage;
+      stories[id].done = stage === "complete";
+    }
+    if (id === "summer") {
+      const stage = summerStage(stories[id]);
       stories[id].stage = stage;
       stories[id].done = stage === "complete";
     }

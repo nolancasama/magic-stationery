@@ -3,6 +3,11 @@
  * testArt.test.ts). Canvas units 0-255; colours are pen colours from the draw panel.
  */
 import type { Drawing } from "../draw/drawing.ts";
+import { artFromDrawing } from "../draw/art.ts";
+import type { SeasonsSave } from "./save.ts";
+import { atLeastSummer, fireworkKey, type SummerStage } from "./stories/summer/progress.ts";
+import { YUKATA_TEMPLATE } from "./summer/api.ts";
+import { defaultLakeParams } from "./summer/lake.ts";
 
 type Pt = [number, number];
 
@@ -24,6 +29,52 @@ export function sunDrawing(color = "#fb8c00"): Drawing {
     strokes.push({ color, points: line([128 + Math.cos(a) * 64, 128 + Math.sin(a) * 64], [128 + Math.cos(a) * 104, 128 + Math.sin(a) * 104]) });
   }
   return { strokes };
+}
+
+export function swimmingRingDrawing(): Drawing {
+  const oval = (radius: number) => circle(128, 128, radius).map(([x, y]): Pt => [x, 128 + (y - 128) * 0.72]);
+  return { strokes: [{ color: "#e53935", points: oval(101) }, { color: "#e53935", points: oval(48) }] };
+}
+
+/** Populate only missing creations from before the selected activity. */
+export function seedSummerStage(save: SeasonsSave, stage: SummerStage) {
+  if (save.stories.spring?.stage !== "complete") {
+    save.stories.spring = { ...save.stories.spring, stage: "complete", done: true };
+  }
+  save.calendarUnlocked = true;
+  const data = { ...save.stories.summer?.data };
+  const art = save.creations;
+  if (atLeastSummer(stage, "swim")) {
+    save.geography.lake ??= defaultLakeParams();
+    art["summer-lake"] ??= artFromDrawing({ strokes: [{ color: "#3d8ea0", points: circle(128, 128, 95) }] });
+    data.namedLake = true;
+  }
+  if (atLeastSummer(stage, "festival")) {
+    art["summer-ring"] ??= artFromDrawing(swimmingRingDrawing());
+    data.ringMade = true;
+  }
+  if (atLeastSummer(stage, "yukata")) data.festivalSetUp = true;
+  if (atLeastSummer(stage, "food")) {
+    art["summer-yukata"] ??= { w: YUKATA_TEMPLATE.w, h: YUKATA_TEMPLATE.h, lw: 9,
+      strokes: [{ c: "#ffdce8", p: [200, 348, 220, 372, 202, 398, 181, 372, 200, 348] }] };
+    data.yukataBase ??= "#3f5fa8";
+    data.yukataObi ??= "#e0a33a";
+  }
+  if (atLeastSummer(stage, "stalls")) {
+    if (!art["summer-food-0"]) {
+      art["summer-food-0"] = artFromDrawing(strawberryDrawing());
+      data.food0 = "strawberry";
+    }
+  }
+  if (atLeastSummer(stage, "fireworks") && !art["summer-food-1"]) {
+    art["summer-food-1"] = artFromDrawing(sandwichDrawing());
+    data.food1 = "sandwich";
+  }
+  if (atLeastSummer(stage, "evening")) {
+    art[fireworkKey(0)] ??= artFromDrawing(sunDrawing("#fdd835"));
+    data.fireworksDone = true;
+  }
+  return data;
 }
 
 export function cloudDrawing(color = "#1e88e5"): Drawing {

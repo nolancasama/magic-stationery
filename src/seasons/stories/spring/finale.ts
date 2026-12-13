@@ -274,7 +274,4 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
       await ctx.g.seasons?.arriveInAugust(() => finishSpring(ctx, { augustArrived: true }));
     });
   });
-  if (ctx.progress.data?.augustArrived) {
-    ctx.g.hud.say("Summer stories are coming soon!", "なつの おはなしは もうすぐだよ！", 3200);
-  }
 }
