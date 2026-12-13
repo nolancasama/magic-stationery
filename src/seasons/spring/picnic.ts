@@ -53,10 +53,11 @@ export class Picnic {
     const quad = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
     this.owned.push(plate, plateMat, quad);
     items.slice(0, 8).forEach((item, i) => {
-      const blanket = this.blankets[i % this.blankets.length];
+      // The newly drawn food (item 1) is within reach of the player's reserved place on blanket 0.
+      const blanket = this.blankets[(i < 2 ? 1 - i : i) % this.blankets.length];
       if (!blanket) return;
       const slot = Math.floor(i / this.blankets.length);
-      const local = [[-0.45, -0.25], [0.45, -0.2], [0, 0.3], [-0.5, 0.35]][slot % 4];
+      const local = [[0, 0.3], [0.45, -0.2], [-0.45, -0.25], [-0.5, 0.35]][slot % 4];
       const c = Math.cos(blanket.angle), s = Math.sin(blanket.angle);
       const x = blanket.x + local[0] * c + local[1] * s, z = blanket.z - local[0] * s + local[1] * c;
       const canvas = itemPicture({ art: item.art, label: item.label, edible: true, kind: item.label });

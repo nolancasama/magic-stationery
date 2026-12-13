@@ -14,11 +14,20 @@ const fixtures = [
 
 describe("picnic sakura composition", () => {
   for (const [index, shape] of fixtures.entries()) {
-    it(`case ${index}: three main trees frame an open lawn with two blankets and six seats`, () => {
+    it(`case ${index}: three main trees frame an open lawn with a reserved player place`, () => {
       const plan = grovePlan(shape);
       expect(plan.trees.filter((tree) => tree.main)).toHaveLength(3);
       expect(plan.blankets).toHaveLength(2);
-      expect(plan.picnic).toHaveLength(6);
+      expect(plan.picnic).toHaveLength(7);
+      const player = plan.picnic[3];
+      for (const resident of plan.picnic.slice(0, 3)) {
+        expect(Math.hypot(player.x - resident.x, player.z - resident.z)).toBeGreaterThan(1);
+      }
+      const blanket = plan.blankets[0], c = Math.cos(blanket.angle), s = Math.sin(blanket.angle);
+      for (const [x, z] of [[-0.45, -0.25], [0.45, -0.2], [0, 0.3], [-0.5, 0.35]]) {
+        expect(Math.hypot(player.x - (blanket.x + x * c + z * s), player.z - (blanket.z - x * s + z * c)))
+          .toBeGreaterThan(0.43); // character radius plus a plate
+      }
       for (const blanket of plan.blankets) expect(inGroveLawn(shape, blanket.x, blanket.z)).toBe(true);
       for (const seat of plan.picnic) expect(inGroveLawn(shape, seat.x, seat.z)).toBe(true);
       for (const tree of plan.trees) expect(inGroveLawn(shape, tree.x, tree.z)).toBe(false);

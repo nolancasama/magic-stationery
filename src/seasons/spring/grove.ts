@@ -102,8 +102,13 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
   const picnic: Seat[] = [];
   for (const b of blankets) {
     const centre = { x: b.x, z: b.z };
-    for (const [dx, dz] of [[0.95, 0.1], [-0.95, -0.1], [0.1, -0.85]] as const) {
-      picnic.push({ x: centre.x + dx, z: centre.z + dz, look: centre });
+    // The fourth place on the first blanket belongs to the player, alongside all three residents.
+    const offsets = b === blankets[0]
+      ? [[0.95, 0.1], [-0.95, -0.1], [0.1, -0.85], [0, 0.85]]
+      : [[0.95, 0.1], [-0.95, -0.1], [0.1, -0.85]];
+    for (const [dx, dz] of offsets) {
+      const angle = Math.atan2(b.nx, b.nz), c = Math.cos(angle), s = Math.sin(angle);
+      picnic.push({ x: centre.x + dx * c + dz * s, z: centre.z - dx * s + dz * c, look: centre });
     }
   }
   const front = shape.bank(NORTH + 0.6, SOUTH, 0.75, 0.5);

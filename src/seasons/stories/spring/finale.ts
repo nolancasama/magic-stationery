@@ -85,7 +85,7 @@ function cameraPath(camera: SceneCamera, path: (t: number) => View, seconds: num
 /** Picnic gestures use independent timers instead of cueing the whole group together. */
 function picnicLife(ctx: StoryContext, life: SpringLife, play: boolean) {
   const spots = ctx.town.spring.spots();
-  const performers = life.people.map((person, index) => ({
+  const performers = life.picnicPeople.map((person, index) => ({
     person, next: 0.35 + 0.6 * index + Math.random(), gesture: index,
     play: play && index === 1 && spots.picnicPlay.length > 0, step: index, walking: false,
     finishBite: undefined as (() => void) | undefined
@@ -368,7 +368,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
   const views = world.finaleViews();
   const ren = ctx.resident(REN);
   await ctx.scene(async (camera) => {
-    life.sitForPicnic();
+    await life.arriveForPicnic(camera);
     if (!ctx.progress.data?.summerAccepted) {
       if (!ctx.progress.data?.sunshine) {
         camera.set(views.orbit(0));
@@ -379,10 +379,10 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         } finally { stop(); }
         await wait(0.65);
         ctx.setWeather("rain");
-        for (const person of life.people) person.emote("surprised", 0.8);
+        for (const person of life.picnicPeople) person.emote("surprised", 0.8);
         life.cover(true);
         await wait(0.8);
-        for (const person of life.people) person.emote("sad", 2);
+        for (const person of life.picnicPeople) person.emote("sad", 2);
         await ctx.say(child, "Oh no!", "あっ！");
         await ctx.say(child, "It's rainy.", "あめだね。");
         await ctx.say(child, "I want a sunny day.", "はれて ほしいな。");
@@ -432,6 +432,6 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
     await ui.timeLapse(ctx, life, async () => {
       await ctx.g.seasons?.arriveInAugust(() => finishSpring(ctx, { augustArrived: true }));
     });
-  }).finally(() => { ctx.town.weather.setFinaleSun(null); });
+  }).finally(() => { ctx.town.weather.setFinaleSun(null); life.releasePlayer(); });
   // August now continues straight into the summer story (2026-12-13), so no "coming soon" line here.
 }

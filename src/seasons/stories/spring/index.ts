@@ -407,12 +407,12 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
 }
 
 export async function picnic(ctx: StoryContext, life: SpringLife) {
-  const world = ctx.town.spring;
-  await ctx.cinematic([world.views.postcard], 1, async () => {
+  await ctx.scene(async (camera) => {
+    await life.arriveForPicnic(camera);
     life.sitForPicnic();
     await ctx.say(emi, "Let's have a picnic!", "ピクニックを しよう！");
     await ctx.say(ren, "Look at the cherry blossoms!", "さくらを みて！");
-    life.people.forEach((person) => person.emote("nod", 1.1));
+    life.picnicPeople.forEach((person) => person.emote("nod", 1.1));
     await ctx.say(farmer, "I like strawberries!", "いちごが すきだよ！");
     await ctx.say(ren, "It's delicious!", "おいしい！");
     await ctx.say(emi, "Do you like cherry blossoms?", "さくらは すき？");
@@ -426,8 +426,32 @@ export async function picnic(ctx: StoryContext, life: SpringLife) {
 
 async function minigame(ctx: StoryContext) {
   await ctx.say(ren, "Let's play a game!", "ゲームを しよう！");
+  ctx.g.player.standUp();
   const score = await playEatingGame(ctx);
   ctx.setStage("finale", { ...ctx.progress.data, ...score, minigameCompleted: true });
+}
+
+const picnicRuns = new WeakMap<StoryContext, Promise<void>>();
+
+/** One activity from the food request through the game; old saves resume at their saved stage. */
+export function picnicSequence(ctx: StoryContext, life: SpringLife): Promise<void> {
+  const running = picnicRuns.get(ctx);
+  if (running) return running;
+  if (!["hungry", "picnic", "minigame"].includes(springStage(ctx.progress))) return Promise.resolve();
+  const run = (async () => {
+    ctx.g.objective(null);
+    if (springStage(ctx.progress) === "hungry") {
+      if (!await hungryFood(ctx, EMI) || springStage(ctx.progress) !== "hungry") return;
+      advance(ctx, "hungry");
+    }
+    if (springStage(ctx.progress) === "picnic") await picnic(ctx, life);
+    if (springStage(ctx.progress) === "minigame") {
+      await minigame(ctx);
+      life.sitForPicnic();
+    }
+  })().finally(() => picnicRuns.delete(ctx));
+  picnicRuns.set(ctx, run);
+  return run;
 }
 
 async function playEatingGame(ctx: StoryContext) {
@@ -451,6 +475,7 @@ function requiredResident(ctx: StoryContext) {
 }
 
 function marker(ctx: StoryContext) {
+  if (picnicRuns.has(ctx)) return null;
   if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   const id = requiredResident(ctx);
   return id && runtimes.get(ctx)?.ready(id) ? id : null;
@@ -502,10 +527,8 @@ export const spring: Story = {
       case "sakura": await sakura(ctx); break;
       case "strawberries": await strawberries(ctx, life); break;
       case "hungry":
-        if (await hungryFood(ctx, EMI)) advance(ctx, "hungry");
-        break;
-      case "picnic": await picnic(ctx, life); break;
-      case "minigame": await minigame(ctx); break;
+      case "picnic":
+      case "minigame": await picnicSequence(ctx, life); break;
       case "finale": await springFinale(ctx, life); break;
       case "complete":
         if (residentId === EMI) {

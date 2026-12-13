@@ -55,7 +55,10 @@ function fixture(answer: boolean, resume = false) {
   } as unknown as StoryContext;
   const life = {
     sitForPicnic: vi.fn(),
+    arriveForPicnic: vi.fn(async () => {}),
+    releasePlayer: vi.fn(),
     people: [resident],
+    picnicPeople: [resident],
     cover: (open: boolean) => { events.push(`cover:${open}`); },
     walk: vi.fn(async () => {})
   } as unknown as SpringLife;
