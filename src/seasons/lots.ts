@@ -11,6 +11,8 @@ import type { HouseDesign, Weather } from "./save.ts";
 import type { SceneAssets } from "./scenery.ts";
 import { HOUSE_STORY_IDS } from "./stories/ids.ts";
 import { HouseDesigner } from "./ui/houseDesigner.ts";
+import type { Character, Collide } from "../world/characters.ts";
+import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorOccupied, easedDoorAmount, stepDoor, type DoorCircle } from "./doorClearance.ts";
 
 export type ResidentPhase = "waiting" | "move-in" | "approaching" | "at-door" | "entering" | "inside" | "exiting" | "outside";
 
@@ -27,6 +29,8 @@ interface Home {
   residentDoor: boolean;
   glow: boolean;
   windowsOpen: boolean;
+  passage: Character | null;
+  blocked: boolean;
 }
 
 export class HouseLot {
@@ -105,8 +109,11 @@ export class HouseLots {
   private snow = 0;
   /** Land-for-sale signs appear only when the story reaches the houses (2026-12-12). */
   private signsVisible = false;
+  private people: () => Character[];
+  private readonly collisionHooks = new Map<Character, { previous: Collide | null; hook: Collide }>();
 
-  constructor(g: Game, private readonly root: THREE.Group, assets: SceneAssets) {
+  constructor(private readonly g: Game, private readonly root: THREE.Group, assets: SceneAssets) {
+    this.people = () => [g.player];
     this.designer = new HouseDesigner(g);
     const board = assets.own(new THREE.PlaneGeometry(1.18, 0.69));
     const post = assets.own(new THREE.BoxGeometry(0.065, 1, 0.075));
@@ -138,6 +145,52 @@ export class HouseLots {
   }
 
   wallCapsules(): Capsule[] { return this.slots.flatMap((lot) => lot.walls); }
+
+  /** Story contexts resolve every resident in this scene, including visitors to another house. */
+  trackResidents(resolve: () => Character[]) { this.people = () => [this.g.player, ...resolve()]; }
+
+  private localCircle(home: Home, character: Character, x = character.position.x, z = character.position.z): DoorCircle {
+    const p = home.model.group.worldToLocal(new THREE.Vector3(x, 0, z));
+    return { x: p.x, z: p.z, radius: character.radius };
+  }
+
+  waitingSpot(lot: HouseLot, character: Character, inside = false) {
+    const home = lot.home!, d = home.model.door!.clearanceGeometry;
+    // Outside the full swept sector, even for the widest fitted leaf and largest resident.
+    const reach = d.width + character.radius + 0.12;
+    return home.model.group.localToWorld(new THREE.Vector3((d.left + d.right) / 2, 0,
+      d.front + (inside ? -reach : reach)));
+  }
+
+  beginPassage(lot: HouseLot, character: Character) {
+    const home = lot.home!, d = home.model.door!.clearanceGeometry;
+    if (home.passage && home.passage !== character) return false;
+    if (!doorAllowsPassage(d, this.doorAmount(home), character.radius)) return false;
+    if (this.people().some((other) => other !== character && other.root.visible && other.root.parent === character.root.parent &&
+      doorOccupied(d, this.localCircle(home, other)))) return false;
+    home.passage = character;
+    return true;
+  }
+
+  endPassage(lot: HouseLot, character: Character) {
+    if (lot.home?.passage === character) lot.home.passage = null;
+  }
+
+  private doorAmount(home: Home) { return easedDoorAmount(home.door); }
+
+  private blocks(character: Character, x: number, z: number) {
+    for (const { home } of this.slots) {
+      const d = home?.model.door?.clearanceGeometry;
+      if (!home || !d) continue;
+      const circle = this.localCircle(home, character, x, z);
+      if (circleTouchesDoor(d, circle, this.doorAmount(home))) return true;
+      if (home.passage && home.passage !== character && circleInDoorway(d, circle)) return true;
+      // Approachers wait beyond the sweep while opening; a person already there can retreat.
+      if (!doorAllowsPassage(d, this.doorAmount(home), character.radius) && circleInDoorSector(d, circle) &&
+        !circleInDoorSector(d, this.localCircle(home, character))) return true;
+    }
+    return false;
+  }
 
   hit(object: THREE.Object3D) {
     for (let node: THREE.Object3D | null = object; node; node = node.parent) {
@@ -203,7 +256,7 @@ export class HouseLots {
       // Where the resident lingers outside: beside the door, away from it, just in front of the wall.
       const idle = corner((model.navFront.x < 0 ? 1 : -1) * (w / 2 + 0.25), d / 2 + 0.35);
       lot.home = { design, model, front, inside, idle, obstacles, rise: grow ? 0 : 1,
-        door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false };
+        door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false, passage: null, blocked: false };
       lot.sign.visible = false;
     }
     if (changed) this.refreshGarden();
@@ -218,6 +271,16 @@ export class HouseLots {
   }
 
   update(dt: number, player: THREE.Vector3, weather: Weather, wetness: number) {
+    const people = this.people().filter((c) => c.root.parent === this.root.parent && c.root.visible);
+    for (const character of people) {
+      const installed = this.collisionHooks.get(character);
+      if (installed?.hook === character.obstacleCollide) continue;
+      const previous = character.obstacleCollide;
+      const hook: Collide = (x, z, r) => !!previous?.(x, z, r) ||
+        (character.root.parent === this.root.parent && this.blocks(character, x, z));
+      character.obstacleCollide = hook;
+      this.collisionHooks.set(character, { previous, hook });
+    }
     const glow = this.season === "winter" || wetness > 0.65 || weather === "snowflake";
     const windowsOpen = this.season === "spring" && weather === "sun" && wetness < 0.08;
     for (const { home } of this.slots) {
@@ -226,9 +289,16 @@ export class HouseLots {
         home.rise = Math.min(1, home.rise + dt * animSpeed() / 0.85);
         home.model.group.scale.y = 0.02 + 0.98 * ease.out(home.rise);
       }
-      const distance = Math.hypot(player.x - home.front.x, player.z - (home.front.z + home.inside.z) / 2);
-      home.nearDoor = distance < (home.nearDoor ? 1.67 : 1.3);
-      const next = THREE.MathUtils.clamp(home.door + (home.nearDoor || home.residentDoor ? 1 : -1) * dt * 2.4, 0, 1);
+      const d = home.model.door?.clearanceGeometry;
+      const distance = Math.hypot(player.x - home.front.x, player.z - home.front.z);
+      const trigger = d ? d.width + this.g.player.radius + 0.65 : 1.3;
+      home.nearDoor = distance < trigger + (home.nearDoor ? 0.37 : 0);
+      const circles = people.map((person) => this.localCircle(home, person));
+      const opening = home.nearDoor || home.residentDoor || !!home.passage;
+      // Never sweep through a person. Closing pauses immediately; opening can resume once clear.
+      const step = d ? stepDoor(d, home.door, opening, dt, circles) : { progress: home.door, blocked: false };
+      const next = step.progress;
+      home.blocked = step.blocked;
       if (next !== home.door) {
         home.door = next;
         home.model.door?.open(next * next * (3 - 2 * next));
@@ -250,11 +320,19 @@ export class HouseLots {
       size: home?.model.size ?? null,
       snow: home ? this.snow : 0, glow: !!home?.glow, windowsOpen: !!home?.windowsOpen,
       resident: { phase, entries, exits },
+      clearance: home ? { blocked: home.blocked, passage: home.passage?.root.name ?? null,
+        requestOpen: home.nearDoor || home.residentDoor } : null,
       navFront: home?.front.toArray() ?? null, navInside: home?.inside.toArray() ?? null
     }));
   }
 
-  dispose() { for (const { home } of this.slots) home?.model.dispose(); }
+  dispose() {
+    for (const [character, { previous, hook }] of this.collisionHooks) {
+      if (character.obstacleCollide === hook) character.obstacleCollide = previous;
+    }
+    this.collisionHooks.clear();
+    for (const { home } of this.slots) home?.model.dispose();
+  }
 
   private refreshGarden() {
     let count = 0;

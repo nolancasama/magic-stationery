@@ -8,6 +8,7 @@ import type { Ranked } from "../../recognition/recognizer.ts";
 import { hasMinimumInk } from "../../recognition/strokes.ts";
 import { labelWord, SHAPE_LABELS, withArticle, WORDS, type TargetId } from "../../recognition/vocab.ts";
 import { h } from "../../ui/dom.ts";
+import type { Guess } from "../../ui/drawPanel.ts";
 import { foodSources, GUIDED_FOODS, isFoodLabel, SUGGESTED_FOODS } from "../food.ts";
 import type { StoryContext } from "./types.ts";
 
@@ -32,6 +33,19 @@ export function foodAttempt(ranked: readonly Ranked[], previousMisses: number) {
     ? best.label : undefined;
   const misses = previousMisses + 1;
   return { kind: misses < FREE_ATTEMPTS ? "retry" : "guide", label, misses } as const;
+}
+
+/** Live guess while drawing (2026-12-13, from main's spring pass): names food it sees, nudges away from non-food. */
+export function foodGuess(ranked: readonly Ranked[]): Guess | null {
+  const best = ranked[0];
+  if (!best) return null;
+  if (isFoodLabel(best.label)) {
+    if (foodAttempt(ranked, 0).kind === "accept") return { text: withArticle(best.label), isTarget: true };
+    if (best.p >= POLICY.top3Score) return { text: withArticle(best.label), isTarget: false };
+  } else if (!SHAPE_LABELS.has(best.label) && best.p >= POLICY.surpriseP) {
+    return { text: "", isTarget: false, message: "Hmm... draw some food!", ja: "たべものを かいてね！" };
+  }
+  return null;
 }
 
 export function minimumInkProblem(drawing: Drawing) {
@@ -78,6 +92,7 @@ async function drawFood(ctx: StoryContext, residentId: string, key: string) {
   while (model && misses < FREE_ATTEMPTS) {
     const out = await g.drawFree(spot, {
       title, ja: "たべものを かこう！", say: "Draw some food!",
+      guess: (drawing) => foodGuess(model.recognize(strokesOf(drawing)).ranked),
       validate: minimumInkProblem
     }, { celebrate: false });
     if (!out) return null;

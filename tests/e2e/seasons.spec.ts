@@ -12,6 +12,7 @@ import { SHAPE_LABELS } from "../../src/recognition/vocab.ts";
 import { isFoodLabel } from "../../src/seasons/food.ts";
 import { ARRIVAL, BUS_STOP as SEASONS_BUS_STOP, FARM, LAND, LOTS_V2, RIVER_SPINE } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
+import type { SpringScenery } from "../../src/seasons/spring/world.ts";
 import { bareTreeDrawing, houseLayers, mountainDrawing, sandwichDrawing, seedSummerStage, strawberryDrawing,
   snowflakeDrawing, sunDrawing, swimmingRingDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
 import type { SeasonsTown } from "../../src/seasons/town.ts";
@@ -27,6 +28,8 @@ type TestWindow = Omit<Window, "__ms"> & {
     postgame: { bus: typeof busDebug };
   };
 };
+/** Read-only semantic bridge surface; the browser harness already inspects this private town owner. */
+type BridgeHarness = { inputLocked: boolean; town: { spring: Pick<SpringScenery, "bridgeTest" | "state" | "spots"> } };
 const READY_TIMEOUT = 60_000;
 const ready = (message: string) => ({ timeout: READY_TIMEOUT, message: `HARNESS_PRECONDITION_FAILED - ${message}` });
 const state = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state());
@@ -92,7 +95,17 @@ async function answer(page: Page, text: string) {
   await expect(page.locator(".ask:not(.hidden)"), ready("the speaking prompt is open").message).toBeVisible({ timeout: READY_TIMEOUT });
   expect(await page.evaluate((text) => (window as unknown as TestWindow).__ms.say(text), text)).toBe(true);
 }
+/** A question is said aloud before its prompt (2026-12-13 fs7): advance that line when it is showing. */
+async function spokenQuestion(page: Page, question: string) {
+  const prompt = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
+  const spoken = dialogue(page).locator(".en");
+  await expect.poll(async () => (await prompt.count() && (await prompt.first().textContent())?.includes(question)) ||
+    (await spoken.count() && (await spoken.first().textContent())?.includes(question)),
+  ready(`the question “${question}” is said or asked`)).toBeTruthy();
+  if (await spoken.count() && (await spoken.first().textContent())?.includes(question)) await nextLine(page, question);
+}
 async function answerQuestion(page: Page, question: string, response: string | ((text: string) => string)) {
+  await spokenQuestion(page, question);
   const line = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
   await expect(line, ready(`the prompt asks “${question}”`).message).toContainText(question, { timeout: READY_TIMEOUT });
   await answer(page, typeof response === "string" ? response : response(await line.evaluate((el) => el.firstChild?.textContent ?? "")));
@@ -151,10 +164,16 @@ async function tapRequest(page: Page, storyId: "spring" | "summer", stage: strin
   await placePlayer(page, near!);
   await expect.poll(async () => (await story(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
   // Re-read the star each poll: the camera may still be easing after the player is placed (2026-12-13 race).
+  // Click only once the star has stopped moving between two polls: a click while the camera still eased
+  // landed on the ground beside Haru and walked the player into the strawberry beds (fs7 Tier 1).
   let star = { x: 0, y: 0 };
+  let previous: { x: number; y: number } | null = null;
   await expect.poll(async () => {
     const latest = (await story(page))?.star;
     if (!latest) return false;
+    const settled = !!previous && Math.hypot(latest.x - previous.x, latest.y - previous.y) < 2;
+    previous = latest;
+    if (!settled) return false;
     star = latest;
     return page.evaluate(({ x, y }) => {
       const game = (window as unknown as TestWindow).__ms.game;
@@ -177,25 +196,25 @@ const riverCanvas = (page: Page) => page.locator("[data-test=landscape-river] [d
 const bridgeMode = (page: Page) => page.locator("[data-test=landscape-bridge]");
 
 /** Waits until the held camera has arrived, then projects world points (x, z on the ground) to the page. */
-async function toScreen(page: Page, points: (readonly [number, number])[]) {
+async function toScreen(page: Page, points: (readonly [number, number])[], height = 0) {
   await expect.poll(() => page.evaluate(() => {
     const engine = (window as unknown as TestWindow).__ms.game.engine as unknown as {
       camPos: { distanceTo(v: unknown): number }; goalPos: unknown; camLook: { distanceTo(v: unknown): number }; goalLook: unknown };
     return engine.camPos.distanceTo(engine.goalPos) < 0.05 && engine.camLook.distanceTo(engine.goalLook) < 0.05;
   }), ready("the landscape camera has settled")).toBe(true);
-  return page.evaluate((points) => {
+  return page.evaluate(({ points, height }) => {
     const camera = (window as unknown as TestWindow).__ms.game.engine.camera as unknown as {
       position: { constructor: new (x: number, y: number, z: number) => { project(c: unknown): { x: number; y: number } } } };
     const V = camera.position.constructor;
     return points.map(([x, z]) => {
-      const v = new V(x, 0, z).project(camera);
+      const v = new V(x, height, z).project(camera);
       return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight] as [number, number];
     });
-  }, points);
+  }, { points, height });
 }
 
-async function drag(page: Page, world: (readonly [number, number])[], steps = 4) {
-  const points = await toScreen(page, world);
+async function drag(page: Page, world: (readonly [number, number])[], steps = 4, height = 0) {
+  const points = await toScreen(page, world, height);
   await page.mouse.move(...points[0]);
   await page.mouse.down();
   for (const point of points.slice(1)) await page.mouse.move(...point, { steps });
@@ -253,8 +272,7 @@ async function designYukata(page: Page) {
 }
 
 /**
- * The bridge: keep the offered crossing (Build here), then draw the deck top-down over it: an outline,
- * planks and two rails, in the deck frame the chosen site publishes (data-s on the canvas).
+ * Keep the offered crossing and paint overlapping ink lanes across it. No enclosed fill is assumed.
  */
 async function drawBridge(page: Page) {
   await expect(bridgeMode(page), ready("the bridge landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -272,14 +290,31 @@ async function drawBridge(page: Page) {
     return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c] as const;
   };
   const len = site.span + 1.6;
-  await page.locator("[data-test=landscape-pen-thick]").click();
-  await drag(page, [[0.5, 1.0], [len - 0.5, 0.9], [len - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]].map(([a, c]) => deck(a, c)), 6);
-  await page.locator("[data-test=landscape-pen-thin]").click();
-  for (let a = 0.9; a < len - 0.6; a += 0.6) await drag(page, [deck(a, 1.05), deck(a + 0.05, 2.35)], 2);
-  await page.locator("[data-test=landscape-pen-thick]").click();
-  await drag(page, [deck(0.6, 0.95), deck(len * 0.5, 0.75), deck(len - 0.5, 0.95)], 6);
+  await page.locator("[data-test=landscape-pen-paint]").click();
+  for (const side of [1.15, 1.55, 1.95, 2.35]) {
+    await drag(page, [deck(0.5, side), deck(len - 0.5, side)], 12, 0.14); // DECK_Y: the actual ink plane
+  }
   await page.locator("[data-test=landscape-done]").click();
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
+}
+
+async function testDrawnBridge(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const expansion = (window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness;
+    return !expansion.inputLocked && expansion.town!.spring.bridgeTest.phase === "testing";
+  }), ready("ordinary play is available for the bridge test")).toBe(true);
+  await expect.poll(() => page.evaluate(() => ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.state().bridgeRoute?.length ?? 0),
+    ready("the painted deck has a support route before attempting the crossing")).toBeGreaterThan(1);
+  expect((await persistedSeasons(page)).geography.bridge).toMatchObject({ v: 3, verified: false });
+  const target = await page.evaluate(() => {
+    const { community, farm } = ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.spots().bridge!;
+    const dx = farm.x - community.x, dz = farm.z - community.z, span = Math.hypot(dx, dz);
+    return [farm.x + dx / span * 0.45, farm.z + dz / span * 0.45] as [number, number];
+  });
+  const [point] = await toScreen(page, [target]);
+  await page.mouse.click(...point);
+  await expect.poll(async () => (await persistedSeasons(page)).geography.bridge,
+    { timeout: READY_TIMEOUT, message: "The player must verify the painted bridge by crossing it" }).toMatchObject({ v: 3, verified: true });
 }
 
 let turnFrame = 0;
@@ -307,6 +342,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       if (untilSummerOffer ? await summerOffer(page).isVisible() : !active && (await spring(page))?.stage === stage) kind = "done";
       else if (await choice?.isVisible()) kind = "choice";
       else if (await bridgeMode(page).isVisible()) kind = "bridge";
+      else if (bridge && !active && await page.evaluate(() => ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.bridgeTest.phase === "testing")) kind = "bridge-test";
       else if (await drawCanvas(page).isVisible()) kind = "draw";
       else if (await ask.isVisible()) kind = "ask";
       else if (await next.isVisible()) kind = "next";
@@ -340,6 +376,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
         expect(bridge && bridged === 0, ready("this is the expected bridge landscape mode").message).toBe(true);
         await drawBridge(page); bridged++;
         break;
+      case "bridge-test": await testDrawnBridge(page); break;
       case "game-next": await game.click(); break;
       case "next":
         lines.push(await dialogue(page).locator(".en").innerText());
@@ -544,11 +581,13 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   const built = (await state(page)).seasons!;
   const houseSave = await persistedSeasons(page);
   expect(houseSave.creations["spring-bridge"]).toBeTruthy();
-  expect(houseSave.geography.bridge).toMatchObject({ v: 2, s: expect.any(Number) });
+  expect(houseSave.geography.bridge).toMatchObject({ v: 3, s: expect.any(Number), verified: true });
   expect(built.spring).toMatchObject({ river: true, bridge: true, signs: true, residents: {
     "house-lot-1": { visible: true }, "house-lot-2": { visible: true }
   } });
-  expect(built.stories.filter((story) => story.marker)).toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
+  // Arrivals finish just after the verified crossing (2026-12-13 fs7): wait for Emi's request rather than one read.
+  await expect.poll(async () => (await state(page)).seasons!.stories.filter((story) => story.marker), ready("Emi's house request appears"))
+    .toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
   await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi!");
   await shot(page, "river-bridge-arrivals");
 
@@ -711,6 +750,7 @@ test("legacy houses are offered for reuse and the old ridge, tree and weather ar
   await page.locator("[data-test=debug] .dbg-head").click();
   await page.locator("[data-test=seasons-weather-btn]").click();
   await page.locator("[data-test=seasons-weather-sun]").click();
+  await nextLine(page, "What weather do you want?");
   await answer(page, "I want a sunny day.");
   await idle(page);
   expect((await state(page)).seasons?.weather).toBe("sun");
@@ -838,6 +878,7 @@ test.describe("spring residential lots", () => {
     await expect(hud(page), ready("December is active")).toContainText("December");
     await page.locator("[data-test=seasons-weather-btn]").click();
     await page.locator("[data-test=seasons-weather-snowflake]").click();
+    await nextLine(page, "What weather do you want?");
     await answer(page, "I want snow.");
     await idle(page);
     await expect.poll(async () => (await lot()).snow, ready("snow is accumulating on the house")).toBeGreaterThanOrEqual(0.1875);
@@ -884,6 +925,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect(await winterStory()).toMatchObject({ stage: "mountain", done: false, marker: "kai" });
   const kai = (await winterStory()).star!;
   await page.mouse.click(kai.x, kai.y);
+  await spokenQuestion(page, "I want to go skiing, but there is no mountain!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("I want to go skiing, but there is no mountain!", { timeout: READY_TIMEOUT });
   await answer(page, "Yes, let's!");
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
@@ -898,6 +940,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect((await state(page)).seasons?.camera).toBe("cinematic");
   await expect.poll(async () => (await state(page)).seasons?.town?.mountain.rise, ready("the mountain finishes its rise")).toBe(1);
   await shot(page, "mountain-rising");
+  await spokenQuestion(page, "A mountain! Thank you!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
   expect((await state(page)).seasons!.town!.mountain).toMatchObject({
     built: true, ok: true, rise: 1, height: expect.any(Number), width: expect.any(Number)
@@ -912,6 +955,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
     ready("the snowflake drawing opens")).toBe(true);
   await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), snowflakeDrawing());
+  await spokenQuestion(page, "There is no snow. I want snow! I want to go skiing.");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("There is no snow. I want snow! I want to go skiing.", { timeout: READY_TIMEOUT });
   await answer(page, "I want snow.");
   await expect.poll(async () => (await state(page)).seasons?.camera, ready("the snowy mountain cinematic starts")).toBe("cinematic");
@@ -921,6 +965,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
     ready("snow falls over the town")).toBeGreaterThan(0);
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.mountainSnowParticles ?? 0,
     ready("snow also falls over the mountain")).toBeGreaterThan(0);
+  await spokenQuestion(page, "Now I can ski! Thank you!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("Now I can ski! Thank you!", { timeout: READY_TIMEOUT });
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
     ready("snow accumulates gradually after it begins falling")).toBeGreaterThan(Math.max(0.5, firstSnow + 0.1));
@@ -942,6 +987,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect(skier.y).toBeGreaterThan(0);
   expect(skier.y).toBeLessThan(768);
   await page.mouse.click(skier.x, skier.y);
+  await spokenQuestion(page, "The ski area is coming soon!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("The ski area is coming soon!", { timeout: READY_TIMEOUT });
   await answer(page, "Yes, let's!");
   await idle(page);
@@ -1025,6 +1071,11 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     await expect.poll(() => spring(page), ready("the gathering finishes and Emi's riverbank request becomes available"))
       .toMatchObject({ stage: "sakura", done: false, marker: "house-lot-1" });
     await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
+    // Emi walks from her (moved, 2026-12-13 fs7) house to the river: wait for both to arrive, not one read.
+    await expect.poll(async () => {
+      const { residents, riverbank } = (await state(page)).seasons!.spring!;
+      return Math.max(...["house-lot-1", "house-lot-2"].map((id, index) => Math.hypot(residents[id].x - riverbank[index].x, residents[id].z - riverbank[index].z)));
+    }, ready("Emi and Ren reach the riverbank")).toBeLessThan(1.5);
     const { residents, riverbank } = (await state(page)).seasons!.spring!;
     expect(residents["house-lot-1"]).toMatchObject({ visible: true, reachable: true, pinned: true });
     expect(residents["house-lot-2"]).toMatchObject({ visible: true });
@@ -1103,7 +1154,10 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     answers: [{ question: "Do you like cherry blossoms?", response: "Yes, I do." }]
   });
   expect(picnicLines).toContain("Look at the cherry blossoms!");
-  expect(picnicLines).toContain("I love spring!");
+  // 2026-12-13 fs7: the question is now asked aloud and answered; after the sun Ren only says "Thank you!".
+  expect(picnicLines).toContain("Do you like cherry blossoms?");
+  expect(picnicLines).toContain("Me too!");
+  expect(picnicLines).not.toContain("I love spring!");
   expect((await state(page)).seasons?.spring?.basket).toMatchObject({ holder: "picnic", count: 3 });
   await shot(page, "hanami-picnic");
 

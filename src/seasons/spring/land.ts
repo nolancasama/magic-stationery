@@ -7,6 +7,13 @@ import type { Rect } from "../../world/nav.ts";
 
 export type Path = { points: readonly (readonly [number, number])[]; width: number };
 
+/** All possible river-following picnic lawns, including room for children and close camera moves. */
+export const PICNIC_LAWN_RESERVE: Rect = { minX: -7.8, maxX: 7.8, minZ: -23, maxZ: -15.7 };
+
+export function picnicLawn(x: number, z: number, margin = 0) {
+  return inRect(x, z, PICNIC_LAWN_RESERVE, margin);
+}
+
 /** Door-side point a little in front of a lot (heading 0 = door faces south). */
 export function lotFront(index: number, ahead = 0.9) {
   const lot = LOTS_V2[index];
@@ -72,6 +79,8 @@ export function freeGround(x: number, z: number, margin = 0.3) {
   if (inRect(x, z, FARM, margin + 0.3)) return false;
   // Summer (2026-12-13): the lake zone and the festival ground stay a clean lawn (the lake may cover any of it).
   if (inRect(x, z, LAKE_ZONE, margin) || inRect(x, z, FESTIVAL_ZONE, margin + 0.4)) return false;
+  if (inRect(x, z, RESERVES.valley, margin)) return false;
+  if (picnicLawn(x, z, margin)) return false;
   if (riverZone(x, z, margin)) return false;
   if (pathWear(x, z) > 0.05) return false;
   for (const lot of LOTS_V2) if (Math.hypot(x - lot.x, z - lot.z) < Math.hypot(lot.w, lot.d) / 2 + 0.8 + margin) return false;

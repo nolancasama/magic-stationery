@@ -8,12 +8,13 @@ import { treeColourFits } from "../../tree.ts";
 import { FARMER_START } from "../../layout.ts";
 import { nextHouse } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
-import type { Story, StoryContext } from "../types.ts";
+import type { View } from "../../../world/areas/room.ts";
+import type { SceneCamera, Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
 import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
+import { foodForSpring, fraction, moveTo, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
 const emi = `guest:${EMI}` as const;
@@ -45,6 +46,7 @@ async function river(ctx: StoryContext) {
     await ctx.say(farmer, "I'm a farmer.", "ぼくは のうかだよ。");
     await ctx.say(farmer, "My plants need water.", "しょくぶつに みずが ひつようだよ。");
     await ctx.say(farmer, "I want a river.", "かわが ほしいな。");
+    await ctx.say(farmer, "Can you make a river?", "かわを つくって くれる？");
     await ctx.ask({ kind: "command", options: ["letsMakeARiver"], briefRetry: true,
       question: { who: farmer, en: "Can you make a river?", ja: "かわを つくって くれる？" } });
     const result = await world.drawRiver();
@@ -80,6 +82,14 @@ async function bridge(ctx: StoryContext) {
   }
   const bridgeArt = art;
   const person = ctx.resident(FARMER);
+  if (ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) {
+    if (!world.bridgeBuilt) await ctx.cinematic([world.views.bridge], 0, () => world.buildBridge(bridgeArt, ctx.save.geography.bridge!, true));
+    if (world.bridgeTest.phase === "idle") {
+      await ctx.say(farmer, "Let's try it!", "わたって みよう！");
+      world.startBridgeTest(person);
+    }
+    return;
+  }
   let crossed = false;
   await ctx.cinematic([world.views.bridge], 0.5, async () => {
     if (!world.bridgeBuilt) await world.buildBridge(bridgeArt, ctx.save.geography.bridge ?? null, true);
@@ -96,23 +106,132 @@ async function bridge(ctx: StoryContext) {
   advance(ctx, "bridge");
 }
 
-async function arrivals(ctx: StoryContext, life: SpringLife) {
+const bridgeHandling = new WeakSet<StoryContext>();
+
+/** Test input is ordinary play; only a fall or a completed crossing takes the story lock again. */
+function updateBridgeStage(ctx: StoryContext) {
+  const world = ctx.town.spring;
+  if (springStage(ctx.progress) !== "bridge" || ctx.season !== "spring" || ctx.busy || bridgeHandling.has(ctx)) return;
+  const params = ctx.save.geography.bridge;
+  if (params?.v !== 3 || !world.bridgeBuilt) return;
+  if (world.bridgeTest.phase === "idle" && !params.verified) world.startBridgeTest(ctx.resident(FARMER));
+  const phase = world.bridgeTest.phase;
+  if (phase !== "fell" && phase !== "crossed") return;
+  bridgeHandling.add(ctx);
+  void (async () => {
+    if (phase === "fell") {
+      const fall = world.bridgeTest.fall!, kind = world.bridgeTest.kind;
+      await ctx.scene(async () => {
+        await world.floatFromBridge();
+        await ctx.say(farmer, "Oh no!", "あっ！");
+        if (kind === "short") {
+          await ctx.say(farmer, "The bridge is too short!", "はしが みじかいよ！");
+          await ctx.say(farmer, "Make it longer!", "もっと ながく かこう！");
+        } else {
+          await ctx.say(farmer, "There are gaps!", "すきまが あるよ！");
+          await ctx.say(farmer, "We need more planks!", "もっと いたを かこう！");
+        }
+        // Haru's last line must not stay over the drawing toolbar.
+        ctx.g.dialogue.hide();
+        const out = await world.designBridge({ art: ctx.save.creations["spring-bridge"], fall });
+        if (out) {
+          ctx.save.geography.bridge = out.params;
+          saveArt(ctx, "spring-bridge", out.art);
+          await world.buildBridge(out.art, out.params, true);
+        }
+        world.startBridgeTest(ctx.resident(FARMER));
+      });
+      return;
+    }
+    await ctx.scene(async (camera) => {
+      const route = world.verifyBridge();
+      if (!route.length) return;
+      params.verified = true;
+      ctx.persist();
+      camera.set(world.views.bridge);
+      const bank = world.spots().bridge!;
+      const dx = bank.farm.x - bank.community.x, dz = bank.farm.z - bank.community.z, span = Math.hypot(dx, dz);
+      // Step aside on the bank so Haru can use the landing the child just reached.
+      await ctx.g.player.walkTo(bank.farm.x - dz / span, bank.farm.z + dx / span);
+      const person = ctx.resident(FARMER);
+      person.speed = 2.2;
+      const held = person.holdPosition;
+      person.holdPosition = true;
+      // Haru waited on the farm bank; he now walks on the very surface the child proved.
+      try {
+        for (let i = route.length - 1; i >= 0; i--) {
+          const p = route[i];
+          await person.walkTo(p.x, p.z);
+          if (Math.hypot(person.position.x - p.x, person.position.z - p.z) > 0.15) return;
+        }
+        if (!await walkTo(person, world.spots().farmField)) return;
+      } finally { person.holdPosition = held; }
+      advance(ctx, "bridge");
+      // Same lock: the bus comes straight after Haru's crossing, with no unlocked moment in between.
+      await residentArrival(ctx, runtimes.get(ctx)!, camera);
+    });
+  })().finally(() => bridgeHandling.delete(ctx));
+}
+
+const arrivalRuns = new WeakMap<StoryContext, Promise<void>>();
+
+/**
+ * The one entry point to Emi and Ren's arrival (2026-12-13 fs8, DESIGN_DECISIONS "Plan review: resident arrival
+ * fix…"). Before this, the bridge test called the sequence outside the engine's interaction, and the last walk to
+ * the plots ran unlocked while the stage was still "arrivals": Haru kept his star, and a tap replayed the bus.
+ * Now a call while it runs joins the running sequence; a call at any other stage does nothing; and the whole
+ * sequence holds one input lock (the caller's scene when given, else its own) up to the stage change.
+ */
+export function residentArrival(ctx: StoryContext, life: SpringLife, camera?: SceneCamera): Promise<void> {
+  if (springStage(ctx.progress) !== "arrivals") return Promise.resolve();
+  const running = arrivalRuns.get(ctx);
+  if (running) return running;
+  const run = (camera ? playArrival(ctx, life, camera) : ctx.scene((own) => playArrival(ctx, life, own)))
+    .finally(() => arrivalRuns.delete(ctx));
+  arrivalRuns.set(ctx, run);
+  return run;
+}
+
+async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCamera) {
   const world = ctx.town.spring;
   const spots = world.spots();
-  await ctx.cinematic([world.views.panorama], 0, async () => {
+  const done = (key: string) => ctx.progress.data?.[key] === true;
+  const settle = async (view: View) => { camera.set(view); await wait(1.3); }; // timed-mechanic: camera smoothing
+  // The bridge request is done; no stale objective over the arrival (the town restores it after the lock).
+  ctx.g.objective(null);
+  if (!done("arrivalBus")) {
+    await settle(world.views.panorama);
     await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals);
-  });
-  await ctx.cinematic([world.views.river], 0, async () => {
-    await life.walk(life.residents, spots.riverbank);
+    checkpoint(ctx, { arrivalBus: true });
+  } else {
+    // Resumed after a reload mid-arrival: the bus has been; the residents wait at the stop, once.
+    life.residents.forEach((person, index) => {
+      if (person.root.visible) return;
+      const spot = spots.arrivals[index];
+      if (spot) moveTo(person, spot);
+      person.root.visible = true;
+    });
+  }
+  if (springStage(ctx.progress) !== "arrivals") return;
+  await settle(world.views.river);
+  await life.walk(life.residents, spots.riverbank);
+  if (!done("arrivalAdmired")) {
     await ctx.say(emi, "It's beautiful!", "きれいだね！");
     await ctx.say(ren, "I like this river.", "この かわが すきだな。");
     await ctx.say(emi, "I want to live here!", "ここに すみたいな！");
-  });
+    checkpoint(ctx, { arrivalAdmired: true });
+  }
+  ctx.g.dialogue.hide();
+  camera.set(world.views.panorama);
   await Promise.all(life.residents.map((person, index) => {
     const { approach } = ctx.town.lots.slots[index];
     return walkTo(person, { x: approach.x - 0.94, z: approach.z + 0.42 });
   }));
+  // An outdated call must never move the story on twice.
+  if (springStage(ctx.progress) !== "arrivals") return;
+  checkpoint(ctx, { residentsArrived: true });
   advance(ctx, "arrivals");
+  await wait(0.8);
 }
 
 async function sakura(ctx: StoryContext) {
@@ -187,6 +306,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
     let count = savedStrawberryCount(ctx.progress.data?.harvestCount);
     if (!count) {
       await ctx.say(farmer, "Let's pick strawberries!", "いちごを つもう！");
+      await ctx.say(farmer, "How many strawberries?", "いちごは いくつ？");
       const answer = await ctx.ask({ kind: "choice", options: [...strawberryAnswers], briefRetry: true,
         question: { who: farmer, en: "How many strawberries?", ja: "いちごは いくつ？" } });
       count = strawberryCount(answer);
@@ -220,6 +340,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
     });
   }
   if (!ctx.progress.data?.handoverThanks) {
+    await ctx.say(farmer, "What do you say?", "なんて いう？");
     await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true,
       question: { who: farmer, en: "What do you say?", ja: "なんて いう？" } });
     ctx.g.player.emote("bow");
@@ -229,7 +350,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
   advance(ctx, "strawberries");
 }
 
-async function picnic(ctx: StoryContext, life: SpringLife) {
+export async function picnic(ctx: StoryContext, life: SpringLife) {
   const world = ctx.town.spring;
   await ctx.cinematic([world.views.postcard], 1, async () => {
     life.sitForPicnic();
@@ -238,9 +359,10 @@ async function picnic(ctx: StoryContext, life: SpringLife) {
     life.people.forEach((person) => person.emote("nod", 1.1));
     await ctx.say(farmer, "I like strawberries!", "いちごが すきだよ！");
     await ctx.say(ren, "It's delicious!", "おいしい！");
+    await ctx.say(emi, "Do you like cherry blossoms?", "さくらは すき？");
     await ctx.ask({ kind: "command", options: ["likeYes"], briefRetry: true,
       question: { who: emi, en: "Do you like cherry blossoms?", ja: "さくらは すき？" } });
-    await ctx.say(emi, "I love spring!", "はるが だいすき！");
+    await ctx.say(emi, "Me too!", "わたしも！");
     await ctx.say(ren, "Thank you!", "ありがとう！");
   });
   advance(ctx, "picnic");
@@ -273,6 +395,7 @@ function requiredResident(ctx: StoryContext) {
 }
 
 function marker(ctx: StoryContext) {
+  if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   const id = requiredResident(ctx);
   return id && runtimes.get(ctx)?.ready(id) ? id : null;
 }
@@ -289,6 +412,9 @@ export const spring: Story = {
   available: (ctx) => ctx.season === "spring",
   marker,
   request(ctx) {
+    if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) {
+      return { en: "Cross your bridge!", ja: "はしを わたって みよう！" };
+    }
     if (springStage(ctx.progress) === "sakura") {
       return { en: "Talk to Emi by the river!", ja: "かわの そばに いる エミと はなそう！" };
     }
@@ -313,10 +439,9 @@ export const spring: Story = {
       case "river": await river(ctx); break;
       case "bridge":
         await bridge(ctx);
-        if (springStage(ctx.progress) !== "arrivals") break;
-        await arrivals(ctx, life);
+        await residentArrival(ctx, life);
         break;
-      case "arrivals": await arrivals(ctx, life); break;
+      case "arrivals": await residentArrival(ctx, life); break;
       case "gather":
         await ctx.cinematic([ctx.town.spring.views.grove], 0.7, () => life.gather());
         advance(ctx, "gather");
@@ -340,6 +465,11 @@ export const spring: Story = {
         break;
     }
   },
-  update: (ctx, dt) => runtimes.get(ctx)?.update(dt),
+  update: (ctx, dt) => {
+    const bridgeTest = springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3;
+    if (bridgeTest) updateBridgeStage(ctx);
+    // The bridge stage owns Haru's bank position, including when he is unreachable across the water.
+    if (!bridgeTest) runtimes.get(ctx)?.update(dt);
+  },
   dispose: (ctx) => runtimes.get(ctx)?.dispose()
 };

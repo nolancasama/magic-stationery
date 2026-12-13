@@ -3,7 +3,6 @@ import type { Art } from "../draw/art.ts";
 import type { Game } from "../game/game.ts";
 import type { View } from "../world/areas/room.ts";
 import { Parts, type Col } from "../world/parts.ts";
-import { signTexture } from "../world/signs.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 import { animSpeed } from "../world/tween.ts";
 import type { Season } from "./calendar.ts";
@@ -74,7 +73,6 @@ export class SeasonsTown {
   private readonly windStrength = { value: 0 };
   private readonly foliagePaint = applySeeThrough(this.sway(applySnowCover(this.colored())), 1);
   private readonly seedlingPaint = applySnowCover(this.colored());
-  private readonly signMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly ridges: (LandRidge | undefined)[] = [];
   private winterMountain?: { art: Art; model: ReturnType<typeof buildMountain>; rise: number };
   private season: Season = "spring";
@@ -150,7 +148,6 @@ export class SeasonsTown {
   cameraHold: View | null = null;
   private blend: { from: Season; to: Season; t: number } | null = null;
   private lapse: number | null = null;
-  private sunLight: THREE.DirectionalLight | null = null;
 
   /**
    * The seasonal time-lapse (2026-12-13): the land eases from one season's look to the next (`t` 0…1) without
@@ -170,13 +167,14 @@ export class SeasonsTown {
     this.spring.blendSeason(to, t);
   }
 
-  /** Fast days during the time-lapse: `phase` counts days (fraction = time of day); null restores normal light. */
-  timeLapse(phase: number | null) {
-    if (phase !== null && this.lapse === null) this.sunX = this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight)?.position.x ?? null;
-    if (phase === null && this.sunX !== null && this.sunLight) this.sunLight.position.x = this.sunX;
-    this.lapse = phase;
+  /**
+   * Fast days during the time-lapse (2026-12-13 fs8): `clock` is the day clock (0 midnight, 0.5 noon; whole numbers
+   * count days). Sky, light, lit windows, sun, moon and cloud speed follow it; null restores the ordinary sky.
+   */
+  timeLapse(clock: number | null) {
+    this.lapse = clock;
+    this.weather.setDayClock(clock);
   }
-  private sunX: number | null = null;
 
   get lapsePhase() { return this.lapse; }
 
@@ -221,15 +219,6 @@ export class SeasonsTown {
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
     this.lighting.applyWeather();
-    if (this.lapse !== null) {
-      // A handful of gentle, slow sun arcs (about one every two seconds; no dark nights, nothing flashes).
-      const day = (this.lapse * 0.05) % 1, arc = Math.sin(Math.PI * day);
-      const sun = this.sunLight ??= this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight) ?? null;
-      if (sun) {
-        sun.intensity *= 0.6 + 0.4 * arc;
-        sun.position.x = -30 + 60 * day;
-      }
-    }
     this.decor.update();
     const mountain = this.winterMountain;
     if (mountain && mountain.rise < 1) {
@@ -273,7 +262,7 @@ export class SeasonsTown {
     const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
     // The summer scenery exists only after the spring scenery's first nav build (constructor order).
     const spring = this.spring.navExtras(), summer = this.summer?.navExtras().capsules ?? [];
-    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], { ...spring, capsules: [...spring.capsules, ...summer] });
+    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
   }
 
   rebuildNav() { this.nav = this.makeNav(); }
@@ -388,31 +377,11 @@ export class SeasonsTown {
     return mesh;
   }
 
-  private signMaterial(text: string, bg = "#845f49") {
-    let material = this.signMaterials.get(text);
-    if (!material) {
-      const map = this.assets.own(signTexture(text, { w: 512, h: 138, bg, fg: "#fff7dd", border: "#a9916e" }));
-      material = this.assets.own(new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.12 }));
-      this.signMaterials.set(text, material);
-    }
-    return material;
-  }
-
-  private sign(x: number, y: number, z: number, text: string, width: number, bg = "#845f49", parent = this.root) {
-    const sign = new THREE.Mesh(
-      this.assets.own(new THREE.PlaneGeometry(width, width * 138 / 512)),
-      this.signMaterial(text, bg)
-    );
-    sign.position.set(x, y, z);
-    parent.add(sign);
-    return sign;
-  }
-
   private buildStreets() {
     const street = new Parts();
     patch(street, L.MAIN_ROAD, 0.014, "#919a9b");
     patch(street, L.PAVEMENT, 0.027, "#d5cbbb");
-    for (let x = -46; x <= 46; x += 2.7) {
+    for (let x = -64; x <= 64; x += 2.7) {
       patch(street, L.rect(x, 5.26, 1.1, 0.055), 0.035, "#e7e3cd");
     }
     // Zebra crossing where the footpath from the bus stop meets the road.
@@ -430,11 +399,19 @@ export class SeasonsTown {
     }
     stop.box(2.4, 0.115, 0.37, "#bfa284", { p: [x, 0.4, z + 0.22] });
     stop.box(2.4, 0.25, 0.08, "#bfa284", { p: [x, 0.66, z + 0.43] });
-    stop.box(0.07, 1.43, 0.07, "#6a6e63", { p: [L.BUS_SIGN.x, 0.72, L.BUS_SIGN.z] });
+    stop.cyl(0.04, 0.04, 2.07, "#90a4ae", { p: [L.BUS_SIGN.x, 1.035, L.BUS_SIGN.z] }, 6);
+    stop.cyl(0.25, 0.25, 0.05, "#1e88e5", { p: [L.BUS_SIGN.x, 2.3, L.BUS_SIGN.z], r: [Math.PI / 2, 0, 0] }, 16);
     this.parts(this.busStop, stop);
-    this.sign(L.BUS_SIGN.x, 1.46, L.BUS_SIGN.z + 0.053, "BUS STOP", 1.17, "#52746f", this.busStop);
     this.busStop.name = "seasons-bus-stop";
     this.root.add(this.busStop);
+    // Low, irregular verge groups carry the arrival road east without enclosing the bus or enlarging LAND.
+    const verge = new Parts();
+    for (const [vx, vz, scale] of [[12.8, 10, 0.7], [16.2, 9.7, 0.9], [21.1, 10.1, 0.65],
+      [25, 9.8, 0.85], [14.8, 2.8, 0.55], [19.5, 2.7, 0.75], [24.6, 2.9, 0.6]] as const) {
+      verge.sphere(0.55, "#7c9d64", { p: [vx, 0.2, vz], s: [scale * 1.5, scale * 0.65, scale] }, 7, 5);
+      verge.sphere(0.36, "#9bad70", { p: [vx + 0.55, 0.12, vz + 0.12], s: [scale, scale * 0.7, scale] }, 7, 5);
+    }
+    this.parts(this.root, verge, this.foliagePaint).name = "seasons-arrival-verge";
   }
 
 }

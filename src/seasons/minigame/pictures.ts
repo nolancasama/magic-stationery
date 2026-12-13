@@ -131,16 +131,57 @@ export function headPicture(look: Look) {
   return image;
 }
 
-export function drawHead(g: Pen, head: HTMLCanvasElement, x: number, y: number, time: number, reaction: number) {
-  const shake = reaction < 0 ? Math.sin(time * 95) * Math.min(6, -reaction * 16) : 0;
+/** How the head reacts to a toy (2026-12-13 fs8): short, and matched to the object where we know it. */
+export type HeadMood = "chatter" | "surprised" | "beep" | "spit" | "dizzy";
+
+export function mistakeMood(item: EatingItem): HeadMood {
+  const name = `${item.kind} ${item.label}`.toLowerCase();
+  if (/bike|bicycle|unicycle|scooter/.test(name)) return "chatter";
+  if (/kendama|top|yo-?yo|robot/.test(name)) return "surprised";
+  if (/car|bus|train|truck/.test(name)) return "beep";
+  if (/pencil|eraser|crayon|pen\b|ruler|scissors/.test(name)) return "spit";
+  return "dizzy";
+}
+
+export function drawHead(g: Pen, head: HTMLCanvasElement, x: number, y: number, time: number, reaction: number,
+  style: { combo?: number; mood?: HeadMood } = {}) {
+  const mood = reaction < 0 ? style.mood ?? "dizzy" : null;
+  const combo = Math.min(10, style.combo ?? 0);
+  const shake = mood === "dizzy" || mood === "beep" ? Math.sin(time * 95) * Math.min(6, -reaction * 16) : 0;
+  // Teeth chatter: the whole head shivers up and down.
+  const shiver = mood === "chatter" ? Math.sin(time * 140) * 3.5 : 0;
   x += shake;
+  y += shiver;
   g.drawImage(head, x - 28, y - 94);
-  const open = reaction < 0 ? 8 + Math.sin(time * 75) * 4 :
-    reaction > 0 ? 5 + (1 + Math.cos(reaction * 40)) * 6 : 20 + Math.sin(time * 7) * 2;
-  oval(g, x + 7, y, 24, open, "#55253c", -0.13);
-  if (open > 10) oval(g, x + 10, y + open * 0.51, 12, open * 0.36, "#de6780", -0.15);
-  oval(g, x + 8, y - open * 0.55, 14, Math.min(5, open * 0.45), "#fff9e6", -0.12);
-  if (reaction < 0) {
+  // Bigger, quicker chomps as the combo grows.
+  const chew = 40 + combo * 6;
+  const open = mood === "chatter" ? 6 + Math.abs(Math.sin(time * 90)) * 5
+    : mood === "surprised" ? 21
+    : mood === "spit" ? 5
+    : mood ? 8 + Math.sin(time * 75) * 4
+    : reaction > 0 ? 5 + (1 + Math.cos(reaction * chew)) * (6 + combo * 0.7) : 20 + Math.sin(time * 7) * 2;
+  const wide = mood === "surprised" ? 15 : mood === "spit" ? 11 : 24;
+  oval(g, x + 7, y, wide, open, "#55253c", -0.13);
+  if (open > 10 && mood !== "surprised") oval(g, x + 10, y + open * 0.51, 12, open * 0.36, "#de6780", -0.15);
+  oval(g, x + 8, y - open * 0.55, Math.min(14, wide * 0.6), Math.min(5, open * 0.45), "#fff9e6", -0.12);
+  if (mood === "chatter") oval(g, x + 8, y + open * 0.55, 13, Math.min(4, open * 0.4), "#fff9e6", -0.12);
+  if (mood === "spit") {
+    // Puffed cheek.
+    oval(g, x + 34, y - 4, 17, 15, "#ffb3a8");
+  }
+  if (mood === "surprised") {
+    oval(g, x + 36, y - 27, 11, 14, "#fffdf6");
+    oval(g, x + 34, y - 27, 4.5, 6, "#392232");
+    g.fillStyle = "#d2473d";
+    g.font = "900 44px sans-serif";
+    g.fillText("!", x + 70, y - 70);
+  }
+  if (mood === "beep") {
+    g.fillStyle = "#2f7fb3";
+    g.font = "900 26px sans-serif";
+    g.fillText("BEEP!", x - 6, y - 78 + Math.sin(time * 30) * 3);
+  }
+  if (mood === "dizzy") {
     g.fillStyle = "#bc6f12";
     g.font = "bold 31px sans-serif";
     g.fillText("✦", x + 15 + Math.sin(time * 12) * 12, y - 65);

@@ -7,7 +7,7 @@ import { getFood } from "../foodDrawing.ts";
 import type { StoryContext } from "../types.ts";
 import { checkpoint } from "./progress.ts";
 
-export { foodAttempt } from "../foodDrawing.ts";
+export { foodAttempt, foodGuess } from "../foodDrawing.ts";
 
 const FOOD_KEY = "spring-food";
 

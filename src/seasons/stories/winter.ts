@@ -13,6 +13,7 @@ const clothing = new WeakMap<StoryContext, { scarf: Mesh; skis: Mesh; material: 
 
 /** NPC dialogue is the question of a guarded speaking turn, like the weather requests. */
 async function reply(ctx: StoryContext, en: string, ja: string, answer: PhraseId) {
+  await ctx.say("guest:kai", en, ja);
   return ctx.ask({ kind: "command", options: [answer], briefRetry: true, question: { who: "guest:kai", en, ja } });
 }
 

@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
 import type { Game } from "../../game/game.ts";
-import type { Capsule, NavMap } from "../../world/nav.ts";
+import { NavMap, type Capsule, type NavExtras } from "../../world/nav.ts";
+import { audio } from "../../audio/audio.ts";
 import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
 import { carveGround, repaintPaths } from "../gen/ground.ts";
@@ -18,15 +19,16 @@ import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
 import { Picnic } from "./picnic.ts";
-import { BANK, defaultRiverParams, RiverShape } from "./river.ts";
+import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
-import { BridgeDeck } from "./deck.ts";
+import { BridgeDeck, DECK_Y } from "./deck.ts";
+import { createBridgeSupport, type BridgeSupport } from "./support.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
 import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
-const FINALE_PANORAMA: View = { pos: v(-11, 15.5, 9), look: v(3, 0.5, -12) };
+const FINALE_PANORAMA: View = { pos: v(0, 15, 38), look: v(0.5, 7.5, -14) };
 const seat = (x: number, z: number, lx: number, lz: number): Seat => ({ x, z, look: { x: lx, z: lz } });
 
 /** What the town gives the spring scenery. */
@@ -60,6 +62,14 @@ export class SpringScenery implements SpringWorld {
   private picnicItems: PicnicItem[] | null = null;
   private riverArt: Art | null = null;
   private bridgeArt: Art | null = null;
+  private bridgeParams: BridgeParams | null = null;
+  private support: BridgeSupport | null = null;
+  private testState: { phase: SpringWorld["bridgeTest"]["phase"]; fall: XZ | null; kind: "gap" | "short" | null } = { phase: "idle", fall: null, kind: null };
+  private readonly testView: SpringWorld["bridgeTest"];
+  private restorePlayerNav: (() => void) | null = null;
+  private enteredDeck = false;
+  private floatPose: { x: number; y: number; z: number; turn: number; tilt: number } | null = null;
+  private splash: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
   private groveArt: Art | null = null;
   private season: Season = "spring";
   private signs = false;
@@ -71,6 +81,12 @@ export class SpringScenery implements SpringWorld {
   private basketView: StrawberryBasket | null = null;
 
   constructor(private readonly g: Game, private readonly host: SpringHost) {
+    const scenery = this;
+    this.testView = Object.freeze({
+      get phase() { return scenery.testState.phase; },
+      get fall() { return scenery.testState.fall; },
+      get kind() { return scenery.testState.kind; }
+    });
     this.farm = new Farm(host.assets);
     host.root.add(this.farm.root);
   }
@@ -123,21 +139,31 @@ export class SpringScenery implements SpringWorld {
 
   // ───────────── bridge ─────────────
   /** Choose a crossing along the river, then draw the bridge over it from above (landscape mode). */
-  async designBridge(): Promise<{ art: Art; params: BridgeParams } | null> {
+  async designBridge(repair?: { art: Art; fall: XZ }): Promise<{ art: Art; params: BridgeParams } | null> {
     if (!this.shape) return null;
-    const start = this.shape.bridgeSite().s;
-    return designBridgeOnLand(this.landscapeHost(), this.shape, this.host.nav(), start);
+    const start = repair && this.bridgeParams && this.bridgeParams.v !== 1 ? this.bridgeParams.s : this.shape.bridgeSite().s;
+    if (repair && this.bridge) this.bridge.group.visible = false;
+    try { return await designBridgeOnLand(this.landscapeHost(), this.shape, this.host.nav(), start, repair); }
+    finally { if (this.bridge) this.bridge.group.visible = true; }
   }
 
   async buildBridge(art: Art, params: BridgeParams | null, animate_: boolean) {
     if (!this.shape) await this.buildRiver(this.riverArt ?? art, defaultRiverParams(), false);
     const shape = this.shape!;
+    this.releaseTestNav();
+    this.bridgeParams = params;
+    this.support = null;
+    this.testState = { phase: params?.v === 3 && !params.verified ? "idle" : "verified", fall: null, kind: null };
     this.bridge?.group.removeFromParent();
     let site: BridgeSite;
-    if (params?.v === 2) {
+    if (params?.v === 2 || params?.v === 3) {
       // The child's crossing and their top-down drawing (2026-12-13).
       site = shape.siteAt(params.s);
-      this.bridge = new BridgeDeck(art, site, this.host.assets);
+      if (params.v === 3) this.support = createBridgeSupport(art, site, (x, z) => {
+        const near = shape.nearest(x, z);
+        return !!near && near.distance < near.point.width / 2;
+      });
+      this.bridge = new BridgeDeck(art, site, this.host.assets, this.support);
       const nav = this.host.nav();
       const toTown = nav.route(site.community.x, site.community.z, JUNCTION[0], JUNCTION[1]);
       const toFarm = nav.route(site.farm.x, site.farm.z, L.FARM.minX + 0.6, L.FARM.maxZ - 0.5);
@@ -166,12 +192,211 @@ export class SpringScenery implements SpringWorld {
     return this.bridge?.site ?? this.shape?.bridgeSite() ?? null;
   }
 
+  get bridgeTest(): SpringWorld["bridgeTest"] { return this.testView; }
+
+  private releaseTestNav() {
+    this.restorePlayerNav?.();
+    this.restorePlayerNav = null;
+  }
+
+  /** The NPC map stays closed until verification. Only the player's test map opens the drawing rectangle. */
+  startBridgeTest(haru: Character) {
+    if (!this.support || !this.bridge || this.bridgeParams?.v !== 3 || this.bridgeParams.verified) return;
+    if (this.testState.phase === "testing") return;
+    this.releaseTestNav();
+    const player = this.g.player, site = this.bridge.site, nav = this.host.nav();
+    const testNav = new NavMap(nav.bounds, nav.obstacles, nav.agentRadius, nav.ovals, {
+      ...this.navExtras(), openingAt: (x, z) => this.support!.contains(x, z)
+    });
+    const collide = player.collide, router = player.router;
+    player.collide = (x, z, r) => testNav.collides(x, z, r);
+    player.router = (ax, az, bx, bz) => this.crossingRoute(testNav, ax, az, bx, bz, true) ?? testNav.route(ax, az, bx, bz);
+    // A far-bank tap also means "try crossing" when it lands on Haru or his request star.
+    // Capture it before the general conversation approach can offer an unreachable-bank fallback.
+    const tryCross = (event: PointerEvent) => {
+      if (this.testState.phase !== "testing" || !this.g.seasons?.canWalk) return;
+      const hit = this.g.engine.pick(event.clientX, event.clientY, [this.host.ground]);
+      if (!hit) return;
+      const p = hit.point;
+      const along = -((p.x - site.community.x) * site.across.x + (p.z - site.community.z) * site.across.z);
+      const side = (p.x - site.community.x) * -site.across.z + (p.z - site.community.z) * site.across.x;
+      if (along < site.span * 0.65 || Math.abs(side) > 3) return;
+      event.stopImmediatePropagation();
+      audio.unlock();
+      void player.go(p.x, p.z);
+    };
+    this.g.engine.canvas.addEventListener("pointerdown", tryCross, true);
+    this.restorePlayerNav = () => {
+      player.collide = collide; player.router = router;
+      this.g.engine.canvas.removeEventListener("pointerdown", tryCross, true);
+    };
+    player.stop();
+    player.drive.set(0, 0);
+    player.place(site.community.x, site.community.z);
+    player.faceTo(site.farm.x, site.farm.z);
+    haru.stop();
+    // Leave the bridge mouth clear for the child reaching the farm bank.
+    haru.place(site.farm.x - site.across.z * 1.1, site.farm.z + site.across.x * 1.1);
+    haru.faceTo(site.community.x, site.community.z);
+    this.enteredDeck = false;
+    this.testState = { phase: "testing", fall: null, kind: null };
+  }
+
+  /** Fine-grid crossing segments must not be smoothed across an ink gap by the coarser town router. */
+  private crossingRoute(nav: NavMap, ax: number, az: number, bx: number, bz: number, testing = false): [number, number][] | null {
+    if (!this.support || !this.bridge) return null;
+    const site = this.bridge.site;
+    const along = (x: number, z: number) => -((x - site.community.x) * site.across.x + (z - site.community.z) * site.across.z);
+    const a = along(ax, az), b = along(bx, bz);
+    const waterStart = (site.span - site.water) / 2, waterEnd = (site.span + site.water) / 2;
+    if ((a <= waterStart && b <= waterStart) || (a >= waterEnd && b >= waterEnd)) return null;
+    if ((a < site.span / 2) === (b < site.span / 2) && !this.support.contains(ax, az)) return null;
+    if (Math.abs(b - a) < 0.1) return null;
+    const forward = b > a;
+    const route = this.support.route();
+    const points = route ? (forward ? route : [...route].reverse())
+      : testing ? (forward ? [site.community, site.farm] : [site.farm, site.community]) : null;
+    if (!points) return null;
+    const clear = (x: number, z: number, nextX: number, nextZ: number) => {
+      // Bank land inside the drawing frame can see supported ink outside the verified route corridor.
+      // Only join/leave the route along a segment that the installed navigation also permits.
+      if (!testing && !nav.clearLine(x, z, nextX, nextZ, nav.agentRadius)) return false;
+      const n = Math.max(1, Math.ceil(Math.hypot(nextX - x, nextZ - z) / 0.015));
+      for (let j = 0; j <= n; j++) {
+        const t = j / n;
+        if (!this.support!.supportedAt(x + (nextX - x) * t, z + (nextZ - z) * t)) return false;
+      }
+      return true;
+    };
+    const sourceOnDeck = this.support.contains(ax, az), targetOnDeck = this.support.contains(bx, bz);
+    if (sourceOnDeck && targetOnDeck && clear(ax, az, bx, bz)) return [[bx, bz]];
+    let first = 0;
+    // A new click or key interruption can start halfway across; only join a visible supported segment.
+    if (sourceOnDeck && route) {
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        if (clear(ax, az, p.x, p.z)) first = i;
+      }
+    }
+    if (sourceOnDeck && !route) first = points.length - 1;
+    let last = points.length - 1;
+    if (targetOnDeck && route) {
+      for (let i = first; i < points.length; i++) {
+        if (clear(points[i].x, points[i].z, bx, bz)) { last = i; break; }
+      }
+    }
+    const start = points[first], end = points[last];
+    // Use the normal map only on land, never to shortcut the supported crossing.
+    const before: [number, number][] = sourceOnDeck ? [] : nav.route(ax, az, start.x, start.z, true);
+    const after: [number, number][] = targetOnDeck ? [[bx, bz]] : nav.route(end.x, end.z, bx, bz, true);
+    return [...before, ...points.slice(first, last + 1).map((p): [number, number] => [p.x, p.z]), ...after];
+  }
+
+  verifyBridge(): readonly XZ[] {
+    if (this.bridgeParams?.v !== 3 || !this.support || this.testState.phase !== "crossed") return [];
+    const route = this.support.route();
+    if (!route) return [];
+    this.bridgeParams.verified = true;
+    this.testState.phase = "verified";
+    this.releaseTestNav();
+    this.host.rebuildNav();
+    return route;
+  }
+
+  /** Cartoon float: one reusable ripple, no physics and no new sound assets. The story owns the input lock. */
+  async floatFromBridge() {
+    const fall = this.testState.fall;
+    if (!fall || !this.shape || !this.bridge) return;
+    this.testState.phase = "floating";
+    const player = this.g.player, shape = this.shape;
+    player.stop(); player.drive.set(0, 0);
+    player.emote("surprised", 0);
+    const near = shape.nearest(fall.x, fall.z)!.point;
+    const ring = this.splash ??= new THREE.Mesh(
+      this.host.assets.own(new THREE.RingGeometry(0.32, 0.4, 24)),
+      this.host.assets.own(new THREE.MeshBasicMaterial({ color: "#e6fbff", transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide }))
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.visible = true;
+    this.host.root.add(ring);
+    audio.pop(0.65); audio.bounce(0.75);
+    // The fall starts from the arched deck's height at that point.
+    const top = DECK_Y + (this.bridge instanceof BridgeDeck ? this.bridge.archAt(fall.x, fall.z) : 0);
+    const pose = this.floatPose = { x: fall.x, y: top, z: fall.z, turn: player.heading, tilt: 0 };
+    const camera = this.views.bridge;
+    const wide: View = { pos: camera.pos.clone().add(v(-1.5, 3, 3.5)), look: camera.look.clone() };
+    await animate(4, (t) => {
+      const elapsed = t * 4;
+      // RiverShape.at is sampled; interpolate neighbouring stations for a smooth downstream drift.
+      const s = near.s + t * 7;
+      let p = shape.at(s);
+      if (p.s > s) p = shape.at(p.s - 0.35);
+      const q = shape.at(p.s + 0.35);
+      const u = Math.max(0, Math.min(1, (s - p.s) / Math.max(0.001, q.s - p.s)));
+      const join = Math.min(1, elapsed / 0.6);
+      pose.x = fall.x + (p.x + (q.x - p.x) * u - fall.x) * join;
+      pose.z = fall.z + (p.z + (q.z - p.z) * u - fall.z) * join;
+      pose.y = elapsed < 0.45 ? top - (top - WATER_Y + 0.32) * (elapsed / 0.45) ** 2
+        : WATER_Y - 0.32 + Math.sin(elapsed * 5) * 0.045;
+      pose.turn = player.heading + elapsed * 0.45;
+      pose.tilt = Math.min(1, elapsed / 0.7) * 0.9;
+      player.emote(elapsed < 0.7 ? "surprised" : "wave", 0);
+      ring.position.set(pose.x, WATER_Y + 0.025, pose.z);
+      ring.scale.setScalar(1 + (elapsed % 0.8) * 0.9);
+      ring.material.opacity = 0.6 - (elapsed % 0.8) * 0.45;
+      wide.look.set(pose.x, 0.1, pose.z);
+      this.host.holdCamera(wide);
+      this.applyFloatPose();
+    });
+    await this.g.fadeTo(() => {
+      this.floatPose = null;
+      ring.visible = false;
+      player.model.rotation.set(0, 0, 0);
+      const site = this.bridge!.site;
+      player.place(site.community.x + site.across.x * 0.4, site.community.z + site.across.z * 0.4);
+      player.emote("scratch");
+      this.host.holdCamera(this.views.bridge, true);
+      this.testState.phase = "repair";
+    });
+  }
+
+  private applyFloatPose() {
+    if (!this.floatPose) return;
+    const p = this.floatPose, player = this.g.player;
+    player.position.set(p.x, p.y, p.z);
+    player.root.rotation.y = p.turn;
+    player.model.rotation.z = Math.sin(p.turn * 2) * 0.16;
+    player.model.rotation.x = p.tilt;
+  }
+
+  private updateBridgeTest() {
+    if (this.testState.phase !== "testing" || !this.support || !this.bridge || this.season !== "spring" || this.g.seasons?.inputLocked) {
+      this.applyFloatPose(); return;
+    }
+    const p = this.g.player.position, site = this.bridge.site;
+    if (!this.support.contains(p.x, p.z)) return;
+    if (!this.support.supportedAt(p.x, p.z)) {
+      this.g.player.stop(); this.g.player.drive.set(0, 0);
+      this.testState = { phase: "fell", fall: Object.freeze({ x: p.x, z: p.z }), kind: this.support.classify(p.x, p.z) };
+      return;
+    }
+    const along = -((p.x - site.community.x) * site.across.x + (p.z - site.community.z) * site.across.z);
+    if (along > site.span / 2 - site.water / 2 && along < site.span / 2 + site.water / 2) this.enteredDeck = true;
+    if (this.enteredDeck && along >= site.span - 0.3 && this.support.route()) {
+      this.g.player.stop(); this.g.player.drive.set(0, 0);
+      this.testState.phase = "crossed";
+    }
+  }
+
   // ───────────── grove, farm, picnic, signs ─────────────
   async plantGrove(art: Art, animate_: boolean) {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
     if (!this.grove || this.grove.shape !== shape) {
       this.grove?.dispose();
-      this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength);
+      // Sakura come after the bridge: only the real crossing is kept clear, so the avenue lines both banks.
+      const site = this.bridge?.site;
+      this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength,
+        site ? [site.community, site.farm, site.centre] : null);
       this.host.root.add(this.grove.root);
       this.picnic?.root.removeFromParent();
       this.picnic?.dispose();
@@ -243,10 +468,9 @@ export class SpringScenery implements SpringWorld {
     return {
       orbit,
       pull: (t) => {
-        const k = t * t * (3 - 2 * t), lift = t * t;
-        pos.lerpVectors(from.pos, final.pos, k);
-        pos.y = from.pos.y + (final.pos.y - from.pos.y) * lift;
-        look.lerpVectors(from.look, final.look, k);
+        // The scene controller supplies the single easing curve for the entire move.
+        pos.lerpVectors(from.pos, final.pos, t);
+        look.lerpVectors(from.look, final.look, t);
         return { pos: pos.clone(), look: look.clone() };
       }
     };
@@ -290,14 +514,31 @@ export class SpringScenery implements SpringWorld {
     this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
   }
 
-  navExtras(): { capsules: Capsule[]; openings: Capsule[] } {
+  navExtras(): NavExtras {
     const capsules = this.shape?.capsules() ?? [];
     const openings: Capsule[] = [];
-    if (this.bridge) {
+    if (this.bridge && !this.support) {
       const { community: a, farm: b } = this.bridge.site;
       openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.55 });
     }
-    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings };
+    const verified = this.bridgeParams?.v === 3 && this.bridgeParams.verified;
+    if (verified) {
+      const route = this.support?.route() ?? [];
+      for (let i = 1; i < route.length; i++) {
+        const a = route[i - 1], b = route[i];
+        openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.12 });
+      }
+    }
+    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings,
+      ...(verified ? {
+        // Navigation remains inside both the route corridor and the supported surface, even at a sharp bend.
+        openingAt: (x: number, z: number) => this.support!.supportedAt(x, z) && openings.some((c) => {
+          const dx = c.bx - c.ax, dz = c.bz - c.az;
+          const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz || 1)));
+          return (x - c.ax - dx * t) ** 2 + (z - c.az - dz * t) ** 2 < c.r * c.r;
+        }),
+        crossingRoute: (ax: number, az: number, bx: number, bz: number) => this.crossingRoute(this.host.nav(), ax, az, bx, bz)
+      } : {}) };
   }
 
   /** Walkers stand on the bridge deck; elsewhere the walkable land is level. */
@@ -360,6 +601,7 @@ export class SpringScenery implements SpringWorld {
     this.flowTime.value += dt;
     this.grove?.update(dt, wind);
     this.basketView?.face(this.g.engine.camera);
+    this.updateBridgeTest();
   }
 
   /** Things the camera keeps in sight besides people: the picnic blankets and their food while set. */
@@ -383,11 +625,14 @@ export class SpringScenery implements SpringWorld {
       river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt, signs: this.signs,
       rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0,
       irrigation: this.irrigation, basket: this.basket,
-      bridgeSite: this.shape ? this.site() : null
+      bridgeSite: this.shape ? this.site() : null,
+      bridgeTest: { ...this.testState }, bridgeVerified: !!this.bridge && (this.bridgeParams?.v !== 3 || this.bridgeParams.verified),
+      bridgeRoute: this.support?.route() ?? null
     };
   }
 
   dispose() {
+    this.releaseTestNav();
     this.grove?.dispose();
     this.picnic?.dispose();
   }

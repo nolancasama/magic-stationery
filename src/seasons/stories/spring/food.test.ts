@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { foodAttempt } from "./food.ts";
+import { foodAttempt, foodGuess } from "./food.ts";
+import { withArticle } from "../../../recognition/vocab.ts";
 
 describe("the hungry resident's drawing request", () => {
+  it("classifies live food guesses using the submission thresholds", () => {
+    expect(foodGuess([{ label: "pizza", p: 0.1 }])).toEqual({ text: withArticle("pizza"), isTarget: false });
+    expect(foodGuess([{ label: "pizza", p: 0.2 }])).toEqual({ text: "a pizza", isTarget: true });
+    expect(foodGuess([{ label: "car", p: 0.8 }, { label: "pizza", p: 0.1 }])).toMatchObject({ message: "Hmm... draw some food!", isTarget: false });
+    expect(foodGuess([{ label: "car", p: 0.1 }])).toBeNull();
+    expect(foodGuess([])).toBeNull();
+  });
   it("accepts a recognised food outside the suggestions", () => {
     expect(foodAttempt([{ label: "apple", p: 0.68 }], 0)).toEqual({ kind: "accept", label: "apple" });
     expect(foodAttempt([{ label: "peas", p: 0.37 }, { label: "car", p: 0.19 }], 1))

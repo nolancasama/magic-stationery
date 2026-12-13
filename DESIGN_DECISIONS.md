@@ -2338,3 +2338,250 @@ No clothing store, no autumn. Frozen interface: `src/seasons/summer/api.ts` (`Su
   - additive light pools on the ground;
   - a faint warm glow on the stall frames, driven by `litUniform`.
 - **Fireworks:** 220 shape points, larger sparks, and 70 outward spray sparks that fade and fall faster than the drawn shape. Still one Points draw per burst.
+
+## Plan review: Four Seasons Town visual, physical and gameplay refinements (2026-12-13, fs7)
+
+User plan (40 sections, phases A–F), reviewed by Claude against the fs6 code. **Accepted with the changes below.**
+Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep working.
+
+### What the code review found (root causes, not guesses)
+- **Bridge "changes after drawing" (§12):** three causes in `spring/deck.ts`. (1) The build animation scales the
+  deck along its length (`slab.scale.x` 0→1), so the drawing visibly stretches into place. (2) `deckMask().solid`
+  fills everything the strokes enclose, so outlined gaps become deck. (3) Walking uses a fixed invisible strip
+  (`heightAt`, the nav opening), whatever was drawn; and `checkDeckArt` refuses a bridge that does not cover the
+  strip, so an imperfect bridge can never be tested.
+- **Food recognizer silent (§23):** Emi's food uses `g.drawFree`; free drawings deliberately never guess
+  (`drawPanel.runGuess` returns on `spec.free`). The recognizer works; the panel just never asks it.
+- **Cherry blossom question missing (§27):** `Game.ask` never speaks or shows `spec.question` (it is recognition
+  context only); every other yes/no in the game calls `say` first (`Game.yesNo`). The picnic does not.
+- **Bus "appears" (§3):** `enterSecondTown` parks the bus at the stop during the fade, then drives it away.
+- **Sun out of the panorama (§31):** the drawn sun is a sky sprite at (−37, 27, −100); `FINALE_PANORAMA`
+  looks down at the town and leaves it out of frame.
+
+### Decisions
+- **§2 Sign:** the original town's sign (thin grey pole, blue disc, no text), same proportions, beside the
+  shelter. The return-by-bus anchor moves with it.
+- **§3–4 Arrival:** after the fade the bus enters from beyond the right edge of the arrival panorama, eases to a
+  stop at the stop, opens its door, the player steps out through the doorway (the `busExit` path), the door
+  closes and the bus leaves left as now. The right side of the road gets natural verge scenery as needed;
+  the land is not widened for it.
+- **§5 Town size:** *rejected for now:* expanding `LAND`. First move the lots that hide the hanami area (saved
+  houses follow their lot index, so moving a lot centre keeps saves). Expand only if frames show it is needed.
+- **§6 River source:** the water ribbon and carve continue north past the visible land and fade into the hills
+  and haze; the autumn valley reserve stays where it is.
+- **§7–11 Grove:** `grovePlan` is rewritten: three main trees frame a picnic lawn, with open grass between the
+  leftmost tree and the bank; then trees continue north along **both** banks from the actual river shape, with
+  a minimum trunk spacing scaled by tree size and natural jitter. None south of the farm's north edge, none in
+  the farm, the bridge mouth or a lot, and a walking margin on each bank. The see-through stays as the fallback.
+- **§12–13 Bridge (v3):** the deck is the ink only: no silhouette fill, no planks, no stretch. Thickness copies
+  the ink (same alpha mask). The build reveals the drawing along its length with a clip, never a scale.
+  `checkDeckArt` only refuses an empty drawing or one that never touches the water.
+- **§14 Support:** a lightweight grid over the deck frame (no physics). A cell is support if it is bank land
+  or within `STEP_REACH` (0.2 m) of ink, so gaps up to about 0.4 m are stepped over and wider ones are not. A
+  breadth-first search over support cells finds a route bank to bank; that route is what NPCs and the
+  verified bridge's nav use.
+- **§15–19 Test:** after the drawing the player is back in ordinary play beside the bridge ("Let's try it!").
+  While unverified, the deck's whole drawing area is walkable and any unsupported step over water falls. A tap
+  on the far bank follows the support route if one exists, else the straight line (so the gap is found).
+  Reaching the far bank verifies the bridge (saved), then Haru crosses on the route and the story continues.
+  A fall: splash, struggle pose, a wider camera, 3–5 s carried downstream along the real river (+s), fade back
+  to the near bank, then Haru's feedback (gaps: "Oh no!" / "There are gaps!" / "We need more planks!";
+  too short, when the fall is past the far end of the ink: "The bridge is too short!" / "Make it longer!"), and
+  the bridge drawing reopens with every stroke, the same site and frame, and a temporary marker where the
+  player fell. Nothing is taken away. A refresh mid-test restarts the test from the near bank.
+- **§36 Saves:** v1 (side view) and v2 (filled deck) bridges keep their rendering and fixed strip and count as
+  verified. Only new bridges, or one reopened after a fall, use v3. There is no later bridge-edit entry point,
+  so "invalidate on edit" applies to the repair loop only.
+- **§20–21 Doors:** a swept-sector clearance check against character circles: a door waits to close while
+  anyone is in its doorway or swing sector, and reopens if someone steps in; an NPC waits at a spot outside the
+  swing until the door is open enough. The player cannot pass a closed door.
+- **§23 Food:** the free-drawing panel gains an optional guesser; Emi's food passes one that names only food
+  labels ("Pizza?", then "I know! It's pizza!" when confident). Non-food guesses are not shown as food
+  ("Hmm… draw some food!"). Finish stays always ready; the existing debounce and close-cancel apply.
+- **§27 Dialogue:** Emi says "Do you like cherry blossoms?" before the prompt, then "Me too!" after "Yes, I
+  do." The same say-before-ask rule is applied to the other Four Seasons asks whose question was never spoken.
+- **§28–35 Finale:** the existing finale stays (rain after the game, the child's sun wish, the sun drawing,
+  automatic finale). After the sun only "Thank you!" is said; the second line goes. The close picnic is
+  livelier (eating, drinking, laughing, children playing, unsynchronised). One continuous pull-back of about
+  8 s ends on a new postcard panorama with about a third sky and the child's sun in frame (the sun sprite is
+  placed for the finale camera). The sun gently breathes (small scale and glow change every few seconds, no
+  strobing, no bloom) everywhere it shows. Rain clears gradually. Hold 6 s, then the summer question fades in
+  over the live scene.
+- *Rejected:* rigid-body physics for bridge strokes (§37 agrees); a separate recognition system (§23 agrees).
+
+### Slices
+- Wave 1 (parallel worktrees): **bridge** (Part B, §36 bridge saves); **food + dialogue** (§23, §27);
+  **physical fixes** (doors §20–21, basket §22, blanket and floor z-fighting §24–25, seated height §26).
+- Wave 2: **town scenery + arrival** (§2–11), then **finale** (§28–35; its cameras depend on the new grove).
+- Claude: this review, frozen decisions, merges, visual judgment from rendered frames, acceptance, release.
+
+### Implementation notes (food and dialogue slice)
+- Free drawings opt into the existing scheduled pen guesses; their Finish button remains ready. Recognition is synchronous, so a result cannot arrive after a newer recognition; the existing timer is cancelled on close. Food uses the top overall label, the submission acceptance and non-food thresholds, and the policy's lower plausible score. A confident non-food never becomes a food guess.
+- Ask audit: spring river, strawberry count, handover thanks and picnic were missing their lines and now speak them; house construction was missing its line and now speaks it. Winter's reply helper now speaks all five possible lines before asking. Destination and Cal's month/season helper already spoke their lines. Weather prompts now speak their request; the finale already speaks its identical sunny request immediately beforehand, so that path reuses it. This covers winter snow, Nori's wind and the weather menu as well as the finale. The unregistered hanami story's food prompt already speaks its line; its picnic prompt is missing its line but remains outside the active story registry. There are no other direct question-bearing asks in the seasons tree.
+### Implementation notes (physical fixes slice)
+- Doors use the fitted leaf's actual hinge, width, thickness and animated angle in the house's local frame,
+  so rotated lots and either hinge work without changing the child's drawing or opening animation. A pure
+  circle/sector plus doorway test controls each animation step. Occupied closing sweeps pause immediately;
+  clear sweeps resume on the next update, with no timer. Sliding doors also reserve their translated sweep;
+  lifting doors keep their doorway blocked until raised.
+- Residents approach a waiting point beyond the full sweep plus their own radius. A crossing reserves the
+  doorway until the resident reaches the inside point or the outside waiting point. Another resident or the
+  player in the doorway/sweep prevents a new crossing. Entry starts only when the current leaf clears the
+  character's whole straight crossing. Four Seasons alone installs additive moving-obstacle collision hooks
+  for the player and every scene resident; closed leaves block movement and approaching characters wait
+  outside the opening sweep. Existing navigation still supplies the house walls. Hooks restore on disposal.
+- Harness state remains available through the existing Four Seasons `town.houses` state: door progress and
+  resident phase/entry/exit counts, plus read-only `clearance` (`blocked`, `passage`, `requestOpen`).
+- The basket has one merged wicker mesh with outward exterior normals, inward wall normals and a capped
+  solid base, with an open top. Berry centres remain inside the narrow inner base and above it; billboarding
+  rotates each berry about its own centre rather than rotating the heap. The handle meets the existing hand
+  anchor. Wicker plus instanced fruit remain two draw calls.
+- The picnic lawn's terrain is at y=0; fallen petals reach about .0152 m. The blanket top is .026 m (a 4 mm
+  lift) with negative polygon offset, clearing the grass/decor without changing the picnic layout. Plates
+  follow that top height. No terrain or contact-shadow geometry was duplicated or removed.
+- Houses have no separate foundation or upper-storey floor mesh: the wall extrusion's bottom cap overlaps
+  the terrain. Lift only its shallow near-ground base edges by 12 mm, including raster-traced sloping bases.
+  Upright edges and the facade still meet the ground. This applies to one-, two- and three-floor houses.
+- Picnic `sitAt` uses an additive ground mode: surface height minus scaled pelvis/clothing and actual rotated
+  leg/shoe support. Legs extend forward; the support follows the sitting transition, and no negative bench
+  lift remains on standing. Default original-town bench/desk seating and its seat anchors are unchanged.
+  Ground mode supports player, child and adult proportions; the existing story's seated population is retained.
+- Unit coverage includes sector boundaries/radii, mirrored hinges, partial opening, obstructed closing and
+  immediate clear closing, floor separation at all floor counts, and seated contact across scales/clothing.
+  Existing house-story test fixtures were updated for the new doorway interface. Controller-owned browser
+  acceptance and visual judgment remain outstanding; no evidence images were generated by this slice.
+### Implementation notes (town scenery slice)
+- **Sign and arrival:** the blue disc and pole reuse the original town's dimensions and colours at `BUS_SIGN`;
+  the return interaction projects the disc centre at y=2.3. The panorama camera is unchanged. The incoming bus
+  starts beyond its right frustum plane across the road's z range and y=0..3.5, allowing for the fitted body's
+  leading extent and a further 1.5 m margin. A 16:9 envelope also covers narrower windows. It eases in over
+  3.8 s, opens, reveals the player at the fitted doorway, uses `springBusExitPath` for the straight sill-to-land
+  walk, closes, and departs. This adds about four seconds relative to the old parked-bus opening. Debug visits
+  without a bus keep their panorama pause. Read-only `SeasonsExpansion.state().arrivalMotion` exposes phase,
+  cycle-space bus x and door openness; the existing `window.__ms.game` seasons surface provides that state.
+- **Right verge:** `MAIN_ROAD` already spans x=-66..66, beyond the arrival frustum and braking run, so no extra
+  road width, land or camera shift is needed. Dashed markings now continue to its ends. Low irregular shrub
+  groups at x=12.8..25, z approximately 2.7..2.9 and 9.7..10.1 carry the road into countryside without screening
+  the bus. They share one merged foliage draw.
+- **Lots:** lot 0 moves from (-3.6,-7.6) to (-7,-5.7), west of the foreground sightline to the river lawn;
+  lot 3 moves from (-4.8,-20.6) to (-6.8,-21), west of the northern lawn frame. Headings, sizes and indices stay
+  the same; saved houses and derived front-door paths follow their index. The other two lots and `LAND` stay
+  fixed. `HOUSE_LOTS` now derives its rectangles from those same centres.
+- **River source:** the water already continues to z=-70. Ground sampling/carving now reaches z=-74, with
+  0.65 m longitudinal samples north of z=-40 and the existing 0.3 m town grid unchanged. The northern carve
+  includes the hills' elevation instead of merely subtracting bed depth from their surface. It eases shut
+  between z=-59 and -69 under the existing hill centred at (6,-64), hiding the ribbon end behind terrain and
+  existing haze. The valley reserve z=-47..-29 gains no scenery; generic/seasonal decor also excludes it.
+- **Picnic lawn:** generated and seasonal decor reserve x=-7.8..7.8, z=-23..-15.7, covering possible west-bank
+  lawn positions across the river drawing corridor, with object-radius margins. Blanket centres, six seats,
+  and tree frames follow the actual river bank. Main tree crowns use the renderer's maximum 3.8 m width to
+  derive spacing: 0.9 times the sum of scaled 1.9 m canopy radii. All trees retain the child's instanced art,
+  seasonal recolouring and see-through fallback. No `spring/world.ts` changes were needed.
+  The two west framers target final world z=-17 and -21.2 at 6.4 m behind the bank; the north framer targets
+  z=-24.2 at 2.3 m back. A deterministic outward/northward search avoids rotated lot footprints and crowns.
+  Northern trees target z=-28.7..-23.4 on both banks, stopping before the valley reserve, with jittered setbacks
+  and canopy spacing. Offset bank points are selected by their final world z: filtering centre-line z alone
+  displaced trees and blankets several metres on extreme meanders. Trees south of z=-23 stay more than
+  5.5 m behind the bank, clearing the selectable crossing mouths; all other trunks retain at least 1.65 m.
+### Implementation notes (bridge slice)
+- V3's top and thickness layers share an ink-only texture. Its UV direction is matched to `fromDeck`
+  (`flipY=false`); the drawing preview uses that same texture, world frame and `DECK_Y`. V2 retains its
+  original UV direction and filled texture. Construction clips local x through a uniform, without scaling.
+- Support is computed once from round stroke capsules and the real river at 1/16 m cells. Invisible ink
+  outside the texture is clipped before it can provide support. The pure module has no canvas or Three
+  dependency; position queries allocate nothing. BFS waypoints are simplified only across supported cells.
+- During a test, the player has a separate navigation map with an exact rectangular deck opening. The NPC
+  map remains closed. Verified navigation uses a capsule chain intersected with support, plus an additive
+  crossing-route hook so the town's coarser router cannot smooth a bend across a hole. Same-bank clicks keep
+  normal land routing; far-bank taps, including Haru's marker, request a physical crossing.
+- The story releases its activity lock for `testing`, then takes a scene lock for a fall or successful
+  crossing. Read-only `spring.bridgeTest` exposes `idle/testing/fell/floating/repair/crossed/verified`, the
+  failure point and its classification; `spring.state()` also snapshots this and the supported route. These
+  are available through the existing `window.__ms.game.seasons.town.spring` harness surface. Only geography,
+  art and verification are persisted; an unverified reload starts safely at the community landing.
+- The float lasts four seconds, travels seven metres downstream along interpolated `RiverShape.at(+s)`
+  stations, and uses existing surprised/wave poses, synthesized pop/bounce sounds and one reusable ripple.
+  After the fade, Haru gives the three specified feedback lines using normal dialogue progression. Repair
+  skips choosing a site, seeds every saved stroke and overlays the failure ring without saving it.
+- Erasing geometrically cuts strokes into ordinary ink fragments; the live preview and saved result use
+  those same fragments. An operation exceeding the existing Art save limits (200 strokes, 4000 coordinates
+  per stroke) is refused with a tip and leaves the prior art intact, preventing silent loss on reload.
+- On verification the child steps aside on the farm bank. Haru crosses from his waiting bank on the support
+  waypoints, then follows the verified route back toward his existing farm-field destination before arrivals
+  continue. A blocked demonstration retains verification and can be retried through the bridge-stage request.
+- V1 and V2 formats remain implicitly verified and keep their existing rendering and walking strip. Missing
+  or malformed V3 verification flags load as false; invalid V3 sites are dropped without a legacy fallback.
+
+### Implementation notes (finale slice)
+- After the saved sun is accepted, Ren says only "Thank you!". The clean cinematic holds the close picnic
+  for 3 s, takes one eased 8 s pull-back, holds the panorama for 6 s, then uses the existing half-second
+  summer-offer fade over the live world. The earlier rain, wish, drawing, calendar and August flow remain.
+- The finale panorama is now position (0,23,60), looking at (0,9,-12). The shallow northern sightline is
+  intended to leave roughly a third sky above the distant terrain and retain the developed town at 4:3;
+  controller-owned rendered frames determine final composition. The world path is linear in position/look,
+  with one shared ease in the cinematic rather than a second nested easing or a separate vertical curve.
+- During the finale and calendar, the drawn sun is at (-32,31,-100), width 12 m. A finally cleanup restores
+  its normal position and aspect-preserving size after either answer or an interrupted scene. Everywhere
+  the drawn sun appears it breathes by +/-3% over a gently varying roughly five-second cycle, with a soft
+  warm gradient halo. Animation changes scale/opacity only and allocates nothing per frame; no postprocess.
+- Rain-to-sun transitions last 6 s: rain emission fades with the weather mix, drawn clouds drift outward
+  and fade, and the existing background lighting, river highlights, wetness and puddles follow their mixes.
+  Umbrellas close when sunshine is requested and blanket seating resumes.
+- Picnic actions have independent timers: adults stay seated while eating the saved strawberry/food art,
+  sipping a small shared-geometry cup, and laughing, cheering, nodding or gesturing. Ren alternates food and
+  reactions with walks between the existing picnicPlay spots. Hand props reach the moving mouth and lower;
+  resources are cached and released with SpringLife. Actors keep animating through pull-back, hold and offer.
+- Harness semantics: existing `window.__ms.state().seasons.stories` spring data exposes `finaleBeat`
+  (`close`, `pull`, `hold`, `offer`, `time-lapse`, `complete`). Existing town weather state adds copied finale
+  sun placement plus clearing/transition state. The finale evidence script names frames from these beats
+  instead of assuming a five-second pull. No acceptance checks or browser runs were added.
+- Validation: `npm run typecheck` passed; `npm test` passed (119 files, 1220 tests). No screenshots produced;
+  controller-owned visual and behavioural acceptance remains outstanding.
+
+### Implementation notes (acceptance fixes)
+- **Verified bridge / missing house request:** the real `SpringScenery.navExtras()` and `NavMap` reproduce
+  a failed route from the child's step-aside position on the farm bank to Emi after arrivals. The proposed
+  coarse-grid disconnection is not the cause in this reproduction: both bridge endpoints already route in
+  both directions. Instead, `crossingRoute` treats bank land inside the drawing frame as on-deck and joins
+  the farthest support-visible waypoint. On a solid drawing that diagonal cuts outside the verified route's
+  capsule corridor, so `routeReaches` rejects it and `SpringLife.ready` never enables the house marker.
+  Verified route joins now also require `nav.clearLine`; the child joins at the same-bank landing before
+  following the proven waypoints. Unverified testing keeps its existing support-only routing. The exact ink,
+  support grid, route-only opening and corridor width are unchanged. Unit regressions cover solid and bent
+  diagonal drawings, both crossing directions, the farm-side step-aside position, Haru's return to the farm,
+  resident arrivals and walks to lots, unsupported-water blocking, and Emi's actual story marker.
+
+## 2026-12-13 — Plan review: resident arrival fix, eating game, sky and the seasonal time-lapse (fs8)
+The user's plan in eight parts (A–H). It was accepted with changes, and Claude built it directly ("no router, do it yourself").
+- **A. Arrival of Emi and Ren (accepted, root cause found):** after a verified bridge, the crossing path called
+  `arrivals()` outside `engine.run`. The final walk to the plots was not locked and the stage was still
+  `arrivals` with Haru's star showing, so a tap re-ran the whole sequence. `unloadSpringResidents` then hid the residents and drove
+  the bus in again. Fix: one idempotent `residentArrival(ctx, life, camera?)`. A WeakMap holds its in-flight promise and
+  concurrent callers join it. It runs inside the caller's scene or its own, so input stays locked to the end. Checkpoints
+  `arrivalBus` → `arrivalAdmired` → `residentsArrived` make a reload resume without a second bus or repeated
+  lines. A stale stage is never advanced. Rejected: a global "busy" flag in the engine, which would hide the
+  bug for other stories instead of making this sequence idempotent. Harness trust: `preset=crossing dups=tap`
+  reproduced the bug on the old code (2 unloads, lines twice) and passes on the new code.
+- **B. Eating game (accepted, numbers chosen):** `EatingRound` replaces the precomputed flight plan.
+  - Pace runs from 1× to 3×. Each food eaten adds 8%. A toy cuts 28% and resets the combo. The pace eases at 3/s, so objects already on screen speed up too.
+  - The spawn interval is interpolated: 1.2 s at 1×, 0.8 s at 1.5×, 0.5 s at 2×, 0.36 s at 3×.
+  - There are 5 lanes. The round opens with 3 foods and the first toy appears at 4.5 s. Toys are 28–42% of spawns, at most 2 in a row, and kept a reachable gap apart.
+  - Mistake reactions depend on the object (`mistakeMood`): bike chatter, car beep, pencil spat out, toy surprise, dizzy. The toy is spat out as a sprite.
+  - Also: combo chewing, "+N", "Combo ×N!", "Faster!"/"Slower" and a speed gauge.
+  - Round length, hearts, best score, replay and the "spring completes regardless" rule are unchanged.
+  - Rejected: a toy lowering the score (the pace cut and the combo reset already penalise it, and the game must stay gentle).
+- **C. Sun, clouds, baskets (accepted):**
+  - The player's sun breathes with a swell every ~3.4–5.6 s, and sunlight rises 6% with it. This also runs behind the finale and its overlay.
+  - Clouds drift without wrap jumps: the shader wraps them over ±170 with edge fades. More far and high clouds were added.
+  - The baskets' open-ended cylinder (the real cause of the see-through base) is replaced by a shared `wickerBasket` closed lathe with bevelled edges, so the normals are right. A unit test checks winding and normals, and a mirrored-winding test fails as it should. Strawberries sit on the floor inside.
+  - Rejected: `DoubleSide`, which would hide the missing base rather than add one.
+- **D–G. Time-lapse (accepted, modified):**
+  - Three full days in 20 s. More cycles were rejected: at three, each frame's light changes by less than 3%, so nothing flashes. Days are blended `CLOCK_KEYS` (`BlendedTimeOfDay`).
+  - The sun follows `skyArc` (east → west); the moon rises at night. Clouds run at 22× pace and ease back after.
+  - The clock starts where the finale sun is and ends at its home position, so nothing jumps.
+  - Residents move in stop-motion snapshots every 0.3–0.6 s at checked random spots (nav-valid and 1 m apart). At night the residents are indoors with lit windows; Haru is hidden.
+  - Sakura green over the first 85%, and the calendar is linear. "August · Summer / 8月 · 夏" is held after the arrival.
+  - Kept: the controller is cinematic-only (the existing `cinematic()` lock). The month is saved. No summer missions.
+  - Not done: a summer ambient sound system (none exists to switch to). Strawberry crops switch at the season change rather than fading.
+- **H.** Evidence: `spring-shots.mjs` presets `crossing` (with `dups=tap`) and `baskets`, plus lapse beats in `finale`.
+  Chromebook frame cost was not measured.

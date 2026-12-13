@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { SceneAssets } from "../scenery.ts";
 import { SEASON_PALETTE, type Season } from "./season.ts";
-import { applyTimeOfDayLighting, presetFor, type TimeOfDay } from "./timeOfDay.ts";
+import { applyTimeOfDayLighting, eveningBlend, presetFor, type TimeOfDay, type TimeOfDayLook } from "./timeOfDay.ts";
 
 type CloudPosition = readonly [x: number, y: number, z: number, width: number];
 
@@ -13,15 +13,23 @@ const SNOW_TOP = new THREE.Color("#bccbdc");
 const CLOUD_GREY = new THREE.Color("#85929f");
 const FLASH = new THREE.Color("#ffffff");
 const FAR_CLOUDS: readonly CloudPosition[] = [
-  [-70, 23, -121, 46], [-15, 27, -125, 34], [32, 31, -124, 44], [68, 24, -116, 36],
+  [-70, 23, -121, 46], [-15, 27, -125, 34], [32, 31, -124, 44], [68, 24, -116, 36], [-132, 26, -122, 40], [124, 29, -126, 38],
 ];
 const HIGH_CLOUDS: readonly CloudPosition[] = [
-  [-39, 34, -76, 34], [36, 36, -83, 40],
+  [-39, 34, -76, 34], [36, 36, -83, 40], [-112, 33, -80, 36], [104, 35, -78, 34],
 ];
+/**
+ * Clouds drift east to west across a band wider than any view and wrap at its ends, fading out and in there so
+ * nothing pops (2026-12-13 fs8). World units per second at cloud pace 1; the time-lapse raises the pace.
+ */
+const CLOUD_BAND = 170;
+const CLOUD_FADE = 48;
+const CLOUD_DRIFT = 1.1;
 
 interface SkyLook {
   season: Season;
-  timeOfDay: TimeOfDay;
+  /** A preset, or the time-lapse's blended look with its night share. */
+  timeOfDay: TimeOfDay | (TimeOfDayLook & { night: number });
   darkness: number;
   rain: number;
   snow: number;
@@ -68,9 +76,17 @@ export class TownSky {
     tint: { value: new THREE.Color("#ffffff") },
     haze: this.dome.haze,
     opacity: { value: 0.8 },
-    phase: { value: 0 },
+    drift: { value: 0 },
   };
   private readonly tint = new THREE.Color();
+  private cloudPace = 1;
+  private cloudPaceTarget = 1;
+
+  /** The cinematic cloud speed multiplier; eases there (1 is ordinary drift). */
+  setCloudPace(pace: number) { this.cloudPaceTarget = pace; }
+  get cloudSpeed() { return this.cloudPace; }
+  /** World units the clouds have drifted (evidence and tests). */
+  get cloudDrift() { return this.clouds.drift.value; }
 
   constructor(root: THREE.Group, assets: SceneAssets, middleClouds: readonly CloudPosition[]) {
     const dome = new THREE.Mesh(
@@ -117,12 +133,15 @@ export class TownSky {
       uniforms: { ...this.clouds, cloudMap: { value: assets.own(cloudTexture()) } },
       vertexShader: `
         attribute vec4 cloudStyle;
-        uniform float phase;
+        uniform float drift;
         varying vec2 cloudUv;
         varying vec2 layerLook;
+        varying float edgeFade;
         void main() {
           vec4 center = instanceMatrix[3];
-          center.x += cloudStyle.x * sin(phase + cloudStyle.y);
+          // Steady drift with a per-cloud speed, wrapped across the band; fade near the wrap so nothing pops.
+          center.x = mod(center.x + drift * cloudStyle.x + ${CLOUD_BAND.toFixed(1)}, ${(CLOUD_BAND * 2).toFixed(1)}) - ${CLOUD_BAND.toFixed(1)};
+          edgeFade = 1.0 - smoothstep(${(CLOUD_BAND - CLOUD_FADE).toFixed(1)}, ${CLOUD_BAND.toFixed(1)}, abs(center.x));
           vec4 viewCenter = modelViewMatrix * center;
           vec2 dimensions = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
           viewCenter.xy += position.xy * dimensions;
@@ -137,9 +156,10 @@ export class TownSky {
         uniform float opacity;
         varying vec2 cloudUv;
         varying vec2 layerLook;
+        varying float edgeFade;
         void main() {
           vec4 cloud = texture2D(cloudMap, cloudUv);
-          float density = mix(layerLook.y * 0.16, layerLook.y, opacity);
+          float density = mix(layerLook.y * 0.16, layerLook.y, opacity) * edgeFade;
           gl_FragColor = vec4(mix(cloud.rgb * tint, haze, layerLook.x), cloud.a * density);
           #include <colorspace_fragment>
         }`
@@ -156,7 +176,9 @@ export class TownSky {
         placement.scale.set(width, width * [0.31, 0.47, 0.38][depth], 1);
         placement.updateMatrix();
         clouds.setMatrixAt(i, placement.matrix);
-        style.setXYZW(i, [4.4, 5.2, 7.4][depth], i * 1.49, [0.53, 0.16, 0.25][depth], [0.5, 0.94, 0.62][depth]);
+        // x: drift speed (far layer slowest, for parallax; each cloud a little different).
+        const speed = [0.62, 1, 1.32][depth] * (0.82 + 0.36 * ((i * 0.618) % 1));
+        style.setXYZW(i, speed, 0, [0.53, 0.16, 0.25][depth], [0.5, 0.94, 0.62][depth]);
         i++;
       }
     });
@@ -165,9 +187,12 @@ export class TownSky {
 
   update({ season, timeOfDay, darkness, rain, snow, cloudOpacity, flash, dt, wind, sun, hemisphere, fog }: SkyLook) {
     const palette = SEASON_PALETTE[season];
-    const preset = presetFor(timeOfDay);
+    // A named time goes through the summer evening blend (presetFor); a time-lapse look is used as it is.
+    const preset = typeof timeOfDay === "string" ? presetFor(timeOfDay) : timeOfDay;
     const storm = Math.max(rain, darkness - snow * 0.43);
-    const weatherTint = timeOfDay === "night" ? 0.23 : 1;
+    const evening = Math.max(0, Math.min(1, (eveningBlend.value - 0.5) / 0.5));
+    const night = typeof timeOfDay === "string" ? Math.max(Number(timeOfDay === "night"), evening) : timeOfDay.night;
+    const weatherTint = 1 - 0.77 * night;
     const horizon = this.dome.horizon.value.set(palette.sky);
     const zenith = this.dome.zenith.value.copy(horizon).lerp(SKY_TOP, 0.72);
     horizon.lerp(this.tint.set(preset.horizon), preset.skyTint)
@@ -182,7 +207,10 @@ export class TownSky {
     this.clouds.tint.value.set(preset.cloud).lerp(CLOUD_GREY, storm * weatherTint * 0.83)
       .lerp(SNOW_HORIZON, snow * weatherTint * 0.5);
     this.clouds.opacity.value = cloudOpacity;
-    this.clouds.phase.value = (this.clouds.phase.value + dt * (0.062 + wind * 0.15)) % (2 * Math.PI);
+    this.cloudPace += (this.cloudPaceTarget - this.cloudPace) * (1 - Math.exp(-1.4 * dt));
+    // Wrapped in the shader. Never wrapped here: per-cloud speeds differ, so a reset would jump them (float32 stays
+    // well under a hundredth of a unit for hours of play).
+    this.clouds.drift.value += dt * (CLOUD_DRIFT + wind * 1.6) * this.cloudPace;
     applyTimeOfDayLighting(timeOfDay, sun, hemisphere, fog, darkness, rain, flash);
   }
 }

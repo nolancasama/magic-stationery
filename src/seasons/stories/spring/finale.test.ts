@@ -4,19 +4,20 @@ import { judgeSpeech } from "../../../speech/match.ts";
 import { PHRASES } from "../../../speech/phrases.ts";
 import { seasonsDefaults } from "../../save.ts";
 import type { SceneCamera, StoryContext, StoryProgress } from "../types.ts";
-import { spring } from "./index.ts";
+import { picnic, spring } from "./index.ts";
 import { springFinale } from "./finale.ts";
 import { REN, type SpringLife } from "./life.ts";
+import { animate, wait } from "../../../world/tween.ts";
 
 vi.mock("../../../world/tween.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../world/tween.ts")>(),
-  animate: (_seconds: number, step: (t: number) => void) => {
+  animate: vi.fn((_seconds: number, step: (t: number) => void) => {
     step(0);
     step(0.5);
     step(1);
     return Object.assign(Promise.resolve(), { cancel() {} });
-  },
-  wait: async () => {}
+  }),
+  wait: vi.fn(async () => {})
 }));
 
 function fixture(answer: boolean, resume = false) {
@@ -32,6 +33,7 @@ function fixture(answer: boolean, resume = false) {
     set: vi.fn(), clean: (on) => { events.push(`clean:${on}`); }
   };
   const resident = { emote: vi.fn() };
+  const setFinaleSun = vi.fn();
   const arriveInAugust = vi.fn(async (commit: () => void) => {
     events.push("August");
     save.month = 8;
@@ -39,7 +41,7 @@ function fixture(answer: boolean, resume = false) {
   });
   const ctx = {
     g: { seasons: { arriveInAugust }, hud: { say: vi.fn() } }, save, progress, resident: () => resident,
-    town: { spring: { finaleViews: () => ({ orbit: view, pull: (t: number) => view(t + 1) }), spots: () => ({ picnic: [] }) } },
+    town: { weather: { setFinaleSun }, spring: { finaleViews: () => ({ orbit: view, pull: (t: number) => view(t + 1) }), spots: () => ({ picnic: [] }) } },
     scene: async (run: (camera: SceneCamera) => Promise<void>) => { await run(camera); },
     say: vi.fn(async (_speaker: string, text: string) => { events.push(text); }),
     setWeather: (weather: string) => { events.push(weather); },
@@ -69,18 +71,36 @@ function fixture(answer: boolean, resume = false) {
       await arrive();
     })
   };
-  return { ctx, life, ui, events, snapshots, arriveInAugust };
+  return { ctx, life, ui, events, snapshots, arriveInAugust, setFinaleSun };
 }
 
 describe("spring finale", () => {
+  it("speaks the picnic question before asking, then answers Me too", async () => {
+    const { ctx, life, events } = fixture(false);
+    Object.assign(ctx.town.spring, { views: { postcard: {} } });
+    ctx.cinematic = async (_views, _hold, action) => { await action?.(); };
+    ctx.ask = vi.fn(async (spec) => { events.push(`ask:${spec.options[0]}`); return "likeYes" as const; });
+    await picnic(ctx, life);
+    const at = events.indexOf("Do you like cherry blossoms?");
+    expect(events.slice(at, at + 3)).toEqual(["Do you like cherry blossoms?", "ask:likeYes", "Me too!"]);
+  });
   it("goes automatically from the game's checkpoint to Ren's weather request, then offers summer without a marker", async () => {
-    const { ctx, life, ui, events, arriveInAugust } = fixture(false);
+    const { ctx, life, ui, events, arriveInAugust, snapshots, setFinaleSun } = fixture(false);
+    vi.mocked(animate).mockClear();
+    vi.mocked(wait).mockClear();
     expect(spring.marker(ctx)).toBeNull();
     await springFinale(ctx, life, ui);
     expect(events).toEqual([
       "rain", "cover:true", "Oh no!", "It's rainy.", "I want a sunny day.", "Can you make it sunny?",
-      "clean:false", "sun drawing", "sun", "cover:false", "Thank you!", "Let's have a picnic!", "clean:true", "offer"
+      "clean:false", "sun drawing", "sun", "cover:false", "Thank you!", "clean:true", "offer"
     ]);
+    expect(vi.mocked(animate).mock.calls.map(([seconds]) => seconds)).toEqual([7, 8]);
+    expect(vi.mocked(wait).mock.calls.slice(-2)).toEqual([[3], [6]]);
+    expect(snapshots.slice(1, 5).map(({ data }) => (data as { finaleBeat: string }).finaleBeat))
+      .toEqual(["close", "pull", "hold", "offer"]);
+    expect(ui.picnicLife).toHaveBeenLastCalledWith(ctx, life, true);
+    expect(setFinaleSun).toHaveBeenCalledWith({ x: -32, y: 24, z: -100 }, 12);
+    expect(setFinaleSun).toHaveBeenLastCalledWith(null);
     expect(ctx.requestWeather).toHaveBeenCalledWith("sun", {
       who: `guest:${REN}`, en: "Can you make it sunny?", ja: "はれに してくれる？", deferChange: true, answer: "letsMakeItSunny"
     });

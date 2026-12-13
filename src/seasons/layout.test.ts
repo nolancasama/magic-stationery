@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Rect } from "../world/nav.ts";
-import { ARRIVAL, BUS_STOP, CAL, FARM, HOUSE_LOTS, LAND, LOTS_V2, MAIN_ROAD, PANORAMA_VIEW, PANORAMA_ZONE, RESERVES, skyFraction, WIDE_VIEW, wideViewFor } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BUS_STOP, CAL, FARM, HOUSE_LOTS, LAND, LOTS_V2, MAIN_ROAD, PANORAMA_VIEW, PANORAMA_ZONE, RESERVES, skyFraction, WIDE_VIEW, wideViewFor } from "./layout.ts";
 import { freeGround, lotFront, PATHS, riverZone } from "./spring/land.ts";
 
 function overlaps(a: Rect, b: Rect) {
@@ -28,6 +28,14 @@ describe("Four Seasons spring countryside layout (2026-12-12)", () => {
     expect(PANORAMA_ZONE.leave).toBeLessThan(PANORAMA_ZONE.enter);
     expect(PANORAMA_ZONE.leave).toBeLessThan(MAIN_ROAD.minZ);
     expect(PANORAMA_VIEW.pos.y).toBeGreaterThan(12);
+  });
+
+  it("has road beyond the right arrival frame at desktop and narrower aspects", () => {
+    const wide = arrivalRoadRightEdge();
+    expect(wide).toBeGreaterThan(BUS_STOP.x + 10);
+    expect(wide + 8).toBeLessThan(MAIN_ROAD.maxX);
+    expect(arrivalRoadRightEdge(4 / 3)).toBeLessThan(wide);
+    expect(arrivalRoadRightEdge(1)).toBeLessThan(arrivalRoadRightEdge(4 / 3));
   });
 
   it("leaves reserves and the farm as plain land (no decor on the open meadows or in the farm)", () => {
