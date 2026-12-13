@@ -7,6 +7,7 @@ import type { HouseDesign } from "../save.ts";
 import { HOUSE_STORY_IDS } from "./ids.ts";
 import { atLeast, springStage } from "./spring/progress.ts";
 import type { Story, StoryContext } from "./types.ts";
+import { summerBorrowedResident } from "./summer/progress.ts";
 
 const RESIDENTS = [
   { name: "Emi", hair: "#493229", shirt: "#da7666", hairStyle: "bob", pitch: 1.14 },
@@ -94,7 +95,8 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       const previous = lives.get(character);
       const home = lot.home;
       const stage = springStage(ctx.save.stories.spring);
-      if (!home && stage !== "arrivals") {
+      const borrowed = summerBorrowedResident(ctx.season, ctx.save, id);
+      if (!home && stage !== "arrivals" && !borrowed) {
         const visible = index < 2 ? stage === "houses" : requesting(ctx, index);
         if (visible && (!previous || !character.root.visible)) {
           const spot = houseWaitingSpot(lot);
@@ -102,14 +104,18 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
         }
         character.root.visible = visible;
       }
-      if (previous?.home === home) return;
+      if (previous?.home === home) {
+        if (borrowed && previous) { previous.moveIn = false; previous.idle = 0; }
+        return;
+      }
       previous?.finish?.();
       previous?.storyExit?.();
       character.stop();
       character.tuckArms = false;
-      const moveIn = !!home && home.rise < 1;
+      const moveIn = !!home && home.rise < 1 && !borrowed;
       lives.set(character, { home, moveIn, idle: 0 });
       lot.phase = moveIn ? "move-in" : home ? "outside" : "waiting";
+      if (borrowed) return;
       if (home || stage === "arrivals") character.root.visible = !!home;
       if (home && !moveIn) character.place(home.idle.x, home.idle.z, 0);
     },
@@ -156,6 +162,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
     },
 
     update(ctx, dt) {
+      if (summerBorrowedResident(ctx.season, ctx.save, id)) return;
       const lot = ctx.town.lots.slots[index], home = lot.home;
       if (!home) return;
       const character = ctx.resident(id), life = lives.get(character)!;

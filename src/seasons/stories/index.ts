@@ -2,6 +2,7 @@ import type { Story } from "./types.ts";
 import { winterSki } from "./winter.ts";
 import { houseStories } from "./houses.ts";
 import { spring } from "./spring/index.ts";
+import { summer } from "./summer/index.ts";
 
 /** A small foundation story; the longer seasonal stories register in this array later. */
 const windWish: Story = {
@@ -26,5 +27,5 @@ const windWish: Story = {
   }
 };
 
-export const STORIES: readonly Story[] = [...houseStories, spring, windWish, winterSki];
+export const STORIES: readonly Story[] = [...houseStories, spring, summer, windWish, winterSki];
 export const STORY_IDS: readonly string[] = STORIES.map((story) => story.id);

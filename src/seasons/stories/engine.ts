@@ -2,6 +2,7 @@ import { Mesh, type BufferGeometry, type Object3D } from "three";
 import { registerGuestSpeaker } from "../../ui/dialogue.ts";
 import { Character } from "../../world/characters.ts";
 import type { ResidentInstance, Story, StoryContext, StoryEngineOptions, StoryMarker, StoryProgress } from "./types.ts";
+import { summerAvailable, summerBorrowedResident } from "./summer/progress.ts";
 
 /** Handles resident lifecycle and story progress; the expansion owns the activity/input lock. */
 export class StoryEngine {
@@ -76,8 +77,16 @@ export class StoryEngine {
     return resident.character;
   }
 
+  private borrowed(id: string) {
+    return summerBorrowedResident(this.options.season(), this.options.save(), id);
+  }
+
+  private fromScenery(resident: ResidentInstance) {
+    return resident.def.interactFromScenery && !this.borrowed(resident.def.id);
+  }
+
   roots(): Object3D[] {
-    return [...this.residents.values()].filter((resident) => resident.active && resident.root.visible && !resident.def.interactFromScenery)
+    return [...this.residents.values()].filter((resident) => resident.active && resident.root.visible && !this.fromScenery(resident))
       .map((resident) => resident.root);
   }
 
@@ -88,7 +97,7 @@ export class StoryEngine {
   hit(object: Object3D): string | null {
     for (let node: Object3D | null = object; node; node = node.parent) {
       for (const [id, resident] of this.residents) {
-        if (resident.active && resident.root.visible && !resident.def.interactFromScenery && node === resident.root) return id;
+        if (resident.active && resident.root.visible && !this.fromScenery(resident) && node === resident.root) return id;
       }
     }
     return null;
@@ -98,15 +107,21 @@ export class StoryEngine {
     if (this.syncing) return;
     this.syncing = true;
     try {
+      // Release summer swimmers and clothes before spring or house routines take over their characters.
+      const summer = this.stories.find((story) => story.id === "summer");
+      const leavingSummer = !!summer && !summerAvailable(this.options.season(), this.options.save());
+      if (leavingSummer) summer.sync?.(this.contexts.get(summer.id)!);
       // A sync hook may initialize its stage. Refresh residents after all hooks have run.
-      for (const story of this.stories) story.sync?.(this.contexts.get(story.id)!);
+      for (const story of this.stories) {
+        if (story !== summer || !leavingSummer) story.sync?.(this.contexts.get(story.id)!);
+      }
       for (const story of this.stories) {
         const ctx = this.contexts.get(story.id)!;
         const available = story.available(ctx);
         for (const def of story.residents) {
           const resident = this.residents.get(def.id)!;
-          const active = available && (!def.seasons || def.seasons.includes(ctx.season))
-            && (story.residentActive?.(ctx, def.id) ?? true);
+          const active = this.borrowed(def.id) || (available && (!def.seasons || def.seasons.includes(ctx.season))
+            && (story.residentActive?.(ctx, def.id) ?? true));
           if (active && !resident.active) this.options.town.scene.add(resident.root);
           if (!active && resident.active) { resident.character.stop(); resident.root.removeFromParent(); }
           resident.active = active;
@@ -133,11 +148,12 @@ export class StoryEngine {
     const resident = this.residents.get(residentId);
     if (!resident?.active || this.interacting) return;
     this.interacting = residentId;
-    if (!resident.def.interactFromScenery) {
+    if (!this.fromScenery(resident)) {
       resident.character.stop();
       resident.character.holdPosition = true;
     }
-    const story = this.stories.find((entry) => entry.id === storyId) ?? resident.story;
+    const owner = storyId ?? (this.borrowed(residentId) ? "summer" : resident.story.id);
+    const story = this.stories.find((entry) => entry.id === owner) ?? resident.story;
     try { await story.run(this.contexts.get(story.id)!, residentId); }
     finally {
       resident.character.holdPosition = false;

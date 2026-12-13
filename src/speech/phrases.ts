@@ -67,6 +67,18 @@ type SeasonsPhraseId =
   | "iWantAStorm"
   | "youCanSkiInWinter"
   | "letsMakeARiver"
+  | "letsMakeALake"
+  | "itsALake"
+  | "iLikePizza"
+  | "iLikeIceCream"
+  | "iLikeHamburgers"
+  | "iLikeHotDogs"
+  | "iLikeDonuts"
+  | "iLikeCake"
+  | "iLikeCookies"
+  | "iLikeWatermelon"
+  | "iLikeStrawberries"
+  | "iLikeBananas"
   | "summerMonths"
   | "letsBuildAHouse";
 
@@ -333,6 +345,20 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     id: "letsMakeARiver", en: "Let's make a river!", ja: "かわを つくろう！",
     keys: [["make", "made", "build", "draw"], ["river", "rivers", "riva"]]
   },
+  letsMakeALake: { id: "letsMakeALake", en: "Let's make a lake!", ja: "みずうみを つくろう！",
+    keys: [["make", "build", "draw"], ["lake", "lakes"]], distractors: ["letsMakeARiver", "letsBuildAHouse"] },
+  itsALake: { id: "itsALake", en: "It's a lake.", ja: "みずうみです。",
+    keys: [["lake", "lakes"]], distractors: ["itsSunny", "itsSummer"] },
+  iLikePizza: { id: "iLikePizza", en: "I like pizza.", ja: "ピザが すきです。", keys: [LIKE, ["pizza", "pizzas"]] },
+  iLikeIceCream: { id: "iLikeIceCream", en: "I like ice cream.", ja: "アイスクリームが すきです。", keys: [LIKE, ["ice cream", "icecream"]] },
+  iLikeHamburgers: { id: "iLikeHamburgers", en: "I like hamburgers.", ja: "ハンバーガーが すきです。", keys: [LIKE, ["hamburger", "hamburgers", "burger", "burgers"]] },
+  iLikeHotDogs: { id: "iLikeHotDogs", en: "I like hot dogs.", ja: "ホットドッグが すきです。", keys: [LIKE, ["hot dog", "hot dogs", "hotdog", "hotdogs"]] },
+  iLikeDonuts: { id: "iLikeDonuts", en: "I like donuts.", ja: "ドーナツが すきです。", keys: [LIKE, ["donut", "donuts", "doughnut", "doughnuts"]] },
+  iLikeCake: { id: "iLikeCake", en: "I like cake.", ja: "ケーキが すきです。", keys: [LIKE, ["cake", "cakes"]] },
+  iLikeCookies: { id: "iLikeCookies", en: "I like cookies.", ja: "クッキーが すきです。", keys: [LIKE, ["cookie", "cookies"]] },
+  iLikeWatermelon: { id: "iLikeWatermelon", en: "I like watermelon.", ja: "すいかが すきです。", keys: [LIKE, ["watermelon", "watermelons"]] },
+  iLikeStrawberries: { id: "iLikeStrawberries", en: "I like strawberries.", ja: "いちごが すきです。", keys: [LIKE, ["strawberry", "strawberries"]] },
+  iLikeBananas: { id: "iLikeBananas", en: "I like bananas.", ja: "バナナが すきです。", keys: [LIKE, ["banana", "bananas"]] },
   summerMonths: {
     id: "summerMonths", en: "June, July and August.", ja: "6がつ、7がつ、8がつです。",
     keys: [["june", "jun"], ["july", "jul"], ["august", "aug"]]

@@ -12,6 +12,7 @@ import { debugUnlock, placeProgress } from "../game/save.ts";
 import { animSpeed, setAnimSpeed } from "../world/tween.ts";
 import { getSpeechAttempts, summarizeSpeechAttempts } from "./ask.ts";
 import { isMonth, MONTHS, monthName, monthsInSeasons, SEASONS, seasonName } from "../seasons/calendar.ts";
+import { SUMMER_STAGES } from "../seasons/stories/summer/progress.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
 const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore" };
@@ -147,6 +148,18 @@ export function installDebugPanel(game: Game) {
     storyStage.placeholder = "Story stage";
     storyStage.value = "start";
     storyStage.setAttribute("aria-label", "Set Seasons story stage");
+    const summerStages = document.createElement("datalist");
+    summerStages.id = "seasons-summer-stages";
+    summerStages.append(...SUMMER_STAGES.map((stage) => new Option(stage, stage)));
+    storyId.addEventListener("change", () => {
+      if (storyId.value === "summer") {
+        storyStage.setAttribute("list", summerStages.id);
+        storyStage.value = "arrival";
+      } else {
+        storyStage.removeAttribute("list");
+        storyStage.value = "start";
+      }
+    });
     const setStage = button("Set story stage", () => seasons.debugSetStoryStage(storyId.value, storyStage.value));
     setStage.dataset.test = "seasons-set-story-stage";
     // Residents are created on entry; populate the list then if the panel opened in Magic Town.
@@ -192,7 +205,7 @@ export function installDebugPanel(game: Game) {
       refreshRestriction();
     });
     refreshRestriction();
-    panel.append(month, restriction, reset, go, free, storyId, storyStage, setStage, seasonsInfo);
+    panel.append(month, restriction, reset, go, free, storyId, storyStage, summerStages, setStage, seasonsInfo);
   }
 
   section("Jump to a stage (replaces the save)");
