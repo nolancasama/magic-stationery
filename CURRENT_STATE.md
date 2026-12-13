@@ -20,6 +20,7 @@ Still debug-only; `ms.save.v1` read-only. Branch `fs7`: Claude built the world (
   - seasons "teacher settings": passed alone.
   - seasons spring chain: farmer's request tap missed about 1 run in 2, because the farmer walks between the star read and the tap. The spec helper now confirms the talk started and taps again.
   - After that fix: seasons.spec 10/10 (9.6 min, 1 worker).
+  - After merging origin/main's fs7/fs8 spring pass (bridge v3, new finale, live food guesses; the guesses were ported into the shared `stories/foodDrawing.ts`, and the arch was added to v3 decks and the fall start height): typecheck; unit 1282; seasons.spec + yukata.spec 11/11 (10.3 min); `spring-shots preset=bridgefall` 0 errors, with frames judged (gap, fall, float, repair top view matches the ink).
 - **Not verified:** Chromebook frame cost (matsuri 111 calls; the lake shader; firework bursts); painting a lake with a finger; real children's firework drawings (only fixtures); the lake fill animation was only seen in posed frames.
 
 ## Resident arrival fix, eating game, sky and seasonal time-lapse 2026-12-13 (DESIGN_DECISIONS "Plan review: resident arrival fix, eating game, sky and the seasonal time-lapse (fs8)") — live on main
