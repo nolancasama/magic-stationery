@@ -21,10 +21,6 @@ export function rect(x: number, z: number, width: number, depth: number): Rect {
   return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
 }
 
-/** Axis-aligned bounds of the organic lots (LOTS_V2, defined below), for code that wants a rect. */
-export const HOUSE_LOTS: readonly Rect[] = [
-  rect(-3.6, -7.6, 4.7, 4.6), rect(-14.2, -3.4, 4.7, 4.6), rect(-10.6, -14.4, 4.7, 4.6), rect(-4.8, -20.6, 4.7, 4.6)
-];
 export const FESTIVAL_SQUARE = rect(6.2, -0.35, 7.45, 6.6);
 export const PARK = rect(5.6, -11.8, 7.65, 9.3);
 export const TREE_SPOTS = [
@@ -139,11 +135,13 @@ export const FARMER_START = { x: 1.6, z: -4.2 } as const;
 
 /** Organic house lots: centre, size and heading (rotation about y; 0 = door faces south, the camera). */
 export const LOTS_V2 = [
-  { x: -3.6, z: -7.6, w: 4.7, d: 4.6, heading: 0.32 },   // riverside, south of the meadow
+  { x: -7, z: -5.7, w: 4.7, d: 4.6, heading: 0.32 },     // west of the meadow's approach sightline
   { x: -14.2, z: -3.4, w: 4.7, d: 4.6, heading: 0.18 },  // west hillside, near the road
   { x: -10.6, z: -14.4, w: 4.7, d: 4.6, heading: -0.75 }, // overlooking the summer lake reserve
-  { x: -4.8, z: -20.6, w: 4.7, d: 4.6, heading: 0.12 }   // foothills, north
+  { x: -6.8, z: -21, w: 4.7, d: 4.6, heading: 0.12 }     // west foothills, clear of the north lawn frame
 ] as const;
+/** Axis-aligned lot bounds for legacy rect consumers; saved houses still follow their lot index. */
+export const HOUSE_LOTS: readonly Rect[] = LOTS_V2.map((lot) => rect(lot.x, lot.z, lot.w, lot.d));
 
 /** Reserves: plain countryside now, used by later seasons. Nothing is drawn for them. */
 export const RESERVES = {
@@ -160,3 +158,19 @@ export const PANORAMA_ZONE = { enter: 4.3, leave: 3.2 } as const;
 // Searched (2026-12-12): Cal clear of the debug panel and off the bottom edge at 1366x768; the shelter and
 // the farm in frame at 1024x768; the grove and the far lot below the hills.
 export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(-2, 18.5, 29), look: new THREE.Vector3(0.5, 0, -6) };
+
+/** Right frustum edge across the bus's road envelope, including its roof (not just ground contact). */
+export function arrivalRoadRightEdge(aspect = 1366 / 768, fov = 38) {
+  const camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 200);
+  camera.position.copy(PANORAMA_VIEW.pos);
+  camera.lookAt(PANORAMA_VIEW.look);
+  camera.updateMatrixWorld();
+  const matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  let edge = -Infinity;
+  for (const y of [0, 3.5]) for (const z of [MAIN_ROAD.minZ, MAIN_ROAD.maxZ]) {
+    const a = new THREE.Vector4(0, y, z, 1).applyMatrix4(matrix);
+    const b = new THREE.Vector4(1, y, z, 1).applyMatrix4(matrix);
+    edge = Math.max(edge, (a.w - a.x) / (b.x - a.x - b.w + a.w));
+  }
+  return edge;
+}

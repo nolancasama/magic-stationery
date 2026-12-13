@@ -1,17 +1,31 @@
 import * as THREE from "three";
 import { renderArt, type Art } from "../../draw/art.ts";
 import type { Season } from "../calendar.ts";
+import { FARM, LOTS_V2, RESERVES } from "../layout.ts";
 import { applySeeThrough } from "../gen/seeThrough.ts";
 import { applySnowCover } from "../gen/snowCover.ts";
 import { seasonalSakuraArt, separateSakura } from "../tree.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { Seat } from "./api.ts";
-import type { RiverShape } from "./river.ts";
+import { BANK, type RiverShape } from "./river.ts";
 
 type Uniform = { value: number };
-interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number }
+interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number; main: boolean }
 
 const NORTH = -21.6, SOUTH = -13.4;
+/** Maximum rendered billboard width is 3.8 m, regardless of the child's drawing's aspect. */
+export const GROVE_CANOPY_RADIUS = 1.9;
+export const groveTreeSpacing = (a: { scale: number }, b: { scale: number }) =>
+  0.9 * GROVE_CANOPY_RADIUS * (a.scale + b.scale);
+
+/** Bank-relative clearing: includes the river-facing camera approach and both picnic blankets. */
+export function inGroveLawn(shape: RiverShape, x: number, z: number, margin = 0) {
+  if (z < -21.4 - margin || z > FARM.minZ + margin) return false;
+  const near = shape.nearest(x, z, 12);
+  if (!near) return false;
+  const back = near.d - near.point.width / 2 - BANK;
+  return back >= -margin && back <= 4.2 + margin;
+}
 const FALLING = 72, FLOATING = 26, FALLEN = 320;
 
 function random(seed: number) {
@@ -19,35 +33,60 @@ function random(seed: number) {
   return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 
-/** Riverside composition from the real bank: a front row framing the water, a sheltering inner row, two framers. */
+/** Three picnic framers, then a loose continuation up both real banks. No river-facing front row. */
 export function grovePlan(shape: RiverShape) {
   const rand = random(907);
   const trees: TreeSpot[] = [];
-  const add = (x: number, z: number, scale: number) =>
-    trees.push({ x, z, scale, lean: (rand() - 0.5) * 0.12, flip: rand() < 0.5, delay: trees.length * 0.17 + rand() * 0.1 });
-  // Picnic lawn first (2026-12-13): two blankets on the open strip, and a clearing around them that no trunk
-  // or crown may enter from the river side, so the close, orbit and pull-back cameras see the group.
-  const lawn = shape.bank(NORTH + 2.2, SOUTH - 1.6, 2.35, 0.5);
-  const at = (f: number) => lawn[Math.min(lawn.length - 1, Math.max(0, Math.round(f * (lawn.length - 1))))];
-  const blankets = [at(0.34), at(0.66)].filter(Boolean);
-  const clear = (x: number, z: number, r: number) => blankets.every((b) => Math.hypot(x - b.x, z - b.z) > r);
-  // Front row along the water, framing the river but parted in front of the picnic.
-  for (const p of shape.bank(NORTH + 0.4, SOUTH - 0.2, 0.35, 2.35)) {
-    const x = p.x - p.nx * rand() * 0.3, z = p.z + (rand() - 0.5) * 0.5;
-    if (clear(x, z, 2.9)) add(x, z, 0.92 + rand() * 0.2);
-  }
-  // Behind the picnic: clusters of two or three, the grove's body (seen over the group, never in front).
-  for (const p of shape.bank(NORTH + 0.8, SOUTH - 0.8, 5.0, 2.6)) {
-    const n = 1 + Math.floor(rand() * 3);
-    for (let k = 0; k < n; k++) {
-      const x = p.x + p.nx * (rand() * 1.4) + (rand() - 0.5) * 1.1, z = p.z + (rand() - 0.5) * 1.4;
-      if (clear(x, z, 2.4)) add(x, z, 0.95 + rand() * 0.22);
+  // bank() filters the centre-line z before offsetting along the normal. A meander can move an offset
+  // several metres north/south, so choose by the bank's final world z, never by the centre-line station.
+  const bankAt = (z: number, back: number, side = 1) => shape.bank(-36, -12, back, 0.35)
+    .map((p) => {
+      const shift = (side - 1) * (p.width / 2 + BANK + back);
+      return { ...p, x: p.x + p.nx * shift, z: p.z + p.nz * shift };
+    }).reduce((best, p) => Math.abs(p.z - z) < Math.abs(best.z - z) ? p : best);
+  const occupied = (x: number, z: number) => LOTS_V2.some((lot) => {
+    const dx = x - lot.x, dz = z - lot.z, c = Math.cos(lot.heading), s = Math.sin(lot.heading);
+    return Math.abs(dx * c - dz * s) < lot.w / 2 + 0.65 && Math.abs(dx * s + dz * c) < lot.d / 2 + 0.65;
+  });
+  const allowed = (x: number, z: number) => {
+    if (z > FARM.minZ || occupied(x, z) || inGroveLawn(shape, x, z)) return false;
+    if (x > FARM.minX - 0.6 && x < FARM.maxX + 0.6 && z > FARM.minZ - 0.6 && z < FARM.maxZ + 0.6) return false;
+    // The autumn valley stays empty. All in-town north/south crossing ends retain a clear bank strip.
+    if (x > RESERVES.valley.minX && x < RESERVES.valley.maxX && z > RESERVES.valley.minZ && z < RESERVES.valley.maxZ) return false;
+    const near = shape.nearest(x, z, 18);
+    if (!near) return false;
+    const back = Math.abs(near.d) - near.point.width / 2 - BANK;
+    return back >= 1.65 && (z <= -23 || back > 5.5);
+  };
+  const add = (x: number, z: number, scale: number, main: boolean) => {
+    if (!allowed(x, z) || trees.some((t) => Math.hypot(x - t.x, z - t.z) < groveTreeSpacing(t, { scale }))) return false;
+    trees.push({ x, z, scale, main, lean: (rand() - 0.5) * 0.12, flip: rand() < 0.5, delay: trees.length * 0.11 + rand() * 0.1 });
+    return true;
+  };
+  const blankets = [-19.8, -17.5].map((z) => bankAt(z, 2.6));
+  // West framers sit beyond the lawn's full canopy margin; a moved saved lot can nudge the northern one
+  // uphill. The third tree frames from the north, never between the blankets and the water.
+  for (const [targetZ, back, scale] of [[-17, 6.4, 1], [-21.2, 6.4, 1.03], [-24.2, 2.3, 1.08]]) {
+    let placed = false;
+    for (const shift of [0, -0.7, -1.4, -2.1, -2.8, -3.5, -4.2]) {
+      for (const extra of [0, 0.6, 1.2]) {
+        const p = bankAt(targetZ + shift, back + extra);
+        if (add(p.x, p.z, scale, true)) { placed = true; break; }
+      }
+      if (placed) break;
     }
   }
-  const [north] = shape.bank(NORTH - 0.8, NORTH + 0.4, 2.6, 0.4);
-  if (north) add(north.x, north.z, 1.12);
-  const [bridgeSide] = shape.bank(SOUTH + 0.6, SOUTH + 1.6, 2.2, 0.4);
-  if (bridgeSide) add(bridgeSide.x, bridgeSide.z, 0.88);
+  for (const side of [1, -1]) {
+    // bank() describes the community side. Reflect across the actual centre to follow the other bank,
+    // including its changing width and normal, rather than using world-x rows.
+    for (let z = -28.7; z < -23.4; z += 0.7) {
+      const target = z + (rand() - 0.5) * 0.3, back = 2.1 + rand() * 0.5, scale = 0.87 + rand() * 0.2;
+      for (const extra of [0, 0.8, 1.6, 2.4]) {
+        const p = bankAt(target, back + extra, side);
+        if (add(p.x, p.z, scale, false)) break;
+      }
+    }
+  }
   const seat = (p: { x: number; z: number; nx: number; nz: number }, back: number, side = 0): Seat => ({
     x: p.x + p.nx * back + p.nz * side, z: p.z + p.nz * back - p.nx * side,
     look: { x: p.x - p.nx * 6, z: p.z - p.nz * 6 }

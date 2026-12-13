@@ -48,8 +48,8 @@ function sampleAxis(min: number, nearMin: number, nearMax: number, max: number, 
   return axis;
 }
 
-/** Fine grid: the land plus the visible run of the river north (valley) and east (past the Town View frame). */
-export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 18, minZ: L.LAND.minZ - 16, maxZ: L.LAND.maxZ + 1.5 };
+/** Fine grid includes the source behind the northern hill, not just the visible valley mouth. */
+export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 18, minZ: -74, maxZ: L.LAND.maxZ + 1.5 };
 
 /**
  * One indexed surface. `aCarve` (metres down, scaled by the uCarve uniform) sinks the river channel and `aBank`
@@ -58,7 +58,9 @@ export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 18, minZ: L.LAN
 export function buildGroundGeometry(seed: number) {
   const { minX, maxX, minZ, maxZ } = L.TERRAIN;
   const xs = sampleAxis(minX, FINE.minX, FINE.maxX, maxX, 0.3);
-  const zs = sampleAxis(minZ, FINE.minZ, FINE.maxZ, maxZ, 0.3);
+  // The distant source needs enough longitudinal samples for a smooth channel, but not the town's 0.3 m grid.
+  const zs = [...sampleAxis(minZ, FINE.minZ, L.LAND.minZ - 16, L.LAND.minZ - 16, 0.65),
+    ...sampleAxis(L.LAND.minZ - 16, L.LAND.minZ - 16, FINE.maxZ, maxZ, 0.3).slice(1)];
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   for (const z of zs) for (const x of xs) {
     const height = outerHillHeight(x, z);
@@ -88,11 +90,18 @@ export function carveGround(geometry: THREE.BufferGeometry, carve: (x: number, z
   const depth = geometry.getAttribute("aCarve") as THREE.BufferAttribute;
   const tint = geometry.getAttribute("aBank") as THREE.BufferAttribute;
   for (let i = 0; i < position.count; i++) {
-    // The fine grid, plus the east run-out (coarsely) past it; in the north the river comes out of the hills.
+    // The fine grid, plus the east run-out (coarsely) past it.
     const x = position.getX(i), z = position.getZ(i);
     if (x < FINE.minX || z < FINE.minZ || z > FINE.maxZ) continue;
-    depth.setX(i, -carve(x, z));
-    tint.setX(i, bank(x, z));
+    const channel = carve(x, z);
+    // Outside the town the channel must cut through the hill elevation as well as the level ground. The
+    // northernmost reach closes gently beneath the existing z=-64 hill: its actual ribbon end at -70 is
+    // buried, while the open valley reserve (z=-47..-29) keeps its river and has no added scenery.
+    const sourceOpen = smoothstep(z, -69, -59);
+    const source = 1 - smoothstep(z, L.LAND.minZ - 4, L.LAND.minZ);
+    const cut = channel < 0 ? (-channel + position.getY(i) * source * smoothstep(-channel, 0, 0.2)) * sourceOpen : 0;
+    depth.setX(i, cut);
+    tint.setX(i, bank(x, z) * sourceOpen);
   }
   depth.needsUpdate = tint.needsUpdate = true;
   // Normals for the carved shape: computed once on a carved copy of the positions, then restored.

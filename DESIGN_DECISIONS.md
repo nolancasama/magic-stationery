@@ -2284,3 +2284,37 @@ Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep worki
   **physical fixes** (doors §20–21, basket §22, blanket and floor z-fighting §24–25, seated height §26).
 - Wave 2: **town scenery + arrival** (§2–11), then **finale** (§28–35; its cameras depend on the new grove).
 - Claude: this review, frozen decisions, merges, visual judgment from rendered frames, acceptance, release.
+
+### Implementation notes (town scenery slice)
+- **Sign and arrival:** the blue disc and pole reuse the original town's dimensions and colours at `BUS_SIGN`;
+  the return interaction projects the disc centre at y=2.3. The panorama camera is unchanged. The incoming bus
+  starts beyond its right frustum plane across the road's z range and y=0..3.5, allowing for the fitted body's
+  leading extent and a further 1.5 m margin. A 16:9 envelope also covers narrower windows. It eases in over
+  3.8 s, opens, reveals the player at the fitted doorway, uses `springBusExitPath` for the straight sill-to-land
+  walk, closes, and departs. This adds about four seconds relative to the old parked-bus opening. Debug visits
+  without a bus keep their panorama pause. Read-only `SeasonsExpansion.state().arrivalMotion` exposes phase,
+  cycle-space bus x and door openness; the existing `window.__ms.game` seasons surface provides that state.
+- **Right verge:** `MAIN_ROAD` already spans x=-66..66, beyond the arrival frustum and braking run, so no extra
+  road width, land or camera shift is needed. Dashed markings now continue to its ends. Low irregular shrub
+  groups at x=12.8..25, z approximately 2.7..2.9 and 9.7..10.1 carry the road into countryside without screening
+  the bus. They share one merged foliage draw.
+- **Lots:** lot 0 moves from (-3.6,-7.6) to (-7,-5.7), west of the foreground sightline to the river lawn;
+  lot 3 moves from (-4.8,-20.6) to (-6.8,-21), west of the northern lawn frame. Headings, sizes and indices stay
+  the same; saved houses and derived front-door paths follow their index. The other two lots and `LAND` stay
+  fixed. `HOUSE_LOTS` now derives its rectangles from those same centres.
+- **River source:** the water already continues to z=-70. Ground sampling/carving now reaches z=-74, with
+  0.65 m longitudinal samples north of z=-40 and the existing 0.3 m town grid unchanged. The northern carve
+  includes the hills' elevation instead of merely subtracting bed depth from their surface. It eases shut
+  between z=-59 and -69 under the existing hill centred at (6,-64), hiding the ribbon end behind terrain and
+  existing haze. The valley reserve z=-47..-29 gains no scenery; generic/seasonal decor also excludes it.
+- **Picnic lawn:** generated and seasonal decor reserve x=-7.8..7.8, z=-23..-15.7, covering possible west-bank
+  lawn positions across the river drawing corridor, with object-radius margins. Blanket centres, six seats,
+  and tree frames follow the actual river bank. Main tree crowns use the renderer's maximum 3.8 m width to
+  derive spacing: 0.9 times the sum of scaled 1.9 m canopy radii. All trees retain the child's instanced art,
+  seasonal recolouring and see-through fallback. No `spring/world.ts` changes were needed.
+  The two west framers target final world z=-17 and -21.2 at 6.4 m behind the bank; the north framer targets
+  z=-24.2 at 2.3 m back. A deterministic outward/northward search avoids rotated lot footprints and crowns.
+  Northern trees target z=-28.7..-23.4 on both banks, stopping before the valley reserve, with jittered setbacks
+  and canopy spacing. Offset bank points are selected by their final world z: filtering centre-line z alone
+  displaced trees and blankets several metres on extreme meanders. Trees south of z=-23 stay more than
+  5.5 m behind the bank, clearing the selectable crossing mouths; all other trunks retain at least 1.65 m.
