@@ -23,8 +23,9 @@ export type RiverParams = { v: 1; offsets: number[] } | { v: 2; offsets: number[
  * Saved bridge (`save.geography.bridge`).
  * v1 (2026-12-12): side-view drawing at the fixed site, deck rise in metres (0 flat … 0.45 arched).
  * v2 (2026-12-13): top-down drawing at the crossing the child chose: `s` is the arc length along the river centre.
+ * v3: exact ink, same frame/site as v2, tested by the player before `verified` becomes true.
  */
-export type BridgeParams = { v: 1; rise: number } | { v: 2; s: number };
+export type BridgeParams = { v: 1; rise: number } | { v: 2; s: number } | { v: 3; s: number; verified: boolean };
 export interface Problem { en: string; ja: string }
 
 export interface SpringSpots {
@@ -90,15 +91,22 @@ export interface SpringWorld {
   buildRiver(art: Art, params: RiverParams, animate: boolean): Promise<void>;
   /**
    * Landscape creation mode for the bridge: the child walks (or taps) along the bank in a top-down view, picks a
-   * valid crossing and draws the bridge over the river from above. Resolves with the art and where it goes (v2),
-   * or null when cancelled. Builds nothing. Needs the river.
+   * valid crossing and draws the bridge over the river from above. Returns unverified v3 art and its site,
+   * or null when cancelled. A repair seeds the existing art at the same site. Builds nothing. Needs the river.
    */
-  designBridge(): Promise<{ art: Art; params: BridgeParams } | null>;
+  designBridge(repair?: { art: Art; fall: XZ }): Promise<{ art: Art; params: BridgeParams } | null>;
   /**
    * Builds the bridge and opens navigation across it. `params` null means a legacy save with art only (side view,
    * fixed site). Needs the river.
    */
   buildBridge(art: Art, params: BridgeParams | null, animate: boolean): Promise<void>;
+  /** Read-only semantic test state, also exposed by the spring debug state. */
+  readonly bridgeTest: { readonly phase: "idle" | "testing" | "fell" | "floating" | "repair" | "crossed" | "verified";
+    readonly fall: XZ | null; readonly kind: "gap" | "short" | null };
+  startBridgeTest(haru: Character): void;
+  /** Locks are owned by the calling story scene. */
+  floatFromBridge(): Promise<void>;
+  verifyBridge(): readonly XZ[];
   /** One sakura drawing becomes the riverside grove. `animate` grows it (about 3 s). */
   plantGrove(art: Art, animate: boolean): Promise<void>;
   /**

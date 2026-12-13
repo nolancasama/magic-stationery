@@ -1,6 +1,6 @@
 /**
- * The v2 bridge (2026-12-13): drawn from above over the crossing the child chose. The visible bridge is the
- * drawing: its filled silhouette is the deck's shape, the drawing itself is the deck's top, and two darker copies
+ * The v3 bridge: drawn from above over the crossing the child chose. The visible bridge is the
+ * ink only (v2 saves retain their filled silhouette), and darker copies
  * underneath give it thickness from the oblique camera. Only the stone footings under each bank are generated.
  *
  * Art frame: the deck rectangle seen from above, x along the crossing (community end at 0), y across it, at
@@ -17,6 +17,7 @@ import type { SceneAssets } from "../scenery.ts";
 import type { Problem, XZ } from "./api.ts";
 import type { BridgeSite } from "./bridge.ts";
 import type { RiverShape } from "./river.ts";
+import type { BridgeSupport } from "./support.ts";
 
 export const DECK_PX = 64;
 /** Across the crossing: the drawing area (m). The walking strip is the middle WALK_HALF * 2. */
@@ -127,24 +128,19 @@ export function deckMask(art: Art, cell = 4) {
   return { cols, rows, cell, ink, solid };
 }
 
-/** The drawing must cover the walking strip from bank to bank; anything else is the child's design. */
-export function checkDeckArt(art: Art, site: BridgeSite): Problem | null {
+/** Imperfect bridges are tested by walking, never rejected for missing support. */
+export function checkDeckArt(art: Art, site: BridgeSite, shape?: RiverShape): Problem | null {
   if (!art.strokes.length) return { en: "Draw your bridge over the river!", ja: "かわの うえに はしを かこう！" };
-  const mask = deckMask(art);
-  const y0 = Math.floor((DECK_WIDTH / 2 - WALK_HALF * 0.6) * DECK_PX / mask.cell);
-  const y1 = Math.ceil((DECK_WIDTH / 2 + WALK_HALF * 0.6) * DECK_PX / mask.cell);
-  const x0 = Math.floor((DECK_OVERRUN + 0.3) * DECK_PX / mask.cell), x1 = Math.ceil((DECK_OVERRUN + site.span - 0.3) * DECK_PX / mask.cell);
-  let covered = 0, total = 0;
-  for (let c = x0; c < x1; c++) {
-    total++;
-    let solid = 0;
-    for (let r = y0; r < y1; r++) solid += mask.solid[r * mask.cols + c];
-    if (solid >= (y1 - y0) * 0.6) covered++;
+  const canvas = deckTexture(art);
+  const pixels = canvas.getContext("2d")!.getImageData(0, 0, art.w, art.h).data;
+  for (let r = 0; r < art.h; r++) for (let c = 0; c < art.w; c++) {
+    if (pixels[(r * art.w + c) * 4 + 3] < 128) continue;
+    const p = fromDeck(site, c + 0.5, r + 0.5);
+    const near = shape?.nearest(p.x, p.z);
+    if (near ? near.distance < near.point.width / 2
+      : Math.abs((p.x - site.centre.x) * site.across.x + (p.z - site.centre.z) * site.across.z) < site.water / 2) return null;
   }
-  if (covered / Math.max(1, total) < 0.85) {
-    return { en: "Draw the bridge from one side to the other!", ja: "はしを かわの こちらから むこうまで かこう！" };
-  }
-  return null;
+  return { en: "Draw your bridge over the river!", ja: "かわの うえに はしを かこう！" };
 }
 
 /** The most-used ink colour (by stroke length), the deck's base tint. */
@@ -158,16 +154,18 @@ function mainColour(art: Art): string {
   return [...length.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "#8a5a3b";
 }
 
-/** The deck texture: the silhouette in a light version of the child's main colour, their drawing on top. */
-export function deckTexture(art: Art): HTMLCanvasElement {
+/** V3 is exactly the ink. Only legacy v2 asks for the filled silhouette. */
+export function deckTexture(art: Art, exact = true): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = art.w; canvas.height = art.h;
   const pen = canvas.getContext("2d")!;
-  const mask = deckMask(art);
-  const base = new THREE.Color(mainColour(art)).lerp(new THREE.Color("#f2e3c4"), 0.42);
-  pen.fillStyle = `#${base.getHexString()}`;
-  for (let r = 0; r < mask.rows; r++) for (let c = 0; c < mask.cols; c++) {
-    if (mask.solid[r * mask.cols + c]) pen.fillRect(c * mask.cell, r * mask.cell, mask.cell + 0.5, mask.cell + 0.5);
+  if (!exact) {
+    const mask = deckMask(art);
+    const base = new THREE.Color(mainColour(art)).lerp(new THREE.Color("#f2e3c4"), 0.42);
+    pen.fillStyle = `#${base.getHexString()}`;
+    for (let r = 0; r < mask.rows; r++) for (let c = 0; c < mask.cols; c++) {
+      if (mask.solid[r * mask.cols + c]) pen.fillRect(c * mask.cell, r * mask.cell, mask.cell + 0.5, mask.cell + 0.5);
+    }
   }
   pen.lineCap = pen.lineJoin = "round";
   for (const stroke of art.strokes) {
@@ -181,20 +179,22 @@ export function deckTexture(art: Art): HTMLCanvasElement {
   return canvas;
 }
 
-/** The built v2 bridge. Same surface as the v1 `BridgeView` for the world: group, site, heightAt, progress. */
+/** Top-down bridge, with exact ink/support for v3 and the original filled deck/strip for v2. */
 export class BridgeDeck {
   readonly group = new THREE.Group();
   readonly rise = 0;
   private readonly slab = new THREE.Group();
   private progress = 1;
+  private readonly reveal = { value: 1e4 };
 
-  constructor(readonly art: Art, readonly site: BridgeSite, assets: SceneAssets) {
+  constructor(readonly art: Art, readonly site: BridgeSite, assets: SceneAssets, readonly support: BridgeSupport | null = null) {
     this.group.name = "seasons-bridge";
     this.group.position.set(site.community.x, 0, site.community.z);
     // Local +x runs community -> farm (against `across`), +z across the deck.
     this.group.rotation.y = Math.atan2(site.across.z, -site.across.x);
     const length = deckLength(site);
-    const map = assets.own(new THREE.CanvasTexture(deckTexture(art)));
+    const map = assets.own(new THREE.CanvasTexture(deckTexture(art, !!support)));
+    if (support) map.flipY = false;
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
     // Thickness: the silhouette repeated in thin, darkening layers just below the top, one mesh and one draw
@@ -211,6 +211,17 @@ export class BridgeDeck {
     const slab = assets.own(mergeGeometries(layers)!);
     layers.forEach((layer) => layer.dispose());
     const paint = assets.own(applySnowCover(new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true })));
+    const compile = paint.onBeforeCompile;
+    const cacheKey = paint.customProgramCacheKey;
+    paint.onBeforeCompile = (shader, renderer) => {
+      compile.call(paint, shader, renderer);
+      shader.uniforms.uBridgeReveal = this.reveal;
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBridgeX = position.x;");
+      shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;\nuniform float uBridgeReveal;")
+        .replace("#include <alphatest_fragment>", "#include <alphatest_fragment>\nif (vBridgeX > uBridgeReveal) discard;");
+    };
+    paint.customProgramCacheKey = () => `${cacheKey.call(paint)}|bridge-reveal`;
     const mesh = new THREE.Mesh(slab, paint);
     mesh.name = "seasons-bridge-deck";
     this.slab.add(mesh);
@@ -227,6 +238,7 @@ export class BridgeDeck {
 
   /** Walkers' height on the deck (with short ramps at the ends), or null off it. */
   heightAt(x: number, z: number): number | null {
+    if (this.support) return this.support.contains(x, z) && this.support.supportedAt(x, z) ? DECK_Y : null;
     const dx = x - this.site.community.x, dz = z - this.site.community.z;
     const along = -(dx * this.site.across.x + dz * this.site.across.z);
     const side = dx * -this.site.across.z + dz * this.site.across.x;
@@ -235,11 +247,11 @@ export class BridgeDeck {
     return DECK_Y * Math.max(0, edge);
   }
 
-  /** 0…1 build: the deck unrolls from the community end. */
+  /** Reveal strokes in place from the community end, without changing their scale. */
   setProgress(progress: number) {
     this.progress = progress;
     const k = progress * progress * (3 - 2 * progress);
-    this.slab.scale.set(Math.max(0.001, k), 1, 1);
+    this.reveal.value = -DECK_OVERRUN - 0.001 + (deckLength(this.site) + 0.002) * k;
   }
 
   get built() { return this.progress >= 1; }

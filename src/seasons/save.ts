@@ -285,7 +285,7 @@ function migrateSpringStory(state: SeasonsSave) {
   }
 }
 
-/** River offsets and bridge rise only; anything malformed is dropped (the art in `creations` is kept). */
+/** Saved landform parameters only; malformed geometry is dropped while art in `creations` is kept. */
 export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
   const geo = object(raw), out: SeasonsSave["geography"] = {};
   const river = object(geo.river);
@@ -297,9 +297,9 @@ export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
     out.river = { v: 1, offsets: [...river.offsets] };
   }
   const bridge = object(geo.bridge);
-  if (bridge.v === 2 && typeof bridge.s === "number" && Number.isFinite(bridge.s) && bridge.s >= 0) {
-    out.bridge = { v: 2, s: bridge.s };
-  } else if (bridge.v !== 2 && typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
+  if ((bridge.v === 2 || bridge.v === 3) && typeof bridge.s === "number" && Number.isFinite(bridge.s) && bridge.s >= 0) {
+    out.bridge = bridge.v === 3 ? { v: 3, s: bridge.s, verified: bridge.verified === true } : { v: 2, s: bridge.s };
+  } else if (bridge.v !== 2 && bridge.v !== 3 && typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
     out.bridge = { v: 1, rise: Math.max(0, Math.min(0.45, bridge.rise)) };
   }
   return out;

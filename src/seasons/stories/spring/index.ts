@@ -81,6 +81,14 @@ async function bridge(ctx: StoryContext) {
   }
   const bridgeArt = art;
   const person = ctx.resident(FARMER);
+  if (ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) {
+    if (!world.bridgeBuilt) await ctx.cinematic([world.views.bridge], 0, () => world.buildBridge(bridgeArt, ctx.save.geography.bridge!, true));
+    if (world.bridgeTest.phase === "idle") {
+      await ctx.say(farmer, "Let's try it!", "わたって みよう！");
+      world.startBridgeTest(person);
+    }
+    return;
+  }
   let crossed = false;
   await ctx.cinematic([world.views.bridge], 0.5, async () => {
     if (!world.bridgeBuilt) await world.buildBridge(bridgeArt, ctx.save.geography.bridge ?? null, true);
@@ -95,6 +103,70 @@ async function bridge(ctx: StoryContext) {
     return;
   }
   advance(ctx, "bridge");
+}
+
+const bridgeHandling = new WeakSet<StoryContext>();
+
+/** Test input is ordinary play; only a fall or a completed crossing takes the story lock again. */
+function updateBridgeStage(ctx: StoryContext) {
+  const world = ctx.town.spring;
+  if (springStage(ctx.progress) !== "bridge" || ctx.season !== "spring" || ctx.busy || bridgeHandling.has(ctx)) return;
+  const params = ctx.save.geography.bridge;
+  if (params?.v !== 3 || !world.bridgeBuilt) return;
+  if (world.bridgeTest.phase === "idle" && !params.verified) world.startBridgeTest(ctx.resident(FARMER));
+  const phase = world.bridgeTest.phase;
+  if (phase !== "fell" && phase !== "crossed") return;
+  bridgeHandling.add(ctx);
+  void (async () => {
+    if (phase === "fell") {
+      const fall = world.bridgeTest.fall!, kind = world.bridgeTest.kind;
+      await ctx.scene(async () => {
+        await world.floatFromBridge();
+        await ctx.say(farmer, "Oh no!", "あっ！");
+        if (kind === "short") {
+          await ctx.say(farmer, "The bridge is too short!", "はしが みじかいよ！");
+          await ctx.say(farmer, "Make it longer!", "もっと ながく かこう！");
+        } else {
+          await ctx.say(farmer, "There are gaps!", "すきまが あるよ！");
+          await ctx.say(farmer, "We need more planks!", "もっと いたを かこう！");
+        }
+        const out = await world.designBridge({ art: ctx.save.creations["spring-bridge"], fall });
+        if (out) {
+          ctx.save.geography.bridge = out.params;
+          saveArt(ctx, "spring-bridge", out.art);
+          await world.buildBridge(out.art, out.params, true);
+        }
+        world.startBridgeTest(ctx.resident(FARMER));
+      });
+      return;
+    }
+    await ctx.scene(async (camera) => {
+      const route = world.verifyBridge();
+      if (!route.length) return;
+      params.verified = true;
+      ctx.persist();
+      camera.set(world.views.bridge);
+      const bank = world.spots().bridge!;
+      const dx = bank.farm.x - bank.community.x, dz = bank.farm.z - bank.community.z, span = Math.hypot(dx, dz);
+      // Step aside on the bank so Haru can use the landing the child just reached.
+      await ctx.g.player.walkTo(bank.farm.x - dz / span, bank.farm.z + dx / span);
+      const person = ctx.resident(FARMER);
+      person.speed = 2.2;
+      const held = person.holdPosition;
+      person.holdPosition = true;
+      // Haru waited on the farm bank; he now walks on the very surface the child proved.
+      try {
+        for (let i = route.length - 1; i >= 0; i--) {
+          const p = route[i];
+          await person.walkTo(p.x, p.z);
+          if (Math.hypot(person.position.x - p.x, person.position.z - p.z) > 0.15) return;
+        }
+        if (!await walkTo(person, world.spots().farmField)) return;
+      } finally { person.holdPosition = held; }
+      advance(ctx, "bridge");
+    });
+    if (springStage(ctx.progress) === "arrivals") await arrivals(ctx, runtimes.get(ctx)!);
+  })().finally(() => bridgeHandling.delete(ctx));
 }
 
 async function arrivals(ctx: StoryContext, life: SpringLife) {
@@ -277,6 +349,7 @@ function requiredResident(ctx: StoryContext) {
 }
 
 function marker(ctx: StoryContext) {
+  if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   const id = requiredResident(ctx);
   return id && runtimes.get(ctx)?.ready(id) ? id : null;
 }
@@ -293,6 +366,9 @@ export const spring: Story = {
   available: (ctx) => ctx.season === "spring",
   marker,
   request(ctx) {
+    if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) {
+      return { en: "Cross your bridge!", ja: "はしを わたって みよう！" };
+    }
     if (springStage(ctx.progress) === "sakura") {
       return { en: "Talk to Emi by the river!", ja: "かわの そばに いる エミと はなそう！" };
     }
@@ -344,6 +420,11 @@ export const spring: Story = {
         break;
     }
   },
-  update: (ctx, dt) => runtimes.get(ctx)?.update(dt),
+  update: (ctx, dt) => {
+    const bridgeTest = springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3;
+    if (bridgeTest) updateBridgeStage(ctx);
+    // The bridge stage owns Haru's bank position, including when he is unreachable across the water.
+    if (!bridgeTest) runtimes.get(ctx)?.update(dt);
+  },
   dispose: (ctx) => runtimes.get(ctx)?.dispose()
 };

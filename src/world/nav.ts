@@ -25,6 +25,10 @@ export interface NavExtras {
   capsules?: Capsule[];
   /** Areas (themselves capsules: a bridge deck's centre line and half-width) where capsules do not block. */
   openings?: Capsule[];
+  /** Optional exact opening, overriding capsule openings while still respecting furniture and bounds. */
+  openingAt?: (x: number, z: number) => boolean;
+  /** A surface with its own fine support grid may supply crossing waypoints. Null uses normal routing. */
+  crossingRoute?: (ax: number, az: number, bx: number, bz: number) => [number, number][] | null;
 }
 
 function segmentDistance(x: number, z: number, c: Capsule) {
@@ -41,11 +45,15 @@ export class NavMap {
 
   private readonly capsules: (Capsule & { minX: number; maxX: number; minZ: number; maxZ: number })[];
   private readonly openings: Capsule[];
+  private readonly openingAt: NavExtras["openingAt"];
+  private readonly crossingRoute: NavExtras["crossingRoute"];
 
   constructor(readonly bounds: Rect, readonly obstacles: Rect[], readonly agentRadius = 0.28, readonly ovals: Oval[] = [], extras: NavExtras = {}) {
     this.capsules = (extras.capsules ?? []).map((c) => ({ ...c,
       minX: Math.min(c.ax, c.bx) - c.r, maxX: Math.max(c.ax, c.bx) + c.r, minZ: Math.min(c.az, c.bz) - c.r, maxZ: Math.max(c.az, c.bz) + c.r }));
     this.openings = extras.openings ?? [];
+    this.openingAt = extras.openingAt;
+    this.crossingRoute = extras.crossingRoute;
     this.cols = Math.ceil((bounds.maxX - bounds.minX) / this.cell);
     this.rows = Math.ceil((bounds.maxZ - bounds.minZ) / this.cell);
     this.blocked = new Uint8Array(this.cols * this.rows);
@@ -73,7 +81,8 @@ export class NavMap {
       const dz = (z - o.z) / (o.rz + radius);
       if (dx * dx + dz * dz < 1) return true;
     }
-    if (this.capsules.length && !this.openings.some((o) => segmentDistance(x, z, o) < o.r)) {
+    const inOpening = this.capsules.length && (this.openingAt ? this.openingAt(x, z) : this.openings.some((o) => segmentDistance(x, z, o) < o.r));
+    if (this.capsules.length && !inOpening) {
       for (const c of this.capsules) {
         if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) continue;
         if (segmentDistance(x, z, c) < c.r + radius) return true;
@@ -126,7 +135,9 @@ export class NavMap {
   }
 
   /** Waypoints from a to b (excluding a). */
-  route(ax: number, az: number, bx: number, bz: number): [number, number][] {
+  route(ax: number, az: number, bx: number, bz: number, landOnly = false): [number, number][] {
+    const crossing = landOnly ? null : this.crossingRoute?.(ax, az, bx, bz);
+    if (crossing) return crossing;
     [bx, bz] = this.nearestFree(bx, bz);
     const radius = this.collides(ax, az, this.agentRadius) || this.collides(bx, bz, this.agentRadius) ? this.agentRadius * 0.9 : this.agentRadius;
     if (this.clearLine(ax, az, bx, bz, radius)) return [[bx, bz]];
