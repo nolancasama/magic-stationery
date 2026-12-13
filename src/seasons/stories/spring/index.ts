@@ -6,7 +6,7 @@ import { animate, wait } from "../../../world/tween.ts";
 import { runEatingGame } from "../../minigame/index.ts";
 import { treeColourFits } from "../../tree.ts";
 import { FARMER_START } from "../../layout.ts";
-import { nextHouse } from "../houses.ts";
+import { leaveHouseForSpring, nextHouse } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { View } from "../../../world/areas/room.ts";
 import type { SceneCamera, Story, StoryContext } from "../types.ts";
@@ -14,7 +14,8 @@ import { hungryFood } from "./food.ts";
 import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, moveTo, reachableSpot, walkTo } from "./world.ts";
+import { directedArrival, doorwayView, doorwayWatch, goWithin, keepPlayerInReach, plotsView, riversideView } from "./direct.ts";
+import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
 const emi = `guest:${EMI}` as const;
@@ -192,29 +193,49 @@ export function residentArrival(ctx: StoryContext, life: SpringLife, camera?: Sc
   return run;
 }
 
+/**
+ * Three shots instead of a walk across town (2026-12-13, DESIGN_DECISIONS "Plan review: spring arrival cinematic
+ * and post-housing progression fix"): (1) the wide shot of the bus driving in from the right and stopping; (2) a
+ * cut to the doorway, Emi and Ren stepping off and a short hold on them; (3) a cut to the riverside from the north,
+ * the two already a few steps from the water, while the bus pulls away behind them. After their lines, one more
+ * cut to the plots instead of the long walk there. People are only placed at cuts; every walk is bounded.
+ */
 async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCamera) {
   const world = ctx.town.spring;
   const spots = world.spots();
+  const nav = ctx.town.nav;
   const done = (key: string) => ctx.progress.data?.[key] === true;
   const settle = async (view: View) => { camera.set(view); await wait(1.3); }; // timed-mechanic: camera smoothing
   // The bridge request is done; no stale objective over the arrival (the town restores it after the lock).
   ctx.g.objective(null);
+  const riverbank = spots.riverbank.slice(0, life.residents.length);
+  // They come up the meadow from the road (south), towards the camera.
+  const toRiver = () => {
+    camera.set(riversideView(riverbank), true);
+    return directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 4);
+  };
+  let walks: Promise<unknown> | null = null;
   if (!done("arrivalBus")) {
     await settle(world.views.panorama);
-    await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals);
-    checkpoint(ctx, { arrivalBus: true });
-  } else {
-    // Resumed after a reload mid-arrival: the bus has been; the residents wait at the stop, once.
-    life.residents.forEach((person, index) => {
-      if (person.root.visible) return;
-      const spot = spots.arrivals[index];
-      if (spot) moveTo(person, spot);
-      person.root.visible = true;
+    await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals, {
+      // The child steps aside along the pavement while the bus is still far off, out of the doorway shot.
+      approaching: (door, heading) => {
+        const { player } = ctx.g, spot = doorwayWatch(door, heading);
+        if (!nav.collides(spot.x, spot.z, player.radius)) void goWithin(player, spot, 4).then(() => player.faceTo(door.x, door.z));
+      },
+      stopped: (door, heading) => camera.set(doorwayView(door, heading), true),
+      unloaded: async () => {
+        await wait(1.5); // timed-mechanic: hold on the new residents beside the bus
+        walks = toRiver();
+        await wait(0.5); // timed-mechanic: the riverside reads before the bus moves
+      }
     });
+    checkpoint(ctx, { arrivalBus: true });
   }
   if (springStage(ctx.progress) !== "arrivals") return;
-  await settle(world.views.river);
-  await life.walk(life.residents, spots.riverbank);
+  // Resumed after a reload (the bus has been, once), or no bus could run: straight to the riverside.
+  walks ??= toRiver();
+  await walks;
   if (!done("arrivalAdmired")) {
     await ctx.say(emi, "It's beautiful!", "きれいだね！");
     await ctx.say(ren, "I like this river.", "この かわが すきだな。");
@@ -222,16 +243,51 @@ async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCam
     checkpoint(ctx, { arrivalAdmired: true });
   }
   ctx.g.dialogue.hide();
-  camera.set(world.views.panorama);
-  await Promise.all(life.residents.map((person, index) => {
+  await wait(0.4); // timed-mechanic: let the last line clear before the cut
+  // Cut to the plots: each resident a few steps from their sale sign, coming from the river (east).
+  const plots = life.residents.map((_, index) => {
     const { approach } = ctx.town.lots.slots[index];
-    return walkTo(person, { x: approach.x - 0.94, z: approach.z + 0.42 });
-  }));
+    return { x: approach.x - 0.94, z: approach.z + 0.42, look: { x: approach.x, z: approach.z - 2 } };
+  });
+  camera.set(plotsView(plots), true);
+  // The plots are what this shot is about: their sale signs go up at the cut (the houses stage keeps them).
+  world.setSigns(true);
+  await directedArrival(nav, life.residents, plots, { x: 0.8, z: 0.6 }, 4);
+  await wait(0.9); // timed-mechanic: a beat on the plots before the stage changes
   // An outdated call must never move the story on twice.
   if (springStage(ctx.progress) !== "arrivals") return;
   checkpoint(ctx, { residentsArrived: true });
   advance(ctx, "arrivals");
-  await wait(0.8);
+}
+
+/**
+ * After the second house (2026-12-13): both residents finish with their houses (bounded), then one cut to the
+ * riverside where they walk the last steps to the water, and the camera returns to the child. Replaces watching
+ * them cross town (with unseen snaps) from the grove view.
+ */
+async function gatherAtRiver(ctx: StoryContext, life: SpringLife) {
+  await ctx.scene(async (camera) => {
+    const world = ctx.town.spring;
+    const nav = ctx.town.nav;
+    const riverbank = world.spots().riverbank.slice(0, life.residents.length);
+    await Promise.all(life.residents.map((_, index) => leaveHouseForSpring(ctx, index)));
+    ctx.g.dialogue.hide();
+    camera.set(riversideView(riverbank), true);
+    const arrived = directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 4);
+    // The child is off camera at the cut: make sure they can walk to Emi afterwards.
+    const target = riverbank[0];
+    if (target) {
+      keepPlayerInReach(nav, ctx.g.player, target, (from) =>
+        reachableSpot(nav, from, target, ctx.g.player.radius));
+    }
+    await arrived;
+    life.residents.forEach((person) => {
+      person.holdPosition = true;
+      person.emote("nod");
+    });
+    await wait(1.2); // timed-mechanic: a beat on the two by the river
+    advance(ctx, "gather");
+  });
 }
 
 async function sakura(ctx: StoryContext) {
@@ -442,10 +498,7 @@ export const spring: Story = {
         await residentArrival(ctx, life);
         break;
       case "arrivals": await residentArrival(ctx, life); break;
-      case "gather":
-        await ctx.cinematic([ctx.town.spring.views.grove], 0.7, () => life.gather());
-        advance(ctx, "gather");
-        break;
+      case "gather": await gatherAtRiver(ctx, life); break;
       case "sakura": await sakura(ctx); break;
       case "strawberries": await strawberries(ctx, life); break;
       case "hungry":

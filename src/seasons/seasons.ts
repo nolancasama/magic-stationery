@@ -61,6 +61,16 @@ const WEATHER_DRAW: Record<Weather, [string, string]> = {
   snowflake: ["Draw a snowflake!", "ゆきの けっしょうを かこう！"], lightning: ["Draw lightning!", "いなずまを かこう！"], rainbow: ["Draw a rainbow!", "にじを かこう！"], wind: ["Draw the wind!", "かぜを かこう！"]
 };
 const TRAVEL_SECONDS = 7.5;
+/** Camera cues for the spring residents' bus (the story owns the camera). */
+export interface SpringBusDirector {
+  /** The bus starts its approach; `door` is where its doorway will stop (the story moves the child clear of it). */
+  approaching?(door: THREE.Vector3, heading: number): void;
+  /** The bus has stopped at the kerb, doors still shut. `door` is the doorway sill in the world. */
+  stopped(door: THREE.Vector3, heading: number): void;
+  /** Both residents are off beside the bus. The bus closes up and leaves once this resolves. */
+  unloaded(): Promise<void>;
+}
+
 const ARRIVAL_BUS = { x: BUS_STOP.x - DOOR_FROM_CENTRE, z: BUS_STOP.z };
 const TOWN_VIEW_ICON = `<svg aria-hidden="true" width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4m3 1 4-7 3 4 2-3 3 6"/><circle cx="16" cy="8" r="1"/></svg>`;
 
@@ -327,7 +337,12 @@ export class SeasonsExpansion {
     return new DrawnBus(art, shape, result.fit ?? legacyBusFit(art, shape), !result.ok, chassis);
   }
 
-  async unloadSpringResidents(residents: Character[], arrivals: Seat[]) {
+  /**
+   * Emi and Ren's bus. With a `director` (2026-12-13 three-shot arrival) the story cuts the camera when the bus
+   * stops (doors still shut) and again once both are off; the bus only closes up and leaves after that second cut,
+   * so it pulls away in the background of the next shot. Without one, the residents walk on to `arrivals`.
+   */
+  async unloadSpringResidents(residents: Character[], arrivals: Seat[], director?: SpringBusDirector) {
     const town = this.town;
     if (!town) return;
     const cached = this.originalBus?.bus;
@@ -359,7 +374,25 @@ export class SeasonsExpansion {
         await player.go(px, pz < at.z ? body.minZ - 1.15 : body.maxZ + 1.7);
       }
       town.scene.add(bus.root);
-      await this.recall(at, approach, 4);
+      if (director) {
+        // Shot 1 (wide): drive in from the right and stop; the doors open in the next, closer shot.
+        bus.pose(at.x, at.z, 0, 0);
+        bus.root.updateMatrixWorld(true);
+        director.approaching?.(bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2)),
+          bus.root.rotation.y);
+        let last = at.x + approach;
+        bus.pose(last, at.z, 0, 0);
+        bus.root.visible = true;
+        await animate(4, (t) => {
+          const x = at.x + approach * (1 - ease.out(t));
+          bus.pose(x, at.z, 0, last - x);
+          last = x;
+        });
+        const stopped = bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2));
+        director.stopped(stopped, bus.root.rotation.y);
+        await wait(0.45); // timed-mechanic: a beat on the shut doors after the cut
+        await animate(0.68, (t) => bus.pose(at.x, at.z, ease.inOut(t), 0));
+      } else await this.recall(at, approach, 4);
       const door = bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2));
       const heading = bus.root.rotation.y;
       for (const [index, resident] of residents.entries()) {
@@ -386,6 +419,15 @@ export class SeasonsExpansion {
         resident.obstacleCollide = (x, z, r) => rectIntersectsCircle(body, x, z, r) || (obstacle?.(x, z, r) ?? false);
         try { await resident.walkTo(path.waiting.x, path.waiting.z); }
         finally { resident.obstacleCollide = obstacle; }
+        resident.faceTo(resident.position.x + Math.sin(heading) * 3, resident.position.z + Math.cos(heading) * 3);
+      }
+      // The residents now belong to the story (it may place them at its cut); the bus leaves after the cut.
+      if (director) {
+        for (const [index, resident] of residents.entries()) {
+          resident.holdPosition = hold[index];
+          resident.position.y = 0;
+        }
+        await director.unloaded();
       }
       await animate(0.68, (t) => bus.pose(at.x, at.z, 1 - ease.inOut(t), 0));
       let last = at.x;
@@ -398,11 +440,14 @@ export class SeasonsExpansion {
       bus.root.visible = false;
       bus.root.removeFromParent();
       if (bus !== borrowed) bus.dispose();
-      for (const [index, resident] of residents.entries()) {
-        resident.holdPosition = hold[index];
-        resident.position.y = 0;
+      if (!director) {
+        for (const [index, resident] of residents.entries()) {
+          resident.holdPosition = hold[index];
+          resident.position.y = 0;
+        }
       }
     }
+    if (director) return;
     await Promise.all(residents.map(async (resident, index) => {
       const spot = arrivals[index];
       if (spot) await walkTo(resident, spot);

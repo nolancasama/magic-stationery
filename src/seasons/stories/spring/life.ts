@@ -202,18 +202,6 @@ export class SpringLife {
     return false;
   }
 
-  async gather() {
-    const spots = this.ctx.town.spring.spots();
-    await Promise.all(this.residents.map(async (person, index) => {
-      await leaveHouseForSpring(this.ctx, index);
-      person.stop();
-      person.root.visible = true;
-      await this.reach(person, spots.riverbank[index]);
-      person.holdPosition = true;
-      person.emote("nod");
-    }));
-  }
-
   private async recoverPin(id: string) {
     const { ctx } = this, person = ctx.resident(id);
     const index = ARRIVING_RESIDENTS.findIndex((entry) => entry === id);

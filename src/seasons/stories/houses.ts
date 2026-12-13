@@ -1,8 +1,11 @@
 import { shopMenu } from "../../game/toys/shopMenu.ts";
 import { townDrawSpot } from "../../game/town/common.ts";
 import type { Character } from "../../world/characters.ts";
-import { animSpeed } from "../../world/tween.ts";
+import { animSpeed, wait } from "../../world/tween.ts";
+import { clearStands, inBuildSite, type BuildSite } from "../buildSite.ts";
+import type { HouseModel } from "../gen/house.ts";
 import type { HouseLot } from "../lots.ts";
+import { routeReaches } from "./spring/world.ts";
 import type { HouseDesign } from "../save.ts";
 import { HOUSE_STORY_IDS } from "./ids.ts";
 import { atLeast, springStage } from "./spring/progress.ts";
@@ -26,8 +29,12 @@ interface HomeLife {
 
 const lives = new WeakMap<Character, HomeLife>();
 
-/** Finish the current doorway crossing before handing the resident to the spring story. */
-export function leaveHouseForSpring(ctx: StoryContext, index: number): Promise<void> {
+/**
+ * Finish the current doorway crossing before handing the resident to the spring story. Bounded: past `limit`
+ * seconds (a door someone stands in) the resident is released where they are, and the story's next camera cut
+ * places them (2026-12-13: nothing in a story may wait on a walk for ever).
+ */
+export function leaveHouseForSpring(ctx: StoryContext, index: number, limit = 8): Promise<void> {
   const lot = ctx.town.lots.slots[index];
   const person = ctx.resident(lot.storyId);
   const life = lives.get(person);
@@ -38,8 +45,14 @@ export function leaveHouseForSpring(ctx: StoryContext, index: number): Promise<v
     finishOutside(lot, person, life, false);
     return Promise.resolve();
   }
-  return new Promise((resolve) => {
+  const exited = new Promise<void>((resolve) => {
     life.storyExit = resolve;
+  });
+  // timed-mechanic: an exit is about 2 s of door and steps.
+  return Promise.race([exited, wait(limit)]).then(() => {
+    if (lot.phase === "outside" || !lot.home) return;
+    person.stop();
+    finishOutside(lot, person, life, false);
   });
 }
 
@@ -76,7 +89,50 @@ function finishOutside(lot: HouseLot, character: Character, life: HomeLife, idle
   if (idle) void character.go(home.idle.x, home.idle.z);
 }
 
-export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): Story => {
+/** Seconds of game time a move-in may hold the build's input lock. */
+export const MOVE_IN_LIMIT = 14;
+
+/**
+ * Ends a move-in that cannot finish (a blocked door) without moving anyone in view: the resident stays where they
+ * are, outside or inside, and normal house life (or the spring story's cut to the river) takes over from there.
+ */
+function abandonMoveIn(lot: HouseLot, character: Character, life: HomeLife) {
+  const home = lot.home;
+  character.stop();
+  character.tuckArms = false;
+  if (home) {
+    home.residentDoor = false;
+    if (home.passage === character) home.passage = null;
+  }
+  lot.phase = character.root.visible ? "outside" : "inside";
+  life.moveIn = false;
+  life.idle = 0;
+  life.finish = undefined;
+}
+
+/** Walks the player off the ground the new house will take (its walls and door sweep), before it is placed. */
+async function standClearOf(ctx: StoryContext, lot: HouseLot, model: HouseModel) {
+  const { player } = ctx.g;
+  const door = model.door?.clearanceGeometry;
+  const site: BuildSite = { x: lot.x, z: lot.z, heading: lot.heading, w: model.size.w, d: model.size.d,
+    doorFront: door?.front ?? model.size.d / 2, doorWidth: door?.width ?? 1 };
+  if (!inBuildSite(site, player.position, player.radius)) return;
+  const nav = ctx.town.nav;
+  const stand = clearStands(site, player.radius).find((p) =>
+    !nav.collides(p.x, p.z, player.radius) && routeReaches(nav, player.position, p, player.radius))
+    ?? clearStands(site, player.radius).find((p) => !nav.collides(p.x, p.z, player.radius));
+  if (!stand) return;
+  const walk = player.go(stand.x, stand.z);
+  // timed-mechanic: a few steps back; a blocked walk must not hold the build.
+  const arrived = await Promise.race([walk, wait(3).then(() => false)]);
+  if (!arrived || inBuildSite(site, player.position, player.radius)) {
+    player.stop();
+    player.place(stand.x, stand.z);
+  }
+  player.faceTo(lot.x, lot.z);
+}
+
+export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): Story => {
   const { name, hair, shirt, hairStyle, pitch } = RESIDENTS[index];
   const speaker = `guest:${id}` as const;
   return {
@@ -159,11 +215,18 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
       const { walls, roof, door, windows } = result.parts;
       if (!roof || !door || !windows || !result.model.doorClearance) { result.model.dispose(); return; }
       const design: HouseDesign = { parts: { walls, roof, door, windows }, params: {}, floors: result.floors };
+      // Step back from the plot before the walls exist: a child standing on it was shut in, or held the door
+      // shut so the move-in below never finished under the input lock (2026-12-13 second-house freeze).
+      await standClearOf(ctx, lot, result.model);
       ctx.save.houses[index] = design;
       town.syncDrawings(ctx.save, { index, model: result.model });
       ctx.complete();
       const life = lives.get(character)!;
-      if (life.moveIn) await new Promise<void>((resolve) => { life.finish = resolve; });
+      if (life.moveIn) {
+        const finished = new Promise<boolean>((resolve) => { life.finish = () => resolve(true); });
+        // timed-mechanic: a move-in is a ~6 s walk in and out; past this something blocks the door.
+        if (!await Promise.race([finished, wait(MOVE_IN_LIMIT).then(() => false)])) abandonMoveIn(lot, character, life);
+      }
     },
 
     update(ctx, dt) {
