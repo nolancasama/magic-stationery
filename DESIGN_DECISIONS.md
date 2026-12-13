@@ -2284,3 +2284,32 @@ Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep worki
   **physical fixes** (doors §20–21, basket §22, blanket and floor z-fighting §24–25, seated height §26).
 - Wave 2: **town scenery + arrival** (§2–11), then **finale** (§28–35; its cameras depend on the new grove).
 - Claude: this review, frozen decisions, merges, visual judgment from rendered frames, acceptance, release.
+
+### Implementation notes (bridge slice)
+- V3's top and thickness layers share an ink-only texture. Its UV direction is matched to `fromDeck`
+  (`flipY=false`); the drawing preview uses that same texture, world frame and `DECK_Y`. V2 retains its
+  original UV direction and filled texture. Construction clips local x through a uniform, without scaling.
+- Support is computed once from round stroke capsules and the real river at 1/16 m cells. Invisible ink
+  outside the texture is clipped before it can provide support. The pure module has no canvas or Three
+  dependency; position queries allocate nothing. BFS waypoints are simplified only across supported cells.
+- During a test, the player has a separate navigation map with an exact rectangular deck opening. The NPC
+  map remains closed. Verified navigation uses a capsule chain intersected with support, plus an additive
+  crossing-route hook so the town's coarser router cannot smooth a bend across a hole. Same-bank clicks keep
+  normal land routing; far-bank taps, including Haru's marker, request a physical crossing.
+- The story releases its activity lock for `testing`, then takes a scene lock for a fall or successful
+  crossing. Read-only `spring.bridgeTest` exposes `idle/testing/fell/floating/repair/crossed/verified`, the
+  failure point and its classification; `spring.state()` also snapshots this and the supported route. These
+  are available through the existing `window.__ms.game.seasons.town.spring` harness surface. Only geography,
+  art and verification are persisted; an unverified reload starts safely at the community landing.
+- The float lasts four seconds, travels seven metres downstream along interpolated `RiverShape.at(+s)`
+  stations, and uses existing surprised/wave poses, synthesized pop/bounce sounds and one reusable ripple.
+  After the fade, Haru gives the three specified feedback lines using normal dialogue progression. Repair
+  skips choosing a site, seeds every saved stroke and overlays the failure ring without saving it.
+- Erasing geometrically cuts strokes into ordinary ink fragments; the live preview and saved result use
+  those same fragments. An operation exceeding the existing Art save limits (200 strokes, 4000 coordinates
+  per stroke) is refused with a tip and leaves the prior art intact, preventing silent loss on reload.
+- On verification the child steps aside on the farm bank. Haru crosses from his waiting bank on the support
+  waypoints, then follows the verified route back toward his existing farm-field destination before arrivals
+  continue. A blocked demonstration retains verification and can be retried through the bridge-stage request.
+- V1 and V2 formats remain implicitly verified and keep their existing rendering and walking strip. Missing
+  or malformed V3 verification flags load as false; invalid V3 sites are dropped without a legacy fallback.

@@ -11,6 +11,7 @@ import { SHAPE_LABELS } from "../../src/recognition/vocab.ts";
 import { isFoodLabel } from "../../src/seasons/food.ts";
 import { ARRIVAL, BUS_STOP as SEASONS_BUS_STOP, FARM, LAND, LOTS_V2, RIVER_SPINE } from "../../src/seasons/layout.ts";
 import { seasonsDefaults, type SeasonsSave } from "../../src/seasons/save.ts";
+import type { SpringScenery } from "../../src/seasons/spring/world.ts";
 import { bareTreeDrawing, houseLayers, mountainDrawing, strawberryDrawing, snowflakeDrawing, sunDrawing, treeDrawing } from "../../src/seasons/testArt.ts";
 import { BUS_STOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence, sentenceChoice, sentenceOption } from "./englishHelpers.ts";
@@ -24,6 +25,8 @@ type TestWindow = Omit<Window, "__ms"> & {
     postgame: { bus: typeof busDebug };
   };
 };
+/** Read-only semantic bridge surface; the browser harness already inspects this private town owner. */
+type BridgeHarness = { inputLocked: boolean; town: { spring: Pick<SpringScenery, "bridgeTest" | "state" | "spots"> } };
 const READY_TIMEOUT = 60_000;
 const ready = (message: string) => ({ timeout: READY_TIMEOUT, message: `HARNESS_PRECONDITION_FAILED - ${message}` });
 const state = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state());
@@ -147,25 +150,25 @@ const riverCanvas = (page: Page) => page.locator("[data-test=landscape-river] [d
 const bridgeMode = (page: Page) => page.locator("[data-test=landscape-bridge]");
 
 /** Waits until the held camera has arrived, then projects world points (x, z on the ground) to the page. */
-async function toScreen(page: Page, points: (readonly [number, number])[]) {
+async function toScreen(page: Page, points: (readonly [number, number])[], height = 0) {
   await expect.poll(() => page.evaluate(() => {
     const engine = (window as unknown as TestWindow).__ms.game.engine as unknown as {
       camPos: { distanceTo(v: unknown): number }; goalPos: unknown; camLook: { distanceTo(v: unknown): number }; goalLook: unknown };
     return engine.camPos.distanceTo(engine.goalPos) < 0.05 && engine.camLook.distanceTo(engine.goalLook) < 0.05;
   }), ready("the landscape camera has settled")).toBe(true);
-  return page.evaluate((points) => {
+  return page.evaluate(({ points, height }) => {
     const camera = (window as unknown as TestWindow).__ms.game.engine.camera as unknown as {
       position: { constructor: new (x: number, y: number, z: number) => { project(c: unknown): { x: number; y: number } } } };
     const V = camera.position.constructor;
     return points.map(([x, z]) => {
-      const v = new V(x, 0, z).project(camera);
+      const v = new V(x, height, z).project(camera);
       return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight] as [number, number];
     });
-  }, points);
+  }, { points, height });
 }
 
-async function drag(page: Page, world: (readonly [number, number])[], steps = 4) {
-  const points = await toScreen(page, world);
+async function drag(page: Page, world: (readonly [number, number])[], steps = 4, height = 0) {
+  const points = await toScreen(page, world, height);
   await page.mouse.move(...points[0]);
   await page.mouse.down();
   for (const point of points.slice(1)) await page.mouse.move(...point, { steps });
@@ -189,8 +192,7 @@ async function drawRiver(page: Page) {
 }
 
 /**
- * The bridge: keep the offered crossing (Build here), then draw the deck top-down over it: an outline,
- * planks and two rails, in the deck frame the chosen site publishes (data-s on the canvas).
+ * Keep the offered crossing and paint overlapping ink lanes across it. No enclosed fill is assumed.
  */
 async function drawBridge(page: Page) {
   await expect(bridgeMode(page), ready("the bridge landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -208,14 +210,31 @@ async function drawBridge(page: Page) {
     return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c] as const;
   };
   const len = site.span + 1.6;
-  await page.locator("[data-test=landscape-pen-thick]").click();
-  await drag(page, [[0.5, 1.0], [len - 0.5, 0.9], [len - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]].map(([a, c]) => deck(a, c)), 6);
-  await page.locator("[data-test=landscape-pen-thin]").click();
-  for (let a = 0.9; a < len - 0.6; a += 0.6) await drag(page, [deck(a, 1.05), deck(a + 0.05, 2.35)], 2);
-  await page.locator("[data-test=landscape-pen-thick]").click();
-  await drag(page, [deck(0.6, 0.95), deck(len * 0.5, 0.75), deck(len - 0.5, 0.95)], 6);
+  await page.locator("[data-test=landscape-pen-paint]").click();
+  for (const side of [1.15, 1.55, 1.95, 2.35]) {
+    await drag(page, [deck(0.5, side), deck(len - 0.5, side)], 12, 0.14); // DECK_Y: the actual ink plane
+  }
   await page.locator("[data-test=landscape-done]").click();
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
+}
+
+async function testDrawnBridge(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const expansion = (window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness;
+    return !expansion.inputLocked && expansion.town!.spring.bridgeTest.phase === "testing";
+  }), ready("ordinary play is available for the bridge test")).toBe(true);
+  await expect.poll(() => page.evaluate(() => ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.state().bridgeRoute?.length ?? 0),
+    ready("the painted deck has a support route before attempting the crossing")).toBeGreaterThan(1);
+  expect((await persistedSeasons(page)).geography.bridge).toMatchObject({ v: 3, verified: false });
+  const target = await page.evaluate(() => {
+    const { community, farm } = ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.spots().bridge!;
+    const dx = farm.x - community.x, dz = farm.z - community.z, span = Math.hypot(dx, dz);
+    return [farm.x + dx / span * 0.45, farm.z + dz / span * 0.45] as [number, number];
+  });
+  const [point] = await toScreen(page, [target]);
+  await page.mouse.click(...point);
+  await expect.poll(async () => (await persistedSeasons(page)).geography.bridge,
+    { timeout: READY_TIMEOUT, message: "The player must verify the painted bridge by crossing it" }).toMatchObject({ v: 3, verified: true });
 }
 
 let turnFrame = 0;
@@ -243,6 +262,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
       if (untilSummerOffer ? await summerOffer(page).isVisible() : !active && (await spring(page))?.stage === stage) kind = "done";
       else if (await choice?.isVisible()) kind = "choice";
       else if (await bridgeMode(page).isVisible()) kind = "bridge";
+      else if (bridge && !active && await page.evaluate(() => ((window as unknown as TestWindow).__ms.game.seasons as unknown as BridgeHarness).town.spring.bridgeTest.phase === "testing")) kind = "bridge-test";
       else if (await drawCanvas(page).isVisible()) kind = "draw";
       else if (await ask.isVisible()) kind = "ask";
       else if (await next.isVisible()) kind = "next";
@@ -276,6 +296,7 @@ async function finishSpringTurn(page: Page, stage: string, options: {
         expect(bridge && bridged === 0, ready("this is the expected bridge landscape mode").message).toBe(true);
         await drawBridge(page); bridged++;
         break;
+      case "bridge-test": await testDrawnBridge(page); break;
       case "game-next": await game.click(); break;
       case "next":
         lines.push(await dialogue(page).locator(".en").innerText());
@@ -480,7 +501,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   const built = (await state(page)).seasons!;
   const houseSave = await persistedSeasons(page);
   expect(houseSave.creations["spring-bridge"]).toBeTruthy();
-  expect(houseSave.geography.bridge).toMatchObject({ v: 2, s: expect.any(Number) });
+  expect(houseSave.geography.bridge).toMatchObject({ v: 3, s: expect.any(Number), verified: true });
   expect(built.spring).toMatchObject({ river: true, bridge: true, signs: true, residents: {
     "house-lot-1": { visible: true }, "house-lot-2": { visible: true }
   } });

@@ -17,7 +17,7 @@ import type { View } from "../../world/areas/room.ts";
 import type { NavMap } from "../../world/nav.ts";
 import { BUS_STOP, FARM, FARMER_START, LAND, MAIN_ROAD, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
 import type { BridgeParams, RiverParams, XZ } from "./api.ts";
-import { checkCrossing, checkDeckArt, crossingMap, DECK_PX, DECK_WIDTH, deckLength, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
+import { checkCrossing, checkDeckArt, crossingMap, DECK_PX, DECK_WIDTH, DECK_Y, deckLength, deckTexture, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
 import { corridorAt, fitRiverV2, RiverShape, type Dab } from "./river.ts";
 
 export interface LandscapeHost {
@@ -148,10 +148,11 @@ export class LandscapeMode {
   }
 
   /** Ground point under a client position, or null above the horizon. */
-  toGround(clientX: number, clientY: number): XZ | null {
+  toGround(clientX: number, clientY: number, y = 0): XZ | null {
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.host.g.engine.camera);
+    this.ground.constant = -y;
     return this.ray.ray.intersectPlane(this.ground, this.hit) ? { x: this.hit.x, z: this.hit.z } : null;
   }
 
@@ -399,15 +400,85 @@ export function drawRiverOnLand(host: LandscapeHost): Promise<{ art: Art; params
 const INKS = ["#7a4a2b", "#b5793f", "#c0392b", "#2f6db5", "#3f8f4a", "#e0b43a", "#6d6d6d", "#222222"];
 const PENS = { thin: 6, thick: 16, paint: 34 } as const;
 
+type BridgeStroke = { c: string; w: number; p: number[] };
+
+/**
+ * Cut ink centre lines against the complete swept eraser, rather than just pointer samples. The cut includes
+ * the ink radius so the retained round caps end outside the eraser. Live preview uses this very same result;
+ * no erase operation or hidden fill has to survive the ordinary Art save sanitizer.
+ */
+function bridgeInk(strokes: readonly BridgeStroke[]): BridgeStroke[] {
+  const kept: BridgeStroke[] = [];
+  for (let si = 0; si < strokes.length; si++) {
+    const stroke = strokes[si];
+    if (stroke.c === "erase") continue;
+    const erasers = strokes.slice(si + 1).filter((s) => s.c === "erase");
+    if (!erasers.length) { kept.push({ ...stroke, p: [...stroke.p] }); continue; }
+    let run: number[] = [];
+    const flush = () => { if (run.length) kept.push({ ...stroke, p: run }); run = []; };
+    const count = Math.max(1, stroke.p.length / 2 - 1);
+    for (let i = 0; i < count; i++) {
+      const ax = stroke.p[i * 2], ay = stroke.p[i * 2 + 1];
+      const bx = stroke.p[Math.min(i * 2 + 2, stroke.p.length - 2)], by = stroke.p[Math.min(i * 2 + 3, stroke.p.length - 1)];
+      const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+      const cuts: [number, number][] = [];
+      for (const eraser of erasers) {
+        const radius = (eraser.w + stroke.w) / 2;
+        const circle = (x: number, y: number) => {
+          const qx = ax - x, qy = ay - y;
+          if (length2 < 1e-12) { if (qx * qx + qy * qy <= radius * radius) cuts.push([0, 1]); return; }
+          const b = qx * dx + qy * dy, c = qx * qx + qy * qy - radius * radius;
+          const det = b * b - length2 * c;
+          if (det < 0) return;
+          const root = Math.sqrt(det), lo = Math.max(0, (-b - root) / length2), hi = Math.min(1, (-b + root) / length2);
+          if (lo <= hi) cuts.push([lo, hi]);
+        };
+        for (let j = 0; j + 1 < eraser.p.length; j += 2) {
+          const ex = eraser.p[j], ey = eraser.p[j + 1];
+          circle(ex, ey);
+          if (j + 3 >= eraser.p.length) continue;
+          const fx = eraser.p[j + 2] - ex, fy = eraser.p[j + 3] - ey, len = Math.hypot(fx, fy);
+          if (len < 1e-8) continue;
+          let lo = 0, hi = 1;
+          const band = (origin: number, delta: number, min: number, max: number) => {
+            if (Math.abs(delta) < 1e-10) { if (origin < min || origin > max) hi = -1; return; }
+            const a = (min - origin) / delta, b = (max - origin) / delta;
+            lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
+          };
+          band(((ax - ex) * fx + (ay - ey) * fy) / len, (dx * fx + dy * fy) / len, 0, len);
+          band(((ax - ex) * -fy + (ay - ey) * fx) / len, (dx * -fy + dy * fx) / len, -radius, radius);
+          if (lo <= hi) cuts.push([lo, hi]);
+        }
+      }
+      cuts.sort((a, b) => a[0] - b[0]);
+      let start = 0;
+      const append = (a: number, b: number) => {
+        const x = ax + dx * a, y = ay + dy * a;
+        if (!run.length) run.push(x, y);
+        run.push(ax + dx * b, ay + dy * b);
+      };
+      for (const [lo, hi] of cuts) {
+        if (lo > start + 1e-8) { append(start, lo); flush(); }
+        else if (hi > start) flush();
+        start = Math.max(start, hi);
+      }
+      if (start < 1) append(start, 1); else flush();
+    }
+    flush();
+  }
+  return kept;
+}
+
 /**
  * Choose a crossing (explore: tap or drag along the river, the child walks there, the nearest valid crossing
  * glows; arrow keys step along), then draw the bridge from above over it (draw mode).
  */
-export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: NavMap, startS: number): Promise<{ art: Art; params: BridgeParams } | null> {
+export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: NavMap, startS: number,
+  repair?: { art: Art; fall: XZ }): Promise<{ art: Art; params: BridgeParams } | null> {
   return new Promise((resolve) => {
     const mode = new LandscapeMode(host, "landscape-bridge");
     const map = crossingMap(shape, nav);
-    let s = nearestValid(startS);
+    let s = repair ? startS : nearestValid(startS);
     let phase: "choose" | "draw" = "choose";
     let problem: { en: string; ja: string } | null = null;
 
@@ -446,8 +517,15 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     }
 
     // ── draw ──
-    const strokes: { c: string; w: number; p: number[] }[] = [];
-    let current: { c: string; w: number; p: number[] } | null = null;
+    const strokes: BridgeStroke[] = repair ? repair.art.strokes.map((st) => ({ c: st.c, w: st.w ?? repair.art.lw, p: [...st.p] })) : [];
+    let current: BridgeStroke | null = null;
+    let dirty = true;
+    const previewGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const previewMaterial = new THREE.MeshLambertMaterial({ alphaTest: 0.5, side: THREE.DoubleSide });
+    const preview = new THREE.Mesh(previewGeometry, previewMaterial);
+    preview.name = "seasons-bridge-drawing-preview";
+    preview.visible = false;
+    host.g.engine.scene.add(preview);
     let ink = INKS[0];
     let size: keyof typeof PENS = "thick";
     let erasing = false;
@@ -480,6 +558,11 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     function showDraw() {
       phase = "draw";
       const c = site();
+      dirty = true;
+      const centre = fromDeck(c, deckLength(c) * DECK_PX / 2, DECK_WIDTH * DECK_PX / 2);
+      preview.position.set(centre.x, DECK_Y, centre.z);
+      preview.rotation.y = Math.atan2(c.across.z, -c.across.x);
+      preview.scale.set(deckLength(c), 1, DECK_WIDTH);
       host.holdCamera(overView(c.centre.x, c.centre.z, 7.5 + c.span * 0.55));
       mode.bar.replaceChildren(backB, ...swatches, thinB, thickB, paintB, eraseB, undoB, clearB, doneB);
       syncPens();
@@ -490,6 +573,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     mode.render = () => {
       mode.clear();
       const pen = mode.pen;
+      preview.visible = phase === "draw";
       if (phase === "choose") {
         // Valid stretches glow softly along the river; the chosen crossing is a bright band.
         let run: XZ[] = [];
@@ -501,7 +585,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         return;
       }
       const c = site();
-      // Guides: the deck area, the walking strip and both ends.
+      // Guides use the exact deck frame and elevation, as does the temporary world-space ink plane.
       const corner = (px: number, py: number) => fromDeck(c, px, py);
       const L = deckLength(c) * DECK_PX, W = DECK_WIDTH * DECK_PX;
       pen.save();
@@ -509,36 +593,35 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       pen.strokeStyle = "rgba(255,255,255,0.7)";
       pen.lineWidth = 2;
       pen.beginPath();
-      [[0, 0], [L, 0], [L, W], [0, W]].forEach(([px, py], i) => { const p = corner(px, py); const [x, y] = mode.toScreen(p.x, p.z); if (i) pen.lineTo(x, y); else pen.moveTo(x, y); });
+      [[0, 0], [L, 0], [L, W], [0, W]].forEach(([px, py], i) => { const p = corner(px, py); const [x, y] = mode.toScreen(p.x, p.z, DECK_Y); if (i) pen.lineTo(x, y); else pen.moveTo(x, y); });
       pen.closePath(); pen.stroke();
       pen.restore();
-      mode.line([c.community, c.farm], WALK_HALF * 2, "#ffffff", 0.18);
       for (const end of [c.community, c.farm]) {
-        const [x, y] = mode.toScreen(end.x, end.z);
+        const [x, y] = mode.toScreen(end.x, end.z, DECK_Y);
         pen.save(); pen.fillStyle = "rgba(255,226,122,0.8)"; pen.beginPath(); pen.arc(x, y, 0.35 * mode.scaleAt(end.x, end.z), 0, Math.PI * 2); pen.fill(); pen.restore();
       }
-      // The child's drawing (deck frame → screen).
-      const k = mode.scaleAt(c.centre.x, c.centre.z) / DECK_PX;
-      pen.save();
-      pen.lineCap = pen.lineJoin = "round";
-      for (const stroke of current ? [...strokes, current] : strokes) {
-        pen.globalCompositeOperation = stroke.c === "erase" ? "destination-out" : "source-over";
-        pen.strokeStyle = stroke.c === "erase" ? "#000" : stroke.c;
-        pen.lineWidth = Math.max(1, stroke.w * k);
-        pen.beginPath();
-        for (let i = 0; i + 1 < stroke.p.length; i += 2) {
-          const p = corner(stroke.p[i], stroke.p[i + 1]);
-          const [x, y] = mode.toScreen(p.x, p.z, 0.14);
-          if (i) pen.lineTo(x, y); else pen.moveTo(x, y);
-        }
-        if (stroke.p.length <= 2) { const p = corner(stroke.p[0], stroke.p[1]); const [x, y] = mode.toScreen(p.x, p.z, 0.14); pen.lineTo(x + 0.1, y); }
-        pen.stroke();
+      // A real plane avoids a screen-space pen width changing the art's proportions with camera perspective.
+      if (dirty) {
+        previewMaterial.map?.dispose();
+        previewMaterial.map = new THREE.CanvasTexture(deckTexture(finalArt(true)));
+        // The deck's local +z points opposite fromDeck's positive art-y side.
+        previewMaterial.map.flipY = false;
+        previewMaterial.map.colorSpace = THREE.SRGBColorSpace;
+        previewMaterial.map.anisotropy = 4;
+        previewMaterial.needsUpdate = true;
+        dirty = false;
       }
-      pen.restore();
+      if (repair) {
+        const [x, y] = mode.toScreen(repair.fall.x, repair.fall.z, DECK_Y);
+        const radius = 0.34 * mode.scaleAt(repair.fall.x, repair.fall.z);
+        pen.save(); pen.strokeStyle = "rgba(220,75,65,0.55)"; pen.lineWidth = Math.max(3, radius * 0.16);
+        pen.shadowColor = "rgba(220,75,65,0.4)"; pen.shadowBlur = 8;
+        pen.beginPath(); pen.arc(x, y, radius, 0, Math.PI * 2); pen.stroke(); pen.restore();
+      }
     };
 
     const deckPoint = (e: PointerEvent) => {
-      const g = mode.toGround(e.clientX, e.clientY);
+      const g = mode.toGround(e.clientX, e.clientY, DECK_Y);
       return g ? toDeck(site(), g.x, g.z) : null;
     };
     let dragging = false;
@@ -554,6 +637,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       const p = deckPoint(e);
       if (!p || current) return;
       current = { c: erasing ? "erase" : ink, w: erasing ? 40 : PENS[size], p: [Math.round(p[0]), Math.round(p[1])] };
+      dirty = true;
     });
     mode.canvas.addEventListener("pointermove", (e) => {
       if (phase === "choose") {
@@ -567,7 +651,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       const p = deckPoint(e);
       if (!p) return;
       const n = current.p.length;
-      if (Math.hypot(p[0] - current.p[n - 2], p[1] - current.p[n - 1]) > 3) current.p.push(Math.round(p[0]), Math.round(p[1]));
+      if (Math.hypot(p[0] - current.p[n - 2], p[1] - current.p[n - 1]) > 3) { current.p.push(Math.round(p[0]), Math.round(p[1])); dirty = true; }
     });
     const end = () => {
       if (phase === "choose") {
@@ -575,8 +659,17 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         dragging = false;
         return;
       }
-      if (current) strokes.push(current);
+      if (current) {
+        strokes.push(current);
+        const saved = finalArt();
+        // Keep every accepted mark through the ordinary Art sanitizer, including fragments from an eraser.
+        if (saved.strokes.length > 200 || saved.strokes.some((st) => st.p.length > 4000)) {
+          strokes.pop();
+          mode.showTip("So many lines! Undo a little, then try again.", "せんが いっぱい！ すこし もどして みよう。", true);
+        }
+      }
       current = null;
+      dirty = true;
     };
     mode.canvas.addEventListener("pointerup", end);
     mode.canvas.addEventListener("pointercancel", end);
@@ -592,30 +685,18 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     window.addEventListener("keydown", keys, true);
 
     /** Erase strokes become gaps in the art: the saved art keeps only ink. */
-    function finalArt(): Art {
+    function finalArt(live = false): Art {
       const c = site();
       const w = Math.round(deckLength(c) * DECK_PX), hh = Math.round(DECK_WIDTH * DECK_PX);
-      const kept: { c: string; w: number; p: number[] }[] = [];
-      strokes.forEach((stroke, index) => {
-        if (stroke.c === "erase") return;
-        // Split a stroke where a later eraser passed over it.
-        const erasers = strokes.slice(index + 1).filter((x) => x.c === "erase");
-        let run: number[] = [];
-        for (let i = 0; i + 1 < stroke.p.length; i += 2) {
-          const hitByEraser = erasers.some((er) => {
-            for (let j = 0; j + 1 < er.p.length; j += 2) if (Math.hypot(er.p[j] - stroke.p[i], er.p[j + 1] - stroke.p[i + 1]) < er.w / 2) return true;
-            return false;
-          });
-          if (hitByEraser) { if (run.length) kept.push({ ...stroke, p: run }); run = []; }
-          else run.push(stroke.p[i], stroke.p[i + 1]);
-        }
-        if (run.length) kept.push({ ...stroke, p: run });
-      });
-      return { w, h: hh, lw: PENS.thick, strokes: kept };
+      return { w, h: hh, lw: PENS.thick, strokes: bridgeInk(live && current ? [...strokes, current] : strokes) };
     }
 
     function finish(result: { art: Art; params: BridgeParams } | null) {
       window.removeEventListener("keydown", keys, true);
+      preview.removeFromParent();
+      previewMaterial.map?.dispose();
+      previewMaterial.dispose();
+      previewGeometry.dispose();
       mode.close();
       resolve(result);
     }
@@ -625,17 +706,17 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
       showDraw();
     });
-    backB.addEventListener("click", () => { strokes.length = 0; showChoose(); });
-    undoB.addEventListener("click", () => { strokes.pop(); });
-    clearB.addEventListener("click", () => { strokes.length = 0; });
+    backB.addEventListener("click", () => { showChoose(); });
+    undoB.addEventListener("click", () => { strokes.pop(); dirty = true; });
+    clearB.addEventListener("click", () => { strokes.length = 0; dirty = true; });
     doneB.addEventListener("click", () => {
       const art = finalArt();
-      const issue = checkDeckArt(art, site());
+      const issue = checkDeckArt(art, site(), shape);
       if (issue) { mode.showTip(issue.en, issue.ja, true); return; }
-      finish({ art, params: { v: 2, s } });
+      finish({ art, params: { v: 3, s, verified: false } });
     });
 
     mode.instruct("Make a bridge!", "はしを つくろう！");
-    showChoose();
+    if (repair) showDraw(); else showChoose();
   });
 }

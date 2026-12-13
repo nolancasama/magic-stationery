@@ -143,6 +143,40 @@ describe("Four Seasons save", () => {
     expect(loadSeasonsSave(storage)).toEqual(state);
   });
 
+  it("preserves legacy bridge formats rather than migrating their working surfaces to v3", () => {
+    for (const bridge of [{ v: 1, rise: 0.32 }, { v: 2, s: 17.5 }]) {
+      const state = sanitizeSeasonsSave({ v: 1, geography: { bridge }, creations: { "spring-bridge": ART } });
+      expect(state.geography.bridge).toEqual(bridge);
+      expect(state.creations["spring-bridge"]).toEqual(ART);
+      expect(sanitizeSeasonsSave(state).geography.bridge).toEqual(bridge);
+    }
+  });
+
+  it("round-trips both unverified and verified v3 bridges with their original art", () => {
+    const storage = storageFixture();
+    for (const verified of [false, true]) {
+      const state = seasonsDefaults(4);
+      state.geography.bridge = { v: 3, s: 17.5, verified };
+      state.creations["spring-bridge"] = ART;
+      state.stories.spring = { stage: "bridge", done: false };
+      expect(writeSeasonsSave(state, storage)).toBe(true);
+      expect(loadSeasonsSave(storage)).toEqual(state);
+    }
+  });
+
+  it("restores missing or malformed v3 verification as unverified and rejects invalid sites", () => {
+    for (const verified of [undefined, null, 1, "true", {}, false]) {
+      const state = sanitizeSeasonsSave({ v: 1, geography: { bridge: { v: 3, s: 0, verified } } });
+      expect(state.geography.bridge).toEqual({ v: 3, s: 0, verified: false });
+    }
+    for (const s of [undefined, null, "17", -1, NaN, Infinity]) {
+      const state = sanitizeSeasonsSave({ v: 1, geography: { bridge: { v: 3, s, verified: true, rise: 0.2 } },
+        creations: { "spring-bridge": ART } });
+      expect(state.geography.bridge).toBeUndefined();
+      expect(state.creations["spring-bridge"]).toEqual(ART);
+    }
+  });
+
   it("restores weather independently when crossing seasons and reloading", () => {
     const storage = storageFixture();
     const state = sanitizeSeasonsSave({ v: 1, visited: true, month: 4, weather: "rain" });
