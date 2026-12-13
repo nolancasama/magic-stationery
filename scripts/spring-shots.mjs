@@ -451,6 +451,7 @@ async function playFinale(page, renderer, errors) {
       const spring = st.stories.find((x) => x.id === "spring");
       return { stage: spring?.stage, done: spring?.done, weather: st.weather, camera: st.camera, month: st.month,
         scenic: document.body.classList.contains("ms-scenic"),
+        beat: spring?.data?.finaleBeat ?? null,
         reuse: !!document.querySelector("[data-test=seasons-weather-reuse]"),
         ask: !!document.querySelector(".ask:not(.hidden)"),
         next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
@@ -459,6 +460,7 @@ async function playFinale(page, renderer, errors) {
         lapse: document.querySelector("[data-test=seasons-calendar-lapse]")?.dataset.month ?? null };
     });
     if (now - last > 800) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (s.beat && !beats.has(`phase:${s.beat}`)) { beats.add(`phase:${s.beat}`); await shot(`beat-${s.beat}`); }
     if (s.reuse) { await shot("beat-weather-choice"); await page.locator("[data-test=seasons-weather-reuse]").click(); continue; }
     if (s.ask) {
       await shot("beat-answer");

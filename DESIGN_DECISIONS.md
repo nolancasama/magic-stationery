@@ -2381,3 +2381,29 @@ Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep worki
   continue. A blocked demonstration retains verification and can be retried through the bridge-stage request.
 - V1 and V2 formats remain implicitly verified and keep their existing rendering and walking strip. Missing
   or malformed V3 verification flags load as false; invalid V3 sites are dropped without a legacy fallback.
+
+### Implementation notes (finale slice)
+- After the saved sun is accepted, Ren says only "Thank you!". The clean cinematic holds the close picnic
+  for 3 s, takes one eased 8 s pull-back, holds the panorama for 6 s, then uses the existing half-second
+  summer-offer fade over the live world. The earlier rain, wish, drawing, calendar and August flow remain.
+- The finale panorama is now position (0,23,60), looking at (0,9,-12). The shallow northern sightline is
+  intended to leave roughly a third sky above the distant terrain and retain the developed town at 4:3;
+  controller-owned rendered frames determine final composition. The world path is linear in position/look,
+  with one shared ease in the cinematic rather than a second nested easing or a separate vertical curve.
+- During the finale and calendar, the drawn sun is at (-32,31,-100), width 12 m. A finally cleanup restores
+  its normal position and aspect-preserving size after either answer or an interrupted scene. Everywhere
+  the drawn sun appears it breathes by +/-3% over a gently varying roughly five-second cycle, with a soft
+  warm gradient halo. Animation changes scale/opacity only and allocates nothing per frame; no postprocess.
+- Rain-to-sun transitions last 6 s: rain emission fades with the weather mix, drawn clouds drift outward
+  and fade, and the existing background lighting, river highlights, wetness and puddles follow their mixes.
+  Umbrellas close when sunshine is requested and blanket seating resumes.
+- Picnic actions have independent timers: adults stay seated while eating the saved strawberry/food art,
+  sipping a small shared-geometry cup, and laughing, cheering, nodding or gesturing. Ren alternates food and
+  reactions with walks between the existing picnicPlay spots. Hand props reach the moving mouth and lower;
+  resources are cached and released with SpringLife. Actors keep animating through pull-back, hold and offer.
+- Harness semantics: existing `window.__ms.state().seasons.stories` spring data exposes `finaleBeat`
+  (`close`, `pull`, `hold`, `offer`, `time-lapse`, `complete`). Existing town weather state adds copied finale
+  sun placement plus clearing/transition state. The finale evidence script names frames from these beats
+  instead of assuming a five-second pull. No acceptance checks or browser runs were added.
+- Validation: `npm run typecheck` passed; `npm test` passed (119 files, 1220 tests). No screenshots produced;
+  controller-owned visual and behavioural acceptance remains outstanding.
