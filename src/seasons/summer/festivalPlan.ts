@@ -20,6 +20,15 @@ const rot = (s: typeof STALLS[number], dx: number, dz: number): XZ => ({
 });
 const seat = (p: XZ, look: XZ): Seat => ({ x: p.x, z: p.z, look });
 
+/** A point in a stall's own frame (dx across the counter, dz toward its front). */
+export function stallPoint(i: number, dx: number, dz: number): XZ { return rot(STALLS[i], dx, dz); }
+
+/** The stall's walking obstacle: a capsule along its width. */
+export function stallCapsule(i: number) {
+  const s = STALLS[i], a = rot(s, -STALL_SIZE.w / 2 + 0.3, 0.2), b = rot(s, STALL_SIZE.w / 2 - 0.3, 0.2);
+  return { ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.5 };
+}
+
 export function stallFront(i: number): Seat { const s = STALLS[i]; return seat(rot(s, 0, 1.25), { x: s.x, z: s.z }); }
 export function stallKeeper(i: number): Seat { const s = STALLS[i]; return seat(rot(s, 0, -0.95), rot(s, 0, 3)); }
 

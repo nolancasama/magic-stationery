@@ -181,10 +181,20 @@ export function deckTexture(art: Art): HTMLCanvasElement {
   return canvas;
 }
 
+/** Mid-span rise of a v2 bridge's arch (metres): gentle, and smaller on short spans. */
+export function deckArchRise(span: number) { return Math.min(0.35, 0.12 * span); }
+
+/** Arch height at `along` metres from the community bank (0 beyond the banks). */
+export function deckArch(along: number, span: number, rise: number) {
+  if (along <= 0 || along >= span) return 0;
+  return rise * Math.sin(Math.PI * along / span);
+}
+
 /** The built v2 bridge. Same surface as the v1 `BridgeView` for the world: group, site, heightAt, progress. */
 export class BridgeDeck {
   readonly group = new THREE.Group();
-  readonly rise = 0;
+  /** Arch height at mid-span (2026-12-13): a gentle side-profile arch; the top view is the drawing, unchanged. */
+  readonly rise: number;
   private readonly slab = new THREE.Group();
   private progress = 1;
 
@@ -194,6 +204,7 @@ export class BridgeDeck {
     // Local +x runs community -> farm (against `across`), +z across the deck.
     this.group.rotation.y = Math.atan2(site.across.z, -site.across.x);
     const length = deckLength(site);
+    this.rise = deckArchRise(site.span);
     const map = assets.own(new THREE.CanvasTexture(deckTexture(art)));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
@@ -201,8 +212,11 @@ export class BridgeDeck {
     // call; from the oblique camera the stack reads as the deck's edge in the child's colours.
     const layers: THREE.BufferGeometry[] = [];
     for (let i = 0; i < EDGE_LAYERS; i++) {
-      const layer = new THREE.PlaneGeometry(length, DECK_WIDTH).rotateX(-Math.PI / 2)
+      const layer = new THREE.PlaneGeometry(length, DECK_WIDTH, 28, 1).rotateX(-Math.PI / 2)
         .translate(length / 2 - DECK_OVERRUN, DECK_Y - i * EDGE_STEP, 0);
+      // Only heights change: x and z, and so the drawing seen from above, stay exactly where they were.
+      const position = layer.getAttribute("position");
+      for (let k = 0; k < position.count; k++) position.setY(k, position.getY(k) + deckArch(position.getX(k), site.span, this.rise));
       const shade = i === 0 ? 1 : 0.68 - i * 0.04;
       const count = layer.getAttribute("position").count;
       layer.setAttribute("color", new THREE.Float32BufferAttribute(new Array(count * 3).fill(shade), 3));
@@ -232,7 +246,7 @@ export class BridgeDeck {
     const side = dx * -this.site.across.z + dz * this.site.across.x;
     if (Math.abs(side) > WALK_HALF + 0.2 || along < -0.4 || along > this.site.span + 0.4) return null;
     const edge = Math.min(1, (along + 0.4) / 0.6, (this.site.span + 0.4 - along) / 0.6);
-    return DECK_Y * Math.max(0, edge);
+    return DECK_Y * Math.max(0, edge) + deckArch(along, this.site.span, this.rise);
   }
 
   /** 0…1 build: the deck unrolls from the community end. */

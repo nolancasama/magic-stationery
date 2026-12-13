@@ -145,3 +145,25 @@ export function applyCarve<M extends THREE.Material>(material: M, uniform: { val
   material.customProgramCacheKey = () => `${key.call(material)}|seasons-carve`;
   return material;
 }
+
+/**
+ * Overwrites the carve and bank tint inside `box` only (the summer lake, 2026-12-13); the river's carve elsewhere is
+ * kept. Normals are recomputed for the carved shape as in `carveGround`.
+ */
+export function carveRegion(geometry: THREE.BufferGeometry, box: Rect, carve: (x: number, z: number) => number, bank: (x: number, z: number) => number) {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const depth = geometry.getAttribute("aCarve") as THREE.BufferAttribute;
+  const tint = geometry.getAttribute("aBank") as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), z = position.getZ(i);
+    if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
+    depth.setX(i, -carve(x, z));
+    tint.setX(i, bank(x, z));
+  }
+  depth.needsUpdate = tint.needsUpdate = true;
+  const flat = Float32Array.from(position.array as Float32Array);
+  for (let i = 0; i < position.count; i++) position.setY(i, flat[i * 3 + 1] - depth.getX(i));
+  geometry.computeVertexNormals();
+  (position.array as Float32Array).set(flat);
+  position.needsUpdate = true;
+}

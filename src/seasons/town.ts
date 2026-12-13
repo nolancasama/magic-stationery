@@ -111,7 +111,7 @@ export class SeasonsTown {
       }
     });
     this.summer = new SummerScenery(g, {
-      root: this.root, rebuildNav: () => this.rebuildNav(),
+      root: this.root, assets: this.assets, ground: this.ground, weather: this.weather, rebuildNav: () => this.rebuildNav(),
       holdCamera: (view, snap) => {
         this.cameraHold = view;
         if (view) g.focus(view, snap);

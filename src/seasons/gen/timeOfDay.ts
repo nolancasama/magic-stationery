@@ -1,4 +1,4 @@
-import type { DirectionalLight, Fog, HemisphereLight } from "three";
+import { Color, type ColorRepresentation, type DirectionalLight, type Fog, type HemisphereLight } from "three";
 
 export const TIME_OF_DAYS = ["morning", "day", "goldenHour", "night"] as const;
 export type TimeOfDay = typeof TIME_OF_DAYS[number];
@@ -30,6 +30,44 @@ export const TIME_OF_DAY_PRESETS = {
   },
 } as const;
 
+export interface TimePreset {
+  sun: ColorRepresentation; sunIntensity: number; sunPosition: readonly number[];
+  hemisphere: ColorRepresentation; groundLight: ColorRepresentation; hemisphereIntensity: number;
+  horizon: ColorRepresentation; zenith: ColorRepresentation; skyTint: number;
+  fog: ColorRepresentation; fogRange: readonly number[]; cloud: ColorRepresentation; lit: number;
+}
+
+/**
+ * The summer evening (2026-12-13): 0 leaves the chosen time of day alone; above 0 the light is a continuous blend
+ * day → golden hour (0.5) → night (1), set by the summer scenery while the matsuri evening falls.
+ */
+export const eveningBlend = { value: 0 };
+const COLOUR_KEYS = ["sun", "hemisphere", "groundLight", "horizon", "zenith", "fog", "cloud"] as const;
+const blended = {
+  sun: new Color(), hemisphere: new Color(), groundLight: new Color(), horizon: new Color(), zenith: new Color(),
+  fog: new Color(), cloud: new Color(), sunIntensity: 1, hemisphereIntensity: 1, skyTint: 0, lit: 0,
+  sunPosition: [0, 0, 0], fogRange: [0, 0]
+};
+const scratch = new Color();
+
+/** The preset in force: the chosen time of day, or the evening blend while it runs. */
+export function presetFor(time: TimeOfDay): TimePreset {
+  const e = eveningBlend.value;
+  if (e <= 0) return TIME_OF_DAY_PRESETS[time];
+  const [a, b, t] = e < 0.5
+    ? [TIME_OF_DAY_PRESETS.day, TIME_OF_DAY_PRESETS.goldenHour, e / 0.5]
+    : [TIME_OF_DAY_PRESETS.goldenHour, TIME_OF_DAY_PRESETS.night, Math.min(1, (e - 0.5) / 0.5)];
+  const k = t * t * (3 - 2 * t);
+  for (const key of COLOUR_KEYS) blended[key].set(a[key]).lerp(scratch.set(b[key]), k);
+  blended.sunIntensity = a.sunIntensity + (b.sunIntensity - a.sunIntensity) * k;
+  blended.hemisphereIntensity = a.hemisphereIntensity + (b.hemisphereIntensity - a.hemisphereIntensity) * k;
+  blended.skyTint = a.skyTint + (b.skyTint - a.skyTint) * k;
+  blended.lit = a.lit + (b.lit - a.lit) * k;
+  for (let i = 0; i < 3; i++) blended.sunPosition[i] = a.sunPosition[i] + (b.sunPosition[i] - a.sunPosition[i]) * k;
+  for (let i = 0; i < 2; i++) blended.fogRange[i] = a.fogRange[i] + (b.fogRange[i] - a.fogRange[i]) * k;
+  return blended;
+}
+
 /** Shared emissive strength for Seasons windows, streetlights and lanterns. */
 export const litUniform = { value: TIME_OF_DAY_PRESETS.day.lit as number };
 
@@ -39,7 +77,7 @@ export function isTimeOfDay(value: unknown): value is TimeOfDay {
 
 export function applyTimeOfDayLighting(time: TimeOfDay, sun: DirectionalLight, hemisphere: HemisphereLight,
   fog: Fog, darkness: number, rain: number, flash: number) {
-  const preset = TIME_OF_DAY_PRESETS[time];
+  const preset = presetFor(time);
   const [x, y, z] = preset.sunPosition;
   sun.position.set(x, y, z);
   sun.color.set(preset.sun);

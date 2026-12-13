@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { SceneAssets } from "../scenery.ts";
 import { SEASON_PALETTE, type Season } from "./season.ts";
-import { applyTimeOfDayLighting, TIME_OF_DAY_PRESETS, type TimeOfDay } from "./timeOfDay.ts";
+import { applyTimeOfDayLighting, presetFor, type TimeOfDay } from "./timeOfDay.ts";
 
 type CloudPosition = readonly [x: number, y: number, z: number, width: number];
 
@@ -165,7 +165,7 @@ export class TownSky {
 
   update({ season, timeOfDay, darkness, rain, snow, cloudOpacity, flash, dt, wind, sun, hemisphere, fog }: SkyLook) {
     const palette = SEASON_PALETTE[season];
-    const preset = TIME_OF_DAY_PRESETS[timeOfDay];
+    const preset = presetFor(timeOfDay);
     const storm = Math.max(rain, darkness - snow * 0.43);
     const weatherTint = timeOfDay === "night" ? 0.23 : 1;
     const horizon = this.dome.horizon.value.set(palette.sky);

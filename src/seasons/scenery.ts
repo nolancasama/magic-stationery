@@ -40,8 +40,16 @@ export function outerHillHeight(x: number, z: number) {
   // The river leaves east along the spine (its ends are fixed): a low valley keeps the water, which sits at
   // a fixed level, from running under the east hill (2026-12-12).
   if (x > 24 && height > 0) height *= THREE.MathUtils.smoothstep(Math.abs(z - EAST_EXIT_Z), 2.5, 8);
+  // Summer (2026-12-13): the small east hill is levelled where the lake and the festival go (the walkable land now
+  // reaches x 36) and rises again gently beyond them; the northern hill stays as the lake's backdrop.
+  if (height > 0 && x > 14) {
+    const dx = Math.max(SUMMER_FLAT.minX - x, 0, x - SUMMER_FLAT.maxX), dz = Math.max(SUMMER_FLAT.minZ - z, 0, z - SUMMER_FLAT.maxZ);
+    height *= THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 0, 9);
+  }
   return height;
 }
+
+const SUMMER_FLAT = { minX: 18, maxX: 37.5, minZ: -25.5, maxZ: 3 };
 
 const EAST_EXIT_Z = RIVER_SPINE[RIVER_SPINE.length - 1][1];
 
