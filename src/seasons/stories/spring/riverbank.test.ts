@@ -17,6 +17,7 @@ import type { Game } from "../../../game/game.ts";
 import type { StoryContext } from "../types.ts";
 import { seasonsDefaults } from "../../save.ts";
 import { EMI, REN, SpringLife } from "./life.ts";
+import { gatherAtRiver } from "./index.ts";
 
 vi.mock("../../../world/materials.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../world/materials.ts")>(),
@@ -35,7 +36,7 @@ describe("legacy spring riverbank", () => {
       expect(routeReaches(nav, { x: -14.7, z: -0.78 }, target, 0.26)).toBe(true);
     }
   });
-  it.skip("finishes the riverbank walk after a transient block forces offscreen recovery", async () => {
+  it("recovers a pinned resident and bounds the gathering after blocked movement", async () => {
     const shape = new RiverShape(defaultRiverParams()), site = shape.bridgeSite();
     const context = { fillRect() {}, fillText() {}, fillStyle: "", textAlign: "", textBaseline: "", font: "" };
     vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0, getContext: () => context }) });
@@ -75,11 +76,20 @@ describe("legacy spring riverbank", () => {
     camera.lookAt(lawn.x + 1.2, 1.1, lawn.z - 1.2); camera.updateMatrixWorld(true);
     vi.stubGlobal("window", { innerWidth: 1366, innerHeight: 768 });
     const save = seasonsDefaults(4); save.stories.spring = { stage: "houses", done: false };
-    const ctx = { g: { player, engine: { toScreen(p: Vector3) {
+    let locked = false;
+    const ctx = { g: { player, dialogue: { hide() {} }, engine: { toScreen(p: Vector3) {
       const v = p.clone().project(camera); return { x: (v.x + 1) * 683, y: (1 - v.y) * 384 };
-    } } }, season: "spring", weather: "sun", save, progress: save.stories.spring, busy: true,
+    } } }, season: "spring", weather: "sun", save, progress: save.stories.spring, busy: false,
+      setStage(stage: string) { save.stories.spring.stage = stage; },
+      async scene(fn: (camera: { set(): void }) => Promise<void>) {
+        locked = true;
+        try { await fn({ set() {} }); } finally { locked = false; }
+      },
       resident: (id: string) => id === EMI ? people[0] : id === REN ? people[1] : farmer,
-      town: { nav, lots, scene: root, spring: { spots: () => ({ riverbank: spots }) } }
+      town: { nav, lots, scene: root, spring: {
+        spots: () => ({ riverbank: spots, farmField: { x: 14.45, z: -9.55, look: { x: 0, z: 0 } } }),
+        setSigns() {}, setPicnic() {}, setStrawberries() {}, setIrrigation() {}, setBasket() {}
+      } }
     } as unknown as StoryContext;
     for (const [index, story] of houseStories.slice(0, 2).entries()) {
       story.sync!(ctx);
@@ -91,22 +101,42 @@ describe("legacy spring riverbank", () => {
     // A doorway/person can interrupt the two initial walks. Recovery must still finish the approach,
     // rather than treating its first offscreen point (4.2 m south in this camera) as the destination.
     vi.spyOn(people[1], "go").mockResolvedValueOnce(false).mockResolvedValueOnce(false);
-    const gather = (new SpringLife(ctx) as unknown as { gather(): Promise<void> }).gather(); // TEMP: rewritten in the test slice
-    let completed = false; void gather.then(() => { completed = true; });
+    const life = new SpringLife(ctx);
+    life.sync(REN);
     for (let frame = 0; frame < 60 * 30; frame++) {
       stepTweens(0.05);
+      life.update(0.05);
       player.update(0.05);
       lots.update(0.05, player.position, "sun", 0);
       for (const person of people) person.update(0.05);
       for (const story of houseStories.slice(0, 2)) story.update!(ctx, 0.05);
       await Promise.resolve();
-      if (completed) break;
+      if (life.ready(REN)) break;
+    }
+    expect(life.ready(REN)).toBe(true);
+    expect(Math.hypot(people[1].position.x - spots[1].x, people[1].position.z - spots[1].z)).toBeLessThan(0.45);
+
+    // Freeze the first exit and the second walk; both time limits must release the scene.
+    lots.slots[0].phase = "inside";
+    people[0].root.visible = false;
+    let releaseWalk: ((value: boolean) => void) | undefined;
+    const originalStop = people[1].stop.bind(people[1]);
+    vi.spyOn(people[1], "stop").mockImplementation(() => { originalStop(); releaseWalk?.(false); });
+    vi.spyOn(people[1], "go").mockRestore();
+    vi.spyOn(people[1], "go").mockImplementation(() => new Promise<boolean>((resolve) => { releaseWalk = resolve; }));
+    const place = vi.spyOn(people[1], "place");
+    let completed = false;
+    void gatherAtRiver(ctx, life).then(() => { completed = true; });
+    for (let frame = 0; frame < 400 && !completed; frame++) {
+      stepTweens(0.05);
+      await Promise.resolve();
     }
     expect(completed).toBe(true);
-    for (const [index, person] of people.entries()) {
-      expect(Math.hypot(person.position.x - spots[index].x, person.position.z - spots[index].z),
-        `${index} ${person.walkEnd} ${JSON.stringify(person.position)}`).toBeLessThan(0.45);
-    }
+    expect(locked).toBe(false);
+    expect(save.stories.spring.stage).toBe("sakura");
+    expect(people.every((person) => person.root.visible)).toBe(true);
+    expect(place).toHaveBeenCalledTimes(1); // the cut only; no teleport after the blocked walk
+    life.dispose();
     root.clear();
     lots.dispose(); assets.dispose(); vi.unstubAllGlobals();
   });

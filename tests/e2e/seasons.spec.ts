@@ -1025,6 +1025,82 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring" });
 });
 
+test("building the second house with the player on its plot resumes spring exploration", async ({ page }) => {
+  test.setTimeout(240_000);
+  const expansion = seasonsDefaults(4);
+  expansion.visited = expansion.firstJourneyDone = true;
+  expansion.stories.spring = { stage: "houses", done: false };
+  expansion.geography.river = { v: 1, offsets: Array(48).fill(0) };
+  expansion.geography.bridge = { v: 1, rise: 0.2 };
+  expansion.creations["spring-river"] = artFromDrawing({ strokes: [{ color: "#1e88e5", points: [[125, 10], [130, 85], [138, 156], [190, 183], [248, 184]] }] });
+  expansion.creations["spring-bridge"] = artFromDrawing({ strokes: [{ color: "#8d6e63", points: [[18, 103], [64, 80], [118, 69],
+    [179, 77], [238, 103], [238, 138], [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]] }] });
+  await seed(page, true, expansion);
+  await idle(page);
+
+  for (const [index, marker] of ["house-lot-1", "house-lot-2"].entries()) {
+    if (index === 0) await clickSpringRequest(page, "houses", marker);
+    else {
+      await expect.poll(() => spring(page), ready("Ren's house request is active")).toMatchObject({ stage: "houses", marker });
+      const plot = await page.evaluate(() => {
+        const { town } = (window as unknown as TestWindow).__ms.game.seasons as unknown as { town: SeasonsTown };
+        const lot = town.lots.slots[1], approach = lot.approach;
+        return { x: approach.x + (lot.x - approach.x) * 0.55, z: approach.z + (lot.z - approach.z) * 0.55 };
+      });
+      await placePlayer(page, plot);
+      let previous: { x: number; y: number } | null = null;
+      let star = { x: 0, y: 0 };
+      await expect.poll(async () => {
+        const current = (await spring(page))?.star;
+        if (!current) return false;
+        const settled = previous && Math.hypot(current.x - previous.x, current.y - previous.y) < 2;
+        previous = current;
+        if (!settled) return false;
+        star = current;
+        return page.evaluate(({ x, y }) => {
+          const game = (window as unknown as TestWindow).__ms.game;
+          return document.elementFromPoint(x, y) === game.engine.canvas && game.seasons!.hits(x, y);
+        }, current);
+      }, ready("Ren's star is clickable from the plot")).toBe(true);
+      await page.mouse.click(star.x, star.y);
+    }
+    await nextLine(page, "I want a house.");
+    await nextLine(page, "I want to live here.");
+    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    const floors = page.locator("[data-test=seasons-house-floors-1]");
+    await expect(floors).toBeVisible({ timeout: READY_TIMEOUT });
+    await floors.click();
+    for (const [part, drawing] of Object.entries(houseLayers())) {
+      await expect.poll(async () => (await state(page)).seasons?.houseDesigner?.step, ready(`the ${part} layer opens`)).toBe(part);
+      await submitDrawing(page, drawing, part);
+    }
+    await page.locator("[data-test=seasons-house-build]").click();
+    if (index === 0) await idle(page);
+  }
+
+  await expect.poll(() => page.evaluate(() => {
+    const { game, state } = (window as unknown as TestWindow).__ms;
+    const s = state().seasons;
+    return s?.stage === "town" && !game.seasons!.inputLocked && s.activity === null && s.camera === "follow";
+  }), { timeout: 60_000, message: "exploration resumes after the second house" }).toBe(true);
+  await expect.poll(() => spring(page), ready("Emi's riverbank request appears")).toMatchObject({ stage: "sakura", marker: "house-lot-1" });
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
+  await expect.poll(async () => {
+    const { residents, riverbank } = (await state(page)).seasons!.spring!;
+    return Math.max(...["house-lot-1", "house-lot-2"].map((id, i) => Math.hypot(residents[id].x - riverbank[i].x, residents[id].z - riverbank[i].z)));
+  }, ready("both residents reach their riverbank seats")).toBeLessThan(1.5);
+  const before = await page.evaluate(() => {
+    const { x, z } = (window as unknown as TestWindow).__ms.game.player.position;
+    return { x, z };
+  });
+  await page.keyboard.down("ArrowDown");
+  await expect.poll(() => page.evaluate(({ x, z }) => {
+    const p = (window as unknown as TestWindow).__ms.game.player.position;
+    return Math.hypot(p.x - x, p.z - z);
+  }, before), ready("the player can move again")).toBeGreaterThan(0.1);
+  await page.keyboard.up("ArrowDown");
+});
+
 test("two houses lead to a riverside picnic and both paths into summer", async ({ page }) => {
   // The whole spring chain, including one real 45–60 s picnic game round.
   test.setTimeout(480_000);

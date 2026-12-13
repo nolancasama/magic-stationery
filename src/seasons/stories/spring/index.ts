@@ -265,7 +265,7 @@ async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCam
  * riverside where they walk the last steps to the water, and the camera returns to the child. Replaces watching
  * them cross town (with unseen snaps) from the grove view.
  */
-async function gatherAtRiver(ctx: StoryContext, life: SpringLife) {
+export async function gatherAtRiver(ctx: StoryContext, life: SpringLife) {
   await ctx.scene(async (camera) => {
     const world = ctx.town.spring;
     const nav = ctx.town.nav;
