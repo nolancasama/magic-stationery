@@ -137,10 +137,16 @@ async function clickSpringRequest(page: Page, stage: string, marker: string) {
   await placePlayer(page, { x: at.x, z: at.z + 1.7 });
   await expect.poll(async () => (await spring(page))?.star, ready(`${marker}'s request star is in view`)).toBeTruthy();
   // Re-read the star each poll: the camera may still be easing after the player is placed (2026-12-13 race).
+  // Click only once the star has stopped moving between two polls: a click while the camera still eased
+  // landed on the ground beside Haru and walked the player into the strawberry beds (fs7 Tier 1).
   let star = { x: 0, y: 0 };
+  let previous: { x: number; y: number } | null = null;
   await expect.poll(async () => {
     const latest = (await spring(page))?.star;
     if (!latest) return false;
+    const settled = !!previous && Math.hypot(latest.x - previous.x, latest.y - previous.y) < 2;
+    previous = latest;
+    if (!settled) return false;
     star = latest;
     return page.evaluate(({ x, y }) => {
       const game = (window as unknown as TestWindow).__ms.game;
@@ -1084,7 +1090,10 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     answers: [{ question: "Do you like cherry blossoms?", response: "Yes, I do." }]
   });
   expect(picnicLines).toContain("Look at the cherry blossoms!");
-  expect(picnicLines).toContain("I love spring!");
+  // 2026-12-13 fs7: the question is now asked aloud and answered; after the sun Ren only says "Thank you!".
+  expect(picnicLines).toContain("Do you like cherry blossoms?");
+  expect(picnicLines).toContain("Me too!");
+  expect(picnicLines).not.toContain("I love spring!");
   expect((await state(page)).seasons?.spring?.basket).toMatchObject({ holder: "picnic", count: 3 });
   await shot(page, "hanami-picnic");
 

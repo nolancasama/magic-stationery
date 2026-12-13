@@ -5,9 +5,45 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Four Seasons Town visual, physical and gameplay refinements 2026-12-13 (DESIGN_DECISIONS "Plan review: Four Seasons Town visual, physical and gameplay refinements") — live on main
+Four Seasons is still debug-only, and there is no summer storyline. This is the user's 40-section plan, accepted with changes. Codex built the food, physical, town, bridge, finale and fixup slices through the router. Claude did the grove avenue, the panorama framing, the bridgefall evidence, the riverbank recovery fix, the merges and acceptance.
+- **Town:**
+  - the bus stop has its own blue-disc sign;
+  - the bus drives in from the right, and the player steps out through its door;
+  - the right-hand verge is planted;
+  - lots 0 and 3 are moved, so the houses no longer block the hanami lawn;
+  - the river's source is hidden in a valley notch;
+  - the sakura grove has three main trees around an open picnic lawn, with an avenue north along both banks. Trees keep a minimum spacing and clear only the real bridge crossing (`grovePlan(shape, crossings)`).
+- **Bridge v3** (`spring/support.ts`, `deck.ts`, `world.ts`):
+  - What you draw is what you get: the deck is the ink only, and support comes from the strokes (cells of 1/16 m).
+  - The player test-crosses a new bridge. Through a gap they fall, float downstream ("Oh no!" / "There are gaps!" / "We need more planks!"), recover, and repair the bridge with the old strokes kept and a red fall ring.
+  - A verified bridge sends Haru over its route.
+  - Save: `{v:3, s, verified}`. v1 and v2 bridges count as verified.
+- **Physical fixes:**
+  - doors swing clear of characters (`doorClearance.ts`);
+  - Haru's basket has a solid base;
+  - the blanket and house floor no longer z-fight;
+  - characters sit at the right height on the ground (`sitAt(..., "ground")`).
+- **Dialogue:**
+  - every question is now said aloud before its prompt, including the new "Do you like cherry blossoms?" → "Me too!";
+  - Emi gives live food guesses as the child draws (`foodGuess`).
+- **Finale:**
+  - the sun is the final creation, and after it Ren only says "Thank you!";
+  - 3 s close picnic, then an 8 s continuous pull back to a sky-and-sun panorama (`FINALE_PANORAMA`, sun at `FINALE_SUN`), a pulsing sun with a halo, the rain clearing over 6 s, and a 6 s hold before the summer offer.
+- **Acceptance fixes:**
+  - the verified route's joins must be clear lines, so the house-lot-1 marker appears after a v3 bridge;
+  - a resident who is snapped off screen while stuck now still walks on to their riverbank spot.
+- **Evidence:** `scripts/spring-shots.mjs <dir> preset=bridgefall` films the gap, the fall, the float, the recovery and the repair canvas. Frames are in `.ai/fs7-*` (local).
+- **Verified** (PC, GTX 1080 ANGLE D3D11):
+  - typecheck; unit tests 122 files / 1236;
+  - frames judged for town, arrival, landscape, bridgefall and finale, all with 0 page errors;
+  - seasons spec 8/8 (9.0 min, 1 worker) after two test fixes: the stale "I love spring!" check now looks for the cherry-blossom question, and the star click waits for the camera to settle (a click mid-ease walked the player into the beds);
+  - Tier 1: 83/88 with 2 workers (24.2 min); four failures were a full disk (ENOSPC) and one was the bike "Ken strolls again" intermittent. The five specs then passed on a rerun (23/24, then seasons 8/8).
+- **Not verified:** Chromebook frame cost of the finale pull and the panorama; drawing a bridge with a finger.
 
 ## Spring refinements, landscape creation and the move to summer 2026-12-13 (DESIGN_DECISIONS "Plan review: spring refinements, landscape creation and the move to summer") — live on main
 Four Seasons is still debug-only, and `ms.save.v1` is only read. This is the user's 40-section plan, accepted with changes. Codex built the UI, house and story slices through the router. Claude built landscape mode, the visuals and the merges, and is doing acceptance. Commits on `fs6`: 4e4bf2e (UI), a1c04de (landscape), f1ed354 (story), b48fee5 (visuals) plus merges.
@@ -743,6 +779,7 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
 - Deferred: Level 2 timetable; zoo giraffes/fish/ducks; a pool viewing window; birds.
 
 ## Codex / Delegated Work
+- Four Seasons refinements 2026-12-13 (`fs7`): all six Codex slices were reviewed, merged and accepted (outcomes recorded). The fixup slice stopped at Codex's usage limit (until about 16:16 local), and Claude finished it. Nothing is in flight. The worktrees `../ms-fs7-{bridge,food,fix,town,finale,fixup}` and `../ms-fs7` can be removed (each has its own `npm ci`, no junctions).
 - Spring refinements 2026-12-13: the Codex slices UI, house and story were reviewed, accepted (outcomes recorded) and merged. The approach fix was done by Claude after Codex hit its usage limit during the read-only diagnosis (the limit resets around 01:47). Nothing in flight. Worktrees `../ms-fs6-{ui,house,story}` can be removed (their `node_modules` are APFS clones).
 - Spring redesign 2026-12-12: Codex slices "spring story chain" (chain 026e6ff7…) and "eating minigame" were
   reviewed, merged into `fs5` and accepted after browser acceptance. Worktrees `../ms-fs5-story`, `../ms-fs5-game`
@@ -768,6 +805,11 @@ Not measurable here: real-microphone/Chromebook latency (fake recogniser only).
   `node_modules` link into this clone, nothing links into them).
 
 ## Next Steps
+- (2026-12-13 fs7) On a Chromebook:
+  - draw a bridge with a finger, leaving a gap on purpose, then repair it;
+  - watch the finale pull-back and the panorama for frame rate;
+  - check the bus driving in from the right.
+- The local main clone (`magic-stationery`) is behind origin and has a stale bike WIP that origin supersedes. Pull it before working there.
 - (2026-12-13) Judge frames of 1/2/3-floor houses and of the bus passengers getting off. Then, on a Chromebook: paint a river and draw a bridge with a finger, watch the finale and the time-lapse for frame rate, and check the 3-floor house.
 - (2026-12-12) Four Seasons spring on a Chromebook: watch the bus-stop panorama with every resident (118 draw calls on
   the A18 Pro); draw a river and a bridge with a finger; play the picnic game by touch. Follow-ups: winter sakura
