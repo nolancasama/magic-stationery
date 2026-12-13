@@ -12,6 +12,8 @@ import { reachableSpot, routeReaches, walkTo } from "./world.ts";
 const child = `guest:${REN}` as const;
 const gestures: Pose[] = ["laugh", "nod", "point", "cheer", "talk", "wave"];
 const summerQuestion = "Do you want to go to summer?";
+/** Where the child's sun sits for the finale camera: upper left of the postcard, clear of the hills (2026-12-13 fs7, from frames). */
+const FINALE_SUN = { x: -32, y: 24, z: -100 } as const;
 
 function scenicCard(test: string, ...content: HTMLElement[]) {
   return h("section", {
@@ -251,7 +253,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         while (!await ctx.requestWeather("sun", request)) {
           // Reopen a cancelled drawing without leaving the compulsory finale or moving the camera.
         }
-        ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
+        ctx.town.weather.setFinaleSun(FINALE_SUN, 12);
         ctx.setWeather("sun");
         checkpoint(ctx, { sunshine: true });
         life.cover(false);
@@ -260,7 +262,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         ren.emote("cheer");
         await ctx.say(child, "Thank you!", "ありがとう！");
       }
-      ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
+      ctx.town.weather.setFinaleSun(FINALE_SUN, 12);
       camera.set(views.pull(0));
       camera.clean(true);
       const stop = ui.picnicLife(ctx, life, true);
@@ -282,7 +284,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
       } finally { stop(); }
       if (!yes) return;
     } else {
-      ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
+      ctx.town.weather.setFinaleSun(FINALE_SUN, 12);
       camera.set(views.pull(1), true);
       camera.clean(true);
     }

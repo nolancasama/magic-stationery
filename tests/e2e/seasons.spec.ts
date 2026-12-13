@@ -92,7 +92,17 @@ async function answer(page: Page, text: string) {
   await expect(page.locator(".ask:not(.hidden)"), ready("the speaking prompt is open").message).toBeVisible({ timeout: READY_TIMEOUT });
   expect(await page.evaluate((text) => (window as unknown as TestWindow).__ms.say(text), text)).toBe(true);
 }
+/** A question is said aloud before its prompt (2026-12-13 fs7): advance that line when it is showing. */
+async function spokenQuestion(page: Page, question: string) {
+  const prompt = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
+  const spoken = dialogue(page).locator(".en");
+  await expect.poll(async () => (await prompt.count() && (await prompt.first().textContent())?.includes(question)) ||
+    (await spoken.count() && (await spoken.first().textContent())?.includes(question)),
+  ready(`the question “${question}” is said or asked`)).toBeTruthy();
+  if (await spoken.count() && (await spoken.first().textContent())?.includes(question)) await nextLine(page, question);
+}
 async function answerQuestion(page: Page, question: string, response: string | ((text: string) => string)) {
+  await spokenQuestion(page, question);
   const line = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
   await expect(line, ready(`the prompt asks “${question}”`).message).toContainText(question, { timeout: READY_TIMEOUT });
   await answer(page, typeof response === "string" ? response : response(await line.evaluate((el) => el.firstChild?.textContent ?? "")));
@@ -505,7 +515,9 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   expect(built.spring).toMatchObject({ river: true, bridge: true, signs: true, residents: {
     "house-lot-1": { visible: true }, "house-lot-2": { visible: true }
   } });
-  expect(built.stories.filter((story) => story.marker)).toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
+  // Arrivals finish just after the verified crossing (2026-12-13 fs7): wait for Emi's request rather than one read.
+  await expect.poll(async () => (await state(page)).seasons!.stories.filter((story) => story.marker), ready("Emi's house request appears"))
+    .toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
   await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi!");
   await shot(page, "river-bridge-arrivals");
 
@@ -668,6 +680,7 @@ test("legacy houses are offered for reuse and the old ridge, tree and weather ar
   await page.locator("[data-test=debug] .dbg-head").click();
   await page.locator("[data-test=seasons-weather-btn]").click();
   await page.locator("[data-test=seasons-weather-sun]").click();
+  await nextLine(page, "What weather do you want?");
   await answer(page, "I want a sunny day.");
   await idle(page);
   expect((await state(page)).seasons?.weather).toBe("sun");
@@ -795,6 +808,7 @@ test.describe("spring residential lots", () => {
     await expect(hud(page), ready("December is active")).toContainText("December");
     await page.locator("[data-test=seasons-weather-btn]").click();
     await page.locator("[data-test=seasons-weather-snowflake]").click();
+    await nextLine(page, "What weather do you want?");
     await answer(page, "I want snow.");
     await idle(page);
     await expect.poll(async () => (await lot()).snow, ready("snow is accumulating on the house")).toBeGreaterThanOrEqual(0.1875);
@@ -841,6 +855,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect(await winterStory()).toMatchObject({ stage: "mountain", done: false, marker: "kai" });
   const kai = (await winterStory()).star!;
   await page.mouse.click(kai.x, kai.y);
+  await spokenQuestion(page, "I want to go skiing, but there is no mountain!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("I want to go skiing, but there is no mountain!", { timeout: READY_TIMEOUT });
   await answer(page, "Yes, let's!");
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
@@ -855,6 +870,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect((await state(page)).seasons?.camera).toBe("cinematic");
   await expect.poll(async () => (await state(page)).seasons?.town?.mountain.rise, ready("the mountain finishes its rise")).toBe(1);
   await shot(page, "mountain-rising");
+  await spokenQuestion(page, "A mountain! Thank you!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("A mountain! Thank you!", { timeout: READY_TIMEOUT });
   expect((await state(page)).seasons!.town!.mountain).toMatchObject({
     built: true, ok: true, rise: 1, height: expect.any(Number), width: expect.any(Number)
@@ -869,6 +885,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.draw.isOpen),
     ready("the snowflake drawing opens")).toBe(true);
   await page.evaluate((drawing) => (window as unknown as TestWindow).__ms.drawStrokes(drawing), snowflakeDrawing());
+  await spokenQuestion(page, "There is no snow. I want snow! I want to go skiing.");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("There is no snow. I want snow! I want to go skiing.", { timeout: READY_TIMEOUT });
   await answer(page, "I want snow.");
   await expect.poll(async () => (await state(page)).seasons?.camera, ready("the snowy mountain cinematic starts")).toBe("cinematic");
@@ -878,6 +895,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
     ready("snow falls over the town")).toBeGreaterThan(0);
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.mountainSnowParticles ?? 0,
     ready("snow also falls over the mountain")).toBeGreaterThan(0);
+  await spokenQuestion(page, "Now I can ski! Thank you!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("Now I can ski! Thank you!", { timeout: READY_TIMEOUT });
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.snowCoverage ?? 0,
     ready("snow accumulates gradually after it begins falling")).toBeGreaterThan(Math.max(0.5, firstSnow + 0.1));
@@ -899,6 +917,7 @@ test("January's skier creates a permanent mountain, then snow gradually covers t
   expect(skier.y).toBeGreaterThan(0);
   expect(skier.y).toBeLessThan(768);
   await page.mouse.click(skier.x, skier.y);
+  await spokenQuestion(page, "The ski area is coming soon!");
   await expect(page.locator(".ask:not(.hidden)")).toContainText("The ski area is coming soon!", { timeout: READY_TIMEOUT });
   await answer(page, "Yes, let's!");
   await idle(page);
@@ -982,6 +1001,11 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     await expect.poll(() => spring(page), ready("the gathering finishes and Emi's riverbank request becomes available"))
       .toMatchObject({ stage: "sakura", done: false, marker: "house-lot-1" });
     await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
+    // Emi walks from her (moved, 2026-12-13 fs7) house to the river: wait for both to arrive, not one read.
+    await expect.poll(async () => {
+      const { residents, riverbank } = (await state(page)).seasons!.spring!;
+      return Math.max(...["house-lot-1", "house-lot-2"].map((id, index) => Math.hypot(residents[id].x - riverbank[index].x, residents[id].z - riverbank[index].z)));
+    }, ready("Emi and Ren reach the riverbank")).toBeLessThan(1.5);
     const { residents, riverbank } = (await state(page)).seasons!.spring!;
     expect(residents["house-lot-1"]).toMatchObject({ visible: true, reachable: true, pinned: true });
     expect(residents["house-lot-2"]).toMatchObject({ visible: true });

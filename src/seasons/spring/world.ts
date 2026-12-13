@@ -28,7 +28,7 @@ import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
-const FINALE_PANORAMA: View = { pos: v(0, 23, 60), look: v(0, 9, -12) };
+const FINALE_PANORAMA: View = { pos: v(0, 15, 38), look: v(0.5, 7.5, -14) };
 const seat = (x: number, z: number, lx: number, lz: number): Seat => ({ x, z, look: { x: lx, z: lz } });
 
 /** What the town gives the spring scenery. */

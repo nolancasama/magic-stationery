@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (preset === "complete" || preset === "minigame" || preset === "finale") {
+if (preset === "complete" || preset === "minigame" || preset === "finale" || preset === "bridgefall") {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -89,6 +89,21 @@ if (preset === "complete" || preset === "minigame" || preset === "finale") {
   for (const id of ["house-lot-1", "house-lot-2"]) expansion.stories[id] = { stage: "complete", done: true };
   for (const [kind, d] of Object.entries({ sun: fx.sunDrawing, rain: fx.rainDrawing })) expansion.weatherDrawings[kind] = fx.artFromDrawing(d());
 }
+if (preset === "bridgefall") {
+  // 2026-12-13 fs7: an untested v3 bridge with a 1.1 m hole in the middle (planks and both rails cut), so the
+  // test crossing falls through, floats downstream, recovers and reopens the drawing.
+  const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
+  expansion.geography.bridge = { v: 3, s: site.s, verified: false };
+  const L = site.span + 1.6, P = 64, mid = L / 2, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
+  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
+  const strokes = [];
+  for (let a = 0.9; a < L - 0.6; a += 0.3) if (Math.abs(a - mid) > 0.55) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
+  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [mid - 0.55, c]]), stroke("#c0392b", 16, [[mid + 0.55, c], [L - 0.5, c]]));
+  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  expansion.stories.spring = { stage: "bridge", done: false };
+  for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
+  expansion.houses = expansion.houses.map(() => null);
+}
 
 await mkdir(out, { recursive: true });
 const port = Number(process.env.PREVIEW_PORT ?? (statSync(".git").isFile() ? 4281 : 4181));
@@ -129,6 +144,7 @@ try {
   if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else if (preset === "finale") await playFinale(page, renderer, errors);
+  else if (preset === "bridgefall") await playBridgeFall(page, renderer, errors);
   else await shootViews(page, renderer, errors);
   if (errors.length) throw new Error(errors.join("\n"));
 } finally {
@@ -476,4 +492,42 @@ async function playFinale(page, renderer, errors) {
   }
   await writeFile(join(out, "report-finale.json"), JSON.stringify({ renderer, errors, log }, null, 1));
   console.log("finale frames", frame, "beats", [...beats].length, "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=bridgefall (2026-12-13 fs7): the story starts the crossing test on its own; the player is sent to the far
+ * bank, steps into the hole, falls, floats downstream, comes back beside the bridge, hears Haru, and the bridge
+ * drawing reopens with every stroke and the fall marker. A frame every 0.5 s, plus named beats.
+ */
+async function playBridgeFall(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `bridgefall-${name}.png`) });
+  await page.waitForFunction(() => window.__ms.game.seasons?.town?.spring?.bridgeTest?.phase === "testing", null, { timeout: 30000 });
+  await page.waitForTimeout(600);
+  await shot("0-test-start");
+  await page.evaluate(() => {
+    const { game } = window.__ms, ends = game.seasons.town.spring.spots().bridge;
+    const dx = ends.farm.x - ends.community.x, dz = ends.farm.z - ends.community.z, d = Math.hypot(dx, dz);
+    void game.player.go(ends.farm.x + dx / d * 0.8, ends.farm.z + dz / d * 0.8);
+  });
+  const phases = [];
+  for (let i = 0; i < 40; i++) {
+    await page.waitForTimeout(500);
+    const phase = await page.evaluate(() => window.__ms.game.seasons.town.spring.bridgeTest.phase);
+    phases.push(phase);
+    await shot(`t${String(i).padStart(3, "0")}-${phase}`);
+    if (await page.locator("[data-test=landscape-canvas]").isVisible().catch(() => false)) break;
+    // Haru's feedback lines advance like any dialogue.
+    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await next.isVisible().catch(() => false)) {
+      const line = await page.locator(".dialogue:not(.hidden) .en").textContent().catch(() => "");
+      console.log("line", line);
+      await next.click().catch(() => {});
+    }
+  }
+  await page.locator("[data-test=landscape-canvas]").waitFor({ timeout: 30000 });
+  await page.waitForTimeout(800);
+  await shot("9-repair");
+  const report = await page.evaluate(() => ({ test: { ...window.__ms.game.seasons.town.spring.bridgeTest },
+    saved: JSON.parse(localStorage.getItem("ms.seasons.v1")).geography.bridge }));
+  console.log("bridgefall", JSON.stringify({ phases: [...new Set(phases)], ...report }), "renderer", renderer, "errors", errors.length);
 }
