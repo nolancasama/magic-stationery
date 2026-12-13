@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FARM, LAND, LOTS_V2, RIVER_OFFSETS, RIVER_STATIONS_V2 } from "../layout.ts";
 import { BANK, RiverShape, shapeOffsets } from "./river.ts";
-import { grovePlan, groveTreeSpacing, inGroveLawn } from "./grove.ts";
+import { CROSSING_CLEAR, grovePlan, groveTreeSpacing, inGroveLawn } from "./grove.ts";
 
 // As in river.test.ts, exercise both corridor extremes and a rapidly alternating drawing. Include v2
 // widths because bank positions must follow the painted water, rather than a fixed world-x corridor.
@@ -47,6 +47,30 @@ describe("picnic sakura composition", () => {
           expect(Math.hypot(tree.x - other.x, tree.z - other.z)).toBeGreaterThanOrEqual(groveTreeSpacing(tree, other));
         }
       }
+      const northern = trees.filter((tree) => !tree.main && tree.z < -23);
+      expect(northern.some((tree) => shape.nearest(tree.x, tree.z, 18)!.d > 0)).toBe(true);
+      expect(northern.some((tree) => shape.nearest(tree.x, tree.z, 18)!.d < 0)).toBe(true);
+    });
+
+    it(`case ${index}: with the built bridge known, the avenue lines the far bank down to the farm and clears the crossing`, () => {
+      const site = shape.siteAt(shape.nearest(5.4, -12, 12)!.point.s);
+      const crossings = [site.community, site.farm, site.centre];
+      const { trees } = grovePlan(shape, crossings);
+      for (const tree of trees) {
+        expect(tree.z).toBeLessThanOrEqual(FARM.minZ);
+        const near = shape.nearest(tree.x, tree.z, 18)!;
+        expect(Math.abs(near.d) - near.point.width / 2 - BANK).toBeGreaterThanOrEqual(1.65);
+        for (const c of crossings) expect(Math.hypot(tree.x - c.x, tree.z - c.z)).toBeGreaterThan(CROSSING_CLEAR);
+        expect(inGroveLawn(shape, tree.x, tree.z)).toBe(false);
+      }
+      // More of the river is lined than with every possible crossing kept clear.
+      expect(trees.length).toBeGreaterThan(grovePlan(shape).trees.length);
+      const farSide = trees.filter((tree) => !tree.main && tree.z > -23 && shape.nearest(tree.x, tree.z, 18)!.d < 0);
+      expect(farSide.length).toBeGreaterThan(0);
+    });
+
+    it(`case ${index}: northern avenue on both banks`, () => {
+      const { trees } = grovePlan(shape);
       const northern = trees.filter((tree) => !tree.main && tree.z < -23);
       expect(northern.some((tree) => shape.nearest(tree.x, tree.z, 18)!.d > 0)).toBe(true);
       expect(northern.some((tree) => shape.nearest(tree.x, tree.z, 18)!.d < 0)).toBe(true);

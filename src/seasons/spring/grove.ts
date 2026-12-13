@@ -6,17 +6,19 @@ import { applySeeThrough } from "../gen/seeThrough.ts";
 import { applySnowCover } from "../gen/snowCover.ts";
 import { seasonalSakuraArt, separateSakura } from "../tree.ts";
 import type { SceneAssets } from "../scenery.ts";
-import type { Seat } from "./api.ts";
+import type { Seat, XZ } from "./api.ts";
 import { BANK, type RiverShape } from "./river.ts";
 
 type Uniform = { value: number };
 interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number; main: boolean }
 
 const NORTH = -21.6, SOUTH = -13.4;
+/** Trunks stay this far from the built bridge's ends and centre (m). */
+export const CROSSING_CLEAR = 3.4;
 /** Maximum rendered billboard width is 3.8 m, regardless of the child's drawing's aspect. */
 export const GROVE_CANOPY_RADIUS = 1.9;
 export const groveTreeSpacing = (a: { scale: number }, b: { scale: number }) =>
-  0.9 * GROVE_CANOPY_RADIUS * (a.scale + b.scale);
+  0.72 * GROVE_CANOPY_RADIUS * (a.scale + b.scale);
 
 /** Bank-relative clearing: includes the river-facing camera approach and both picnic blankets. */
 export function inGroveLawn(shape: RiverShape, x: number, z: number, margin = 0) {
@@ -33,8 +35,13 @@ function random(seed: number) {
   return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 
-/** Three picnic framers, then a loose continuation up both real banks. No river-facing front row. */
-export function grovePlan(shape: RiverShape) {
+/**
+ * Three picnic framers, then a loose continuation up both real banks. No river-facing front row.
+ * `crossings`: the built bridge's ends and centre (2026-12-13 fs7). Sakura are planted after the bridge, so when they
+ * are known only the real crossing is kept clear and the avenue can line both banks from the farm's north edge to
+ * the valley reserve; without them every possible crossing stays clear (the bank south of z -23 is left open).
+ */
+export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = null) {
   const rand = random(907);
   const trees: TreeSpot[] = [];
   // bank() filters the centre-line z before offsetting along the normal. A meander can move an offset
@@ -56,7 +63,8 @@ export function grovePlan(shape: RiverShape) {
     const near = shape.nearest(x, z, 18);
     if (!near) return false;
     const back = Math.abs(near.d) - near.point.width / 2 - BANK;
-    return back >= 1.65 && (z <= -23 || back > 5.5);
+    if (back < 1.65) return false;
+    return crossings ? crossings.every((c) => Math.hypot(x - c.x, z - c.z) > CROSSING_CLEAR) : z <= -23 || back > 5.5;
   };
   const add = (x: number, z: number, scale: number, main: boolean) => {
     if (!allowed(x, z) || trees.some((t) => Math.hypot(x - t.x, z - t.z) < groveTreeSpacing(t, { scale }))) return false;
@@ -79,7 +87,7 @@ export function grovePlan(shape: RiverShape) {
   for (const side of [1, -1]) {
     // bank() describes the community side. Reflect across the actual centre to follow the other bank,
     // including its changing width and normal, rather than using world-x rows.
-    for (let z = -28.7; z < -23.4; z += 0.7) {
+    for (let z = -28.7; z < (crossings ? FARM.minZ : -23.4); z += 0.7) {
       const target = z + (rand() - 0.5) * 0.3, back = 2.1 + rand() * 0.5, scale = 0.87 + rand() * 0.2;
       for (const extra of [0, 0.8, 1.6, 2.4]) {
         const p = bankAt(target, back + extra, side);
@@ -132,9 +140,10 @@ export class SakuraGrove {
   private growth = 10;
   private time = 0;
 
-  constructor(readonly shape: RiverShape, assets: SceneAssets, private readonly windTime: Uniform, private readonly windStrength: Uniform) {
+  constructor(readonly shape: RiverShape, assets: SceneAssets, private readonly windTime: Uniform, private readonly windStrength: Uniform,
+    crossings: readonly XZ[] | null = null) {
     this.root.name = "seasons-sakura-grove";
-    this.plan = grovePlan(shape);
+    this.plan = grovePlan(shape, crossings);
     assets.own(this.treePlane);
 
     const petal = assets.own(new THREE.CircleGeometry(0.036, 5));
