@@ -1,10 +1,36 @@
 import { describe, expect, it } from "vitest";
 import { BUS_WIDTH, busRootX, newBusCycle } from "./busCycle.ts";
 import { BUS_BODY_MARGIN, busFootprint, doorPassage, rectIntersectsCircle, sweptBusIntersectsCircle } from "./busBody.ts";
+import { busSilhouette, checkBus } from "./busFit.ts";
+import type { Art } from "../../draw/art.ts";
 
 const fit = { width: 5.6, depth: 0.95, door: { x: -1.5, w: 0.9, h: 1.6, bottom: 0.3 } };
 
 describe("bus body floor geometry", () => {
+  it("covers the entire irregular drawing, including body behind the rear tyre, at each stop", () => {
+    const art: Art = { w: 530, h: 235, lw: 9, strokes: [{ c: "#20659e", p: [
+      8, 18, 158, 8, 348, 27, 505, 57, 522, 125, 464, 180, 450, 219, 392, 227,
+      247, 201, 174, 219, 104, 227, 8, 224, 8, 18
+    ] }] };
+    const shape = busSilhouette(art)!;
+    const fitted = checkBus(art, shape).fit!;
+    // Original-town and Four Seasons parking use different cycle-space coordinates.
+    for (const [x, z] of [[6.7, 4], [-12, 6]]) {
+      const root = busRootX(x, fitted.door.x);
+      const rect = busFootprint(fitted, x, z);
+      for (const outline of shape.outlines) for (const [px] of outline) {
+        const world = root + px * fitted.scale - fitted.width / 2;
+        expect(world).toBeGreaterThanOrEqual(rect.minX);
+        expect(world).toBeLessThanOrEqual(rect.maxX);
+      }
+      const rearBody = root + Math.max(...shape.outlines.flat().map(([px]) => px)) * fitted.scale - fitted.width / 2;
+      const rearTyre = root + fitted.wheels.x[1] + fitted.wheels.r;
+      expect(rearBody - rearTyre).toBeGreaterThan(0.1);
+      expect(rectIntersectsCircle(rect, (rearBody + rearTyre) / 2, z, 0.1)).toBe(true);
+      expect(sweptBusIntersectsCircle(rect, 0.5, 0, rearBody + 0.4, z, 0.1)).toBe(true);
+    }
+  });
+
   it("follows the fitted door offset and fixed south face without allocating when given an output", () => {
     const out = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
     expect(busFootprint(fit, 6.7, 4, out)).toBe(out);

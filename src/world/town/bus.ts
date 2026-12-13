@@ -77,7 +77,11 @@ export class DrawnBus {
   constructor(readonly art: Art, shape: Silhouette, readonly fit: BusFit, readonly legacy: boolean, readonly chassis: Art | null = null) {
     this.root.name = "drawn-bus";
     this.closed = shape.closed;
-    this.build(shape);
+    try { this.build(shape); }
+    catch (error) {
+      this.clear();
+      throw error;
+    }
   }
 
   private own<T extends { dispose(): void }>(o: T): T {

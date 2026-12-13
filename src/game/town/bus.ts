@@ -12,7 +12,7 @@ import type { FreeDrawing } from "../../ui/drawPanel.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
 import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide } from "../../world/town/bus.ts";
 import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/seats.ts";
-import { wait } from "../../world/tween.ts";
+import { animate, wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import type { Character } from "../../world/characters.ts";
 import { NavMap, type Rect } from "../../world/nav.ts";
@@ -37,7 +37,7 @@ const cycle: BusCycle = newBusCycle();
 /** The passenger's part of a visit: idle, walking, or done. */
 let exchange: "idle" | "walking" | "done" = "idle";
 let returnIn = RETURN_MIN;
-let visitDone: (() => void) | null = null;
+let replacing = false;
 let idleIn = 4;
 let token = 0;
 let designStage: "body" | "preview" | null = null;
@@ -74,7 +74,7 @@ export function passThroughDoor(c: Character): () => void {
   return () => { if (doorwayCharacter === c) doorwayCharacter = null; };
 }
 
-export function travelBusReady(): boolean { return cycle.purpose === "travel" && canPass(cycle) && !travelTaken; }
+export function travelBusReady(): boolean { return cycle.purpose === "travel" && canPass(cycle) && !travelTaken && !replacing; }
 
 /** Seasons takes ownership for boarding; retain the stopped pose for its doorway crossing. */
 export function takeTravelBus(): boolean {
@@ -105,13 +105,60 @@ function ensureBus(g: Game) {
     const shape = busSilhouette(art);
     if (!shape) return null;
     const result = chassis ? savedChassisBusFit(art, shape) : savedBusFit(art, shape);
-    bus?.dispose();
     const fit = result.fit ?? legacyBusFit(art, shape);
-    bus = new DrawnBus(art, shape, fit, !result.ok, chassis);
+    const next = new DrawnBus(art, shape, fit, !result.ok, chassis);
+    try { mountBus(g, next); }
+    catch (error) { next.dispose(); throw error; }
   }
+  if (!bus) return null;
   bus.root.visible = cycle.phase !== "gone";
   if (bus.root.parent !== g.town.scene) g.town.scene.add(bus.root);
   return bus;
+}
+
+/** Publish one built model synchronously. Collision reads `bus`; Seasons owns the pick targets.
+ * Retain the old resources until all references have accepted the replacement. */
+function mountBus(g: Game, next: DrawnBus) {
+  const old = bus;
+  next.pose(cycle.x, BUS_Z, cycle.door, 0);
+  next.root.visible = cycle.phase !== "gone";
+  try {
+    old?.root.removeFromParent();
+    bus = next;
+    g.town.scene.add(next.root);
+    g.seasons?.replaceOriginalBus(old, next);
+  } catch (error) {
+    bus = old;
+    next.root.removeFromParent();
+    if (old) {
+      g.town.scene.add(old.root);
+      g.seasons?.replaceOriginalBus(next, old);
+    }
+    throw error;
+  }
+  old?.dispose();
+}
+
+/** Both frame time and a wall-clock deadline bound waits, including when updates stop.
+ * Cancelling the tween in finally prevents a timed-out operation from firing later. */
+async function waitForBus(my: number, seconds: number, ready: () => boolean): Promise<boolean> {
+  if (my !== token) return false;
+  if (ready()) return true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let tick: ReturnType<typeof animate> | undefined;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), seconds * 1000);
+      tick = animate(seconds, (t) => {
+        if (my !== token) resolve(false);
+        else if (ready()) resolve(true);
+        else if (t === 1) resolve(false);
+      });
+    });
+  } finally {
+    clearTimeout(timer);
+    tick?.cancel();
+  }
 }
 
 /** Mr. Sato on the bus-stop bench through the shared seating anchor (2026-12-06). */
@@ -256,8 +303,6 @@ function endVisit() {
   crossing = false;
   returnIn = RETURN_MIN + Math.random() * RETURN_SPAN;
   exchange = "idle";
-  visitDone?.();
-  visitDone = null;
 }
 
 /** Leaving town (or a reset) never leaves half a visit behind: the logical state stands. */
@@ -272,18 +317,18 @@ function snap(g: Game) {
   if (bus) bus.root.visible = false;
   crossing = false;
   exchange = "idle";
-  visitDone?.();
-  visitDone = null;
   hidePassenger(g);
 }
 
-async function design(g: Game, saved: Art | null): Promise<boolean> {
+type BusDesign = { art: Art; shape: NonNullable<ReturnType<typeof busSilhouette>>; fit: BusFit };
+
+async function design(g: Game, saved: Art | null): Promise<BusDesign | null> {
   const my = token;
   const spot = townDrawSpot("bus", BUS_STOP, stopView());
   let initial: FreeDrawing["initial"] = saved ? (width, height) => busDrawingOnGuide(saved, width, height) : undefined;
   try {
     while (my === token) {
-      let accepted: { art: Art; shape: NonNullable<ReturnType<typeof busSilhouette>>; fit: BusFit } | undefined;
+      let accepted: BusDesign | undefined;
       designStage = "body";
       const out = await g.drawFree(spot, {
         title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
@@ -305,7 +350,7 @@ async function design(g: Game, saved: Art | null): Promise<boolean> {
         },
         confirmCancel: async () => true
       }, { celebrate: false });
-      if (!out || !accepted || my !== token) return false;
+      if (!out || !accepted || my !== token) return null;
 
       const { art, shape, fit } = accepted;
       designStage = "preview";
@@ -313,16 +358,13 @@ async function design(g: Game, saved: Art | null): Promise<boolean> {
         { value: "drive", test: "bus-drive", label: ["Drive it!", "しゅっぱつ！"] },
         { value: "revise", test: "bus-revise", label: ["Change it", "かきなおす"] }
       ], { preview: busPreview(art, shape, fit), cancel: false });
-      if (!choice || my !== token) return false;
+      if (!choice || my !== token) return null;
       if (choice === "drive") {
-        g.save.postgame.bus.art = art;
-        g.save.postgame.bus.chassis = null;
-        saveTown(g);
-        return true;
+        return accepted;
       }
       initial = () => out.drawing;
     }
-    return false;
+    return null;
   } finally {
     designStage = null;
     g.markDrawingSaved();
@@ -330,7 +372,18 @@ async function design(g: Game, saved: Art | null): Promise<boolean> {
 }
 
 export async function run(g: Game, _index: number): Promise<void> {
-  const my = token;
+  if (replacing) return;
+  replacing = true;
+  try { await runDesign(g); }
+  catch {
+    g.hud.say("Your bus is safe. Please try again!", "バスは そのままだよ。もう いちど やってみてね！");
+  } finally {
+    replacing = false;
+  }
+}
+
+async function runDesign(g: Game): Promise<void> {
+  let my = token;
   const pg = g.save.postgame.bus;
   const redesign = pg.restored;
   let saved: Art | null = null;
@@ -346,7 +399,36 @@ export async function run(g: Game, _index: number): Promise<void> {
     if (!pick || my !== token) return;
     if (pick === "change") saved = pg.art;
   }
-  if (!await design(g, saved) || my !== token) return;
+  const accepted = await design(g, saved);
+  if (!accepted || my !== token) return;
+
+  // Build off scene before changing art, the live collision body, or any travel reference.
+  const next = new DrawnBus(accepted.art, accepted.shape, accepted.fit, false);
+  let installed = false;
+  try {
+    const settled = await waitForBus(my, 25, () => !travelTaken && !crossing && exchange !== "walking" &&
+      (cycle.phase === "gone" || (cycle.purpose === "travel" && canPass(cycle) &&
+        !pedestriansBlocked(g, busFootprint(next.fit, cycle.x, BUS_Z), 0, 0))));
+    if (!settled) {
+      if (my === token) g.hud.say("The bus is busy. Try your design again when it stops!", "バスが とまってから もう いちど やってみてね！");
+      return;
+    }
+    mountBus(g, next);
+    installed = true;
+    // No passenger crossing is in flight. Invalidate delayed visit continuations and permissions.
+    my = ++token;
+    doorwayCharacter = null;
+    Object.assign(boardingCycle, newBusCycle());
+    g.save.postgame.bus.art = accepted.art;
+    g.save.postgame.bus.chassis = null;
+    saveTown(g);
+  } finally {
+    if (!installed && next.root.parent) next.root.removeFromParent();
+    if (!installed) next.dispose();
+  }
+
+  // A travel bus is already parked, empty and open. Keep that parking spot and release input.
+  if (redesign && cycle.purpose === "travel" && canPass(cycle)) return;
 
   g.townView = stopView();
   // Clear the kerb for Mr. Sato on either visit.
@@ -355,13 +437,18 @@ export async function run(g: Game, _index: number): Promise<void> {
     g.effects.burst(new THREE.Vector3(BUS_STOP.x + 3, 1.2, 8), 40, { life: 1.1, speed: 1.4, colors: ["#fff59d", "#b3e5fc", "#ffffff"] });
     audio.magic();
   }
-  // An active visit finishes with the old bus. The passenger's location after it
-  // leaves determines the replacement bus's visit.
-  while (my === token && !startVisit(g, redesign && pg.passenger === "bench" ? "pick" : "drop")) {
-    await wait(0.25);
+  if (!await waitForBus(my, 12, () => startVisit(g, redesign && pg.passenger === "bench" ? "pick" : "drop"))) {
+    if (my === token) g.hud.say("Your bus is saved. It will drive in when the road is clear!", "バスを ほぞんしたよ。みちが あいたら くるよ！");
+    return;
   }
-  if (my !== token) return;
-  await new Promise<void>((resolve) => { visitDone = resolve; });
+  if (!await waitForBus(my, 45, () => cycle.phase === "gone")) {
+    if (my === token) {
+      snap(g);
+      if (pg.passenger === "bench") seat(g);
+      g.hud.say("The bus will try again soon!", "バスは また くるよ！");
+    }
+    return;
+  }
   if (my !== token || redesign) return;
   await g.town.restoreSpot("busStop");
   pg.restored = true;
@@ -388,6 +475,7 @@ export function townUpdate(g: Game, dt: number): void {
   if (!bus) return;
   const pg = g.save.postgame.bus;
   if (cycle.phase === "gone") {
+    if (replacing) return;
     // Experimental travel takes over only once the original visit is fully finished.
     if (pg.restored && g.seasons) {
       if (!travelTaken && (travelIn -= dt) <= 0) startVisit(g, "travel");
@@ -418,7 +506,7 @@ export function townUpdate(g: Game, dt: number): void {
   const before = cycle.x;
   if (cycle.phase === "exchange" && canPass(cycle)) {
     if (cycle.purpose === "travel") {
-      g.seasons?.updateOriginalBus(bus, BUS_STOP_X, BUS_Z, dt);
+      if (!replacing) g.seasons?.updateOriginalBus(bus, BUS_STOP_X, BUS_Z, dt);
       return;
     }
     if (exchange === "idle") void passengerExchange(g, cycle.purpose);
