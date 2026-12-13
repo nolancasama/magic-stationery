@@ -99,7 +99,7 @@ describe("spring finale", () => {
     expect(snapshots.slice(1, 5).map(({ data }) => (data as { finaleBeat: string }).finaleBeat))
       .toEqual(["close", "pull", "hold", "offer"]);
     expect(ui.picnicLife).toHaveBeenLastCalledWith(ctx, life, true);
-    expect(setFinaleSun).toHaveBeenCalledWith({ x: -32, y: 31, z: -100 }, 12);
+    expect(setFinaleSun).toHaveBeenCalledWith({ x: -32, y: 24, z: -100 }, 12);
     expect(setFinaleSun).toHaveBeenLastCalledWith(null);
     expect(ctx.requestWeather).toHaveBeenCalledWith("sun", {
       who: `guest:${REN}`, en: "Can you make it sunny?", ja: "はれに してくれる？", deferChange: true, answer: "letsMakeItSunny"

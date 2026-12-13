@@ -190,7 +190,12 @@ export class SpringLife {
     if (offscreen(person.position)) {
       const fallback = reachableSpot(nav, target, player, person.radius, undefined, (p) => free(p) && offscreen(p));
       if (fallback) {
+        // The unseen snap only frees a stuck walker; they still walk the rest of the way in (2026-12-13 fs7:
+        // returning here left a resident 4.2 m short, off screen, after a doorway or a person blocked a walk).
         moveTo(person, { ...target, ...fallback });
+        if (routeReaches(nav, fallback, target, person.radius) && await walkTo(person, target)) return true;
+        const near = reachableSpot(nav, target, player, person.radius, person.position, free);
+        if (near) await walkTo(person, { ...target, ...near });
         return true;
       }
     }

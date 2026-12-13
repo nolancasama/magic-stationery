@@ -258,6 +258,9 @@ export class SpringScenery implements SpringWorld {
       : testing ? (forward ? [site.community, site.farm] : [site.farm, site.community]) : null;
     if (!points) return null;
     const clear = (x: number, z: number, nextX: number, nextZ: number) => {
+      // Bank land inside the drawing frame can see supported ink outside the verified route corridor.
+      // Only join/leave the route along a segment that the installed navigation also permits.
+      if (!testing && !nav.clearLine(x, z, nextX, nextZ, nav.agentRadius)) return false;
       const n = Math.max(1, Math.ceil(Math.hypot(nextX - x, nextZ - z) / 0.015));
       for (let j = 0; j <= n; j++) {
         const t = j / n;

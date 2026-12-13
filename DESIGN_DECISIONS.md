@@ -2407,3 +2407,16 @@ Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep worki
   instead of assuming a five-second pull. No acceptance checks or browser runs were added.
 - Validation: `npm run typecheck` passed; `npm test` passed (119 files, 1220 tests). No screenshots produced;
   controller-owned visual and behavioural acceptance remains outstanding.
+
+### Implementation notes (acceptance fixes)
+- **Verified bridge / missing house request:** the real `SpringScenery.navExtras()` and `NavMap` reproduce
+  a failed route from the child's step-aside position on the farm bank to Emi after arrivals. The proposed
+  coarse-grid disconnection is not the cause in this reproduction: both bridge endpoints already route in
+  both directions. Instead, `crossingRoute` treats bank land inside the drawing frame as on-deck and joins
+  the farthest support-visible waypoint. On a solid drawing that diagonal cuts outside the verified route's
+  capsule corridor, so `routeReaches` rejects it and `SpringLife.ready` never enables the house marker.
+  Verified route joins now also require `nav.clearLine`; the child joins at the same-bank landing before
+  following the proven waypoints. Unverified testing keeps its existing support-only routing. The exact ink,
+  support grid, route-only opening and corridor width are unchanged. Unit regressions cover solid and bent
+  diagonal drawings, both crossing directions, the farm-side step-aside position, Haru's return to the farm,
+  resident arrivals and walks to lots, unsupported-water blocking, and Emi's actual story marker.
