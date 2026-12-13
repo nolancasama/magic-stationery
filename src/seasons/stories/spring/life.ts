@@ -2,6 +2,7 @@ import type { Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
+import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
 import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
@@ -136,7 +137,7 @@ export class SpringLife {
     });
     if (atLeast(stage, "picnic")) {
       const people = stage === "complete" ? this.residents : this.people;
-      people.forEach((person, index) => sit(person, spots.picnic[index]));
+      people.forEach((person, index) => this.sitOnBlanket(person, spots.picnic[index]));
     }
   }
 
@@ -243,7 +244,11 @@ export class SpringLife {
 
   sitForPicnic() {
     const { picnic } = this.ctx.town.spring.spots();
-    this.people.forEach((person, index) => sit(person, picnic[index]));
+    this.people.forEach((person, index) => this.sitOnBlanket(person, picnic[index]));
+  }
+
+  private sitOnBlanket(person: Character, spot: Seat) {
+    person.sitAt(spot.x, spot.z, spot.look.x, spot.look.z, PICNIC_BLANKET_TOP_Y, "ground");
   }
 
   update(dt: number) {

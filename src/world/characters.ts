@@ -6,6 +6,7 @@
 import * as THREE from "three";
 import { blobShadow, vividMat } from "./materials.ts";
 import { Parts, shade, type Col } from "./parts.ts";
+import { seatedOffset } from "./seatedOffset.ts";
 
 export type HairStyle = "short" | "bob" | "pigtails" | "bun" | "spiky";
 export type Extra = "apron" | "glasses" | "cap" | "yellowHat" | "bows" | "hoodie" | "pencilHat" | "starBadge" | "animalEars" | "sportsHeadband" | "toyCrown" | "artistBeret";
@@ -477,16 +478,18 @@ export class Character {
    * sitting and standing). The lift towards it is eased, so sitting down and getting up move.
    */
   private benchSeatY: number | null = null;
+  private groundSeat = false;
   private benchLift = 0;
   get benchSeat(): number | null {
     return this.benchSeatY;
   }
 
-  /** Sit on a bench: root at (x, z), facing (faceX, faceZ), waist on a seat `seatY` high. */
-  sitAt(x: number, z: number, faceX: number, faceZ: number, seatY: number) {
+  /** Sit at an anchor; ground mode rests the lowest seated contact on `seatY`. */
+  sitAt(x: number, z: number, faceX: number, faceZ: number, seatY: number, mode: "bench" | "ground" = "bench") {
     this.stop();
     this.place(x, z, Math.atan2(faceX - x, faceZ - z));
     this.benchSeatY = seatY;
+    this.groundSeat = mode === "ground";
     this.setBase("sit");
   }
 
@@ -1131,8 +1134,8 @@ export class Character {
     // A gesture made on a bench (wave, laugh, nod) keeps the legs seated.
     const onBench = this.benchSeatY !== null && this.basePose === "sit";
     if (onBench) {
-      lL = -1.25;
-      lR = -1.25;
+      lL = this.groundSeat ? -Math.PI / 2 : -1.25;
+      lR = lL;
       bodyY = 0;
     }
     // The head turns towards whoever they are looking at (on top of the pose).
@@ -1175,6 +1178,29 @@ export class Character {
     const benchGoal = benchSitting ? this.benchSeatY! + 0.01 - WAIST.bottom * this.model.scale.y - groundY : 0;
     this.benchLift = lerp(this.benchLift, benchGoal, Math.min(1, dt * 6));
     this.model.position.y = groundY + bodyY + this.hop + this.benchLift;
+    if (onBench && this.groundSeat) {
+      // Follow the actual leg pitch while sitting down, so feet never pass
+      // through the cloth during the transition. The rigid legs extend forward.
+      const legBottom = (leg: THREE.Group) => {
+        const cos = Math.cos(leg.rotation.x), sin = Math.sin(leg.rotation.x);
+        const calf = Math.min(-0.065 * cos, -0.235 * cos) - 0.066;
+        // Rotation about X maps y to y*cos - z*sin (the shoe extends forward).
+        const shoe = SHOE_Y * cos - SHOE_Z * sin
+          - (SHOE_HEIGHT / 2 - SHOE_RADIUS) * Math.abs(cos)
+          - (SHOE_DEPTH / 2 - SHOE_RADIUS) * Math.abs(sin) - SHOE_RADIUS;
+        const sock = this.look.skirt || this.look.shorts
+          ? Math.min(-0.305 * cos, -0.235 * cos) - 0.07 * Math.abs(sin) : Infinity;
+        const shorts = this.look.shorts
+          ? Math.min(-0.09 * cos, 0.01 * cos) - 0.08 * Math.abs(sin) : Infinity;
+        return Math.min(shoe, calf, sock, shorts);
+      };
+      this.model.position.y = seatedOffset(this.benchSeatY!, this.root.position.y, this.model.scale.y,
+        (this.look.skirt ? SKIRT.bottom : WAIST.bottom) * this.body.scale.y, this.legL.position.y,
+        Math.min(legBottom(this.legL), legBottom(this.legR)));
+      // Ground contact follows the current pose directly; retain no negative
+      // bench lift that could drag the feet below ground on standing up.
+      this.benchLift = 0;
+    }
     // A carried basket hangs upright from the hand whatever the arm does (exact inverse of the arm's XYZ turn).
     if (this.carrier && !this.posterCarry) this.carrier.rotation.set(-this.armL.rotation.x, -this.armL.rotation.y, -this.armL.rotation.z, "ZYX");
   }
