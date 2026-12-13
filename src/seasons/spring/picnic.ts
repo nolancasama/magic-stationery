@@ -5,6 +5,9 @@ import type { PicnicItem } from "./api.ts";
 
 interface Blanket { x: number; z: number; angle: number }
 
+/** Cloth surface over the level lawn and fallen petals; also the ground-sitting support height. */
+export const PICNIC_BLANKET_TOP_Y = 0.026;
+
 /** Two checked blankets under the trees; the child's dishes on plates, upright so the drawings read. */
 export class Picnic {
   readonly root = new THREE.Group();
@@ -23,12 +26,14 @@ export class Picnic {
     const map = assets.own(new THREE.CanvasTexture(canvas));
     map.colorSpace = THREE.SRGBColorSpace;
     map.magFilter = THREE.NearestFilter;
-    const cloth = assets.own(new THREE.MeshLambertMaterial({ map }));
+    const cloth = assets.own(new THREE.MeshLambertMaterial({
+      map, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+    }));
     const sheet = assets.own(new THREE.PlaneGeometry(2.0, 1.7).rotateX(-Math.PI / 2));
     for (const b of blankets) {
       const mesh = new THREE.Mesh(sheet, cloth);
       mesh.name = "seasons-picnic-blanket";
-      mesh.position.set(b.x, 0.022, b.z);
+      mesh.position.set(b.x, PICNIC_BLANKET_TOP_Y, b.z);
       mesh.rotation.y = b.angle;
       this.root.add(mesh);
     }
@@ -61,7 +66,7 @@ export class Picnic {
       this.owned.push(map, paint);
       const dish = new THREE.Group();
       dish.name = `seasons-picnic-dish-${item.label}`;
-      dish.position.set(x, 0.035, z);
+      dish.position.set(x, PICNIC_BLANKET_TOP_Y + 0.025 / 2, z);
       dish.add(new THREE.Mesh(plate, plateMat));
       const art = new THREE.Mesh(quad, paint);
       const aspect = canvas.width / canvas.height;

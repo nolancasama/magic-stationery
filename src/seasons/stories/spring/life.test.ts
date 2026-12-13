@@ -31,7 +31,9 @@ function fixture(stage: string) {
   const ctx = {
     g: { player }, season: "spring", weather: "sun", save, progress, busy: false,
     resident: (id: string) => id === EMI ? emi : id === REN ? ren : farmer,
-    town: { nav, lots: { slots: [lot, { storyId: REN, phase: "outside" }] }, spring: {
+    town: { nav, lots: { slots: [lot, { storyId: REN, phase: "outside" }],
+      trackResidents: vi.fn(), waitingSpot: () => home.front,
+      beginPassage: () => home.door === 1, endPassage: vi.fn() }, spring: {
       spots: () => ({ riverbank, farmerStart: seat(3, -2), farmField: seat(-3, 2) }),
       setSigns: vi.fn(), setStrawberries: vi.fn(), setIrrigation: vi.fn(), setBasket: vi.fn()
     } }

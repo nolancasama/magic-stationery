@@ -65,6 +65,7 @@ function finishOutside(lot: HouseLot, character: Character, life: HomeLife, idle
   character.tuckArms = false;
   character.root.visible = true;
   home.residentDoor = false;
+  if (home.passage === character) home.passage = null;
   life.idle = 0;
   life.moveIn = false;
   life.finish?.();
@@ -90,6 +91,9 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
     marker: () => null,
 
     sync(ctx) {
+      ctx.town.lots.trackResidents(() => ctx.town.scene.children
+        .filter((root) => root.name.startsWith("seasons-resident-"))
+        .map((root) => ctx.resident(root.name.slice("seasons-resident-".length))));
       const lot = ctx.town.lots.slots[index], character = ctx.resident(id);
       const previous = lives.get(character);
       const home = lot.home;
@@ -171,17 +175,20 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           life.idle += dt;
           if (!life.moveIn && !wet && life.idle < (ctx.season === "summer" ? 36 : 19)) break;
           lot.phase = "approaching";
-          void character.go(home.front.x, home.front.z);
+          {
+            const wait = ctx.town.lots.waitingSpot(lot, character);
+            void character.go(wait.x, wait.z);
+          }
           break;
         case "approaching":
           if (character.moving) break;
-          if (!reached(character, home.front)) { finishOutside(lot, character, life, !storyOwns); break; }
+          if (!reached(character, ctx.town.lots.waitingSpot(lot, character))) { finishOutside(lot, character, life, !storyOwns); break; }
           character.faceTo(home.inside.x, home.inside.z);
           home.residentDoor = true;
           lot.phase = "at-door";
           break;
         case "at-door":
-          if (home.door < 1) break;
+          if (!ctx.town.lots.beginPassage(lot, character)) break;
           lot.phase = "entering";
           character.tuckArms = true;
           void character.walkTo(home.inside.x, home.inside.z);
@@ -194,6 +201,7 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           character.root.visible = false;
           character.tuckArms = false;
           home.residentDoor = false;
+          ctx.town.lots.endPassage(lot, character);
           life.idle = 0;
           break;
         case "inside":
@@ -209,13 +217,15 @@ export const houseStories: readonly Story[] = HOUSE_STORY_IDS.map((id, index): S
           lot.phase = "exiting";
           break;
         case "exiting":
-          if (home.door < 1 || character.moving) break;
+          if (character.moving) break;
           if (!character.root.visible) {
+            if (!ctx.town.lots.beginPassage(lot, character)) break;
             character.root.visible = true;
             character.tuckArms = true;
-            void character.walkTo(home.front.x, home.front.z);
+            const wait = ctx.town.lots.waitingSpot(lot, character);
+            void character.walkTo(wait.x, wait.z);
           } else {
-            if (reached(character, home.front)) lot.exits++;
+            if (reached(character, ctx.town.lots.waitingSpot(lot, character))) lot.exits++;
             finishOutside(lot, character, life, !storyOwns);
           }
           break;

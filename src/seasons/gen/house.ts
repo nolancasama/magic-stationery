@@ -13,6 +13,12 @@ export type { DoorFit, HouseCheck, HouseCheckOptions, HouseParts, HouseProblem, 
 export interface DoorRig {
   mesh: THREE.Mesh<THREE.ExtrudeGeometry, THREE.MeshLambertMaterial[]>;
   mechanism: DoorFit["mechanism"];
+  /** House-local x/z metres and bearings, matching the fitted animated leaf. */
+  clearanceGeometry: {
+    hingeX: number; hingeZ: number; width: number; thickness: number; height: number;
+    closedAngle: number; openAngle: number;
+    left: number; right: number; front: number; mechanism: DoorFit["mechanism"];
+  };
   open(t: number): void;
 }
 
@@ -80,12 +86,17 @@ function faceMaterial(art: Art, resources: Disposable[], extras?: Art | null) {
 }
 
 /** An extrusion's edge ring without its end faces. Traced outlines run clockwise. */
-function edgeRing(outline: Point[], front: number, back: number, upwardOffset = 0) {
+function edgeRing(outline: Point[], front: number, back: number, upwardOffset = 0, groundFloorLift = 0) {
   const vertices: number[] = [];
   for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
     const [x0, y0] = outline[j], [x1, y1] = outline[i];
     if (upwardOffset && x1 - x0 <= Math.hypot(x1 - x0, y1 - y0) * 0.14) continue;
-    const a = y0 + upwardOffset, b = y1 + upwardOffset;
+    // The wall extrusion's bottom cap doubles as the floor. Keep this one surface
+    // just above the terrain; the facade and upright edges still meet y=0.
+    // Raster tracing can turn a flat drawn base into shallow, sloping segments.
+    // Include those near-ground floor segments without lifting upright wall ends.
+    const lift = Math.min(y0, y1) < 0.05 && Math.abs(x1 - x0) > Math.abs(y1 - y0) * 4 ? groundFloorLift : 0;
+    const a = y0 + upwardOffset + lift, b = y1 + upwardOffset + lift;
     vertices.push(x0, a, front, x1, b, front, x1, b, back, x0, a, front, x1, b, back, x0, a, back);
   }
   const geometry = new THREE.BufferGeometry();
@@ -128,6 +139,14 @@ function makeDoor(art: Art, fit: DoorFit, front: number, resources: Disposable[]
   return {
     mesh,
     mechanism: fit.mechanism,
+    clearanceGeometry: {
+      hingeX: anchor, hingeZ: closedZ, width: fit.right - fit.left, thickness,
+      height: fit.top - fit.bottom,
+      closedAngle: fit.hinge === "left" ? 0 : Math.PI,
+      openAngle: fit.hinge === "left" ? Math.PI * 0.55 : Math.PI * 0.45,
+      left: fit.clearance.left, right: fit.clearance.right, front,
+      mechanism: fit.mechanism
+    },
     open(t) {
       const amount = clamp01(t);
       if (fit.mechanism === "hinge") {
@@ -200,7 +219,7 @@ export function buildHouse(parts: HouseParts, opts: HouseOptions = {}): HouseMod
     const wallShapes = profile.walls.map((outline) => {
       const holes = check.windows.map((window) => window.outline);
       if (check.door) holes.push(check.door.outline);
-      addStatic(statics, edgeRing(outline, front, back), wallColor);
+      addStatic(statics, edgeRing(outline, front, back, 0, 0.012), wallColor);
       if (check.door) addStatic(statics, edgeRing(check.door.outline.slice().reverse(), front, front - 0.14), wallColor);
       return shape(outline, holes);
     });
