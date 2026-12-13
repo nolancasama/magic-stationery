@@ -130,6 +130,8 @@ function updateBridgeStage(ctx: StoryContext) {
           await ctx.say(farmer, "There are gaps!", "すきまが あるよ！");
           await ctx.say(farmer, "We need more planks!", "もっと いたを かこう！");
         }
+        // Haru's last line must not stay over the drawing toolbar.
+        ctx.g.dialogue.hide();
         const out = await world.designBridge({ art: ctx.save.creations["spring-bridge"], fall });
         if (out) {
           ctx.save.geography.bridge = out.params;
