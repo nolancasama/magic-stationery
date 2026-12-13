@@ -45,6 +45,7 @@ async function river(ctx: StoryContext) {
     await ctx.say(farmer, "I'm a farmer.", "ぼくは のうかだよ。");
     await ctx.say(farmer, "My plants need water.", "しょくぶつに みずが ひつようだよ。");
     await ctx.say(farmer, "I want a river.", "かわが ほしいな。");
+    await ctx.say(farmer, "Can you make a river?", "かわを つくって くれる？");
     await ctx.ask({ kind: "command", options: ["letsMakeARiver"], briefRetry: true,
       question: { who: farmer, en: "Can you make a river?", ja: "かわを つくって くれる？" } });
     const result = await world.drawRiver();
@@ -187,6 +188,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
     let count = savedStrawberryCount(ctx.progress.data?.harvestCount);
     if (!count) {
       await ctx.say(farmer, "Let's pick strawberries!", "いちごを つもう！");
+      await ctx.say(farmer, "How many strawberries?", "いちごは いくつ？");
       const answer = await ctx.ask({ kind: "choice", options: [...strawberryAnswers], briefRetry: true,
         question: { who: farmer, en: "How many strawberries?", ja: "いちごは いくつ？" } });
       count = strawberryCount(answer);
@@ -220,6 +222,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
     });
   }
   if (!ctx.progress.data?.handoverThanks) {
+    await ctx.say(farmer, "What do you say?", "なんて いう？");
     await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true,
       question: { who: farmer, en: "What do you say?", ja: "なんて いう？" } });
     ctx.g.player.emote("bow");
@@ -229,7 +232,7 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
   advance(ctx, "strawberries");
 }
 
-async function picnic(ctx: StoryContext, life: SpringLife) {
+export async function picnic(ctx: StoryContext, life: SpringLife) {
   const world = ctx.town.spring;
   await ctx.cinematic([world.views.postcard], 1, async () => {
     life.sitForPicnic();
@@ -238,9 +241,10 @@ async function picnic(ctx: StoryContext, life: SpringLife) {
     life.people.forEach((person) => person.emote("nod", 1.1));
     await ctx.say(farmer, "I like strawberries!", "いちごが すきだよ！");
     await ctx.say(ren, "It's delicious!", "おいしい！");
+    await ctx.say(emi, "Do you like cherry blossoms?", "さくらは すき？");
     await ctx.ask({ kind: "command", options: ["likeYes"], briefRetry: true,
       question: { who: emi, en: "Do you like cherry blossoms?", ja: "さくらは すき？" } });
-    await ctx.say(emi, "I love spring!", "はるが だいすき！");
+    await ctx.say(emi, "Me too!", "わたしも！");
     await ctx.say(ren, "Thank you!", "ありがとう！");
   });
   advance(ctx, "picnic");

@@ -1033,6 +1033,8 @@ export class SeasonsExpansion {
 
   private async speakWeather(kind: Weather, request?: WeatherRequest) {
     const [label, ja] = WEATHER_LABEL[kind];
+    // The finale already says this exact line immediately before its request.
+    if (!request?.deferChange) await this.g.say(request?.who ?? "narrator", request?.en ?? "What weather do you want?", request?.ja ?? "どんな てんきに したい？");
     await this.ask({
       kind: "command", options: [request?.answer ?? WEATHER_REQUEST[kind]], briefRetry: true,
       speechOnlyOptions: request?.answer === "letsMakeItSunny" ? ["sunnyOkay"] : undefined,

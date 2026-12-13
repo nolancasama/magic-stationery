@@ -10,6 +10,7 @@ import type { Ranked } from "../../../recognition/recognizer.ts";
 import { hasMinimumInk } from "../../../recognition/strokes.ts";
 import { labelWord, SHAPE_LABELS, withArticle, WORDS, type TargetId } from "../../../recognition/vocab.ts";
 import { h } from "../../../ui/dom.ts";
+import type { Guess } from "../../../ui/drawPanel.ts";
 import type { Character } from "../../../world/characters.ts";
 import { animate, wait } from "../../../world/tween.ts";
 import { foodSources, GUIDED_FOODS, isFoodLabel, SUGGESTED_FOODS } from "../../food.ts";
@@ -37,6 +38,18 @@ export function foodAttempt(ranked: readonly Ranked[], previousMisses: number) {
     ? best.label : undefined;
   const misses = previousMisses + 1;
   return { kind: misses < FREE_ATTEMPTS ? "retry" : "guide", label, misses } as const;
+}
+
+export function foodGuess(ranked: readonly Ranked[]): Guess | null {
+  const best = ranked[0];
+  if (!best) return null;
+  if (isFoodLabel(best.label)) {
+    if (foodAttempt(ranked, 0).kind === "accept") return { text: withArticle(best.label), isTarget: true };
+    if (best.p >= POLICY.top3Score) return { text: withArticle(best.label), isTarget: false };
+  } else if (!SHAPE_LABELS.has(best.label) && best.p >= POLICY.surpriseP) {
+    return { text: "", isTarget: false, message: "Hmm... draw some food!", ja: "たべものを かいてね！" };
+  }
+  return null;
 }
 
 function drawingProblem(drawing: Drawing, en: string, ja: string) {
@@ -82,6 +95,7 @@ async function drawFood(ctx: StoryContext, residentId: string) {
   while (model && misses < FREE_ATTEMPTS) {
     const out = await g.drawFree(spot, {
       title, ja: "たべものを かこう！", say: "Draw some food!",
+      guess: (drawing) => foodGuess(model.recognize(strokesOf(drawing)).ranked),
       validate: (drawing) => hasMinimumInk(strokesOf(drawing), POLICY) ? null : drawingProblem(drawing,
         "Draw it bigger!", "もっと おおきく かいてね！")
     }, { celebrate: false });

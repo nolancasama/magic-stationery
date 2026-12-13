@@ -4,7 +4,7 @@ import { judgeSpeech } from "../../../speech/match.ts";
 import { PHRASES } from "../../../speech/phrases.ts";
 import { seasonsDefaults } from "../../save.ts";
 import type { SceneCamera, StoryContext, StoryProgress } from "../types.ts";
-import { spring } from "./index.ts";
+import { picnic, spring } from "./index.ts";
 import { springFinale } from "./finale.ts";
 import { REN, type SpringLife } from "./life.ts";
 
@@ -73,6 +73,15 @@ function fixture(answer: boolean, resume = false) {
 }
 
 describe("spring finale", () => {
+  it("speaks the picnic question before asking, then answers Me too", async () => {
+    const { ctx, life, events } = fixture(false);
+    Object.assign(ctx.town.spring, { views: { postcard: {} } });
+    ctx.cinematic = async (_views, _hold, action) => { await action?.(); };
+    ctx.ask = vi.fn(async (spec) => { events.push(`ask:${spec.options[0]}`); return "likeYes" as const; });
+    await picnic(ctx, life);
+    const at = events.indexOf("Do you like cherry blossoms?");
+    expect(events.slice(at, at + 3)).toEqual(["Do you like cherry blossoms?", "ask:likeYes", "Me too!"]);
+  });
   it("goes automatically from the game's checkpoint to Ren's weather request, then offers summer without a marker", async () => {
     const { ctx, life, ui, events, arriveInAugust } = fixture(false);
     expect(spring.marker(ctx)).toBeNull();
