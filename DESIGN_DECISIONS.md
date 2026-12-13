@@ -2208,3 +2208,79 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
 - **The seasons spec reads a request star's screen position on every poll.** It used to read it once, before the camera had settled after placing the player. This was a test race, not a game fault: the star was drawn and could be picked where it really was.
 - **Finale accepted from frames** (the `spring-shots` `preset=finale` run): close-up and orbit, rain with umbrellas, the sun question, sun and picnic, the clean panorama, the summer offer, calendar pages June → July with the sakura going green, and August. `FINALE_PANORAMA` is kept as is. The house windows open during the time-lapse because of the existing warm-day rule in `lots.ts`.
 
+
+## Plan review: Four Seasons Town visual, physical and gameplay refinements (2026-12-13, fs7)
+
+User plan (40 sections, phases A–F), reviewed by Claude against the fs6 code. **Accepted with the changes below.**
+Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep working.
+
+### What the code review found (root causes, not guesses)
+- **Bridge "changes after drawing" (§12):** three causes in `spring/deck.ts`. (1) The build animation scales the
+  deck along its length (`slab.scale.x` 0→1), so the drawing visibly stretches into place. (2) `deckMask().solid`
+  fills everything the strokes enclose, so outlined gaps become deck. (3) Walking uses a fixed invisible strip
+  (`heightAt`, the nav opening), whatever was drawn; and `checkDeckArt` refuses a bridge that does not cover the
+  strip, so an imperfect bridge can never be tested.
+- **Food recognizer silent (§23):** Emi's food uses `g.drawFree`; free drawings deliberately never guess
+  (`drawPanel.runGuess` returns on `spec.free`). The recognizer works; the panel just never asks it.
+- **Cherry blossom question missing (§27):** `Game.ask` never speaks or shows `spec.question` (it is recognition
+  context only); every other yes/no in the game calls `say` first (`Game.yesNo`). The picnic does not.
+- **Bus "appears" (§3):** `enterSecondTown` parks the bus at the stop during the fade, then drives it away.
+- **Sun out of the panorama (§31):** the drawn sun is a sky sprite at (−37, 27, −100); `FINALE_PANORAMA`
+  looks down at the town and leaves it out of frame.
+
+### Decisions
+- **§2 Sign:** the original town's sign (thin grey pole, blue disc, no text), same proportions, beside the
+  shelter. The return-by-bus anchor moves with it.
+- **§3–4 Arrival:** after the fade the bus enters from beyond the right edge of the arrival panorama, eases to a
+  stop at the stop, opens its door, the player steps out through the doorway (the `busExit` path), the door
+  closes and the bus leaves left as now. The right side of the road gets natural verge scenery as needed;
+  the land is not widened for it.
+- **§5 Town size:** *rejected for now:* expanding `LAND`. First move the lots that hide the hanami area (saved
+  houses follow their lot index, so moving a lot centre keeps saves). Expand only if frames show it is needed.
+- **§6 River source:** the water ribbon and carve continue north past the visible land and fade into the hills
+  and haze; the autumn valley reserve stays where it is.
+- **§7–11 Grove:** `grovePlan` is rewritten: three main trees frame a picnic lawn, with open grass between the
+  leftmost tree and the bank; then trees continue north along **both** banks from the actual river shape, with
+  a minimum trunk spacing scaled by tree size and natural jitter. None south of the farm's north edge, none in
+  the farm, the bridge mouth or a lot, and a walking margin on each bank. The see-through stays as the fallback.
+- **§12–13 Bridge (v3):** the deck is the ink only: no silhouette fill, no planks, no stretch. Thickness copies
+  the ink (same alpha mask). The build reveals the drawing along its length with a clip, never a scale.
+  `checkDeckArt` only refuses an empty drawing or one that never touches the water.
+- **§14 Support:** a lightweight grid over the deck frame (no physics). A cell is support if it is bank land
+  or within `STEP_REACH` (0.2 m) of ink, so gaps up to about 0.4 m are stepped over and wider ones are not. A
+  breadth-first search over support cells finds a route bank to bank; that route is what NPCs and the
+  verified bridge's nav use.
+- **§15–19 Test:** after the drawing the player is back in ordinary play beside the bridge ("Let's try it!").
+  While unverified, the deck's whole drawing area is walkable and any unsupported step over water falls. A tap
+  on the far bank follows the support route if one exists, else the straight line (so the gap is found).
+  Reaching the far bank verifies the bridge (saved), then Haru crosses on the route and the story continues.
+  A fall: splash, struggle pose, a wider camera, 3–5 s carried downstream along the real river (+s), fade back
+  to the near bank, then Haru's feedback (gaps: "Oh no!" / "There are gaps!" / "We need more planks!";
+  too short, when the fall is past the far end of the ink: "The bridge is too short!" / "Make it longer!"), and
+  the bridge drawing reopens with every stroke, the same site and frame, and a temporary marker where the
+  player fell. Nothing is taken away. A refresh mid-test restarts the test from the near bank.
+- **§36 Saves:** v1 (side view) and v2 (filled deck) bridges keep their rendering and fixed strip and count as
+  verified. Only new bridges, or one reopened after a fall, use v3. There is no later bridge-edit entry point,
+  so "invalidate on edit" applies to the repair loop only.
+- **§20–21 Doors:** a swept-sector clearance check against character circles: a door waits to close while
+  anyone is in its doorway or swing sector, and reopens if someone steps in; an NPC waits at a spot outside the
+  swing until the door is open enough. The player cannot pass a closed door.
+- **§23 Food:** the free-drawing panel gains an optional guesser; Emi's food passes one that names only food
+  labels ("Pizza?", then "I know! It's pizza!" when confident). Non-food guesses are not shown as food
+  ("Hmm… draw some food!"). Finish stays always ready; the existing debounce and close-cancel apply.
+- **§27 Dialogue:** Emi says "Do you like cherry blossoms?" before the prompt, then "Me too!" after "Yes, I
+  do." The same say-before-ask rule is applied to the other Four Seasons asks whose question was never spoken.
+- **§28–35 Finale:** the existing finale stays (rain after the game, the child's sun wish, the sun drawing,
+  automatic finale). After the sun only "Thank you!" is said; the second line goes. The close picnic is
+  livelier (eating, drinking, laughing, children playing, unsynchronised). One continuous pull-back of about
+  8 s ends on a new postcard panorama with about a third sky and the child's sun in frame (the sun sprite is
+  placed for the finale camera). The sun gently breathes (small scale and glow change every few seconds, no
+  strobing, no bloom) everywhere it shows. Rain clears gradually. Hold 6 s, then the summer question fades in
+  over the live scene.
+- *Rejected:* rigid-body physics for bridge strokes (§37 agrees); a separate recognition system (§23 agrees).
+
+### Slices
+- Wave 1 (parallel worktrees): **bridge** (Part B, §36 bridge saves); **food + dialogue** (§23, §27);
+  **physical fixes** (doors §20–21, basket §22, blanket and floor z-fighting §24–25, seated height §26).
+- Wave 2: **town scenery + arrival** (§2–11), then **finale** (§28–35; its cameras depend on the new grove).
+- Claude: this review, frozen decisions, merges, visual judgment from rendered frames, acceptance, release.
