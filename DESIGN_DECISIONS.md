@@ -2302,3 +2302,11 @@ No clothing store, no autumn. Frozen interface: `src/seasons/summer/api.ts` (`Su
 - Router: (1) **summer story chain** against `SummerWorld` and the interim `summer/world.ts`: stages, phrases,
   migration, Graphic Shop shirts, food question, unit tests and the seasons spec summer steps; (2) **yukata
   designer** UI against `YUKATA_TEMPLATE` / `YukataDesign`. They run in separate worktrees.
+
+### Yukata designer implementation
+
+- Revision starts with the saved cloth and obi colours and one undo group containing the saved strokes.
+  Each new brush gesture or stamp adds one group. Clear removes all decoration after confirmation and keeps both colours.
+- Brush and stamp paths split where they leave the cloth or cross the obi. The preview clips stroke edges to the
+  garment and keeps folds, collar and obi separate from the saved art.
+- The designer uses a native modal and redraws its canvas on changes, with pixel density capped at 2.

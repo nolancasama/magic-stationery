@@ -1069,6 +1069,12 @@ export class SeasonsExpansion {
     else await this.requestWeather(kind, { en: "What weather do you want?", ja: "どんな てんきに したい？" });
   }
 
+  async debugDesignYukata() {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1") return null;
+    const { designYukata } = await import("./summer/yukataDesigner.ts");
+    return designYukata(this.g);
+  }
+
   debugSetStoryStage(id: string, stage: string, data?: Record<string, unknown>) {
     if (this.busy) return;
     this.stories?.debugSetStage(id, stage, data);
