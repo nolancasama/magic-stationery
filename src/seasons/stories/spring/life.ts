@@ -1,4 +1,4 @@
-import type { Object3D } from "three";
+import { CanvasTexture, CylinderGeometry, DoubleSide, Mesh, MeshLambertMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3, type Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
@@ -8,6 +8,8 @@ import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { StoryContext } from "../types.ts";
+import { animate } from "../../../world/tween.ts";
+import { itemPicture } from "../../minigame/pictures.ts";
 import { atLeast, savedStrawberryCount, springStage, type SpringStage } from "./progress.ts";
 import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, sit, walkTo } from "./world.ts";
 
@@ -47,6 +49,10 @@ export class SpringLife {
   private pinReady = false;
   private pinRetry = 0;
   private recoveringPin = false;
+  private readonly picnicBites = new Set<() => void>();
+  private readonly picnicPaint = new Map<string, MeshLambertMaterial>();
+  private picnicQuad?: PlaneGeometry;
+  private picnicCup?: CylinderGeometry;
 
   constructor(private readonly ctx: StoryContext) {
     this.farmer = ctx.resident(FARMER);
@@ -247,6 +253,61 @@ export class SpringLife {
     this.people.forEach((person, index) => this.sitOnBlanket(person, picnic[index]));
   }
 
+  /** A hand-to-mouth bite or sip; reaching changes only the arm, retaining blanket seating. */
+  picnicBite(person: Character, kind: "berry" | "food" | "cup"): () => void {
+    let material = this.picnicPaint.get(kind);
+    if (!material) {
+      if (kind === "cup") material = new MeshLambertMaterial({ color: "#fff4d7" });
+      else {
+        const art = this.ctx.save.creations[kind === "berry" ? "spring-strawberry" : "spring-food"] ?? null;
+        const label = kind === "berry" ? "strawberry" : String(this.ctx.progress.data?.foodLabel ?? "sandwich");
+        const map = new CanvasTexture(itemPicture({ art, label, kind: label, edible: true }));
+        map.colorSpace = SRGBColorSpace;
+        material = new MeshLambertMaterial({ map, alphaTest: 0.2, side: DoubleSide });
+      }
+      this.picnicPaint.set(kind, material);
+    }
+    const geometry = kind === "cup"
+      ? this.picnicCup ??= new CylinderGeometry(0.065, 0.045, 0.13, 10, 1, true)
+      : this.picnicQuad ??= new PlaneGeometry(1, 1);
+    const prop = new Mesh(geometry, material);
+    prop.name = `seasons-picnic-held-${kind}`;
+    if (kind !== "cup") prop.scale.setScalar(kind === "berry" ? 0.16 : 0.24);
+    prop.position.z = 0.035;
+    person.hand.add(prop);
+    const before = person.reachTarget;
+    const start = person.hand.getWorldPosition(new Vector3());
+    const target = new Vector3(), reach = start.clone();
+    const handTurn = new Quaternion(), facing = new Quaternion();
+    person.reachTarget = reach;
+    let active = true;
+    const motion = animate(2.1, (t) => {
+      // Follow head motion, including the ground-seat support during nods and laughter.
+      person.head.updateWorldMatrix(true, false);
+      // Head geometry is centred 0.27 m above its pivot; the smile is 0.085 m below that.
+      target.set(0.04, 0.185, 0.31);
+      person.head.localToWorld(target);
+      const raised = t < 0.28 ? t / 0.28 : t < 0.72 ? 1 : (1 - t) / 0.28;
+      const smooth = raised * raised * (3 - 2 * raised);
+      reach.lerpVectors(start, target, smooth);
+      person.hand.getWorldQuaternion(handTurn);
+      person.head.getWorldQuaternion(facing);
+      prop.quaternion.copy(handTurn.invert().multiply(facing));
+      if (kind === "cup") prop.rotateX(-0.25 * smooth);
+    });
+    const clear = () => {
+      if (!active) return;
+      active = false;
+      motion.cancel();
+      prop.removeFromParent();
+      if (person.reachTarget === reach) person.reachTarget = before;
+      this.picnicBites.delete(clear);
+    };
+    this.picnicBites.add(clear);
+    void motion.then(clear);
+    return clear;
+  }
+
   private sitOnBlanket(person: Character, spot: Seat) {
     person.sitAt(spot.x, spot.z, spot.look.x, spot.look.z, PICNIC_BLANKET_TOP_Y, "ground");
   }
@@ -292,6 +353,10 @@ export class SpringLife {
 
   dispose() {
     this.generation++;
+    for (const clear of this.picnicBites) clear();
+    for (const material of this.picnicPaint.values()) { material.map?.dispose(); material.dispose(); }
+    this.picnicQuad?.dispose();
+    this.picnicCup?.dispose();
     for (const person of this.people) person.stop();
     this.props?.dispose();
   }

@@ -133,6 +133,7 @@ interface SkyCard {
   map: THREE.CanvasTexture;
   material: THREE.SpriteMaterial;
   clouds: Cloud[];
+  sun?: { width: number; height: number; halo: THREE.Sprite; map: THREE.CanvasTexture };
 }
 
 const CLOUDS = [
@@ -161,6 +162,9 @@ export class TownWeather {
   private readonly ambient: AmbientLife;
   private elapsed = 0;
   private weatherAge = WEATHER_TRANSITION;
+  private transitionDuration = WEATHER_TRANSITION;
+  private clearing = false;
+  private finaleSun: { x: number; y: number; z: number; width: number } | null = null;
   private flash = 0;
   private rainMix = 0;
   private snowMix = 0;
@@ -224,7 +228,7 @@ export class TownWeather {
   setTimeOfDay(time: TimeOfDay) {
     if (this.timeOfDay === time) return;
     this.timeOfDay = time;
-    this.updateLook(THREE.MathUtils.smoothstep(this.weatherAge, 0, WEATHER_TRANSITION));
+    this.updateLook(THREE.MathUtils.smoothstep(this.weatherAge, 0, this.transitionDuration));
   }
 
   updateAmbient(dt: number, player: THREE.Vector3) {
@@ -250,8 +254,10 @@ export class TownWeather {
   }
 
   setWeather(kind: Weather, drawings: WeatherDrawings, { immediate = false } = {}) {
+    this.clearing = kind === "sun" && (this.kind === "rain" || this.kind === "lightning" || this.rainMix > 0.01);
+    this.transitionDuration = this.clearing ? 6 : WEATHER_TRANSITION;
     this.kind = kind;
-    this.weatherAge = immediate ? WEATHER_TRANSITION : 0;
+    this.weatherAge = immediate ? this.transitionDuration : 0;
     this.startRain = this.rainMix;
     this.startSnow = this.snowMix;
     this.startWind = this.windMix;
@@ -268,6 +274,12 @@ export class TownWeather {
     if (kind === "rain" || kind === "lightning") this.setPrecipitation("rain", drawings.rain);
     if (kind === "snowflake") this.setPrecipitation("snow", drawings.snowflake);
     if (immediate) this.updateLook(1);
+  }
+
+  /** The cinematic owns this placement until its offer/time-lapse exits. */
+  setFinaleSun(position: Readonly<{ x: number; y: number; z: number }> | null, width = 12) {
+    this.finaleSun = position ? { x: position.x, y: position.y, z: position.z, width } : null;
+    this.updateSun();
   }
 
   setSeasonalTrees(positions: readonly TreePosition[]) {
@@ -300,7 +312,7 @@ export class TownWeather {
   update(dt: number) {
     this.elapsed += dt;
     this.weatherAge += dt;
-    const blend = THREE.MathUtils.smoothstep(this.weatherAge, 0, WEATHER_TRANSITION);
+    const blend = THREE.MathUtils.smoothstep(this.weatherAge, 0, this.transitionDuration);
     this.updateLook(blend, dt);
     const raining = this.kind === "rain" || this.kind === "lightning";
     this.surfaceWetness.value = updateWetness(this.wetness, dt, raining ? this.rainMix : 0);
@@ -310,7 +322,7 @@ export class TownWeather {
     windClock.value = this.elapsed;
     windLevel.value = this.windMix;
     if (this.rain) {
-      this.rain.field.setRate(raining ? 1180 * this.rainMix : 0);
+      this.rain.field.setRate(1180 * this.rainMix);
       this.rain.field.setWind(this.windMix);
       this.rain.field.object.material.opacity = this.rainMix * 0.84;
       this.rain.field.update(dt);
@@ -344,7 +356,10 @@ export class TownWeather {
       lit: litUniform.value,
       wind: this.windMix,
       seasonalParticles: this.seasonal?.count ?? 0,
-      transition: clamp01(this.weatherAge / WEATHER_TRANSITION),
+      transition: clamp01(this.weatherAge / this.transitionDuration),
+      finaleSun: this.finaleSun !== null,
+      finaleSunPlacement: this.finaleSun ? { ...this.finaleSun } : null,
+      clearing: this.clearing && this.weatherAge < this.transitionDuration,
       flash: this.flash,
       rainbowVisible: (rainbow?.material.opacity ?? 0) > 0.04,
     };
@@ -392,7 +407,34 @@ export class TownWeather {
       card.material.opacity = id === "lightning" ? alpha * this.flash : alpha;
       if (id === "cloud") card.material.color.copy(this.cloudTint);
       this.moveClouds(card.clouds, card.material.opacity, id === "cloud" || id === "wind");
+      if (id === "cloud" && this.clearing) {
+        for (let i = 0; i < card.clouds.length; i++) {
+          const cloud = card.clouds[i];
+          cloud.sprite.position.x += (cloud.x < 0 ? -1 : 1) * 16 * blend;
+        }
+      }
     }
+    this.updateSun();
+  }
+
+  private updateSun() {
+    const card = this.card.get("sun");
+    if (!card?.sun) return;
+    const sprite = card.clouds[0].sprite;
+    const placement = this.finaleSun;
+    const width = placement?.width ?? card.sun.width;
+    const height = width * card.sun.height / card.sun.width;
+    // A slow phase modulation varies the breathing without timers or frame allocations.
+    const phase = this.elapsed * 1.25 + 0.18 * Math.sin(this.elapsed * 0.27);
+    const breath = Math.sin(phase);
+    const scale = 1 + breath * 0.03;
+    sprite.position.set(placement?.x ?? -37, placement?.y ?? 27, placement?.z ?? -100);
+    sprite.scale.set(width * scale, height * scale, 1);
+    const halo = card.sun.halo;
+    halo.position.copy(sprite.position);
+    halo.scale.set(width * (1.65 + breath * 0.04), height * (1.65 + breath * 0.04), 1);
+    halo.material.opacity = card.material.opacity * (0.20 + breath * 0.055);
+    halo.visible = sprite.visible;
   }
 
   private moveClouds(clouds: Cloud[], opacity: number, drift = true) {
@@ -430,10 +472,36 @@ export class TownWeather {
       this.sky.add(sprite);
       return { sprite, x };
     });
-    this.card.set(id, { art, map, material, clouds });
+    const card: SkyCard = { art, map, material, clouds };
+    if (id === "sun") {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      const context = canvas.getContext("2d")!;
+      const glow = context.createRadialGradient(32, 32, 3, 32, 32, 32);
+      glow.addColorStop(0, "rgba(255,217,113,0.8)");
+      glow.addColorStop(0.4, "rgba(255,213,111,0.45)");
+      glow.addColorStop(1, "rgba(255,224,151,0)");
+      context.fillStyle = glow;
+      context.fillRect(0, 0, 64, 64);
+      const haloMap = canvasTexture(canvas);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloMap, transparent: true,
+        opacity: 0, depthWrite: false, fog: false }));
+      halo.name = "seasons-weather-sun-halo";
+      halo.renderOrder = -5;
+      halo.visible = false;
+      this.sky.add(halo);
+      card.sun = { width: clouds[0].sprite.scale.x, height: clouds[0].sprite.scale.y, halo, map: haloMap };
+    }
+    this.card.set(id, card);
+    if (id === "sun") this.updateSun();
   }
 
   private disposeCard(id: SkyDrawing, card: SkyCard) {
+    if (card.sun) {
+      card.sun.halo.removeFromParent();
+      card.sun.halo.material.dispose();
+      card.sun.map.dispose();
+    }
     for (const { sprite } of card.clouds) sprite.removeFromParent();
     card.material.dispose();
     card.map.dispose();

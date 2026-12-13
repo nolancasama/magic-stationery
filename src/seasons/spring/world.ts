@@ -26,7 +26,7 @@ import { RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
-const FINALE_PANORAMA: View = { pos: v(-11, 15.5, 9), look: v(3, 0.5, -12) };
+const FINALE_PANORAMA: View = { pos: v(0, 23, 60), look: v(0, 9, -12) };
 const seat = (x: number, z: number, lx: number, lz: number): Seat => ({ x, z, look: { x: lx, z: lz } });
 
 /** What the town gives the spring scenery. */
@@ -243,10 +243,9 @@ export class SpringScenery implements SpringWorld {
     return {
       orbit,
       pull: (t) => {
-        const k = t * t * (3 - 2 * t), lift = t * t;
-        pos.lerpVectors(from.pos, final.pos, k);
-        pos.y = from.pos.y + (final.pos.y - from.pos.y) * lift;
-        look.lerpVectors(from.look, final.look, k);
+        // The scene controller supplies the single easing curve for the entire move.
+        pos.lerpVectors(from.pos, final.pos, t);
+        look.lerpVectors(from.look, final.look, t);
         return { pos: pos.clone(), look: look.clone() };
       }
     };

@@ -83,25 +83,35 @@ function picnicLife(ctx: StoryContext, life: SpringLife, play: boolean) {
   const spots = ctx.town.spring.spots();
   const performers = life.people.map((person, index) => ({
     person, next: 0.35 + 0.6 * index + Math.random(), gesture: index,
-    play: play && index < 2 && spots.picnicPlay.length > 0, step: index, walking: false
+    play: play && index === 1 && spots.picnicPlay.length > 0, step: index, walking: false,
+    finishBite: undefined as (() => void) | undefined
   }));
   const motion = animate(86400, (_t, dt) => {
     for (const actor of performers) {
       actor.next -= dt;
       if (actor.next > 0) continue;
-      actor.next = 1.5 + Math.random() * 2.7;
-      if (actor.play && !actor.walking) {
+      actor.next = 2.4 + Math.random() * 2.7;
+      const action = actor.gesture++ % 7;
+      if (actor.play && !actor.walking && action % 3 === 0) {
         const spot = spots.picnicPlay[actor.step++ % spots.picnicPlay.length];
         actor.walking = true;
         void walkTo(actor.person, spot).finally(() => { actor.walking = false; });
       } else if (!actor.walking) {
-        actor.person.emote(gestures[actor.gesture++ % gestures.length], 0.95);
+        actor.finishBite?.();
+        actor.finishBite = undefined;
+        if (action < 3) {
+          actor.finishBite = life.picnicBite(actor.person, action === 0 ? "berry" : action === 1 ? "food" : "cup");
+        } else actor.person.emote(gestures[(action + actor.step) % gestures.length], 1.4);
       }
     }
   });
   return () => {
     motion.cancel();
-    for (const actor of performers) if (actor.walking) actor.person.stop();
+    for (const actor of performers) {
+      actor.finishBite?.();
+      if (actor.walking) actor.person.stop();
+    }
+    life.sitForPicnic();
   };
 }
 
@@ -205,7 +215,7 @@ async function timeLapse(ctx: StoryContext, life: SpringLife, arrive: () => Prom
 
 function finishSpring(ctx: StoryContext, data: Record<string, unknown>) {
   ctx.save.calendarUnlocked = true;
-  ctx.setStage("complete", { ...ctx.progress.data, ...data, springCompleted: true });
+  ctx.setStage("complete", { ...ctx.progress.data, ...data, springCompleted: true, finaleBeat: "complete" });
   ctx.complete();
 }
 
@@ -241,6 +251,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         while (!await ctx.requestWeather("sun", request)) {
           // Reopen a cancelled drawing without leaving the compulsory finale or moving the camera.
         }
+        ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
         ctx.setWeather("sun");
         checkpoint(ctx, { sunshine: true });
         life.cover(false);
@@ -248,16 +259,20 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         life.sitForPicnic();
         ren.emote("cheer");
         await ctx.say(child, "Thank you!", "ありがとう！");
-        await ctx.say(child, "Let's have a picnic!", "ピクニックを しよう！");
       }
+      ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
       camera.set(views.pull(0));
-      const stop = ui.picnicLife(ctx, life, false);
+      camera.clean(true);
+      const stop = ui.picnicLife(ctx, life, true);
       let yes: boolean;
       try {
+        checkpoint(ctx, { finaleBeat: "close" });
         await wait(3);
-        camera.clean(true);
-        await cameraPath(camera, views.pull, 5);
+        checkpoint(ctx, { finaleBeat: "pull" });
+        await cameraPath(camera, views.pull, 8);
+        checkpoint(ctx, { finaleBeat: "hold" });
         await wait(6);
+        checkpoint(ctx, { finaleBeat: "offer" });
         yes = await ui.offerSummer(ctx.g.ui, (accepted) => {
           if (accepted) {
             ctx.save.calendarUnlocked = true;
@@ -267,13 +282,15 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
       } finally { stop(); }
       if (!yes) return;
     } else {
+      ctx.town.weather.setFinaleSun({ x: -32, y: 31, z: -100 }, 12);
       camera.set(views.pull(1), true);
       camera.clean(true);
     }
+    checkpoint(ctx, { finaleBeat: "time-lapse" });
     await ui.timeLapse(ctx, life, async () => {
       await ctx.g.seasons?.arriveInAugust(() => finishSpring(ctx, { augustArrived: true }));
     });
-  });
+  }).finally(() => { ctx.town.weather.setFinaleSun(null); });
   if (ctx.progress.data?.augustArrived) {
     ctx.g.hud.say("Summer stories are coming soon!", "なつの おはなしは もうすぐだよ！", 3200);
   }
