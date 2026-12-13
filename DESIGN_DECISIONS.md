@@ -2420,3 +2420,38 @@ Four Seasons stays debug-only; no summer story; `ms.seasons.v1` saves keep worki
   support grid, route-only opening and corridor width are unchanged. Unit regressions cover solid and bent
   diagonal drawings, both crossing directions, the farm-side step-aside position, Haru's return to the farm,
   resident arrivals and walks to lots, unsupported-water blocking, and Emi's actual story marker.
+
+## 2026-12-13 — Plan review: resident arrival fix, eating game, sky and the seasonal time-lapse (fs8)
+The user's plan in eight parts (A–H). It was accepted with changes, and Claude built it directly ("no router, do it yourself").
+- **A. Arrival of Emi and Ren (accepted, root cause found):** after a verified bridge, the crossing path called
+  `arrivals()` outside `engine.run`. The final walk to the plots was not locked and the stage was still
+  `arrivals` with Haru's star showing, so a tap re-ran the whole sequence. `unloadSpringResidents` then hid the residents and drove
+  the bus in again. Fix: one idempotent `residentArrival(ctx, life, camera?)`. A WeakMap holds its in-flight promise and
+  concurrent callers join it. It runs inside the caller's scene or its own, so input stays locked to the end. Checkpoints
+  `arrivalBus` → `arrivalAdmired` → `residentsArrived` make a reload resume without a second bus or repeated
+  lines. A stale stage is never advanced. Rejected: a global "busy" flag in the engine, which would hide the
+  bug for other stories instead of making this sequence idempotent. Harness trust: `preset=crossing dups=tap`
+  reproduced the bug on the old code (2 unloads, lines twice) and passes on the new code.
+- **B. Eating game (accepted, numbers chosen):** `EatingRound` replaces the precomputed flight plan.
+  - Pace runs from 1× to 3×. Each food eaten adds 8%. A toy cuts 28% and resets the combo. The pace eases at 3/s, so objects already on screen speed up too.
+  - The spawn interval is interpolated: 1.2 s at 1×, 0.8 s at 1.5×, 0.5 s at 2×, 0.36 s at 3×.
+  - There are 5 lanes. The round opens with 3 foods and the first toy appears at 4.5 s. Toys are 28–42% of spawns, at most 2 in a row, and kept a reachable gap apart.
+  - Mistake reactions depend on the object (`mistakeMood`): bike chatter, car beep, pencil spat out, toy surprise, dizzy. The toy is spat out as a sprite.
+  - Also: combo chewing, "+N", "Combo ×N!", "Faster!"/"Slower" and a speed gauge.
+  - Round length, hearts, best score, replay and the "spring completes regardless" rule are unchanged.
+  - Rejected: a toy lowering the score (the pace cut and the combo reset already penalise it, and the game must stay gentle).
+- **C. Sun, clouds, baskets (accepted):**
+  - The player's sun breathes with a swell every ~3.4–5.6 s, and sunlight rises 6% with it. This also runs behind the finale and its overlay.
+  - Clouds drift without wrap jumps: the shader wraps them over ±170 with edge fades. More far and high clouds were added.
+  - The baskets' open-ended cylinder (the real cause of the see-through base) is replaced by a shared `wickerBasket` closed lathe with bevelled edges, so the normals are right. A unit test checks winding and normals, and a mirrored-winding test fails as it should. Strawberries sit on the floor inside.
+  - Rejected: `DoubleSide`, which would hide the missing base rather than add one.
+- **D–G. Time-lapse (accepted, modified):**
+  - Three full days in 20 s. More cycles were rejected: at three, each frame's light changes by less than 3%, so nothing flashes. Days are blended `CLOCK_KEYS` (`BlendedTimeOfDay`).
+  - The sun follows `skyArc` (east → west); the moon rises at night. Clouds run at 22× pace and ease back after.
+  - The clock starts where the finale sun is and ends at its home position, so nothing jumps.
+  - Residents move in stop-motion snapshots every 0.3–0.6 s at checked random spots (nav-valid and 1 m apart). At night the residents are indoors with lit windows; Haru is hidden.
+  - Sakura green over the first 85%, and the calendar is linear. "August · Summer / 8月 · 夏" is held after the arrival.
+  - Kept: the controller is cinematic-only (the existing `cinematic()` lock). The month is saved. No summer missions.
+  - Not done: a summer ambient sound system (none exists to switch to). Strawberry crops switch at the season change rather than fading.
+- **H.** Evidence: `spring-shots.mjs` presets `crossing` (with `dups=tap`) and `baskets`, plus lapse beats in `finale`.
+  Chromebook frame cost was not measured.

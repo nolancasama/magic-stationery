@@ -8,12 +8,13 @@ import { treeColourFits } from "../../tree.ts";
 import { FARMER_START } from "../../layout.ts";
 import { nextHouse } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
-import type { Story, StoryContext } from "../types.ts";
+import type { View } from "../../../world/areas/room.ts";
+import type { SceneCamera, Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
 import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
+import { foodForSpring, fraction, moveTo, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
 const emi = `guest:${EMI}` as const;
@@ -166,28 +167,71 @@ function updateBridgeStage(ctx: StoryContext) {
         if (!await walkTo(person, world.spots().farmField)) return;
       } finally { person.holdPosition = held; }
       advance(ctx, "bridge");
+      // Same lock: the bus comes straight after Haru's crossing, with no unlocked moment in between.
+      await residentArrival(ctx, runtimes.get(ctx)!, camera);
     });
-    if (springStage(ctx.progress) === "arrivals") await arrivals(ctx, runtimes.get(ctx)!);
   })().finally(() => bridgeHandling.delete(ctx));
 }
 
-async function arrivals(ctx: StoryContext, life: SpringLife) {
+const arrivalRuns = new WeakMap<StoryContext, Promise<void>>();
+
+/**
+ * The one entry point to Emi and Ren's arrival (2026-12-13 fs8, DESIGN_DECISIONS "Plan review: resident arrival
+ * fix…"). Before this, the bridge test called the sequence outside the engine's interaction, and the last walk to
+ * the plots ran unlocked while the stage was still "arrivals": Haru kept his star, and a tap replayed the bus.
+ * Now a call while it runs joins the running sequence; a call at any other stage does nothing; and the whole
+ * sequence holds one input lock (the caller's scene when given, else its own) up to the stage change.
+ */
+export function residentArrival(ctx: StoryContext, life: SpringLife, camera?: SceneCamera): Promise<void> {
+  if (springStage(ctx.progress) !== "arrivals") return Promise.resolve();
+  const running = arrivalRuns.get(ctx);
+  if (running) return running;
+  const run = (camera ? playArrival(ctx, life, camera) : ctx.scene((own) => playArrival(ctx, life, own)))
+    .finally(() => arrivalRuns.delete(ctx));
+  arrivalRuns.set(ctx, run);
+  return run;
+}
+
+async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCamera) {
   const world = ctx.town.spring;
   const spots = world.spots();
-  await ctx.cinematic([world.views.panorama], 0, async () => {
+  const done = (key: string) => ctx.progress.data?.[key] === true;
+  const settle = async (view: View) => { camera.set(view); await wait(1.3); }; // timed-mechanic: camera smoothing
+  // The bridge request is done; no stale objective over the arrival (the town restores it after the lock).
+  ctx.g.objective(null);
+  if (!done("arrivalBus")) {
+    await settle(world.views.panorama);
     await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals);
-  });
-  await ctx.cinematic([world.views.river], 0, async () => {
-    await life.walk(life.residents, spots.riverbank);
+    checkpoint(ctx, { arrivalBus: true });
+  } else {
+    // Resumed after a reload mid-arrival: the bus has been; the residents wait at the stop, once.
+    life.residents.forEach((person, index) => {
+      if (person.root.visible) return;
+      const spot = spots.arrivals[index];
+      if (spot) moveTo(person, spot);
+      person.root.visible = true;
+    });
+  }
+  if (springStage(ctx.progress) !== "arrivals") return;
+  await settle(world.views.river);
+  await life.walk(life.residents, spots.riverbank);
+  if (!done("arrivalAdmired")) {
     await ctx.say(emi, "It's beautiful!", "きれいだね！");
     await ctx.say(ren, "I like this river.", "この かわが すきだな。");
     await ctx.say(emi, "I want to live here!", "ここに すみたいな！");
-  });
+    checkpoint(ctx, { arrivalAdmired: true });
+  }
+  ctx.g.dialogue.hide();
+  camera.set(world.views.panorama);
   await Promise.all(life.residents.map((person, index) => {
     const { approach } = ctx.town.lots.slots[index];
     return walkTo(person, { x: approach.x - 0.94, z: approach.z + 0.42 });
   }));
+  // An outdated call must never move the story on twice.
+  if (springStage(ctx.progress) !== "arrivals") return;
+  checkpoint(ctx, { residentsArrived: true });
   advance(ctx, "arrivals");
+  await wait(0.8);
 }
 
 async function sakura(ctx: StoryContext) {
@@ -395,10 +439,9 @@ export const spring: Story = {
       case "river": await river(ctx); break;
       case "bridge":
         await bridge(ctx);
-        if (springStage(ctx.progress) !== "arrivals") break;
-        await arrivals(ctx, life);
+        await residentArrival(ctx, life);
         break;
-      case "arrivals": await arrivals(ctx, life); break;
+      case "arrivals": await residentArrival(ctx, life); break;
       case "gather":
         await ctx.cinematic([ctx.town.spring.views.grove], 0.7, () => life.gather());
         advance(ctx, "gather");

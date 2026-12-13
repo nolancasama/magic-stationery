@@ -8,7 +8,7 @@ import { Puddles } from "./gen/puddles.ts";
 import type { Season } from "./gen/season.ts";
 import { getSky, type TownSky } from "./gen/sky.ts";
 import { SnowCover, snowUniform, updateWetness } from "./gen/snowCover.ts";
-import { litUniform, type TimeOfDay } from "./gen/timeOfDay.ts";
+import { arcProgress, BlendedTimeOfDay, DAY_CLOCK, litUniform, type TimeOfDay } from "./gen/timeOfDay.ts";
 import type { Weather } from "./save.ts";
 
 const WEATHER_TRANSITION = 2.6;
@@ -141,6 +141,81 @@ const CLOUDS = [
 ] as const;
 
 const clamp01 = (n: number) => THREE.MathUtils.clamp(n, 0, 1);
+/** The sun's resting place in the sky when no cinematic owns it. */
+const SUN_HOME = { x: -37, y: 27, z: -100 } as const;
+
+/**
+ * The sky arc for the sun and moon (2026-12-13 fs8): rising left, setting right behind the far hills, as seen from
+ * the town panorama. SUN_HOME lies on it, so the lapse can end where the ordinary sun rests.
+ */
+export function skyArc(s: number, z = -100) {
+  return { x: -95 + 190 * s, y: 2 + 30 * Math.sin(Math.PI * s), z };
+}
+
+function glowCanvas(size: number, draw: (g: CanvasRenderingContext2D, r: number) => void) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  draw(g, size / 2);
+  return canvasTexture(canvas);
+}
+
+/** Soft sun rays around the child's sun: warm spokes fading outward (one small texture, rotated as a sprite). */
+function raysTexture() {
+  return glowCanvas(128, (g, r) => {
+    g.translate(r, r);
+    for (let i = 0; i < 12; i++) {
+      g.rotate(Math.PI / 6);
+      const ray = g.createLinearGradient(0, 0, r, 0);
+      ray.addColorStop(0.3, "rgba(255,214,110,0.55)");
+      ray.addColorStop(1, "rgba(255,226,150,0)");
+      g.fillStyle = ray;
+      g.beginPath();
+      g.moveTo(r * 0.25, -r * 0.07);
+      g.lineTo(r, 0);
+      g.lineTo(r * 0.25, r * 0.07);
+      g.fill();
+    }
+  });
+}
+
+/** A simple premade moon for the time-lapse nights: pale crescent with a cool glow (no drawing activity). */
+function moonTexture() {
+  return glowCanvas(128, (g, r) => {
+    const glow = g.createRadialGradient(r, r, r * 0.3, r, r, r);
+    glow.addColorStop(0, "rgba(214,228,255,0.55)");
+    glow.addColorStop(1, "rgba(214,228,255,0)");
+    g.fillStyle = glow;
+    g.fillRect(0, 0, r * 2, r * 2);
+    const disc = document.createElement("canvas");
+    disc.width = disc.height = r * 2;
+    const d = disc.getContext("2d")!;
+    d.fillStyle = "#fff6d6";
+    d.beginPath();
+    d.arc(r, r, r * 0.42, 0, Math.PI * 2);
+    d.fill();
+    d.globalCompositeOperation = "destination-out";
+    d.beginPath();
+    d.arc(r + r * 0.22, r - r * 0.1, r * 0.36, 0, Math.PI * 2);
+    d.fill();
+    g.drawImage(disc, 0, 0);
+  });
+}
+
+/** A plain sun for the lapse when the child never drew one. */
+function fallbackSunTexture() {
+  return glowCanvas(128, (g, r) => {
+    const glow = g.createRadialGradient(r, r, r * 0.3, r, r, r);
+    glow.addColorStop(0, "rgba(255,213,111,0.6)");
+    glow.addColorStop(1, "rgba(255,224,151,0)");
+    g.fillStyle = glow;
+    g.fillRect(0, 0, r * 2, r * 2);
+    g.fillStyle = "#ffcf3f";
+    g.beginPath();
+    g.arc(r, r, r * 0.4, 0, Math.PI * 2);
+    g.fill();
+  });
+}
 const WHITE = new THREE.Color("#ffffff");
 const STORM_CLOUD = new THREE.Color("#718298");
 
@@ -165,6 +240,19 @@ export class TownWeather {
   private transitionDuration = WEATHER_TRANSITION;
   private clearing = false;
   private finaleSun: { x: number; y: number; z: number; width: number } | null = null;
+  /** The time-lapse's day clock (see DAY_CLOCK), or null for the ordinary fixed time of day. */
+  private dayClock: number | null = null;
+  private lapseAge = 0;
+  private readonly lapseFrom = new THREE.Vector3();
+  private readonly blended = new BlendedTimeOfDay();
+  private readonly sunAt = new THREE.Vector3(SUN_HOME.x, SUN_HOME.y, SUN_HOME.z);
+  private sunPlaced = false;
+  private sunSeen = false;
+  private pulseClock = 0;
+  private sunPulse = 0;
+  private sunRays?: { sprite: THREE.Sprite; map: THREE.Texture };
+  private lapseBodies?: { sun: THREE.Sprite; moon: THREE.Sprite; maps: THREE.Texture[] };
+  private moonShown = false;
   private flash = 0;
   private rainMix = 0;
   private snowMix = 0;
@@ -282,6 +370,35 @@ export class TownWeather {
     this.updateSun();
   }
 
+  /**
+   * The seasonal time-lapse's day clock (2026-12-13 fs8): sky colours, light, lit windows, the sun's arc and the
+   * moon follow it, and the clouds race. Null hands the sky back to the fixed time of day; the sun then eases home.
+   */
+  setDayClock(clock: number | null) {
+    if (clock !== null && this.dayClock === null) {
+      this.lapseAge = 0;
+      this.lapseFrom.copy(this.sunAt);
+      this.ensureLapseBodies();
+    }
+    this.dayClock = clock;
+    this.background?.setCloudPace(clock === null ? 1 : 22);
+  }
+
+  private ensureLapseBodies() {
+    if (this.lapseBodies) return;
+    const sprite = (map: THREE.Texture, name: string, order: number) => {
+      const body = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false }));
+      body.name = name;
+      body.renderOrder = order;
+      body.visible = false;
+      this.sky.add(body);
+      return body;
+    };
+    const sunMap = fallbackSunTexture(), moonMap = moonTexture();
+    this.lapseBodies = { sun: sprite(sunMap, "seasons-lapse-sun", -4), moon: sprite(moonMap, "seasons-lapse-moon", -4),
+      maps: [sunMap, moonMap] };
+  }
+
   setSeasonalTrees(positions: readonly TreePosition[]) {
     this.trees = positions;
     this.syncSeasonalField();
@@ -312,6 +429,8 @@ export class TownWeather {
   update(dt: number) {
     this.elapsed += dt;
     this.weatherAge += dt;
+    if (this.dayClock !== null) this.lapseAge += dt;
+    this.pulseClock += dt;
     const blend = THREE.MathUtils.smoothstep(this.weatherAge, 0, this.transitionDuration);
     this.updateLook(blend, dt);
     const raining = this.kind === "rain" || this.kind === "lightning";
@@ -359,6 +478,12 @@ export class TownWeather {
       transition: clamp01(this.weatherAge / this.transitionDuration),
       finaleSun: this.finaleSun !== null,
       finaleSunPlacement: this.finaleSun ? { ...this.finaleSun } : null,
+      dayClock: this.dayClock,
+      sunAt: { x: this.sunAt.x, y: this.sunAt.y, z: this.sunAt.z },
+      sunPulse: this.sunPulse,
+      moonVisible: this.moonShown,
+      cloudPace: this.background?.cloudSpeed ?? 1,
+      cloudDrift: this.background?.cloudDrift ?? 0,
       clearing: this.clearing && this.weatherAge < this.transitionDuration,
       flash: this.flash,
       rainbowVisible: (rainbow?.material.opacity ?? 0) > 0.04,
@@ -366,6 +491,8 @@ export class TownWeather {
   }
 
   dispose() {
+    for (const body of [this.lapseBodies?.sun, this.lapseBodies?.moon, this.sunRays?.sprite]) body?.material.dispose();
+    for (const map of [...this.lapseBodies?.maps ?? [], this.sunRays?.map]) map?.dispose();
     this.mountainSnow?.dispose();
     for (const [id, card] of this.card) this.disposeCard(id, card);
     for (const effect of [this.rain, this.snow]) {
@@ -397,12 +524,16 @@ export class TownWeather {
     const customCloud = this.card.has("cloud") && (this.kind === "cloud" || raining || this.kind === "snowflake");
     const defaultAlpha = customCloud ? 0.34 : this.kind === "sun" || this.kind === "rainbow" ? 0.48 : 0.98;
     this.cloudAlpha.current = THREE.MathUtils.lerp(this.cloudAlpha.previous, defaultAlpha, blend);
+    const lapse = this.dayClock !== null;
     this.background?.update({ season: this.season, darkness: this.darkness, rain: this.rainMix, snow: this.snowMix,
-      wind: this.windMix, dt, flash: this.flash, cloudOpacity: this.cloudAlpha.current, timeOfDay: this.timeOfDay,
+      wind: this.windMix, dt, flash: this.flash, cloudOpacity: this.cloudAlpha.current,
+      timeOfDay: lapse ? this.blended.at(this.dayClock!) : this.timeOfDay,
       sun: this.sunlight, hemisphere: this.hemi, fog: this.fog });
 
     for (const [id, card] of this.card) {
-      const target = id === "cloud" ? Number(customCloud) : id === this.kind && (id !== "sun" || this.timeOfDay !== "night") ? 1 : 0;
+      // In the lapse the sun card stays on; its arc decides when it is above the horizon.
+      const target = id === "cloud" ? Number(customCloud)
+        : id === this.kind && (id !== "sun" || lapse || this.timeOfDay !== "night") ? 1 : 0;
       const alpha = THREE.MathUtils.lerp(this.startAlpha.get(id) ?? 0, target, blend);
       card.material.opacity = id === "lightning" ? alpha * this.flash : alpha;
       if (id === "cloud") card.material.color.copy(this.cloudTint);
@@ -414,27 +545,99 @@ export class TownWeather {
         }
       }
     }
-    this.updateSun();
+    this.updateSun(dt);
   }
 
-  private updateSun() {
+  /**
+   * The living sun (2026-12-13 fs8): a gentle breath, plus a warm pulse every 3–6 s (quick swell, slow fade) that
+   * swells the halo and rays and lifts the sunlight a little. No flashing, no post-processing; the drawing keeps
+   * its shape (at most about 5 % larger).
+   */
+  private pulse() {
+    // Pulses at a slowly varying spacing: the clock is warped, so the gaps run from about 3.4 s to 5.6 s.
+    const warped = this.pulseClock / 4.5 + 0.12 * Math.sin(this.pulseClock * 0.21);
+    const local = (warped % 1) * 4.5;
+    const swell = local < 0.7 ? THREE.MathUtils.smoothstep(local, 0, 0.7) : Math.exp(-(local - 0.7) / 1.1);
+    const breath = Math.sin(this.elapsed * 1.1 + 0.18 * Math.sin(this.elapsed * 0.27));
+    return { swell, breath };
+  }
+
+  private updateSun(dt = 0) {
     const card = this.card.get("sun");
-    if (!card?.sun) return;
-    const sprite = card.clouds[0].sprite;
-    const placement = this.finaleSun;
-    const width = placement?.width ?? card.sun.width;
-    const height = width * card.sun.height / card.sun.width;
-    // A slow phase modulation varies the breathing without timers or frame allocations.
-    const phase = this.elapsed * 1.25 + 0.18 * Math.sin(this.elapsed * 0.27);
-    const breath = Math.sin(phase);
-    const scale = 1 + breath * 0.03;
-    sprite.position.set(placement?.x ?? -37, placement?.y ?? 27, placement?.z ?? -100);
-    sprite.scale.set(width * scale, height * scale, 1);
-    const halo = card.sun.halo;
-    halo.position.copy(sprite.position);
-    halo.scale.set(width * (1.65 + breath * 0.04), height * (1.65 + breath * 0.04), 1);
-    halo.material.opacity = card.material.opacity * (0.20 + breath * 0.055);
-    halo.visible = sprite.visible;
+    const clock = this.dayClock;
+    const bodies = this.lapseBodies;
+    // Where the sun belongs, and how far above the horizon (fades at rise and set; the hills hide the rest).
+    let above = 1;
+    const target = this.finaleSun ?? SUN_HOME;
+    if (clock !== null) {
+      const s = arcProgress(clock, DAY_CLOCK.sunrise, DAY_CLOCK.sunset);
+      const arc = skyArc(s ?? 1);
+      above = s === null ? 0 : clamp01(s / 0.05) * clamp01((1 - s) / 0.05);
+      // Glide from wherever the sun was onto the arc over the first second, then follow it exactly.
+      const k = THREE.MathUtils.smoothstep(this.lapseAge, 0, 1.2);
+      this.sunAt.set(arc.x, arc.y, arc.z).sub(this.lapseFrom).multiplyScalar(k).add(this.lapseFrom);
+    } else if (this.sunPlaced && this.sunSeen && dt > 0) {
+      // A visible sun glides to a new place (after the lapse, or when the finale takes it); a hidden one snaps.
+      this.sunAt.lerp(this.lapseFrom.set(target.x, target.y, target.z), 1 - Math.exp(-2.2 * dt));
+    } else this.sunAt.set(target.x, target.y, target.z);
+    this.sunPlaced = true;
+    const { swell, breath } = this.pulse();
+    this.sunPulse = swell;
+    let shown = false;
+    if (card?.sun) {
+      const sprite = card.clouds[0].sprite;
+      const width = this.finaleSun?.width ?? card.sun.width;
+      const height = width * card.sun.height / card.sun.width;
+      const scale = 1 + breath * 0.018 + swell * 0.045;
+      card.material.opacity *= above;
+      sprite.visible = card.material.opacity > 0.005;
+      sprite.position.copy(this.sunAt);
+      sprite.scale.set(width * scale, height * scale, 1);
+      const halo = card.sun.halo;
+      halo.position.copy(this.sunAt);
+      const glow = 1.65 + breath * 0.04 + swell * 0.32;
+      halo.scale.set(width * glow, height * glow, 1);
+      halo.material.opacity = card.material.opacity * (0.2 + breath * 0.04 + swell * 0.2);
+      halo.visible = sprite.visible;
+      if (!this.sunRays) {
+        const map = raysTexture();
+        const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, fog: false }));
+        rays.name = "seasons-weather-sun-rays";
+        rays.renderOrder = -6;
+        this.sky.add(rays);
+        this.sunRays = { sprite: rays, map };
+      }
+      const rays = this.sunRays.sprite;
+      rays.visible = sprite.visible;
+      rays.position.copy(this.sunAt);
+      const reach = Math.max(width, height) * (2.05 + swell * 0.3);
+      rays.scale.set(reach, reach, 1);
+      rays.material.rotation = this.elapsed * 0.05;
+      rays.material.opacity = card.material.opacity * (0.12 + swell * 0.2);
+      shown = sprite.visible;
+    } else if (this.sunRays) this.sunRays.sprite.visible = false;
+    if (bodies) {
+      // The plain sun only stands in during the lapse when the child never drew one.
+      bodies.sun.visible = clock !== null && !card?.sun && above > 0.005;
+      if (bodies.sun.visible) {
+        bodies.sun.position.copy(this.sunAt);
+        bodies.sun.scale.set(16, 16, 1);
+        bodies.sun.material.opacity = above;
+        shown = true;
+      }
+      const m = clock === null ? null : arcProgress(clock, DAY_CLOCK.moonrise, DAY_CLOCK.moonset);
+      this.moonShown = m !== null;
+      bodies.moon.visible = this.moonShown;
+      if (m !== null) {
+        const at = skyArc(m, -104);
+        bodies.moon.position.set(at.x, at.y, at.z);
+        bodies.moon.scale.set(13, 13, 1);
+        bodies.moon.material.opacity = clamp01(m / 0.06) * clamp01((1 - m) / 0.06);
+      }
+    }
+    this.sunSeen = shown;
+    // A little warmth reaches the town with each pulse (frame updates only, so it never compounds).
+    if (shown && dt > 0) this.sunlight.intensity *= 1 + 0.06 * swell * above;
   }
 
   private moveClouds(clouds: Cloud[], opacity: number, drift = true) {

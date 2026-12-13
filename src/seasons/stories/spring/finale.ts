@@ -7,7 +7,9 @@ import type { XZ } from "../../spring/api.ts";
 import type { SceneCamera, StoryContext } from "../types.ts";
 import { REN, type SpringLife } from "./life.ts";
 import { checkpoint } from "./progress.ts";
-import { reachableSpot, routeReaches, walkTo } from "./world.ts";
+import { BlendedTimeOfDay } from "../../gen/timeOfDay.ts";
+import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
+import { reachableSpot, sit, walkTo } from "./world.ts";
 
 const child = `guest:${REN}` as const;
 const gestures: Pose[] = ["laugh", "nod", "point", "cheer", "talk", "wave"];
@@ -117,58 +119,191 @@ function picnicLife(ctx: StoryContext, life: SpringLife, play: boolean) {
   };
 }
 
-/** A small cast walks the scripted routes in stepped poses while the saved month stays put. */
-function lapseActors(ctx: StoryContext, life: SpringLife) {
+/**
+ * The seasonal time-lapse (2026-12-13 fs8, DESIGN_DECISIONS "Plan review: resident arrival fix, eating game…"):
+ * three compressed days in LAPSE_SECONDS. The day clock starts where the finale's sun stands (mid-morning, x −32)
+ * and ends three days on where the ordinary sun rests (x −37), both in plain daytime, so the sky hands back to the
+ * ordinary day with nothing jumping.
+ */
+export const LAPSE_SECONDS = 20;
+export const LAPSE_CLOCK = { start: 0.4056, end: 3.391 } as const;
+/** Seconds between one resident's snapshots (stop-motion), drawn per snapshot. */
+export const SNAPSHOT_SECONDS = [0.3, 0.6] as const;
+
+/** Lapse progress with a gentle start and a slower settle into August (trapezoid speed, `a`/`b` ramp shares). */
+export function lapseProgress(t: number, a = 0.06, b = 0.16) {
+  const x = Math.max(0, Math.min(1, t));
+  const total = 1 - a / 2 - b / 2;
+  const done = x < a ? x * x / (2 * a) : x <= 1 - b ? a / 2 + (x - a) : total - (1 - x) * (1 - x) / (2 * b);
+  return done / total;
+}
+
+export function lapseClock(t: number) {
+  return LAPSE_CLOCK.start + (LAPSE_CLOCK.end - LAPSE_CLOCK.start) * lapseProgress(t);
+}
+
+/** Night share of a day-clock value, the same one the sky uses. */
+const nightLook = new BlendedTimeOfDay();
+function nightAt(clock: number) {
+  return nightLook.at(clock).night;
+}
+
+type ActivityKind = "home" | "farm" | "field" | "river" | "bridge" | "bench" | "picnic" | "play" | "stop" | "talk";
+interface ActivitySpot { x: number; z: number; look: XZ; kind: ActivityKind }
+
+/** Where the town's life happens: every spot is checked against the walkable map (no river, walls or trees). */
+export function activitySpots(ctx: StoryContext, radius: number): ActivitySpot[] {
   const spots = ctx.town.spring.spots(), nav = ctx.town.nav;
-  const acts: readonly Pose[] = ["walk", "walk", "point", "walk", "bow", "wave"];
-  const routes = life.people.map((person, index) => {
-    const start = { x: person.position.x, z: person.position.z };
-    const house = ctx.town.lots.slots[index]?.home?.front ?? spots.farmerStart;
-    const targets = index === 2
-      ? [spots.farmField, spots.bridge?.farm, spots.bridge?.community, spots.riverbank[0], spots.picnic[index]]
-      : [house, spots.riverbank[index], spots.bridge?.community, spots.picnic[index]];
-    const points: XZ[] = [start];
-    let from: XZ = start;
-    for (const target of targets) {
-      if (!target) continue;
-      const next = reachableSpot(nav, target, from, person.radius);
-      if (!next || !routeReaches(nav, from, next, person.radius)) continue;
-      for (const [x, z] of nav.route(from.x, from.z, next.x, next.z)) points.push({ x, z });
-      from = next;
-    }
-    const lengths = [0];
-    for (let i = 1; i < points.length; i++) {
-      lengths.push(lengths[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
-    }
+  const out: ActivitySpot[] = [];
+  const add = (p: XZ | undefined, kind: ActivityKind, look?: XZ) => {
+    if (!p || nav.collides(p.x, p.z, radius)) return;
+    out.push({ x: p.x, z: p.z, look: look ?? ("look" in p ? (p as { look: XZ }).look : { x: p.x, z: p.z - 1 }), kind });
+  };
+  spots.harvest.forEach((spot) => add(spot, "farm"));
+  add(spots.farmField, "field");
+  spots.riverbank.forEach((spot) => add(spot, "river"));
+  spots.benches.forEach((spot) => add(spot, "bench"));
+  spots.picnic.forEach((spot) => add(spot, "picnic"));
+  spots.picnicPlay.forEach((spot) => add(spot, "play"));
+  spots.arrivals.forEach((spot) => add(spot, "stop"));
+  if (spots.bridge) {
+    const { community: a, farm: b } = spots.bridge;
+    add(a, "bridge", b);
+    add(b, "bridge", a);
+    add({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }, "bridge", b);
+  }
+  return out;
+}
+
+/** What each person tends to do: Haru farms; the residents keep near home and the river. */
+const WEIGHTS: Readonly<Record<"farmer" | "resident", Partial<Record<ActivityKind, number>>>> = {
+  farmer: { farm: 6, field: 3, bridge: 2, river: 1, picnic: 1, stop: 1, talk: 1 },
+  resident: { home: 3, river: 3, bridge: 2, bench: 2, picnic: 2, play: 2, talk: 2, stop: 1, farm: 1 }
+};
+const POSES: Readonly<Record<ActivityKind, readonly Pose[]>> = {
+  home: ["wave", "idle", "nod"], farm: ["bow", "bow", "give"], field: ["point", "think"], river: ["point", "wave", "laugh"],
+  bridge: ["walk"], bench: ["sit"], picnic: ["sit"], play: ["jump", "cheer", "laugh"], stop: ["wave", "idle"],
+  talk: ["talk", "laugh", "nod"]
+};
+
+/**
+ * Stop-motion residents (2026-12-13 fs8): instead of fast walking, each person is shown at a new everyday place
+ * every 0.3–0.6 s, staggered, so many ordinary moments seem to pass between frames. A snapshot may slide a walker a
+ * few centimetres; nothing routes. At night most go indoors (hidden; their windows light) and come out at dawn.
+ */
+function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) {
+  const nav = ctx.town.nav;
+  const pool = activitySpots(ctx, 0.3);
+  const actors = life.people.map((person, index) => {
+    const farmer = person === life.farmer;
+    const lot = farmer ? undefined : ctx.town.lots.slots[index];
+    const front = lot?.home?.front ?? lot?.approach;
+    const homes: ActivitySpot[] = front && !nav.collides(front.x, front.z, person.radius)
+      ? [{ x: front.x, z: front.z, look: { x: front.x, z: front.z + 2 }, kind: "home" }] : [];
+    person.stop();
     person.standUp();
     person.holdPosition = true;
-    return { person, points, lengths, before: start, heading: person.root.rotation.y };
+    return { person, farmer, homes, indoors: !!lot?.home, next: 0.15 + index * 0.17, at: null as ActivitySpot | null,
+      slide: { x: 0, z: 0 } };
   });
-  let previous = -1;
+  const free = (x: number, z: number, self: typeof actors[number]) => !nav.collides(x, z, self.person.radius)
+    && actors.every((other) => other === self || !other.person.root.visible
+      || Math.hypot(other.person.position.x - x, other.person.position.z - z) > 1.0);
+
+  function snapshot(actor: typeof actors[number], night: number) {
+    const { person } = actor;
+    person.standUp();
+    person.setBase("idle");
+    actor.slide = { x: 0, z: 0 };
+    // Night: indoors, now and then a moment by the door.
+    if (night > 0.6 && actor.indoors && random() < 0.85) {
+      person.root.visible = false;
+      actor.at = null;
+      return;
+    }
+    if (night > 0.6 && !actor.indoors && actor.farmer) {
+      person.root.visible = false;
+      actor.at = null;
+      return;
+    }
+    const weights = WEIGHTS[actor.farmer ? "farmer" : "resident"];
+    const choices: { spot: ActivitySpot; weight: number }[] = [];
+    const options = night > 0.6 ? actor.homes : [...pool, ...actor.homes];
+    for (const spot of options) {
+      const weight = weights[spot.kind] ?? 0;
+      if (weight > 0 && spot !== actor.at) choices.push({ spot, weight });
+    }
+    // Talking: beside someone who is out, facing them.
+    const partner = actors.find((other) => other !== actor && other.person.root.visible && other.at);
+    if (partner && night <= 0.6 && weights.talk) {
+      const p = partner.person.position, angle = random() * Math.PI * 2;
+      choices.push({ spot: { x: p.x + Math.cos(angle) * 1.05, z: p.z + Math.sin(angle) * 1.05, look: { x: p.x, z: p.z }, kind: "talk" },
+        weight: weights.talk });
+    }
+    let total = choices.reduce((sum, choice) => sum + choice.weight, 0);
+    for (let tries = 0; tries < 6 && total > 0; tries++) {
+      let pick = random() * total, chosen = choices[0];
+      for (const choice of choices) { pick -= choice.weight; if (pick <= 0) { chosen = choice; break; } }
+      const spot = chosen.spot;
+      const seated = spot.kind === "bench" || spot.kind === "picnic";
+      // A little variety around open spots, never into anything solid.
+      const jitter = seated || spot.kind === "bridge" ? 0 : 0.35;
+      const x = spot.x + (random() - 0.5) * 2 * jitter, z = spot.z + (random() - 0.5) * 2 * jitter;
+      const at = free(x, z, actor) ? { x, z } : free(spot.x, spot.z, actor) ? spot : null;
+      if (!at) {
+        total -= chosen.weight;
+        choices.splice(choices.indexOf(chosen), 1);
+        continue;
+      }
+      person.root.visible = true;
+      actor.at = spot;
+      const poses = POSES[spot.kind];
+      const pose = poses[Math.floor(random() * poses.length)];
+      if (spot.kind === "picnic") person.sitAt(at.x, at.z, spot.look.x, spot.look.z, PICNIC_BLANKET_TOP_Y, "ground");
+      else if (spot.kind === "bench") sit(person, spot, 0.42);
+      else {
+        person.place(at.x, at.z, Math.atan2(spot.look.x - at.x, spot.look.z - at.z));
+        if (pose === "walk") {
+          // A short stride within the snapshot, along the way it faces.
+          person.setBase("walk");
+          const heading = Math.atan2(spot.look.x - at.x, spot.look.z - at.z);
+          actor.slide = { x: Math.sin(heading) * 0.9, z: Math.cos(heading) * 0.9 };
+        } else if (pose !== "idle") person.emote(pose, 0.7);
+      }
+      return;
+    }
+  }
+
   return {
-    step(t: number) {
-      const frame = Math.floor(t * 60);
-      if (frame === previous) return;
-      previous = frame;
-      for (let i = 0; i < routes.length; i++) {
-        const { person, points, lengths } = routes[i];
-        if (points.length < 2) continue;
-        const cycle = t === 1 ? 1 : (frame / 60 + i * 0.13) % 1;
-        const target = cycle * lengths[lengths.length - 1];
-        let j = 1;
-        while (j < lengths.length - 1 && lengths[j] < target) j++;
-        const a = points[j - 1], b = points[j];
-        const k = (target - lengths[j - 1]) / (lengths[j] - lengths[j - 1] || 1);
-        person.place(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k, Math.atan2(b.x - a.x, b.z - a.z));
-        person.emote(acts[(j + i) % acts.length], 0.3);
+    step(dt: number, clock: number) {
+      const night = nightAt(clock);
+      for (const actor of actors) {
+        if (actor.slide.x || actor.slide.z) {
+          const p = actor.person.position;
+          const x = p.x + actor.slide.x * dt, z = p.z + actor.slide.z * dt;
+          if (!nav.collides(x, z, actor.person.radius)) { p.x = x; p.z = z; }
+        }
+        actor.next -= dt;
+        if (actor.next > 0) continue;
+        actor.next = SNAPSHOT_SECONDS[0] + random() * (SNAPSHOT_SECONDS[1] - SNAPSHOT_SECONDS[0]);
+        snapshot(actor, night);
       }
     },
+    /** August: everyone back outside in a sensible place, under ordinary control again. */
     restore() {
-      for (const { person, before, heading } of routes) {
+      const spots = ctx.town.spring.spots();
+      for (const actor of actors) {
+        const { person } = actor;
+        person.stop();
+        person.standUp();
+        person.setBase("idle");
+        person.root.visible = true;
+        const index = life.people.indexOf(person);
+        const spot = actor.farmer ? spots.farmField : actor.homes[0] ?? spots.riverbank[index] ?? spots.farmField;
+        const safe = reachableSpot(nav, spot, spot, person.radius) ?? spot;
+        person.place(safe.x, safe.z, "look" in spot ? Math.atan2(spot.look.x - safe.x, spot.look.z - safe.z) : 0);
         person.holdPosition = false;
-        person.place(before.x, before.z, heading);
       }
-      life.sitForPicnic();
     }
   };
 }
@@ -196,21 +331,26 @@ async function timeLapse(ctx: StoryContext, life: SpringLife, arrive: () => Prom
     showDay(0);
     await fade(card, true);
     try {
-      await animate(12, (t) => {
-        const phase = (days.length - 1) * t;
-        showDay(Math.floor(phase));
-        ctx.town.blendSeason("spring", "summer", t);
-        ctx.town.timeLapse(phase);
-        actors.step(t);
+      await animate(LAPSE_SECONDS, (t, dt) => {
+        // The calendar turns at an even pace; the sky runs three days; the land greens before the end.
+        showDay(Math.floor((days.length - 1) * t));
+        const green = Math.min(1, t / 0.85);
+        ctx.town.blendSeason("spring", "summer", green * green * (3 - 2 * green));
+        const clock = lapseClock(t);
+        ctx.town.timeLapse(clock);
+        actors.step(dt, clock);
       });
     } finally {
       actors.restore();
       ctx.town.timeLapse(null);
     }
     await arrive();
+    // Hold the finished summer town, then name it.
+    await wait(1.4);
     en.textContent = "August · Summer";
     ja.textContent = "8月 · 夏";
-    await wait(2);
+    card.dataset.arrived = "true";
+    await wait(2.4);
     await fade(card, false);
   } finally { card.remove(); }
 }

@@ -1,10 +1,10 @@
 import { audio } from "../../audio/audio.ts";
 import { h } from "../../ui/dom.ts";
 import type { EatingGameResult, EatingItem, RunEatingGame } from "./api.ts";
-import { drawHead, FALLBACK_FOOD, FALLBACK_THINGS, headPicture, itemPicture } from "./pictures.ts";
+import { drawHead, FALLBACK_FOOD, FALLBACK_THINGS, headPicture, itemPicture, mistakeMood, type HeadMood } from "./pictures.ts";
 import {
-  clampY, flightX, HEAD_SPEED, HEIGHT, ITEM_SIZE, MOUTH_X, planRound, roundSeconds, STEP, touchesMouth, WIDTH,
-  type Flight
+  BALANCE, clampY, EatingRound, HEAD_SPEED, HEIGHT, ITEM_SIZE, MOUTH_X, roundSeconds, STEP, touchesMouth, WIDTH,
+  type Flier
 } from "./round.ts";
 import "./eating.css";
 
@@ -16,6 +16,36 @@ const INSTRUCTIONS = [
 ] as const;
 const KEY_BITS: Readonly<Record<string, number>> = { ArrowUp: 1, KeyW: 2, ArrowDown: 4, KeyS: 8 };
 const HEARTS = ["♡ ♡ ♡", "♥ ♡ ♡", "♥ ♥ ♡", "♥ ♥ ♥"];
+const FASTER_AT = [1.5, 2, 2.5, 3] as const;
+
+interface Pop { text: string; x: number; y: number; age: number; life: number; color: string; size: number }
+interface Spit { picture: HTMLCanvasElement; x: number; y: number; vx: number; vy: number; spin: number; age: number }
+
+/** Short synthesized reactions; one at a time, never over the English voice for long. */
+function mistakeSound(mood: HeadMood) {
+  const ctx = audio.ctx;
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  switch (mood) {
+    case "chatter":
+      for (let i = 0; i < 7; i++) audio.tone(1500 + (i % 2) * 260, 0.035, { type: "square", gain: 0.045, at: t + i * 0.055 });
+      break;
+    case "beep":
+      audio.tone(880, 0.08, { type: "square", gain: 0.05, at: t });
+      audio.tone(660, 0.08, { type: "square", gain: 0.05, at: t + 0.12 });
+      audio.tone(140, 0.3, { type: "sawtooth", gain: 0.05, glide: 60, at: t + 0.26 });
+      break;
+    case "surprised":
+      audio.tone(420, 0.22, { type: "triangle", gain: 0.12, glide: 1100, at: t });
+      break;
+    case "spit":
+      audio.noise(0.16, { freq: 1800, q: 0.9, gain: 0.16, sweep: 700 });
+      audio.tone(300, 0.1, { type: "sine", gain: 0.12, glide: 520, at: t + 0.02 });
+      break;
+    default:
+      audio.bounce(1.35);
+  }
+}
 
 function bilingual(en: string, ja: string) {
   return [en, h("span", { lang: "ja" }, ja)] as const;
@@ -33,8 +63,11 @@ function stat(en: string, ja: string, value: Text, test: string) {
 export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve) => {
   const food = opts.items.filter((item) => item.edible);
   const things = opts.items.filter((item) => !item.edible);
-  const foodPool = food.length ? food : FALLBACK_FOOD;
-  const thingPool = things.length ? things : FALLBACK_THINGS;
+  // The child's own drawings first; simple pictures fill in so there are always a few of each (2026-12-13 fs8).
+  const topUp = (own: readonly EatingItem[], fallback: readonly EatingItem[], least: number) => [...own,
+    ...fallback.filter((extra) => !own.some((item) => item.label === extra.label)).slice(0, Math.max(0, least - own.length))];
+  const foodPool = topUp(food, FALLBACK_FOOD, 4);
+  const thingPool = topUp(things, FALLBACK_THINGS, 3);
   const pictures = new Map<EatingItem, HTMLCanvasElement>();
   for (const item of [...foodPool, ...thingPool]) {
     if (!pictures.has(item)) pictures.set(item, itemPicture(item));
@@ -74,9 +107,12 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
   const listeners = new AbortController();
   const { signal } = listeners;
   let phase: "instructions" | "playing" | "ending" | "results" | "closed" = "instructions";
-  let flights: Flight[] = [];
-  let first = 0;
-  let entered = 0;
+  let round = new EatingRound(foodPool, thingPool);
+  let pops: Pop[] = [];
+  let spits: Spit[] = [];
+  let mood: HeadMood = "dizzy";
+  let fasterShown = 0;
+  let topPace = 1;
   let time = 0;
   let shownSeconds = Math.ceil(seconds);
   let score = 0;
@@ -112,9 +148,10 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
   Object.defineProperty(dialog, "eatingState", { value: () => ({
     phase, roundSeconds: seconds, timeLeft: Math.max(0, seconds - time), headY, mouthX: MOUTH_X,
     width: WIDTH, height: HEIGHT, score, combo, hearts, eaten, mistakes, best,
+    pace: round.pace, targetPace: round.target, topPace, speed: round.speed, spawned: round.spawned,
     instruction: phase === "instructions" ? INSTRUCTIONS[instruction][0] : null,
-    items: flights.slice(first, entered).filter((flight) => !flight.eaten).map((flight) => ({
-      x: flightX(flight, time), y: flight.y, label: flight.item.label, edible: flight.item.edible
+    items: round.fliers.filter((flier) => !flier.eaten).map((flier) => ({
+      x: flier.x, y: flier.y, label: flier.item.label, edible: flier.item.edible
     }))
   }) });
 
@@ -159,18 +196,98 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
     heartsStat.setAttribute("aria-label", `${hearts} of 3 hearts`);
   }
 
+  function pop(text: string, x: number, y: number, color: string, size = 30, life = 0.9) {
+    pops.push({ text, x, y, age: 0, life, color, size });
+    if (pops.length > 8) pops.shift();
+  }
+
+  /** Wind streaks behind the field: more and quicker as the pace rises (cheap lines, no images). */
+  function drawSpeedLines() {
+    const strength = (round.pace - BALANCE.minPace) / (BALANCE.maxPace - BALANCE.minPace);
+    if (strength <= 0.08) return;
+    g.save();
+    g.strokeStyle = `rgba(214, 170, 120, ${0.12 + 0.22 * strength})`;
+    g.lineWidth = 3;
+    g.lineCap = "round";
+    const count = 3 + Math.round(strength * 7);
+    for (let i = 0; i < count; i++) {
+      const y = 40 + ((i * 97) % (HEIGHT - 80));
+      const length = 40 + strength * 90;
+      const x = ((time * (380 + i * 37) * round.pace + i * 211) % (WIDTH + 200)) - 100;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + length, y);
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  /** The speed gauge, top left: the child sees each bite push it up and each toy pull it down. */
+  function drawGauge() {
+    const fill = (round.pace - BALANCE.minPace) / (BALANCE.maxPace - BALANCE.minPace);
+    g.save();
+    g.fillStyle = "rgba(255, 254, 249, 0.92)";
+    g.strokeStyle = "#e7d2b2";
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(16, 14, 238, 44, 12);
+    g.fill();
+    g.stroke();
+    g.fillStyle = "#3e293c";
+    g.font = "bold 18px sans-serif";
+    g.textBaseline = "middle";
+    g.fillText("Speed", 28, 36);
+    g.fillStyle = "#f3e6d2";
+    g.beginPath();
+    g.roundRect(92, 27, 148, 18, 9);
+    g.fill();
+    const hue = 120 - 120 * fill;
+    g.fillStyle = `hsl(${hue}, 70%, 52%)`;
+    g.beginPath();
+    g.roundRect(92, 27, Math.max(18, 148 * fill), 18, 9);
+    g.fill();
+    g.restore();
+  }
+
   function render() {
     g.clearRect(0, 0, WIDTH, HEIGHT);
-    for (let i = first; i < entered; i++) {
-      const flight = flights[i];
-      if (!flight.eaten) g.drawImage(pictures.get(flight.item)!, flightX(flight, time) - ITEM_SIZE / 2, flight.y - ITEM_SIZE / 2);
+    if (phase === "playing" || phase === "ending") drawSpeedLines();
+    for (const flier of round.fliers) {
+      if (!flier.eaten) g.drawImage(pictures.get(flier.item)!, flier.x - ITEM_SIZE / 2, flier.y - ITEM_SIZE / 2);
     }
-    drawHead(g, head, MOUTH_X, headY, time + ending, reaction);
+    for (const spit of spits) {
+      g.save();
+      g.translate(spit.x, spit.y);
+      g.rotate(spit.age * spit.spin);
+      g.globalAlpha = Math.max(0, 1 - spit.age / 0.75);
+      g.drawImage(spit.picture, -ITEM_SIZE / 2, -ITEM_SIZE / 2);
+      g.restore();
+    }
+    drawHead(g, head, MOUTH_X, headY, time + ending, reaction, { combo, mood });
+    g.save();
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    for (const p of pops) {
+      const t = p.age / p.life;
+      g.globalAlpha = Math.max(0, 1 - t * t);
+      g.font = `900 ${Math.round(p.size * (1 + 0.25 * Math.min(1, t * 4)))}px sans-serif`;
+      g.lineWidth = 5;
+      g.strokeStyle = "#fffaf0";
+      const y = p.y - 46 * t;
+      g.strokeText(p.text, p.x, y);
+      g.fillStyle = p.color;
+      g.fillText(p.text, p.x, y);
+    }
+    g.restore();
+    if (phase === "playing" || phase === "ending") drawGauge();
   }
 
   function startRound() {
-    flights = planRound(foodPool, thingPool, seconds);
-    first = entered = 0;
+    round = new EatingRound(foodPool, thingPool);
+    pops = [];
+    spits = [];
+    fasterShown = 0;
+    topPace = 1;
     time = accumulator = score = combo = eaten = mistakes = reaction = ending = 0;
     nextLabel = nextReaction = 0;
     pending = "";
@@ -207,15 +324,25 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
     next.focus();
   }
 
-  function bite(flight: Flight) {
-    flight.eaten = true;
-    if (flight.item.edible) {
+  function bite(flier: Flier) {
+    flier.eaten = true;
+    round.ate(flier.item.edible);
+    if (flier.item.edible) {
       eaten++;
       combo++;
-      score += 10 + Math.min(combo - 1, 5) * 2;
+      const gained = 10 + Math.min(combo - 1, 5) * 2;
+      score += gained;
       best = Math.max(best, score);
       reaction = 0.45;
-      audio.pop(0.85);
+      // Brighter, quicker crunches as the combo grows.
+      audio.pop(0.85 + Math.min(combo, 10) * 0.035);
+      pop(`+${gained}`, MOUTH_X - 70, headY - 54, "#d2473d", 30);
+      if (combo >= 3 && (combo % 5 === 0 || combo === 3)) pop(`Combo ×${combo}!`, MOUTH_X - 150, headY - 104, "#7a4fc4", 34, 1.2);
+      const next = FASTER_AT[fasterShown];
+      if (next !== undefined && round.target >= next) {
+        fasterShown++;
+        pop("Faster!", WIDTH / 2, 92, "#e07a12", 42, 1.1);
+      }
       if (eaten % 3 === 1 && time >= nextReaction) {
         offer(eaten % 2 === 1 ? "Yummy!" : "Delicious!", true);
         nextReaction = time + 4;
@@ -225,7 +352,15 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
       combo = 0;
       hearts--;
       reaction = -0.7;
-      audio.bounce(1.35);
+      mood = mistakeMood(flier.item);
+      mistakeSound(mood);
+      // The toy comes straight back out (a pencil fastest), and the field slows down.
+      const hard = mood === "spit" ? 1.5 : 1;
+      spits.push({ picture: pictures.get(flier.item)!, x: MOUTH_X - 20, y: headY, vx: -520 * hard,
+        vy: -260 - Math.random() * 120, spin: (Math.random() < 0.5 ? -1 : 1) * 9, age: mood === "spit" ? 0.05 : 0 });
+      if (round.pace > BALANCE.minPace + 0.05) pop("Slower", WIDTH / 2, 92, "#3d7fb8", 34, 1);
+      fasterShown = FASTER_AT.findIndex((value) => round.target < value);
+      if (fasterShown < 0) fasterShown = FASTER_AT.length;
       if (time >= nextReaction) {
         offer("That's not food!", true);
         nextReaction = time + 4;
@@ -239,6 +374,15 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
   }
 
   function step() {
+    for (const p of pops) p.age += STEP;
+    pops = pops.filter((p) => p.age < p.life);
+    for (const spit of spits) {
+      spit.age += STEP;
+      spit.x += spit.vx * STEP;
+      spit.y += spit.vy * STEP;
+      spit.vy += 1400 * STEP;
+    }
+    spits = spits.filter((spit) => spit.age < 0.75);
     if (phase === "ending") {
       ending += STEP;
       reaction = Math.min(0, reaction + STEP);
@@ -251,17 +395,16 @@ export const runEatingGame: RunEatingGame = (host, opts) => new Promise((resolve
       headY = clampY(headY + direction * HEAD_SPEED * STEP);
     }
     reaction = reaction > 0 ? Math.max(0, reaction - STEP) : Math.min(0, reaction + STEP);
-    while (entered < flights.length && flights[entered].enters <= time) {
+    for (const flier of round.step(STEP)) {
       if (time >= nextLabel) {
-        offer(flights[entered].item.label, false);
+        offer(flier.item.label, false);
         nextLabel = time + 3;
       }
-      entered++;
     }
-    while (first < entered && flights[first].leaves <= time) first++;
-    for (let i = first; i < entered; i++) {
-      const flight = flights[i];
-      if (!flight.eaten && touchesMouth(flightX(flight, time), flight.y, headY)) bite(flight);
+    topPace = Math.max(topPace, round.pace);
+    for (const flier of round.fliers) {
+      if (phase !== "playing") break;
+      if (!flier.eaten && touchesMouth(flier.x, flier.y, headY)) bite(flier);
     }
     const left = Math.ceil(seconds - time);
     if (left !== shownSeconds) {

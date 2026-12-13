@@ -5,9 +5,36 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-13 resident arrival fix + eating game + seasonal time-lapse (fs8, debug-only), 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
+
+## Resident arrival fix, eating game, sky and seasonal time-lapse 2026-12-13 (DESIGN_DECISIONS "Plan review: resident arrival fix, eating game, sky and the seasonal time-lapse (fs8)") — live on main
+Claude built this directly (the user said no router). Branch `fs8`.
+- **Arrival:** Emi and Ren arrive once. `residentArrival` in `stories/spring/index.ts` is idempotent and locked
+  for its whole run, with the checkpoints `arrivalBus`, `arrivalAdmired` and `residentsArrived`. Tests: `arrival.test.ts`.
+- **Eating game:** `minigame/round.ts` `EatingRound`.
+  - The pace runs from 1× to 3×: food speeds it up, toys slow it down and reset the combo. The spawn interval goes from 1.2 s down to 0.36 s.
+  - Spawns use lanes and keep fair gaps.
+  - Each toy gets its own reaction (`pictures.ts` `mistakeMood`), and there are combo and speed effects.
+- **Sky:** the player's sun pulses. Clouds drift with shader wrap. `weather.setDayClock` runs the sun on an arc, with the moon and fast clouds.
+- **Baskets:** `spring/basket.ts` `wickerBasket` makes a closed, bevelled lathe. The farm and carried baskets have real floors.
+- **Time-lapse** (`stories/spring/finale.ts`):
+  - 20 s covering three days and nights (`LAPSE_CLOCK`, `BlendedTimeOfDay`).
+  - Residents move in stop-motion and are indoors at night.
+  - The sakura turn green, then the card reads "August · Summer / 8月 · 夏". Tests: `lapse.test.ts`.
+- **Evidence:** `spring-shots.mjs` presets `crossing` (`dups=tap`), `baskets` and `finale` (lapse beats). Frames are in `.ai/fs8-shots/` (local).
+- **Verified** (PC, GTX 1080 ANGLE D3D11):
+  - typecheck; unit tests 125 files / 1253;
+  - seasons spec 8/8 (9.1 min, 1 worker);
+  - crossing: all four checks pass in both duplicate modes, and after a reload;
+  - eating game: pace 1 → 2.52 with slowdowns, up to 7 items at once, replay resets;
+  - frames judged for the baskets (farm and carried, from above, the side and below) and the finale/lapse (sunset, moon, sunrise, greening, August card), with 0 page errors.
+- **Not done / not verified:**
+  - Chromebook frame cost of the lapse;
+  - there is no summer ambient sound system;
+  - strawberry crops switch at the season change rather than fading;
+  - Haru (spring-only) is not in the August town.
 
 ## Four Seasons Town visual, physical and gameplay refinements 2026-12-13 (DESIGN_DECISIONS "Plan review: Four Seasons Town visual, physical and gameplay refinements") — live on main
 Four Seasons is still debug-only, and there is no summer storyline. This is the user's 40-section plan, accepted with changes. Codex built the food, physical, town, bridge, finale and fixup slices through the router. Claude did the grove avenue, the panorama framing, the bridgefall evidence, the riverbank recovery fix, the merges and acceptance.

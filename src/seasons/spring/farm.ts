@@ -6,6 +6,7 @@ import { FARM } from "../layout.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { Seat } from "./api.ts";
 import type { RiverShape } from "./river.ts";
+import { basketInnerRadius, wickerBasket, type WickerBasketShape } from "./basket.ts";
 
 // Aisles of 1 m between the 0.95 m beds: walkable for the 0.28 m nav radius (2026-12-12; 0.5 m aisles
 // stranded Haru and the player at harvest spots). Beds stop short of the shed.
@@ -16,6 +17,8 @@ const PER_BED = 9;
 const PLANTS = BEDS.length * PER_BED;
 const BERRIES_PER_PLANT = 2;
 const BASKETS = [{ x: FARM.maxX - 1.15, z: -13.25 }, { x: FARM.maxX - 1.15, z: -11.75 }];
+/** The two harvest baskets by the shed (same closed shell as the carried basket, larger). */
+export const FARM_BASKET: WickerBasketShape = { rTop: 0.26, rBottom: 0.2, height: 0.2, wall: 0.025, floor: 0.05 };
 
 function plantAt(i: number) {
   const bed = Math.floor(i / PER_BED), k = i % PER_BED;
@@ -72,11 +75,7 @@ export class Farm {
     fixed.sphere(0.14, "#e8d7a6", { p: [crow.x, 1.5, crow.z] }, 8, 6);
     fixed.cone(0.3, 0.16, "#c9a65a", { p: [crow.x, 1.63, crow.z] }, 10);
     fixed.box(0.5, 0.45, 0.16, "#b3574a", { p: [crow.x, 1.1, crow.z] });
-    for (const basket of BASKETS) {
-      fixed.cyl(0.26, 0.2, 0.2, "#b88c55", { p: [basket.x, 0.1, basket.z] }, 12, true);
-      fixed.torus(0.26, 0.022, "#9c7444", { p: [basket.x, 0.2, basket.z], r: [Math.PI / 2, 0, 0] }, 5, 16);
-      fixed.torus(0.2, 0.014, "#9c7444", { p: [basket.x, 0.24, basket.z], r: [0, 0, 0] }, 5, 12, Math.PI);
-    }
+    for (const basket of BASKETS) wickerBasket(fixed, FARM_BASKET, "#b88c55", "#9c7444", [basket.x, 0, basket.z]);
     for (let x = FARM.minX + 0.4; x <= FARM.maxX + 0.01; x += 1.25) {
       fixed.box(0.07, 0.62, 0.07, "#7a6048", { p: [x, 0.31, FARM.minZ - 0.15] });
     }
@@ -224,10 +223,13 @@ export class Farm {
     for (let i = 0; i < total; i++) {
       const { x, z } = plantAt(i >> 1);
       if (i < pickedCount) {
-        // In a basket: a little heap, alternating baskets.
+        // In a basket: a heap resting on the inside floor, seven to a layer, clear of the walls (2026-12-13 fs8).
         const basket = BASKETS[i % 2], k = i >> 1;
-        const a = k * 2.4, r = 0.05 + (k % 5) * 0.035;
-        this.dummy.position.set(basket.x + Math.cos(a) * r, 0.16 + Math.floor(k / 9) * 0.045 + size * 0.4, basket.z + Math.sin(a) * r * 0.6);
+        const layer = Math.floor(k / 7), y = FARM_BASKET.floor + 0.072 + layer * 0.05;
+        const half = 0.07 * Math.max(1, this.berryAspect);
+        const room = Math.max(0, basketInnerRadius(FARM_BASKET, y - 0.07) - half - 0.01);
+        const a = k * 2.4 + layer * 0.7, r = Math.min(room, 0.02 + (k % 7) * 0.022);
+        this.dummy.position.set(basket.x + Math.cos(a) * r, y, basket.z + Math.sin(a) * r * 0.6);
         this.dummy.scale.set(0.14 * this.berryAspect, 0.14, 1);
       } else {
         this.dummy.position.set(x + (i % 2 ? 0.12 : -0.11), 0.2 + size * 0.45, z + 0.12 + (i % 2 ? 0.02 : 0));

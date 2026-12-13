@@ -1,4 +1,4 @@
-import type { DirectionalLight, Fog, HemisphereLight } from "three";
+import { Color, type ColorRepresentation, type DirectionalLight, type Fog, type HemisphereLight } from "three";
 
 export const TIME_OF_DAYS = ["morning", "day", "goldenHour", "night"] as const;
 export type TimeOfDay = typeof TIME_OF_DAYS[number];
@@ -37,9 +37,71 @@ export function isTimeOfDay(value: unknown): value is TimeOfDay {
   return TIME_OF_DAYS.some((time) => time === value);
 }
 
-export function applyTimeOfDayLighting(time: TimeOfDay, sun: DirectionalLight, hemisphere: HemisphereLight,
+/** A time-of-day look: one of the presets, or a blend between two of them (the seasonal time-lapse). */
+export interface TimeOfDayLook {
+  sun: ColorRepresentation; sunIntensity: number; sunPosition: readonly [number, number, number];
+  hemisphere: ColorRepresentation; groundLight: ColorRepresentation; hemisphereIntensity: number;
+  horizon: ColorRepresentation; zenith: ColorRepresentation; skyTint: number;
+  fog: ColorRepresentation; fogRange: readonly [number, number]; cloud: ColorRepresentation; lit: number;
+}
+
+/**
+ * The day clock (2026-12-13 fs8): 0 and 1 are midnight, 0.5 is noon. Sunrise is about 0.21 and sunset about 0.8;
+ * the sun is above the horizon between them, the moon from dusk to dawn.
+ */
+export const DAY_CLOCK = { sunrise: 0.21, sunset: 0.8, moonrise: 0.78, moonset: 0.24 } as const;
+/** Dawn and dusk are wide on purpose: in the time-lapse a day lasts about 6 s, and the light must never flash. */
+const CLOCK_KEYS: readonly (readonly [number, TimeOfDay])[] = [
+  [0, "night"], [0.14, "night"], [0.29, "morning"], [0.38, "day"], [0.62, "day"], [0.72, "goldenHour"],
+  [0.88, "night"], [1, "night"]
+];
+
+export class BlendedTimeOfDay implements TimeOfDayLook {
+  sun = new Color(); hemisphere = new Color(); groundLight = new Color(); horizon = new Color(); zenith = new Color();
+  fog = new Color(); cloud = new Color();
+  sunIntensity = 1; hemisphereIntensity = 1; skyTint = 0; lit = 0;
+  sunPosition: [number, number, number] = [0, 0, 0];
+  fogRange: [number, number] = [0, 0];
+  /** 0 by day, 1 at full night. */
+  night = 0;
+  private readonly other = new Color();
+
+  /** Sets this look for a day-clock value (fraction of a day). */
+  at(clock: number) {
+    const f = ((clock % 1) + 1) % 1;
+    let i = 1;
+    while (i < CLOCK_KEYS.length - 1 && CLOCK_KEYS[i][0] < f) i++;
+    const [k0, a] = CLOCK_KEYS[i - 1], [k1, b] = CLOCK_KEYS[i];
+    const raw = k1 > k0 ? (f - k0) / (k1 - k0) : 0;
+    const t = raw * raw * (3 - 2 * raw);
+    const p = TIME_OF_DAY_PRESETS[a], q = TIME_OF_DAY_PRESETS[b];
+    const mix = (key: "sun" | "hemisphere" | "groundLight" | "horizon" | "zenith" | "fog" | "cloud") =>
+      this[key].set(p[key]).lerp(this.other.set(q[key]), t);
+    mix("sun"); mix("hemisphere"); mix("groundLight"); mix("horizon"); mix("zenith"); mix("fog"); mix("cloud");
+    const lerp = (x: number, y: number) => x + (y - x) * t;
+    this.sunIntensity = lerp(p.sunIntensity, q.sunIntensity);
+    this.hemisphereIntensity = lerp(p.hemisphereIntensity, q.hemisphereIntensity);
+    this.skyTint = lerp(p.skyTint, q.skyTint);
+    this.lit = lerp(p.lit, q.lit);
+    for (let j = 0; j < 3; j++) this.sunPosition[j] = lerp(p.sunPosition[j], q.sunPosition[j]);
+    this.fogRange[0] = lerp(p.fogRange[0], q.fogRange[0]);
+    this.fogRange[1] = lerp(p.fogRange[1], q.fogRange[1]);
+    this.night = lerp(a === "night" ? 1 : 0, b === "night" ? 1 : 0);
+    return this;
+  }
+}
+
+/** Where along its sky arc a body is (0 rising … 1 setting), or null below the horizon. */
+export function arcProgress(clock: number, rise: number, set: number) {
+  const f = ((clock % 1) + 1) % 1;
+  const length = ((set - rise) % 1 + 1) % 1;
+  const along = ((f - rise) % 1 + 1) % 1;
+  return along <= length ? along / length : null;
+}
+
+export function applyTimeOfDayLighting(time: TimeOfDay | TimeOfDayLook, sun: DirectionalLight, hemisphere: HemisphereLight,
   fog: Fog, darkness: number, rain: number, flash: number) {
-  const preset = TIME_OF_DAY_PRESETS[time];
+  const preset = typeof time === "string" ? TIME_OF_DAY_PRESETS[time] : time;
   const [x, y, z] = preset.sunPosition;
   sun.position.set(x, y, z);
   sun.color.set(preset.sun);

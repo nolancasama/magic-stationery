@@ -137,7 +137,6 @@ export class SeasonsTown {
   cameraHold: View | null = null;
   private blend: { from: Season; to: Season; t: number } | null = null;
   private lapse: number | null = null;
-  private sunLight: THREE.DirectionalLight | null = null;
 
   /**
    * The seasonal time-lapse (2026-12-13): the land eases from one season's look to the next (`t` 0…1) without
@@ -157,13 +156,14 @@ export class SeasonsTown {
     this.spring.blendSeason(to, t);
   }
 
-  /** Fast days during the time-lapse: `phase` counts days (fraction = time of day); null restores normal light. */
-  timeLapse(phase: number | null) {
-    if (phase !== null && this.lapse === null) this.sunX = this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight)?.position.x ?? null;
-    if (phase === null && this.sunX !== null && this.sunLight) this.sunLight.position.x = this.sunX;
-    this.lapse = phase;
+  /**
+   * Fast days during the time-lapse (2026-12-13 fs8): `clock` is the day clock (0 midnight, 0.5 noon; whole numbers
+   * count days). Sky, light, lit windows, sun, moon and cloud speed follow it; null restores the ordinary sky.
+   */
+  timeLapse(clock: number | null) {
+    this.lapse = clock;
+    this.weather.setDayClock(clock);
   }
-  private sunX: number | null = null;
 
   get lapsePhase() { return this.lapse; }
 
@@ -207,15 +207,6 @@ export class SeasonsTown {
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
     this.lighting.applyWeather();
-    if (this.lapse !== null) {
-      // A handful of gentle, slow sun arcs (about one every two seconds; no dark nights, nothing flashes).
-      const day = (this.lapse * 0.05) % 1, arc = Math.sin(Math.PI * day);
-      const sun = this.sunLight ??= this.scene.children.find((o): o is THREE.DirectionalLight => o instanceof THREE.DirectionalLight) ?? null;
-      if (sun) {
-        sun.intensity *= 0.6 + 0.4 * arc;
-        sun.position.x = -30 + 60 * day;
-      }
-    }
     this.decor.update();
     const mountain = this.winterMountain;
     if (mountain && mountain.rise < 1) {

@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (preset === "complete" || preset === "minigame" || preset === "finale" || preset === "bridgefall") {
+if (["complete", "minigame", "finale", "bridgefall", "crossing", "baskets"].includes(preset)) {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -104,6 +104,21 @@ if (preset === "bridgefall") {
   for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
   expansion.houses = expansion.houses.map(() => null);
 }
+if (preset === "crossing") {
+  // 2026-12-13 fs8: an untested v3 bridge with no gaps (planks 0.3 m apart, 0.22 m wide), so the test crossing
+  // succeeds, Haru crosses, and the residents arrive: the sequence that used to replay its bus.
+  const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
+  expansion.geography.bridge = { v: 3, s: site.s, verified: false };
+  const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
+  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
+  const strokes = [];
+  for (let a = 0.9; a < L - 0.6; a += 0.3) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
+  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [L - 0.5, c]]));
+  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  expansion.stories.spring = { stage: "bridge", done: false };
+  for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
+  expansion.houses = expansion.houses.map(() => null);
+}
 
 await mkdir(out, { recursive: true });
 const port = Number(process.env.PREVIEW_PORT ?? (statSync(".git").isFile() ? 4281 : 4181));
@@ -145,6 +160,8 @@ try {
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else if (preset === "finale") await playFinale(page, renderer, errors);
   else if (preset === "bridgefall") await playBridgeFall(page, renderer, errors);
+  else if (preset === "crossing") await playCrossing(page, renderer, errors);
+  else if (preset === "baskets") await shootBaskets(page, renderer, errors);
   else await shootViews(page, renderer, errors);
   if (errors.length) throw new Error(errors.join("\n"));
 } finally {
@@ -269,14 +286,32 @@ async function playMinigame(page, renderer) {
   await page.keyboard.down("KeyW"); await page.waitForTimeout(400); await page.keyboard.up("KeyW");
   report.keyboard.upMoved = (await snap()).headY - before;
   let held = null, shot = false;
+  // 2026-12-13 fs8: pace evidence. A frame at the start, once the pace passes 2, and just after a toy was eaten.
+  const pace = { samples: [], mostOnScreen: 0, slowdowns: [] };
+  let lastMistakes = 0, fastShot = false, slowShots = 0, lastPace = 1;
+  await page.screenshot({ path: join(out, "minigame-start.png") });
   for (let s = await snap(); s.phase === "playing"; s = await snap()) {
-    const food = s.items.filter((item) => item.edible && item.x > s.mouthX - 10).sort((a, b) => a.x - b.x)[0];
+    pace.samples.push({ t: +(s.roundSeconds - s.timeLeft).toFixed(2), pace: +s.pace.toFixed(3), target: +s.targetPace.toFixed(3), items: s.items.length, eaten: s.eaten, mistakes: s.mistakes });
+    pace.mostOnScreen = Math.max(pace.mostOnScreen, s.items.length);
+    if (!fastShot && s.pace > 2) { fastShot = true; await page.screenshot({ path: join(out, "minigame-fast.png") }); }
+    if (s.mistakes > lastMistakes) {
+      pace.slowdowns.push({ before: lastPace, target: s.targetPace });
+      if (slowShots++ < 2) await page.screenshot({ path: join(out, `minigame-mistake-${slowShots}.png`) });
+    }
+    lastMistakes = s.mistakes;
+    lastPace = s.targetPace;
+    // Steer to the nearest food; once the game is fast, aim at a toy (twice at most) to show the slow-down.
+    const seekToy = fastShot && slowShots < 2 && s.pace > 1.8;
+    const food = s.items.filter((item) => item.edible !== seekToy && item.x > s.mouthX - 10 && item.x < s.mouthX + 40)
+      .sort((a, b) => b.x - a.x)[0];
     const want = food ? Math.sign(Math.round((food.y - s.headY) / 12)) : 0;
     const key = want > 0 ? "ArrowDown" : want < 0 ? "ArrowUp" : null;
     if (key !== held) { if (held) await page.keyboard.up(held); if (key) await page.keyboard.down(key); held = key; }
     if (!shot && s.timeLeft < s.roundSeconds - 8) { await page.screenshot({ path: join(out, "minigame-keyboard.png") }); shot = true; }
     await page.waitForTimeout(40);
   }
+  report.pace = { mostOnScreen: pace.mostOnScreen, top: Math.max(...pace.samples.map((x) => x.pace)), slowdowns: pace.slowdowns,
+    timeline: pace.samples.filter((_, i) => i % 10 === 0) };
   if (held) await page.keyboard.up(held);
   await phase("results", 20000);
   report.keyboardRound = (({ score, eaten, mistakes, hearts }) => ({ score, eaten, mistakes, hearts }))(await snap());
@@ -284,6 +319,7 @@ async function playMinigame(page, renderer) {
   // Round 2: touch. Play again, then drag the head with one finger (CDP touch events become pointer events).
   await page.locator("[data-test=eating-replay]").click();
   await phase("playing", 60000);
+  report.replayStart = (({ pace, targetPace, spawned, score }) => ({ pace, targetPace, spawned, score }))(await snap());
   const box = await page.locator("[data-test=eating-game] canvas").boundingBox();
   const geometry = await snap();
   const scale = Math.min(box.width / geometry.width, box.height / geometry.height);
@@ -310,8 +346,8 @@ async function playMinigame(page, renderer) {
   report.touchRound = (({ score, eaten, mistakes, hearts, best }) => ({ score, eaten, mistakes, hearts, best }))(await snap());
   await page.screenshot({ path: join(out, "minigame-results.png") });
   await page.locator("[data-test=eating-continue]").click();
-  await page.waitForFunction(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.stage === "closing", null, { timeout: 30000 });
-  report.stageAfter = "closing";
+  await page.waitForFunction(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.stage === "finale", null, { timeout: 30000 });
+  report.stageAfter = "finale";
   report.saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ms.seasons.v1")).stories.spring.data);
   await writeFile(join(out, "report-minigame.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
@@ -473,9 +509,22 @@ async function playFinale(page, renderer, errors) {
         next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
         line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null,
         offer: !!document.querySelector("[data-test=seasons-summer-offer] [data-test=seasons-summer-yes]:not([disabled])"),
-        lapse: document.querySelector("[data-test=seasons-calendar-lapse]")?.dataset.month ?? null };
+        lapse: document.querySelector("[data-test=seasons-calendar-lapse]")?.dataset.month ?? null,
+        // 2026-12-13 fs8: the sky and the residents, for judging the lapse frames.
+        sky: (({ dayClock, sunAt, sunPulse, moonVisible, cloudPace, cloudDrift, lit }) => ({ dayClock, sunAt, sunPulse, moonVisible, cloudPace, cloudDrift, lit }))(window.__ms.game.seasons.town.weather.state()),
+        people: ["house-lot-1", "house-lot-2", "spring-farmer"].map((id) => {
+          const c = window.__ms.game.seasons.stories.resident(id);
+          return c.root.visible && c.root.parent ? [+c.position.x.toFixed(1), +c.position.z.toFixed(1)] : null;
+        }) };
     });
-    if (now - last > 800) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
+    const clock = s.sky.dayClock;
+    // Lapse: a frame every 0.35 s, and named beats at each sunset, night with the moon, and sunrise.
+    if (clock !== null) {
+      const f = clock % 1, day = Math.floor(clock);
+      const beat = f > 0.74 && f < 0.82 ? "sunset" : (f > 0.92 || f < 0.08) && s.sky.moonVisible ? "moon" : f > 0.19 && f < 0.27 ? "sunrise" : null;
+      if (beat && !beats.has(`lapse-${day}-${beat}`)) { beats.add(`lapse-${day}-${beat}`); await shot(`beat-lapse-d${day}-${beat}`); }
+    }
+    if (now - last > (clock !== null ? 350 : 800)) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
     if (s.beat && !beats.has(`phase:${s.beat}`)) { beats.add(`phase:${s.beat}`); await shot(`beat-${s.beat}`); }
     if (s.reuse) { await shot("beat-weather-choice"); await page.locator("[data-test=seasons-weather-reuse]").click(); continue; }
     if (s.ask) {
@@ -530,4 +579,157 @@ async function playBridgeFall(page, renderer, errors) {
   const report = await page.evaluate(() => ({ test: { ...window.__ms.game.seasons.town.spring.bridgeTest },
     saved: JSON.parse(localStorage.getItem("ms.seasons.v1")).geography.bridge }));
   console.log("bridgefall", JSON.stringify({ phases: [...new Set(phases)], ...report }), "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=crossing (2026-12-13 fs8): a gapless v3 bridge. The player test-crosses, Haru crosses, the bus brings Emi
+ * and Ren once. While the arrival plays, the script fires the duplicate triggers that used to replay it (the
+ * story's own run for Haru, and taps on Haru) every 0.4 s; the bus must still come exactly once. Then a reload:
+ * the residents wait by their plots and no bus comes. Frames every 0.6 s and at named beats.
+ */
+async function playCrossing(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `crossing-${name}.png`) });
+  const instrument = () => page.evaluate(() => {
+    const seasons = window.__ms.game.seasons;
+    if (seasons.__unloads !== undefined) return;
+    seasons.__unloads = 0;
+    const real = seasons.unloadSpringResidents.bind(seasons);
+    seasons.unloadSpringResidents = (...args) => { seasons.__unloads++; return real(...args); };
+  });
+  const look = () => page.evaluate(() => {
+    const seasons = window.__ms.game.seasons, st = seasons.state();
+    const spring = st.stories.find((x) => x.id === "spring");
+    const people = ["house-lot-1", "house-lot-2"].map((id) => {
+      const c = seasons.stories.resident(id);
+      return { id, visible: c.root.visible && !!c.root.parent, x: +c.position.x.toFixed(2), z: +c.position.z.toFixed(2) };
+    });
+    const lots = seasons.town.lots.slots.slice(0, 2).map((lot) => ({ x: lot.approach.x, z: lot.approach.z }));
+    return { stage: spring?.stage, data: spring?.data ?? null, activity: st.activity, camera: st.camera, unloads: seasons.__unloads,
+      phase: seasons.town.spring.bridgeTest?.phase, people, lots, signs: !!seasons.town.scene.getObjectByName("seasons-sale-sign") || null,
+      next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
+      line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null };
+  });
+  await instrument();
+  await page.waitForFunction(() => window.__ms.game.seasons?.town?.spring?.bridgeTest?.phase === "testing", null, { timeout: 30000 });
+  await page.waitForTimeout(600);
+  await shot("0-test-start");
+  await page.evaluate(() => {
+    const { game } = window.__ms, ends = game.seasons.town.spring.spots().bridge;
+    const dx = ends.farm.x - ends.community.x, dz = ends.farm.z - ends.community.z, d = Math.hypot(dx, dz);
+    void game.player.go(ends.farm.x + dx / d * 0.8, ends.farm.z + dz / d * 0.8);
+  });
+  const log = [], beats = new Set();
+  let frame = 0, last = 0, duplicates = 0;
+  const start = Date.now();
+  while (Date.now() - start < 120000) {
+    const s = await look();
+    const now = Date.now();
+    if (now - last > 600) { last = now; await shot(`t${String(frame++).padStart(3, "0")}-${s.stage}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (s.unloads >= 1 && !beats.has("bus")) { beats.add("bus"); await shot("1-bus"); }
+    if (s.line && !beats.has(s.line)) { beats.add(s.line); await shot(`2-line-${beats.size}`); }
+    if (s.stage === "arrivals") {
+      // The duplicate triggers: the engine's run for Haru (dups=all only; a programmatic call), and a real tap on
+      // Haru, the reported path (2026-12-13: a tap during the unlocked walk to the plots replayed the bus).
+      duplicates++;
+      if (options.dups !== "tap") await page.evaluate(() => { void window.__ms.game.seasons.stories.run("spring-farmer", "spring"); });
+      const at = await page.evaluate(() => {
+        const c = window.__ms.game.seasons.stories.resident("spring-farmer").position;
+        return window.__ms.game.engine.toScreen(c.clone().setY(1.1));
+      });
+      if (at && at.x > 0 && at.y > 0 && at.x < 1366 && at.y < 768) await page.mouse.click(at.x, at.y);
+    }
+    if (s.next) { await page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)").click().catch(() => {}); continue; }
+    if (s.stage === "houses" && s.activity === null && s.camera !== "cinematic") break;
+    await page.waitForTimeout(400);
+  }
+  // Keep poking for a few seconds after the arrival: nothing may restart it.
+  for (let i = 0; i < 8; i++) {
+    if (options.dups !== "tap") await page.evaluate(() => { void window.__ms.game.seasons.stories.run("spring-farmer", "spring"); });
+    await page.waitForTimeout(400);
+  }
+  await page.waitForTimeout(1500);
+  const after = await look();
+  await shot("3-plots");
+  // Judgements from the log: each admiration line once, in order; the stage moves on only after the last line;
+  // the input lock never drops while the stage is "arrivals".
+  const lines = log.map((e) => e.line).filter((line, i, all) => line && line !== all[i - 1]);
+  const lastLine = Math.max(-1, ...log.map((e, i) => e.line ? i : -1));
+  const firstHouses = log.findIndex((e) => e.stage === "houses");
+  const checks = {
+    oneBus: after.unloads === 1,
+    linesOnce: JSON.stringify(lines) === JSON.stringify(["It's beautiful!", "I like this river.", "I want to live here!"]),
+    housesAfterLines: firstHouses > lastLine,
+    lockedThroughout: log.every((e) => e.stage !== "arrivals" || e.camera === "cinematic")
+  };
+  const report = { renderer, duplicates, checks, lines, after, log };
+  // Reload: progress is kept (the seed runs once per tab), and the town is entered again.
+  await page.reload();
+  await page.waitForFunction(() => !!window.__ms?.game.seasons, null, { timeout: 30000 });
+  await page.locator("[data-test=seasons-go]").click();
+  await page.waitForFunction(() => window.__ms?.state().seasons?.stage === "town" && window.__ms.state().seasons.activity === null, null, { timeout: 60000 });
+  await instrument();
+  await page.waitForTimeout(4000);
+  const reloaded = await look();
+  await shot("4-after-reload");
+  report.reloaded = reloaded;
+  await writeFile(join(out, "report-crossing.json"), JSON.stringify(report, null, 1));
+  const near = (s) => s.people.every((p, i) => p.visible && Math.hypot(p.x - s.lots[i].x, p.z - s.lots[i].z) < 3);
+  console.log("crossing", JSON.stringify({ checks, lines, unloads: after.unloads, stage: after.stage, nearPlots: near(after),
+    duplicates, reloaded: { stage: reloaded.stage, unloads: reloaded.unloads, nearPlots: near(reloaded), people: reloaded.people } }),
+  "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=baskets (2026-12-13 fs8): both farm baskets with picked strawberries, Haru's carried basket and the picnic
+ * basket, each from above, the side, low down and the ordinary camera. Also two sky frames 6 s apart (cloud drift).
+ */
+async function shootBaskets(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `baskets-${name}.png`) });
+  const view = (pos, lookAt) => page.evaluate(([p, l]) => window.__ms.game.seasons.debugView(p, l), [pos, lookAt]);
+  const farm = fx.FARM;
+  const baskets = [{ x: farm.maxX - 1.15, z: -13.25 }, { x: farm.maxX - 1.15, z: -11.75 }];
+  for (const [i, b] of baskets.entries()) {
+    await view([b.x + 0.15, 1.5, b.z + 0.45], [b.x, 0.05, b.z]); await page.waitForTimeout(1500); await shot(`farm${i}-above`);
+    await view([b.x + 1.1, 0.45, b.z + 1.1], [b.x, 0.12, b.z]); await page.waitForTimeout(1500); await shot(`farm${i}-side`);
+    await view([b.x + 0.9, 0.03, b.z + 0.8], [b.x, 0.16, b.z]); await page.waitForTimeout(1500); await shot(`farm${i}-low`);
+  }
+  const basketAt = () => page.evaluate(() => {
+    const basket = window.__ms.game.seasons.town.scene.getObjectByName("seasons-strawberry-basket");
+    if (!basket?.visible || !basket.parent) return null;
+    const p = basket.getWorldPosition(basket.position.clone().set(0, 0, 0));
+    return { x: p.x, y: p.y, z: p.z };
+  });
+  // The picnic basket on the blanket (the story's own placement once strawberries were harvested).
+  await page.evaluate(() => window.__ms.game.seasons.debugSetStoryStage("spring", "complete", { growth: 1, picked: 1, harvestCount: 4, foodLabel: "apple" }));
+  await page.waitForTimeout(1500);
+  const picnic = await basketAt();
+  if (picnic) {
+    await view([picnic.x + 0.5, picnic.y + 0.8, picnic.z + 0.5], [picnic.x, picnic.y, picnic.z]); await page.waitForTimeout(1500); await shot("picnic-above");
+    await view([picnic.x + 0.8, picnic.y + 0.12, picnic.z + 0.5], [picnic.x, picnic.y + 0.06, picnic.z]); await page.waitForTimeout(1500); await shot("picnic-side");
+  }
+  // The basket carried in a hand: the story's handed-over state puts it in the player's hand.
+  await page.evaluate(() => window.__ms.game.seasons.debugSetStoryStage("spring", "houses", { growth: 1, picked: 1, harvestCount: 4, handedOver: true, foodLabel: "apple" }));
+  await page.waitForTimeout(1500);
+  const held = await page.evaluate(() => {
+    const p = window.__ms.game.player;
+    return { x: p.position.x, z: p.position.z, basket: window.__ms.game.seasons.stories.state?.()?.spring?.basket ?? null };
+  });
+  const hand = await basketAt();
+  if (hand) {
+    await view([hand.x + 0.6, hand.y + 0.8, hand.z + 0.6], [hand.x, hand.y, hand.z]); await page.waitForTimeout(1500); await shot("carried-above");
+    await view([hand.x + 0.8, hand.y + 0.05, hand.z + 0.5], [hand.x, hand.y + 0.05, hand.z]); await page.waitForTimeout(1500); await shot("carried-side");
+    // From below: as low as the ground allows, looking up at the base.
+    await view([hand.x + 0.5, 0.06, hand.z + 0.45], [hand.x, hand.y, hand.z]); await page.waitForTimeout(1500); await shot("carried-below");
+  }
+  await view(null); await page.waitForTimeout(1600); await shot("ordinary-camera");
+  // Sky: the same fixed camera, 6 s apart.
+  await view([0, 6, 30], [0, 14, -60]); await page.waitForTimeout(1500);
+  const before = await page.evaluate(() => window.__ms.game.seasons.town.weather.state());
+  await shot("sky-0s");
+  await page.waitForTimeout(6000);
+  const after = await page.evaluate(() => window.__ms.game.seasons.town.weather.state());
+  await shot("sky-6s");
+  await view(null);
+  console.log("baskets", JSON.stringify({ picnic, held, hand, cloudDrift: [before.cloudDrift, after.cloudDrift], cloudPace: after.cloudPace,
+    sunPulse: [before.sunPulse, after.sunPulse] }), "renderer", renderer, "errors", errors.length);
 }
