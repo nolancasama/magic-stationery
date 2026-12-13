@@ -1,24 +1,35 @@
 # Current State
 
-## Spring picnic continuity and player participation — 2026-12-13 (implementation, acceptance pending)
-- Emi's accepted food continues directly into the existing picnic and eating game under one activity lock. Saved `picnic` and `minigame` stages remain resumable; cancellation keeps the hungry request. Concurrent sequence entry shares one run.
-- The picnic reserves a fourth seat for the player, uses bounded directed movement and ground seating, and includes the child in eating/drinking reactions, the rain interruption and the finale close view and pull-back. Cleanup restores standing and exploration controls.
-- The spring-chain browser spec now proceeds without extra Emi taps and checks that no second Emi objective or unlocked interval appears before the eating game, and that the player is seated during the picnic dialogue.
-- **Validation:** `npm run typecheck` passed; `npm test` passed (134 files, 1320 tests, 23.65 s). The initial unit run caught reload cleanup affecting the earlier housing stage; cleanup was scoped to picnic and later, and the targeted navigation regression passed before the final suite. Browser/E2E tests and screenshot evidence are reserved for acceptance by this order.
-
-## Bus replacement and rear overhang — 2026-12-13 (implementation, acceptance pending)
-- **Verified freeze:** a restored Four Seasons travel bus parks in `exchange` until boarding. Redesign used to save the new art and poll `startVisit()` forever; it cannot start until that parked visit is `gone`, so the activity's input lock never reached its `finally`. A unit reproduction kept the real bus activity pending for 120 simulated seconds before the fix. This was a lifecycle deadlock before disposal, not an unresolved disposed-model animation.
-- **Replacement:** stage the accepted drawing, build off scene while retaining the working bus, then wait at most 25 seconds for the old bus to finish its passenger visit or become an empty parked travel bus. Replace that parked bus at the same fitted door position, retaining the stopped cycle and traffic reservation. Reject overlap with people. Swap the live collision/door model and Seasons cache together, remove/dispose the old model, then publish the art with `chassis: null`. Cancel/build failure preserve the prior artwork and save; bounded waits and `finally` release the redesign guard so the normal activity cleanup restores input. Ordinary drive-in visits remain, with bounded road/visit waits.
-- **Rear:** the fitter formerly chose the last supported rear sample, leaving the tyre flush with the silhouette. It now moves only supported axle hardware inward, using the front overhang as a reference; the child's outline, colours, windows, fills and irregularities are unchanged. Existing fitted-width collision covers the whole tail in both towns. Compatible body-only saves rebuild automatically; saved chassis retain their original hub positions to preserve the chassis drawing.
-- **Scope:** no changes to `unloadSpringResidents` or `src/seasons/stories/`. `DESIGN.md` and `src/world/town/busFront.ts` do not exist in this checkout; the bus decisions and `busFront.test.ts` provide the existing design contract.
-- **Validation:** `npm run typecheck` passed; `npm test` passed (130 files, 1295 tests, 30.41 s). The targeted bus unit run also passed (32 tests before the final ordinary-visit/overlap cases were added). Browser/E2E runs and visual evidence are reserved for acceptance, per this order.
+## Spring arrival cinematic, second-house freeze, bus redesign/overhang, continuous picnic — 2026-12-13 (branch `fs9-arrival`)
+Three user plans in one pass (DESIGN_DECISIONS "Plan review: spring arrival cinematic and post-housing progression fix",
+"Bus redesign lifecycle and rear overhang", "Continuous spring picnic with the player"). Claude diagnosed the freeze and
+built the arrival/gather directly (camera composition); Codex built the bus slice, the arrival tests and the picnic slice
+through the router (worktrees `../ms-bus3`, `../ms-picnic`); Claude reviewed, merged and did acceptance. Four Seasons is still debug-only.
+- **Second-house freeze (fixed):** the child standing on the plot when the house rose was shut in or held its door; the move-in
+  waited for them, unbounded, under the input lock. Now `standClearOf` (`buildSite.ts`) walks the child off first; move-in
+  (`MOVE_IN_LIMIT`) and house exits are bounded; the gather is one cut to the riverside (`gatherAtRiver`), and
+  `keepPlayerInReach` fixes an unreachable child during that cut. e2e regression: "building the second house with the player on its plot…".
+- **Arrival:** wide bus drive-in → cut to the doorway (child steps aside, Emi and Ren step off, hold) → cut to the riverside
+  from the north with the bus leaving behind them → lines → cut to the plots (signs up). Helpers in `stories/spring/direct.ts`
+  (bounded `walkWithin`/`goWithin`, `directedArrival` places people only at cuts). About 29 s at speed 1.
+- **Bus:** redesigning while the travel bus is parked no longer locks input (it waited for a `gone` phase that never came);
+  one bus is swapped in place, cancel/failure keep the old one. The rear axle is set inward, giving body behind the rear wheel; art unchanged.
+- **Picnic:** the drawn food flows straight into the picnic and eating game (one run guard, old `picnic`/`minigame` saves resume);
+  the player has a fourth blanket seat and joins the reactions, rain umbrellas and finale. A failed walk to the seat is placed at the cut.
+- **Evidence (local `.ai/`):** `arr2/` (arrival film), `gather1/` (freeze scenario film), `views1/` (camera candidates),
+  `../ms-bus3/.ai/bus-preview-compare.png` (before/after overhang), `../ms-picnic/.ai/picnic-finale/` (player at the picnic/finale).
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 1309 (arrival+bus merge); seasons + bus + postgameTown specs 17/17
+  (12.6 min, 1 worker); bus/postgameTown 6/6 on the bus branch; frames judged for all three. Final tree (all three merged): unit 1320; Tier 1 89/92 (25.4 min, 2 workers); the 3 failures were 2× ENOSPC (C: was 98% full) and the known town.spec Taro intermittent, and all 3 passed on a 1-worker rerun.
+- **Not verified:** Chromebook frame cost of the new shots; the riverside/plots framing with a v3 (landscape-drawn) river and bridge
+  (frames used the v1 fixtures); a live redesign of a parked travel bus in the browser (covered by unit reproduction and bus specs).
+- **Next steps:** autumn stories; check the arrival framing with real landscape-drawn rivers.
 
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-13 Four Seasons summer: lake, matsuri, fireworks (debug-only), 2026-12-13 resident arrival fix + eating game + seasonal time-lapse (fs8, debug-only), 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-13 spring arrival cinematic + second-house freeze fix + bus redesign/overhang + continuous picnic (debug-only except the bus), 2026-12-13 Four Seasons summer: lake, matsuri, fireworks (debug-only), 2026-12-13 resident arrival fix + eating game + seasonal time-lapse (fs8, debug-only), 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 
