@@ -2208,3 +2208,97 @@ User plan (40 sections, phases A–H), reviewed by Claude. **Accepted with the c
 - **The seasons spec reads a request star's screen position on every poll.** It used to read it once, before the camera had settled after placing the player. This was a test race, not a game fault: the star was drawn and could be picked where it really was.
 - **Finale accepted from frames** (the `spring-shots` `preset=finale` run): close-up and orbit, rain with umbrellas, the sun question, sun and picnic, the clean panorama, the summer offer, calendar pages June → July with the sakura going green, and August. `FINALE_PANORAMA` is kept as is. The house windows open during the time-lapse because of the existing warm-day rule in `lots.ts`.
 
+
+## Plan review: Four Seasons summer — lake, matsuri, fireworks (2026-12-13)
+
+User plan (44 sections, parts A–L), reviewed by Claude. **Accepted with the changes below.** Summer follows the
+spring finale's time-lapse to August. Four Seasons stays debug-only (`ms.seasons.v1`; `ms.save.v1` read-only).
+No clothing store, no autumn. Frozen interface: `src/seasons/summer/api.ts` (`SummerWorld`, `ctx.town.summer`).
+
+### Geography (Part A) — accepted
+- `LAKE_ZONE` x 20.5–35, z −24…−9.6 (north-east and east of the farm). `FESTIVAL_ZONE` x 20.2–32, z −8.6…−4.2:
+  south of the lake and north of the river's east reach, on the farm side, so the festival is reached over the
+  child's bridge. The old north-west lake reserve stays open meadow.
+- Walkable `BOUNDS` grow east to x 36. `LAND` (used by river and bridge fitting) is unchanged, so saved rivers and
+  bridges refit exactly as before.
+- The east outer hill is flattened only where the lake and festival need it, with a smooth falloff. The northern
+  hill stays as a gentle backdrop behind the lake.
+
+### Lake (Part B) — accepted with changes
+- The lake is painted with a round brush in landscape mode, reusing `LandscapeMode`. The top-down camera over the
+  farm and the zone shows the zone faintly, as the river corridor does. Undo and clear; no redo (same rule as the river).
+- **Fitting** (`summer/lake.ts`) works on a 0.5 m grid over the zone. It closes one-cell gaps and fills a loop
+  drawn as an outline, because children often draw the outline of a lake rather than paint it. It keeps the
+  largest body of water, smooths one cell of jaggedness and keeps a 1 m dry ring at the zone's edge, so the shore
+  can be walked all round. The child's own strokes are never eroded. The minimum size is 24 m². The fitted lake
+  previews on the land before "Make it!", as the river does.
+- **Saved** as the fitted mask, run-length encoded (`geography.lake {v:1, cell, origin, cols, rows, mask}`), so
+  a reload rebuilds the same lake. The lake is permanent and stays in every season.
+- **Water** is one mesh with a light shader: ripples, a shallow edge tint from a baked distance-to-shore field,
+  soft highlights. The ground is carved into a gentle bowl. There are no real-time reflections. During the
+  fireworks the shader takes the positions and colours of the active bursts and draws stylized reflection streaks.
+- Navigation: water cells become row-run capsules; `NavMap` is unchanged.
+- **Vocabulary:** lake, water, swim, hot, summer, boat ("It's hot!", "I want to swim.", "Let's go swimming!",
+  "What's this?" → "It's a lake."). *Rejected:* fishing, boats as objects (not built).
+
+### Recreation (Part C) — accepted, small
+- Residents stand, sit and walk around the lake, and two of them swim in the shallows. A swimming ring
+  (free drawing, no recognition) floats around a swimmer: `setSwimmer(c, spot, ring)`. No minigame.
+- *Rejected / deferred* (§12): fishing, watermelon, ice cream, insects. They would distract from the core flow.
+
+### Festival, yukata, food (Parts D–F) — accepted with changes
+- **Stalls** (`summer/festivalPlan.ts`): three yatai in a loose arc on the zone's north side. Counters face south,
+  towards the follow camera, with gaps leading to the shore and open ground in front. They are not on a grid.
+- **Yukata:** a 2D designer (`summer/yukataDesigner.ts`) on a fixed front-view template (`YUKATA_TEMPLATE`). The
+  child picks the cloth and obi colours, stamps simple motifs (dots, stars, flowers, waves, stripes) and paints
+  freely. Paint stays inside the robe and sleeves. The result is vector art in template coordinates
+  (`YukataDesign`), and its strokes and stamps are preserved. In 3D (`setYukata`) a flared robe and hanging sleeves
+  carry the template's regions, with a band in the obi colour. These meshes are added to the character's existing
+  body and arm groups, so `characters.ts` is not changed. During the matsuri the requesting resident, the player
+  and most residents wear it. Others get a hue-shifted cloth colour with the same art, so not everyone is identical.
+- **Graphic Shop clothes (§18):** in summer, residents wear the child's printed shirts from the original town where
+  they exist, spread across residents, through the existing `setShirt`. Ordinary clothes are the fallback.
+- **Food question (§19–20):** "What food do you like?" has spoken choices limited to `FOOD_LABELS` foods that have
+  an "I like …" phrase. The answer becomes stall 1's food: the child draws it with live guesses, targeted at that
+  word. Stall 2 is any recognised food, with the spring hungry-food rules. **Stall 3 reuses earlier work**: the
+  spring picnic food or the strawberries, otherwise a generated fallback. This keeps summer at two food drawings,
+  because the plan's eight or nine creations are too many for one lesson.
+- Residents visit stalls, buy, carry (`carryFood`) and eat, in a bounded loop of a few residents at a time.
+
+### Fireworks and finale (Parts G–H) — accepted with changes
+- **Drawing:** free drawing on dark "night sky" paper. No recognition and no live guesses. One firework is
+  required and up to three are offered ("Draw another one?"). The show launches every design several times,
+  at varied positions and scales, for about 35–45 s, so one drawing still gives a real show. This keeps the plan's
+  "at least three fireworks" as launches, not as required drawings.
+- **Effect** (`launchFirework`): the drawing's strokes are resampled to about 150 points with their colours. The
+  rocket rises with a trail, then a flash. The particles start at the burst centre and expand to the drawn
+  positions, so the shape is readable at the peak. They sparkle, droop under gravity and fade, leaving trails.
+  All of this is one `Points` draw call per burst with a stateless shader (time uniform), at most four bursts
+  alive. Sound is synthesized with WebAudio (whistle and boom) through the existing audio layer. There are no
+  dynamic lights; the flash brightens the sky and the lake through uniforms.
+- **Evening:** `setEvening(t)` blends the time-of-day presets continuously (day → golden hour → night), and
+  lanterns glow through the shared `litUniform`. The lanterns are emissive paper globes on strings, one instanced
+  mesh with no lights. The festival opens at golden hour. Residents change into yukata off-screen and come back
+  in them.
+- **Exploration (§29):** after the evening falls, the matsuri is free play until the child talks to the
+  fireworks resident ("Let's watch the fireworks!"). Objective: "Enjoy the festival! Talk to … when you are
+  ready."
+- **Finale** (`fireworkViews`): the camera starts close on residents in yukata looking up, tilts to the sky, and
+  shows the bursts with reactions. Then one continuous pull-back to the night panorama (lake, stalls, lanterns,
+  fireworks, the town behind), held with the HUD hidden. Then "Autumn stories are coming soon!" and summer free
+  play. Summer is complete, and nothing is forced.
+- *Rejected:* ambient cicada and festival audio. The game has no ambient sound system; only firework sounds are added.
+
+### Bridge arch (§33) — accepted
+- A v2 bridge's deck gets a gentle arch in side profile: rise = min(0.35 m, 0.12 × span) × sin(π t) along the
+  crossing. The top view is unchanged, because only y changes. Gaps remain gaps; `checkDeckArt` and the walking
+  strip are untouched. Walkers' height follows the arched deck (`heightAt`). v1 bridges keep their own rise.
+
+### Slices
+- Claude (`src/seasons/summer/**` except the designer and the story, `layout.ts`, `scenery.ts`, `gen/**`,
+  `town.ts`, `spring/deck.ts`): geography and flattening, lake tool, fit, water and carve, festival scenery,
+  lanterns, evening blend, fireworks effect and sound, yukata on characters, cameras, bridge arch, integration
+  and acceptance.
+- Router: (1) **summer story chain** against `SummerWorld` and the interim `summer/world.ts`: stages, phrases,
+  migration, Graphic Shop shirts, food question, unit tests and the seasons spec summer steps; (2) **yukata
+  designer** UI against `YUKATA_TEMPLATE` / `YukataDesign`. They run in separate worktrees.

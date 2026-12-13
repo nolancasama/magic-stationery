@@ -23,6 +23,7 @@ import type { Character } from "../world/characters.ts";
 import type { DrawnBus } from "../world/town/bus.ts";
 import { ContactShadows } from "./gen/contactShadows.ts";
 import { SpringScenery } from "./spring/world.ts";
+import { SummerScenery } from "./summer/world.ts";
 import { addGroundDecor } from "./gen/decor.ts";
 import { applyCarve, buildGroundGeometry } from "./gen/ground.ts";
 import { farmObstacles } from "./spring/farm.ts";
@@ -57,6 +58,8 @@ export class SeasonsTown {
   readonly lots: HouseLots;
   /** Spring geography and scenery the story chain drives (`spring/api.ts`). */
   readonly spring: SpringScenery;
+  /** Summer lake, matsuri and fireworks the summer story drives (`summer/api.ts`). */
+  readonly summer: SummerScenery;
   private readonly assets = new SceneAssets();
   private readonly shadows: ContactShadows;
   private readonly lighting = seasonLighting(this.scene);
@@ -107,6 +110,13 @@ export class SeasonsTown {
         if (view) g.focus(view, snap);
       }
     });
+    this.summer = new SummerScenery(g, {
+      root: this.root, rebuildNav: () => this.rebuildNav(),
+      holdCamera: (view, snap) => {
+        this.cameraHold = view;
+        if (view) g.focus(view, snap);
+      }
+    });
     this.nav = this.makeNav();
     addGroundDecor(this.root, this.assets);
     this.shadows = new ContactShadows(this.root, this.assets);
@@ -128,6 +138,7 @@ export class SeasonsTown {
     this.setHills(season);
     this.decor.setSeason(season);
     this.spring.setSeason(season);
+    this.summer.setSeason(season);
     this.updateGeneratorSeason(snowUniform.value);
   }
 
@@ -186,6 +197,7 @@ export class SeasonsTown {
     const dt = Math.min(0.1, (performance.now() - this.lastFrame) / 1000);
     this.lastFrame = performance.now();
     this.spring.update(dt, this.wind);
+    this.summer.update(dt);
     // Camera see-through: everyone in view, plus the picnic while it is laid out.
     this.subjects.length = 0;
     for (const c of characters) {
@@ -251,6 +263,7 @@ export class SeasonsTown {
     }
     this.lots.sync(save.houses, preview);
     this.spring.sync(save, this.season);
+    this.summer.sync(save, this.season);
     this.rebuildNav();
     this.weather.setSeasonalTrees([]);
   }
@@ -258,7 +271,9 @@ export class SeasonsTown {
   /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
   private makeNav() {
     const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
-    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], this.spring.navExtras());
+    // The summer scenery exists only after the spring scenery's first nav build (constructor order).
+    const spring = this.spring.navExtras(), summer = this.summer?.navExtras().capsules ?? [];
+    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], { ...spring, capsules: [...spring.capsules, ...summer] });
   }
 
   rebuildNav() { this.nav = this.makeNav(); }
@@ -319,7 +334,8 @@ export class SeasonsTown {
         ...this.winterMountain.model.validation } : { built: false, rise: 0 },
       ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], season: this.season, palette: palette.mountainLow })),
       houses: this.lots.state(),
-      spring: this.spring.state()
+      spring: this.spring.state(),
+      summer: this.summer.state()
     };
   }
 
@@ -329,6 +345,7 @@ export class SeasonsTown {
     this.winterMountain?.model.dispose();
     this.lots.dispose();
     this.spring.dispose();
+    this.summer.dispose();
     this.root.removeFromParent();
     this.root.clear();
     this.assets.dispose();

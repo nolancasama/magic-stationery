@@ -5,6 +5,7 @@ import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.t
 import { springStage } from "./stories/spring/progress.ts";
 import type { StoryProgress } from "./stories/types.ts";
 import type { BridgeParams, RiverParams } from "./spring/api.ts";
+import type { LakeParams } from "./summer/api.ts";
 import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 // Literal kept here (not imported from layout.ts): the browser spec loads this module in Node without three.js.
@@ -61,7 +62,7 @@ export interface SeasonsSave {
   fireworks: Art[];
   festival: Partial<Record<Season, Art>>;
   /** Permanent landforms the child made (2026-12-12 spring redesign). Art lives in `creations`. */
-  geography: { river?: RiverParams; bridge?: BridgeParams };
+  geography: { river?: RiverParams; bridge?: BridgeParams; lake?: LakeParams };
 }
 
 export function seasonsDefaults(month = currentMonth()): SeasonsSave {
@@ -301,6 +302,13 @@ export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
     out.bridge = { v: 2, s: bridge.s };
   } else if (bridge.v !== 2 && typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
     out.bridge = { v: 1, rise: Math.max(0, Math.min(0.45, bridge.rise)) };
+  }
+  const lake = object(geo.lake);
+  const int = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= max;
+  if (lake.v === 1 && typeof lake.cell === "number" && lake.cell > 0.1 && lake.cell <= 2 && int(lake.cols, 400) && int(lake.rows, 400)
+    && Array.isArray(lake.origin) && lake.origin.length === 2 && lake.origin.every((n) => typeof n === "number" && Number.isFinite(n))
+    && typeof lake.mask === "string" && /^[0-9a-z.]*$/.test(lake.mask) && lake.mask.length < 20000) {
+    out.lake = { v: 1, cell: lake.cell, origin: [lake.origin[0], lake.origin[1]], cols: lake.cols, rows: lake.rows, mask: lake.mask };
   }
   return out;
 }
