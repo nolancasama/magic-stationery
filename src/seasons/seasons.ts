@@ -261,6 +261,17 @@ export class SeasonsExpansion {
     this.doorProximity = false;
   }
 
+  /** The town replacement publishes its already-posed bus before disposing the old model. */
+  replaceOriginalBus(old: DrawnBus | null, next: DrawnBus): void {
+    const parked = this.originalBus?.bus === old ? this.originalBus : null;
+    this.originalBus = {
+      bus: next,
+      x: parked?.x ?? next.root.position.x + next.fit.door.x - DOOR_FROM_CENTRE,
+      z: parked?.z ?? next.root.position.z
+    };
+    this.clearOriginalBusHint();
+  }
+
   updateOriginalBus(bus: DrawnBus, x: number, z: number, dt: number) {
     if (this.busy) return;
     this.originalBus = { bus, x, z };

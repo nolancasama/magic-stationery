@@ -149,10 +149,10 @@ export function savedBusFit(art: Art, shape: Silhouette): BusCheck {
 
 /** Saved chassis art is drawn around the earlier fit's hubs and door. */
 export function savedChassisBusFit(art: Art, shape: Silhouette): BusCheck {
-  return fitBus(art, shape, (r) => Math.min(chassisTop(r) + 0.5, 2 * r + 0.18 + MARGIN), OLD_DOOR);
+  return fitBus(art, shape, (r) => Math.min(chassisTop(r) + 0.5, 2 * r + 0.18 + MARGIN), OLD_DOOR, true);
 }
 
-function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => number, rule: DoorRule): BusCheck {
+function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => number, rule: DoorRule, preserveChassisHubs = false): BusCheck {
   if (!shape) return { ok: false, fit: null, problems: [{ code: "door", at: [art.w / 2, art.h / 2], en: feedback.door[0], ja: feedback.door[1] }] };
   const body = profileFor(art, shape);
   const { profile, scale, width, left, right, lowest, highest } = body;
@@ -204,13 +204,24 @@ function fitBus(art: Art, shape: Silhouette | null, mountLimit: (r: number) => n
               return (clear(r) || 2 * r + MARGIN <= bottom) &&
                 (clear(SUPPORT_WIDTH / 2) || a.mount <= bottom);
             });
-            const last = usable[usable.length - 1];
+            // Keep actual body behind the whole rear tyre, not just behind its centre.
+            // Chassis drawings were inked around the old hubs, so retain those exact hubs.
+            const rearClearance = Math.min(0.12, (right - left) * 0.035);
+            const rearAxles = preserveChassisHubs ? usable : usable.filter((a) => a.x + r + rearClearance <= right);
+            const last = rearAxles[rearAxles.length - 1];
+            if (!last) continue;
             // As on the paper's guide, the front wheel goes behind the door when the wheelbase allows,
             // so it does not cover a headlight or bumper drawn at the nose.
             const behind = rule.prefer === "guide" ? usable.find((a) => a.x - r >= hi && last.x - a.x >= spacing) : undefined;
             const first = behind ?? usable[0];
             if (first && last.x - first.x >= spacing) {
-              return { ok: true, fit: buildFit(body, { x, w, h, bottom }, [first, last], r), problems: [] };
+              // Use the existing front overhang as a reference, with a shorter rear that
+              // still leaves a useful wheelbase. Move hardware only; never stretch the art.
+              const rearInset = Math.max(r * 1.75, Math.min((first.x - left) * 0.6, (right - left) * 0.22));
+              const target = right - rearInset;
+              const rear = preserveChassisHubs ? last : rearAxles.filter((a) => a.x - first.x >= spacing)
+                .reduce((best, a) => Math.abs(a.x - target) < Math.abs(best.x - target) ? a : best, last);
+              return { ok: true, fit: buildFit(body, { x, w, h, bottom }, [first, rear], r), problems: [] };
             }
           }
         }

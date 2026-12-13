@@ -4,7 +4,7 @@ import { silhouette } from "../../draw/silhouette.ts";
 import { BUS_STOP_X, busRootX, doorX, newBusCycle } from "./busCycle.ts";
 import {
   BODY_Y, DOOR_MAX_SILL, DOOR_MIN_HEIGHT, DOOR_MIN_WIDTH,
-  busHubs, checkBus, legacyBusFit, savedChassisBusFit, type BusFit
+  busHubs, busSilhouette, checkBus, legacyBusFit, savedBusFit, savedChassisBusFit, type BusFit
 } from "./busFit.ts";
 
 function outline(w: number, h: number, p = [8, 8, w - 8, 8, w - 8, h - 8, 8, h - 8, 8, 8]): Art {
@@ -72,11 +72,44 @@ describe("bus engineering", () => {
     }
   );
 
-  it("moves the axles with the underside even when the artwork has the same dimensions", () => {
+  it("fits the mounts to the underside even when the artwork has the same dimensions", () => {
     const straight = outline(asymmetric.w, asymmetric.h);
     const straightFit = checkBus(straight, silhouette(straight)).fit!;
     const asymmetricFit = checkBus(asymmetric, silhouette(asymmetric)).fit!;
-    expect(asymmetricFit.wheels.x[1]).toBeLessThan(straightFit.wheels.x[1] - 0.1);
+    expect(asymmetricFit.wheels.mounts[1]).toBeGreaterThan(straightFit.wheels.mounts[1] + 0.01);
+  });
+
+  it.each([
+    ["short", outline(320, 260)], ["long", flat], ["irregular", asymmetric], ["curved", curved]
+  ] as const)("keeps a supported wheelbase and body beyond both axles for a %s drawing", (_, art) => {
+    const before = structuredClone(art);
+    const shape = busSilhouette(art)!;
+    const checked = checkBus(art, shape);
+    expect(checked.ok, JSON.stringify(checked.problems)).toBe(true);
+    const fit = checked.fit!;
+    const xs = shape.outlines[0].map(([x]) => x * fit.scale - fit.width / 2);
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const frontOverhang = fit.wheels.x[0] - left;
+    const rearOverhang = right - fit.wheels.x[1];
+    expect(frontOverhang).toBeGreaterThanOrEqual(fit.wheels.r - 1e-8);
+    expect(frontOverhang).toBeLessThan((right - left) * 0.6);
+    // There is visible body behind the rear tyre, not merely behind its centre.
+    expect(rearOverhang - fit.wheels.r).toBeGreaterThan(0.09);
+    expect(rearOverhang).toBeLessThan((right - left) * 0.35);
+    expect(fit.wheels.x[1] - fit.wheels.x[0]).toBeGreaterThanOrEqual(Math.max(0.85, 2 * fit.wheels.r + 0.15));
+    expect(savedBusFit(art, shape).fit?.wheels).toEqual(fit.wheels);
+    expect(fit.width).toBe(art.w * fit.scale);
+    expect(art).toEqual(before);
+    expectContained(art, fit);
+  });
+
+  it("retains the previous rear hub for saved chassis ink while body-only saves gain an overhang", () => {
+    const shape = busSilhouette(rectangle)!;
+    const chassis = savedChassisBusFit(rectangle, shape).fit!;
+    const body = savedBusFit(rectangle, shape).fit!;
+    const right = Math.max(...shape.outlines[0].map(([x]) => x * chassis.scale - chassis.width / 2));
+    expect(chassis.wheels.x[1]).toBeCloseTo(right - chassis.wheels.r);
+    expect(body.wheels.x[1]).toBeLessThan(chassis.wheels.x[1] - 0.1);
   });
 
   it("projects the fitted wheel centres into the body art for the preview", () => {

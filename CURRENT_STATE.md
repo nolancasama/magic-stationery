@@ -1,5 +1,12 @@
 # Current State
 
+## Bus replacement and rear overhang — 2026-12-13 (implementation, acceptance pending)
+- **Verified freeze:** a restored Four Seasons travel bus parks in `exchange` until boarding. Redesign used to save the new art and poll `startVisit()` forever; it cannot start until that parked visit is `gone`, so the activity's input lock never reached its `finally`. A unit reproduction kept the real bus activity pending for 120 simulated seconds before the fix. This was a lifecycle deadlock before disposal, not an unresolved disposed-model animation.
+- **Replacement:** stage the accepted drawing, build off scene while retaining the working bus, then wait at most 25 seconds for the old bus to finish its passenger visit or become an empty parked travel bus. Replace that parked bus at the same fitted door position, retaining the stopped cycle and traffic reservation. Reject overlap with people. Swap the live collision/door model and Seasons cache together, remove/dispose the old model, then publish the art with `chassis: null`. Cancel/build failure preserve the prior artwork and save; bounded waits and `finally` release the redesign guard so the normal activity cleanup restores input. Ordinary drive-in visits remain, with bounded road/visit waits.
+- **Rear:** the fitter formerly chose the last supported rear sample, leaving the tyre flush with the silhouette. It now moves only supported axle hardware inward, using the front overhang as a reference; the child's outline, colours, windows, fills and irregularities are unchanged. Existing fitted-width collision covers the whole tail in both towns. Compatible body-only saves rebuild automatically; saved chassis retain their original hub positions to preserve the chassis drawing.
+- **Scope:** no changes to `unloadSpringResidents` or `src/seasons/stories/`. `DESIGN.md` and `src/world/town/busFront.ts` do not exist in this checkout; the bus decisions and `busFront.test.ts` provide the existing design contract.
+- **Validation:** `npm run typecheck` passed; `npm test` passed (130 files, 1295 tests, 30.41 s). The targeted bus unit run also passed (32 tests before the final ordinary-visit/overlap cases were added). Browser/E2E runs and visual evidence are reserved for acceptance, per this order.
+
 ## Status
 Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the worker router (Codex implemented,
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
