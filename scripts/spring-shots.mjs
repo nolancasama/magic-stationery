@@ -79,8 +79,10 @@ if (["complete", "minigame", "finale", "bridgefall", "crossing", "baskets"].incl
   if (apple) expansion.creations["spring-food"] = fx.artFromDrawing(apple);
   const pageArt = (d) => ({ w: 255, h: 255, lw: 9, strokes: d.strokes.map((s) => ({ c: s.color, p: s.points.flat() })) });
   const house = { parts: Object.fromEntries(Object.entries(fx.houseLayers()).map(([k, d]) => [k, pageArt(d)])), params: {} };
-  expansion.houses[0] = house;
-  expansion.houses[1] = house;
+  // floors=1,3 (2026-12-14): storeys of lots 0 and 1, to judge tall houses against the grove.
+  const floors = (options.floors ?? "1,1").split(",").map(Number);
+  expansion.houses[0] = { ...house, floors: floors[0] || 1 };
+  expansion.houses[1] = { ...house, floors: floors[1] || floors[0] || 1 };
   expansion.stories.spring = preset === "minigame"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
     : preset === "finale"

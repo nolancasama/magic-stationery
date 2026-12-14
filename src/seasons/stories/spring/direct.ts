@@ -29,6 +29,24 @@ export async function walkWithin(person: Character, spot: XZ, seconds: number): 
   finally { timer.cancel(); }
 }
 
+/**
+ * A straight, bounded step with no route planning: for waypoints of a verified crossing, which are in clear line of
+ * each other on the supported ink. The walker's own collision still stops them at a real gap. Resolves true when
+ * they stopped within `tolerance` of the spot in time (exact positions are never required).
+ */
+export async function stepWithin(person: Character, spot: XZ, seconds: number,
+  tolerance = Math.max(0.35, person.radius + 0.05)): Promise<boolean> {
+  let late = false;
+  const timer = animate(seconds, (t) => {
+    if (t < 1 || late) return;
+    late = true;
+    person.stop();
+  });
+  try { await person.walkTo(spot.x, spot.z); }
+  finally { timer.cancel(); }
+  return !late && Math.hypot(person.position.x - spot.x, person.position.z - spot.z) <= tolerance;
+}
+
 /** The same bound for the child's own walks: their speed and hold state are left as they are. */
 export async function goWithin(person: Character, spot: XZ, seconds: number): Promise<boolean> {
   let late = false;

@@ -13,7 +13,7 @@ import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
-import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
+import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, RiverShots, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
 import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
@@ -126,7 +126,8 @@ export class SpringScenery implements SpringWorld {
     this.host.carve.value = 0;
     await animate(1.4, (k) => { this.host.carve.value = k * k * (3 - 2 * k); });
     const end = shape.points.find((p) => p.x > L.LAND.maxX + 8)?.s ?? shape.length;
-    await animate(2.8, (k) => { this.river!.fill.value = start + (end - start + 4) * k; });
+    // 3.4 s (2026-12-14): long enough to see the front come down the trench towards the cinematic camera.
+    await animate(3.4, (k) => { this.river!.fill.value = start + (end - start + 4) * k; });
     this.river.fill.value = 1e4;
     await animate(0.7, (k) => this.river?.reveal(k));
   }
@@ -301,6 +302,13 @@ export class SpringScenery implements SpringWorld {
     this.releaseTestNav();
     this.host.rebuildNav();
     return route;
+  }
+
+  bridgeRoute(): readonly XZ[] | null {
+    if (!this.bridge) return null;
+    if (this.bridgeParams?.v === 3) return this.bridgeParams.verified ? this.support?.route() ?? null : null;
+    const site = this.bridge.site;
+    return [{ x: site.community.x, z: site.community.z }, { x: site.farm.x, z: site.farm.z }];
   }
 
   /** Cartoon float: one reusable ripple, no physics and no new sound assets. The story owns the input lock. */
@@ -570,6 +578,38 @@ export class SpringScenery implements SpringWorld {
       picnicPlay: plan.blankets.map((b) => ({ x: b.x + 2.2, z: b.z + 1.4 })),
       bridge: site ? { community: site.community, farm: site.farm } : null
     };
+  }
+
+  riverShots(): RiverShots | null {
+    const shape = this.shape;
+    if (!shape) return null;
+    // The north–south leg beside the farm (tangent mostly along z, flowing south).
+    const leg = shape.points.filter((p) => Math.abs(p.tz) > 0.6 && p.z > -24 && p.z < -5);
+    if (!leg.length) return null;
+    const near = (z: number) => leg.reduce((best, p) => Math.abs(p.z - z) < Math.abs(best.z - z) ? p : best, leg[0]);
+    // (1) Low over the water a little downstream of the farm's middle, looking up the trench towards the hills.
+    const c = near(-9.5), up = shape.at(c.s - 11);
+    const rush: View = { pos: v(c.x + c.tx * 1.5 + c.nx * 0.35, 0.75, c.z + c.tz * 1.5 + c.nz * 0.35), look: v(up.x, -0.1, up.z) };
+    // (2) The two on the community bank facing the farm across the water; the camera behind Haru's shoulder.
+    const nav = this.host.nav();
+    for (const z of [-12.5, -11.5, -13.5, -10.5, -14.5, -9.5]) {
+      const q = near(z), edge = q.width / 2 + BANK + 0.6;
+      const base = { x: q.x + q.nx * edge, z: q.z + q.nz * edge };
+      const haru = { x: base.x - q.tx * 0.5, z: base.z - q.tz * 0.5 };
+      const player = { x: base.x + q.tx * 0.55, z: base.z + q.tz * 0.55 };
+      if (nav.collides(haru.x, haru.z, 0.35) || nav.collides(player.x, player.z, 0.35)) continue;
+      const across = (p: XZ) => ({ x: p.x - q.nx * 6, z: p.z - q.nz * 6 });
+      return {
+        rush,
+        admire: {
+          pos: v(base.x + q.nx * 2.5 - q.tx * 1.3, 1.85, base.z + q.nz * 2.5 - q.tz * 1.3),
+          look: v(base.x - q.nx * 5 + q.tx * 0.4, 0.45, base.z - q.nz * 5 + q.tz * 0.4)
+        },
+        haru: { ...haru, look: across(haru) },
+        player: { ...player, look: across(player) }
+      };
+    }
+    return null;
   }
 
   private postcardView(shape: RiverShape, site: BridgeSite) {

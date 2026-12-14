@@ -77,6 +77,13 @@ export interface FinaleViews {
 /** One picnic dish: the child's art, or a fallback kind when the art is missing. */
 export interface PicnicItem { art: Art | null; label: string }
 
+/**
+ * The river creation cinematic (2026-12-14 fs10), from the river actually built: `rush` low over the water looking
+ * upstream as the front arrives; `admire` over the shoulders of Haru and the child standing at `haru`/`player` on
+ * the community bank, the river and the farm in front of them.
+ */
+export interface RiverShots { rush: View; admire: View; haru: Seat; player: Seat }
+
 export interface SpringWorld {
   readonly riverBuilt: boolean;
   readonly bridgeBuilt: boolean;
@@ -87,8 +94,10 @@ export interface SpringWorld {
    * cancelled. Does not build anything; the land is unchanged on cancel.
    */
   drawRiver(): Promise<{ art: Art; params: RiverParams } | null>;
-  /** Installs the river and blocks navigation. `animate` plays carving and filling (about 4 s); frame it with views.river. */
+  /** Installs the river and blocks navigation. `animate` plays carving and filling (about 5 s); frame it with views.river. */
   buildRiver(art: Art, params: RiverParams, animate: boolean): Promise<void>;
+  /** Cameras and standing places for the river cinematic; null before buildRiver has been called. */
+  riverShots(): RiverShots | null;
   /**
    * Landscape creation mode for the bridge: the child walks (or taps) along the bank in a top-down view, picks a
    * valid crossing and draws the bridge over the river from above. Returns unverified v3 art and its site,
@@ -107,6 +116,11 @@ export interface SpringWorld {
   /** Locks are owned by the calling story scene. */
   floatFromBridge(): Promise<void>;
   verifyBridge(): readonly XZ[];
+  /**
+   * The walkable crossing of a verified bridge, community end first (2026-12-14 fs10): the supported v3 route,
+   * or the two ends of a v1/v2 bridge. Null before the bridge exists or while a v3 bridge is unverified.
+   */
+  bridgeRoute(): readonly XZ[] | null;
   /** One sakura drawing becomes the riverside grove. `animate` grows it (about 3 s). */
   plantGrove(art: Art, animate: boolean): Promise<void>;
   /**

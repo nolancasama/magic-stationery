@@ -14,7 +14,7 @@ import { hungryFood } from "./food.ts";
 import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
-import { directedArrival, doorwayView, doorwayWatch, goWithin, keepPlayerInReach, plotsView, riversideView } from "./direct.ts";
+import { directedArrival, doorwayView, doorwayWatch, goWithin, keepPlayerInReach, plotsView, riversideView, stepWithin, walkWithin } from "./direct.ts";
 import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
@@ -50,31 +50,82 @@ async function river(ctx: StoryContext) {
     await ctx.say(farmer, "Can you make a river?", "かわを つくって くれる？");
     await ctx.ask({ kind: "command", options: ["letsMakeARiver"], briefRetry: true,
       question: { who: farmer, en: "Can you make a river?", ja: "かわを つくって くれる？" } });
+    // No line of Haru's stays behind the landscape drawing (§11).
+    ctx.g.dialogue.hide();
     const result = await world.drawRiver();
     if (!result) return;
     ({ art, params } = result);
     ctx.save.geography.river = params;
     saveArt(ctx, "spring-river", art);
   }
-  const { river: view } = world.views;
-  if (!world.riverBuilt) {
-    const riverArt = art, riverParams = params;
-    await ctx.cinematic([view], 0.5, () => world.buildRiver(riverArt, riverParams, true));
-  }
-  ctx.resident(FARMER).emote("cheer");
-  await ctx.say(farmer, "A river!", "かわだ！");
+  const riverArt = art, riverParams = params;
+  await ctx.scene(async (camera) => {
+    if (!world.riverBuilt) {
+      // Shot 1: low over the child's own trench, looking upstream as the water rushes down it.
+      const building = world.buildRiver(riverArt, riverParams, true);
+      const shots = world.riverShots();
+      camera.set(shots?.rush ?? world.views.river, true);
+      await building;
+      await wait(0.7); // timed-mechanic: the new water flows past the camera before the cut
+    }
+    await celebrateRiver(ctx, camera);
+  });
   advance(ctx, "river");
+  // The bridge request was said in the celebration shot, with the farm across the water in view.
+  checkpoint(ctx, { bridgeAsked: true });
+}
+
+/**
+ * Shot 2 of the river cinematic (2026-12-14 fs10): a cut behind Haru and the child standing on the community bank
+ * (placed at the cut), both cheering at the new water; then Haru notices his farm is across it and asks for a bridge.
+ */
+async function celebrateRiver(ctx: StoryContext, camera: SceneCamera) {
+  const world = ctx.town.spring, haru = ctx.resident(FARMER), player = ctx.g.player;
+  const shots = world.riverShots();
+  if (shots) {
+    haru.stop();
+    haru.standUp();
+    haru.root.visible = true;
+    haru.place(shots.haru.x, shots.haru.z);
+    haru.faceTo(shots.haru.look.x, shots.haru.look.z);
+    player.stop();
+    player.drive.set(0, 0);
+    player.place(shots.player.x, shots.player.z);
+    player.faceTo(shots.player.look.x, shots.player.look.z);
+    camera.set(shots.admire, true);
+  } else camera.set(world.views.river, true);
+  await wait(0.5); // timed-mechanic: the cut reads before the cheer
+  haru.emote("cheer", 1.8);
+  player.emote("jump", 1.4);
+  await ctx.say(farmer, "A river!", "かわだ！");
+  haru.faceTo(player.position.x, player.position.z);
+  player.faceTo(haru.position.x, haru.position.z);
+  player.emote("laugh", 1.2);
+  await ctx.say(farmer, "Thank you!", "ありがとう！");
+  await wait(0.6); // timed-mechanic: a moment on the flowing river
+  if (shots) haru.faceTo(shots.haru.look.x, shots.haru.look.z);
+  haru.emote("surprised", 1.1);
+  await ctx.say(farmer, "Oh no!", "あっ！");
+  haru.emote("point", 1.6);
+  await ctx.say(farmer, "My farm is over there.", "ぼくの はたけは あっちだよ。");
+  haru.faceTo(player.position.x, player.position.z);
+  await ctx.say(farmer, "I want a bridge.", "はしが ほしいな。");
+  await ctx.say(farmer, "Can you make a bridge?", "はしを つくって くれる？");
 }
 
 async function bridge(ctx: StoryContext) {
   const world = ctx.town.spring;
   let art = ctx.save.creations["spring-bridge"];
   if (!art) {
-    await ctx.say(farmer, "Thank you!", "ありがとう！");
-    await ctx.say(farmer, "Oh no!", "あっ！");
-    await ctx.say(farmer, "My farm is over there.", "ぼくの はたけは あっちだよ。");
-    await ctx.say(farmer, "I want a bridge.", "はしが ほしいな。");
-    await ctx.say(farmer, "Can you make a bridge?", "はしを つくって くれる？");
+    // Saves from before 2026-12-14 (or a cancelled drawing) hear the request again; a fresh river already asked it.
+    if (!ctx.progress.data?.bridgeAsked) {
+      await ctx.say(farmer, "Oh no!", "あっ！");
+      await ctx.say(farmer, "My farm is over there.", "ぼくの はたけは あっちだよ。");
+      await ctx.say(farmer, "I want a bridge.", "はしが ほしいな。");
+      await ctx.say(farmer, "Can you make a bridge?", "はしを つくって くれる？");
+    }
+    // Haru's last line must not stay behind the drawing colours (§11).
+    ctx.g.dialogue.hide();
     const out = await world.designBridge();
     if (!out) return;
     art = out.art;
@@ -91,31 +142,121 @@ async function bridge(ctx: StoryContext) {
     }
     return;
   }
-  let crossed = false;
-  await ctx.cinematic([world.views.bridge], 0.5, async () => {
-    if (!world.bridgeBuilt) await world.buildBridge(bridgeArt, ctx.save.geography.bridge ?? null, true);
-    const spots = world.spots();
-    if (!spots.bridge) return;
-    crossed = await walkTo(person, spots.bridge.community)
-      && await walkTo(person, spots.bridge.farm)
-      && await walkTo(person, spots.farmField);
-  });
-  if (!crossed) {
-    await ctx.say(farmer, "Let's try crossing the bridge again.", "もういちど はしを わたってみよう。");
-    return;
+  // A verified bridge (v3 after the child's crossing; v1/v2 always): Haru's one crossing, never a retry.
+  await haruCrossing(ctx);
+}
+
+const crossingRuns = new WeakMap<StoryContext, Promise<void>>();
+
+/**
+ * Haru shows the bridge reaches his farm, then the residents arrive (2026-12-14 fs10, DESIGN_DECISIONS "Plan review:
+ * arrival, river creation and bridge refinements"). Structural verification is already saved and nothing here can
+ * undo it: a failed NPC walk is finished behind a fade, never by asking the child to cross again. Idempotent like
+ * `residentArrival`: a second call joins the running one; any stage but "bridge" does nothing.
+ */
+function haruCrossing(ctx: StoryContext, camera?: SceneCamera): Promise<void> {
+  if (springStage(ctx.progress) !== "bridge") return Promise.resolve();
+  const running = crossingRuns.get(ctx);
+  if (running) return running;
+  const run = (camera ? playCrossing(ctx, camera) : ctx.scene((own) => playCrossing(ctx, own)))
+    .finally(() => crossingRuns.delete(ctx));
+  crossingRuns.set(ctx, run);
+  return run;
+}
+
+async function playCrossing(ctx: StoryContext, camera: SceneCamera) {
+  const world = ctx.town.spring;
+  ctx.g.objective(null);
+  if (!world.bridgeBuilt) {
+    const art = ctx.save.creations["spring-bridge"];
+    if (!art) return;
+    camera.set(world.views.bridge);
+    await wait(1.3); // timed-mechanic: camera smoothing before the build
+    await world.buildBridge(art, ctx.save.geography.bridge ?? null, true);
   }
+  await haruCrosses(ctx, camera);
+  if (springStage(ctx.progress) !== "bridge") return;
   advance(ctx, "bridge");
+  // Same lock: the bus comes straight after Haru's crossing, with no unlocked moment in between.
+  await residentArrival(ctx, runtimes.get(ctx)!, camera);
+}
+
+/**
+ * One cut to the bridge view: Haru a few steps back from the community end, the child beside the farm end (where a
+ * test crossing left them). He crosses once along the supported route, in its own direction, then walks to his
+ * field. Every step is bounded; tolerances come from his radius, not exact positions.
+ */
+async function haruCrosses(ctx: StoryContext, camera: SceneCamera) {
+  const world = ctx.town.spring, nav = ctx.town.nav, player = ctx.g.player;
+  const person = ctx.resident(FARMER);
+  const route = world.bridgeRoute();
+  const field = world.spots().farmField;
+  ctx.g.dialogue.hide();
+  camera.set(world.views.bridge, true);
+  const held = person.holdPosition;
+  person.holdPosition = true;
+  person.speed = 2.2;
+  let arrived = false;
+  try {
+    if (route && route.length > 1) {
+      const first = route[0], last = route[route.length - 1], beforeLast = route[route.length - 2];
+      const ux = first.x - route[1].x, uz = first.z - route[1].z, ul = Math.hypot(ux, uz) || 1;
+      const back = { x: first.x + ux / ul * 1.4, z: first.z + uz / ul * 1.4 };
+      const start = nav.collides(back.x, back.z, person.radius) ? first : back;
+      // The child steps aside on the farm bank so Haru's landing is clear (placed at this cut, not walked).
+      const fx = last.x - beforeLast.x, fz = last.z - beforeLast.z, fl = Math.hypot(fx, fz) || 1;
+      const aside = { x: last.x + fx / fl * 0.5 - fz / fl * 1.3, z: last.z + fz / fl * 0.5 + fx / fl * 1.3 };
+      const p = player.position;
+      if (Math.hypot(p.x - last.x, p.z - last.z) < 2.2 && !nav.collides(aside.x, aside.z, player.radius)) {
+        player.stop();
+        player.place(aside.x, aside.z);
+      }
+      person.stop();
+      person.standUp();
+      person.root.visible = true;
+      person.place(start.x, start.z);
+      person.faceTo(first.x, first.z);
+      player.faceTo(first.x, first.z);
+      await wait(0.6); // timed-mechanic: the cut reads before he sets off
+      arrived = true;
+      for (const point of start === first ? route.slice(1) : route) {
+        if (!await stepWithin(person, point, 6)) { arrived = false; break; }
+      }
+      if (arrived) arrived = await walkWithin(person, field, 9);
+    }
+  } finally { person.holdPosition = held; }
+  if (!arrived) {
+    // A pathfinding miss in Haru's walk is not a failure of the child's bridge: finish it at his field.
+    await ctx.g.fadeTo(() => {
+      const spot = reachableSpot(nav, field, field, person.radius) ?? field;
+      person.stop();
+      person.standUp();
+      person.place(spot.x, spot.z);
+      person.faceTo(field.look.x, field.look.z);
+    });
+  }
+  person.emote("cheer");
+  await wait(1.2); // timed-mechanic: a beat on Haru at his farm
 }
 
 const bridgeHandling = new WeakSet<StoryContext>();
 
-/** Test input is ordinary play; only a fall or a completed crossing takes the story lock again. */
+/**
+ * Test input is ordinary play; only a fall or a completed crossing takes the story lock again. A bridge that is
+ * already verified while the stage is still "bridge" (saves from before 2026-12-14, where Haru's walk failed after
+ * the child's crossing) resumes Haru's crossing by itself as soon as the town is free.
+ */
 function updateBridgeStage(ctx: StoryContext) {
   const world = ctx.town.spring;
   if (springStage(ctx.progress) !== "bridge" || ctx.season !== "spring" || ctx.busy || bridgeHandling.has(ctx)) return;
   const params = ctx.save.geography.bridge;
-  if (params?.v !== 3 || !world.bridgeBuilt) return;
-  if (world.bridgeTest.phase === "idle" && !params.verified) world.startBridgeTest(ctx.resident(FARMER));
+  if (!world.bridgeBuilt) return;
+  if (params?.v !== 3 || params.verified) {
+    bridgeHandling.add(ctx);
+    void haruCrossing(ctx).finally(() => bridgeHandling.delete(ctx));
+    return;
+  }
+  if (world.bridgeTest.phase === "idle") world.startBridgeTest(ctx.resident(FARMER));
   const phase = world.bridgeTest.phase;
   if (phase !== "fell" && phase !== "crossed") return;
   bridgeHandling.add(ctx);
@@ -145,31 +286,13 @@ function updateBridgeStage(ctx: StoryContext) {
       return;
     }
     await ctx.scene(async (camera) => {
-      const route = world.verifyBridge();
-      if (!route.length) return;
+      if (!world.verifyBridge().length) return;
+      // Saved before anything else: Haru's walk can never take the child's verified crossing back.
       params.verified = true;
       ctx.persist();
-      camera.set(world.views.bridge);
-      const bank = world.spots().bridge!;
-      const dx = bank.farm.x - bank.community.x, dz = bank.farm.z - bank.community.z, span = Math.hypot(dx, dz);
-      // Step aside on the bank so Haru can use the landing the child just reached.
-      await ctx.g.player.walkTo(bank.farm.x - dz / span, bank.farm.z + dx / span);
-      const person = ctx.resident(FARMER);
-      person.speed = 2.2;
-      const held = person.holdPosition;
-      person.holdPosition = true;
-      // Haru waited on the farm bank; he now walks on the very surface the child proved.
-      try {
-        for (let i = route.length - 1; i >= 0; i--) {
-          const p = route[i];
-          await person.walkTo(p.x, p.z);
-          if (Math.hypot(person.position.x - p.x, person.position.z - p.z) > 0.15) return;
-        }
-        if (!await walkTo(person, world.spots().farmField)) return;
-      } finally { person.holdPosition = held; }
-      advance(ctx, "bridge");
-      // Same lock: the bus comes straight after Haru's crossing, with no unlocked moment in between.
-      await residentArrival(ctx, runtimes.get(ctx)!, camera);
+      ctx.resident(FARMER).emote("cheer");
+      await ctx.say(farmer, "You did it!", "できたね！");
+      await haruCrossing(ctx, camera);
     });
   })().finally(() => bridgeHandling.delete(ctx));
 }
@@ -477,6 +600,8 @@ function requiredResident(ctx: StoryContext) {
 function marker(ctx: StoryContext) {
   if (picnicRuns.has(ctx)) return null;
   if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
+  // A built, verified bridge at this stage plays Haru's crossing by itself: no star to tap meanwhile.
+  if (springStage(ctx.progress) === "bridge" && (crossingRuns.has(ctx) || ctx.town.spring.bridgeBuilt)) return null;
   const id = requiredResident(ctx);
   return id && runtimes.get(ctx)?.ready(id) ? id : null;
 }
@@ -517,7 +642,14 @@ export const spring: Story = {
     if (stage !== "gather" && stage !== "finale" && stage !== "complete" && residentId !== marker(ctx)) return;
     switch (stage) {
       case "arrival": await arrival(ctx); break;
-      case "river": await river(ctx); break;
+      case "river":
+        await river(ctx);
+        // The bridge request follows the river celebration in the same activity, with no second tap (§10).
+        if (springStage(ctx.progress) === "bridge") {
+          await bridge(ctx);
+          await residentArrival(ctx, life);
+        }
+        break;
       case "bridge":
         await bridge(ctx);
         await residentArrival(ctx, life);
@@ -542,10 +674,10 @@ export const spring: Story = {
     }
   },
   update: (ctx, dt) => {
-    const bridgeTest = springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3;
-    if (bridgeTest) updateBridgeStage(ctx);
-    // The bridge stage owns Haru's bank position, including when he is unreachable across the water.
-    if (!bridgeTest) runtimes.get(ctx)?.update(dt);
+    const atBridge = springStage(ctx.progress) === "bridge";
+    if (atBridge) updateBridgeStage(ctx);
+    // A v3 bridge stage owns Haru's bank position, including when he is unreachable across the water.
+    if (!(atBridge && ctx.save.geography.bridge?.v === 3)) runtimes.get(ctx)?.update(dt);
   },
   dispose: (ctx) => runtimes.get(ctx)?.dispose()
 };
