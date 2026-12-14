@@ -560,14 +560,8 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
 
   await openRiver();
   await drawRiver(page);
-  await finishSpringTurn(page, "bridge");
-  const riverSave = await persistedSeasons(page);
-  expect(riverSave.creations["spring-river"]).toBeTruthy();
-  expect(riverSave.geography.river).toMatchObject({ v: 2 });
-  expect(riverSave.geography.river?.offsets).toHaveLength(96);
-  expect((await state(page)).seasons!.spring).toMatchObject({ river: true, bridge: false });
-
-  await clickSpringRequest(page, "bridge", "spring-farmer");
+  // 2026-12-14 fs10: the river cinematic flows straight into Haru's bridge request and the bridge drawing (no
+  // second tap); after the verified crossing Haru crosses once and the residents arrive under the same lock.
   const [arrivalLines] = await Promise.all([
     finishSpringTurn(page, "houses", { bridge: true }),
     expect.poll(() => page.evaluate(() => {
@@ -578,6 +572,14 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   ]);
   expect(arrivalLines).toContain("I like this river.");
   expect(arrivalLines).toContain("I want to live here!");
+  for (const line of ["A river!", "Thank you!", "My farm is over there.", "Can you make a bridge?", "You did it!"]) {
+    expect(arrivalLines.filter((said) => said === line), `"${line}" is said exactly once`).toHaveLength(1);
+  }
+  expect(arrivalLines).not.toContain("Let's try crossing the bridge again.");
+  const riverSave = await persistedSeasons(page);
+  expect(riverSave.creations["spring-river"]).toBeTruthy();
+  expect(riverSave.geography.river).toMatchObject({ v: 2 });
+  expect(riverSave.geography.river?.offsets).toHaveLength(96);
   const built = (await state(page)).seasons!;
   const houseSave = await persistedSeasons(page);
   expect(houseSave.creations["spring-bridge"]).toBeTruthy();
@@ -1093,6 +1095,27 @@ test("building the second house with the player on its plot resumes spring explo
     return Math.hypot(p.x - x, p.z - z);
   }, before), ready("the player can move again")).toBeGreaterThan(0.1);
   await page.keyboard.up("ArrowDown");
+});
+
+test("a save left at the bridge stage with a verified bridge finishes Haru's crossing and the arrival without a tap", async ({ page }) => {
+  // 2026-12-14 fs10 regression: Haru's walk used to fail after the child's verified crossing, the stage stuck at
+  // "bridge", and a tap on Haru asked the child to cross again.
+  test.setTimeout(180_000);
+  const expansion = seasonsDefaults(4);
+  expansion.visited = expansion.firstJourneyDone = true;
+  expansion.stories.spring = { stage: "bridge", done: false };
+  expansion.geography.river = { v: 1, offsets: Array(48).fill(0) };
+  expansion.geography.bridge = { v: 1, rise: 0.2 };
+  expansion.creations["spring-river"] = artFromDrawing({ strokes: [{ color: "#1e88e5", points: [[125, 10], [130, 85], [138, 156], [190, 183], [248, 184]] }] });
+  expansion.creations["spring-bridge"] = artFromDrawing({ strokes: [{ color: "#8d6e63", points: [[18, 103], [64, 80], [118, 69],
+    [179, 77], [238, 103], [238, 138], [179, 110], [118, 103], [64, 112], [18, 138], [18, 103]] }] });
+  await seed(page, true, expansion);
+  const lines = await finishSpringTurn(page, "houses");
+  expect(lines).not.toContain("Let's try crossing the bridge again.");
+  expect(lines).toContain("I want to live here!");
+  expect((await persistedSeasons(page)).stories.spring?.data).toMatchObject({ arrivalBus: true, residentsArrived: true });
+  await expect.poll(() => spring(page), ready("Emi's house request appears")).toMatchObject({ stage: "houses", marker: "house-lot-1" });
+  expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.inputLocked)).toBe(false);
 });
 
 test("two houses lead to a riverside picnic and both paths into summer", async ({ page }) => {

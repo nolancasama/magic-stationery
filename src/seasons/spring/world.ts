@@ -611,8 +611,9 @@ export class SpringScenery implements SpringWorld {
       return {
         rush,
         admire: {
-          pos: v(base.x + q.nx * 2.5 - q.tx * 1.3, 1.85, base.z + q.nz * 2.5 - q.tz * 1.3),
-          look: v(base.x - q.nx * 5 + q.tx * 0.4, 0.45, base.z - q.nz * 5 + q.tz * 0.4)
+          // Far enough back for both whole figures (judged from frames, 2026-12-14); Haru's shoulder nearest.
+          pos: v(base.x + q.nx * 4.1 - q.tx * 1.5, 2.3, base.z + q.nz * 4.1 - q.tz * 1.5),
+          look: v(base.x - q.nx * 5 + q.tx * 0.3, 0.2, base.z - q.nz * 5 + q.tz * 0.3)
         },
         haru: { ...haru, look: across(haru) },
         player: { ...player, look: across(player) }

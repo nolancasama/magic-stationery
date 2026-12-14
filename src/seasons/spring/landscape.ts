@@ -39,11 +39,11 @@ const CSS = `
 .ls-strip { transition: opacity 0.45s; pointer-events: none; }
 .ls-strip.hidden { opacity: 0; }
 .ls-strip button { min-width: 44px; min-height: 44px; border-radius: 14px; font-size: 20px; }
-.ls-mode { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); padding: 4px 14px; border-radius: 14px;
+.ls-mode { position: absolute; left: 16px; bottom: 18px; padding: 4px 14px; border-radius: 14px;
   font-weight: 800; font-size: 14px; color: #fff; background: #3d8ea0; pointer-events: none; }
 .ls-mode.explore { background: #6b8f4e; }
 .ls-mode.erase { background: #a0603d; }
-.ls-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap;
+.ls-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; flex-wrap: wrap; width: max-content;
   justify-content: center; pointer-events: auto; max-width: calc(100vw - 24px); }
 .ls-bar button { min-height: 48px; min-width: 88px; border-radius: 14px; font-weight: 800; font-size: 15px; }
 .ls-bar button small { display: block; font-size: 11px; font-weight: 700; }
