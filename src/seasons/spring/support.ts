@@ -38,6 +38,8 @@ function capsuleEdge(fixed: number, limit: number, ax: number, ay: number, bx: n
 export interface BridgeSupport {
   contains(x: number, z: number): boolean;
   supportedAt(x: number, z: number): boolean;
+  /** Supported cells connected to the verified crossing, including its full drawn width. */
+  reachableAt(x: number, z: number): boolean;
   /** Community to farm; null if ink and banks do not connect. Computed once, not during movement. */
   route(): XZ[] | null;
   classify(x: number, z: number): "gap" | "short";
@@ -134,7 +136,8 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
   let head = 0, tail = 0;
   if (start >= 0 && goal >= 0 && grid[start] && grid[goal]) {
     parents[start] = start; queue[tail++] = start;
-    while (head < tail && parents[goal] < 0) {
+    // Finish the flood after reaching the farm: navigation also opens branches and wide ink beside the route.
+    while (head < tail) {
       const i = queue[head++], c = i % cols, r = Math.floor(i / cols);
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
         if ((!dc && !dr) || c + dc < 0 || c + dc >= cols || r + dr < 0 || r + dr >= rows) continue;
@@ -169,7 +172,12 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
     }
   }
   return {
-    contains, supportedAt, route: () => waypoints,
+    contains, supportedAt,
+    reachableAt: (x, z) => {
+      const i = indexAt(x, z);
+      return waypoints !== null && i >= 0 && parents[i] >= 0;
+    },
+    route: () => waypoints,
     classify: (x, z) => alongAt(x, z) > farthestInk ? "short" : "gap"
   };
 }

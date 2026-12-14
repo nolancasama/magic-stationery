@@ -1,13 +1,12 @@
 /**
  * The v3 bridge: drawn from above over the crossing the child chose. The visible bridge is the
- * ink only (v2 saves retain their filled silhouette), and darker copies
- * underneath give it thickness from the oblique camera. Only the stone footings under each bank are generated.
+ * ink only (v2 saves retain their filled silhouette). Its alpha outline supplies vertical sides and
+ * optional low outer curbs; nothing fills the holes. Only the stone footings under each bank are generated.
  *
  * Art frame: the deck rectangle seen from above, x along the crossing (community end at 0), y across it, at
  * DECK_PX pixels per metre. The same frame is used while drawing, for the art, and for the texture.
  */
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Art } from "../../draw/art.ts";
 import type { NavMap } from "../../world/nav.ts";
 import { Parts } from "../../world/parts.ts";
@@ -20,14 +19,17 @@ import type { RiverShape } from "./river.ts";
 import type { BridgeSupport } from "./support.ts";
 
 export const DECK_PX = 64;
-/** Across the crossing: the drawing area (m). The walking strip is the middle WALK_HALF * 2. */
+/** Across the crossing: the saved drawing frame (m), independent of the recommended walking guide. */
 export const DECK_WIDTH = 3.4;
-export const WALK_HALF = 0.55;
+export const WALK_HALF = 0.95;
 /** The drawing area runs this far past each end of the crossing (m). */
 export const DECK_OVERRUN = 0.8;
 export const DECK_Y = 0.14;
-const EDGE_LAYERS = 6;
-const EDGE_STEP = 0.018;
+const WALL_DEPTH = 0.16;
+const CURB_HEIGHT = 0.07;
+const CURB_WIDTH = 0.09;
+const CURB_RUN = 0.4;
+const ARCH_STEP = 0.15;
 /** Widest water a flat deck may cross. */
 export const MAX_WATER = 3.5;
 
@@ -188,6 +190,104 @@ export function deckArch(along: number, span: number, rise: number) {
   return rise * Math.sin(Math.PI * along / span);
 }
 
+/** Trace the rendered alpha at native resolution (about 1.6 cm), including every interior hole.
+ * Kept separate from support: neither thickness nor a curb can support a footstep. Pure raster input
+ * also lets unit tests check the actual triangles without a browser/canvas implementation.
+ */
+export function deckEdgeGeometry(image: Pick<ImageData, "width" | "height" | "data">, span: number, legacy = false) {
+  const { width: cols, height: rows, data } = image;
+  const length = span + DECK_OVERRUN * 2, rise = deckArchRise(span);
+  const dx = length / cols, dz = DECK_WIDTH / rows;
+  const ink = new Uint8Array(cols * rows), curbs = new Uint8Array(ink.length);
+  const colours = new Uint32Array(ink.length);
+  for (let i = 0; i < ink.length; i++) {
+    ink[i] = data[i * 4 + 3] >= 128 ? 1 : 0;
+    colours[i] = (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2];
+  }
+  // Each side uses only the outermost visible ink, never an inner hole's edge. Narrow the curb when
+  // necessary to keep it on thin ink; adjacent strips must touch so disconnected dots cannot form a run.
+  const curbCells = Math.max(1, Math.ceil(CURB_WIDTH / dz));
+  for (const side of [-1, 1]) {
+    let run: { c: number; lo: number; hi: number }[] = [];
+    const flush = () => {
+      if (run.length * dx >= CURB_RUN) for (const { c, lo, hi } of run) {
+        for (let r = lo; r <= hi; r++) curbs[r * cols + c] = 1;
+      }
+      run = [];
+    };
+    for (let c = 0; c < cols; c++) {
+      let edge = side < 0 ? 0 : rows - 1;
+      while (edge >= 0 && edge < rows && !ink[edge * cols + c]) edge -= side;
+      let lo = edge, hi = edge;
+      for (let n = 1; n < curbCells; n++) {
+        const r = edge - side * n;
+        if (r < 0 || r >= rows || !ink[r * cols + c]) break;
+        lo = Math.min(lo, r); hi = Math.max(hi, r);
+      }
+      const outer = side < 0 ? DECK_WIDTH / 2 - edge * dz : (edge + 1) * dz - DECK_WIDTH / 2;
+      const valid = lo >= 0 && hi < rows && outer > WALK_HALF;
+      const previous = run[run.length - 1];
+      if (!valid || (previous && (lo > previous.hi + 1 || hi < previous.lo - 1))) flush();
+      if (valid) run.push({ c, lo, hi });
+    }
+    flush();
+  }
+
+  const positions: number[] = [], vertexColours: number[] = [];
+  const colourCache = new Map<number, THREE.Color>();
+  const quad = (points: [number, number, number][], rgb: number, shade: number) => {
+    let colour = colourCache.get(rgb);
+    if (!colour) { colour = new THREE.Color(rgb); colourCache.set(rgb, colour); }
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      const [c, r, lift] = points[i], x = c * dx - DECK_OVERRUN;
+      positions.push(x, DECK_Y + deckArch(x, span, rise) + lift, (legacy ? -1 : 1) * (DECK_WIDTH / 2 - r * dz));
+      vertexColours.push(colour.r * shade, colour.g * shade, colour.b * shade);
+    }
+  };
+  const maxColumns = Math.max(1, Math.floor(ARCH_STEP / dx));
+  // Merge collinear boundary edges of the same colour. Only edges along the crossing need arch
+  // subdivisions; sides across it are exactly vertical/straight. No triangles bridge empty cells.
+  const walls = (mask: Uint8Array, bottom: number, top: number) => {
+    const inside = (c: number, r: number) => c >= 0 && c < cols && r >= 0 && r < rows && !!mask[r * cols + c];
+    for (let c = 0; c <= cols; c++) for (let r = 0; r < rows;) {
+      const left = inside(c - 1, r), right = inside(c, r);
+      if (left === right) { r++; continue; }
+      const rgb = colours[r * cols + (left ? c - 1 : c)];
+      let end = r + 1;
+      while (end < rows && inside(c - 1, end) === left && inside(c, end) === right
+        && colours[end * cols + (left ? c - 1 : c)] === rgb) end++;
+      quad([[c, r, top], [c, end, top], [c, end, bottom], [c, r, bottom]], rgb, 0.8);
+      r = end;
+    }
+    for (let r = 0; r <= rows; r++) for (let c = 0; c < cols;) {
+      const above = inside(c, r - 1), below = inside(c, r);
+      if (above === below) { c++; continue; }
+      const rgb = colours[(above ? r - 1 : r) * cols + c];
+      let end = c + 1;
+      while (end < cols && end - c < maxColumns && inside(end, r - 1) === above && inside(end, r) === below
+        && colours[(above ? r - 1 : r) * cols + end] === rgb) end++;
+      quad([[c, r, top], [end, r, top], [end, r, bottom], [c, r, bottom]], rgb, 0.8);
+      c = end;
+    }
+  };
+  walls(ink, -WALL_DEPTH, 0);
+  const wallTriangles = positions.length / 9;
+  walls(curbs, 0, CURB_HEIGHT);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols;) {
+    if (!curbs[r * cols + c]) { c++; continue; }
+    const rgb = colours[r * cols + c];
+    let end = c + 1;
+    while (end < cols && end - c < maxColumns && curbs[r * cols + end] && colours[r * cols + end] === rgb) end++;
+    quad([[c, r, CURB_HEIGHT], [end, r, CURB_HEIGHT], [end, r + 1, CURB_HEIGHT], [c, r + 1, CURB_HEIGHT]], rgb, 1);
+    c = end;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(vertexColours, 3));
+  // Basic material needs no lighting normals; all faces are double-sided, and snow stays on the top mesh.
+  return { geometry, wallTriangles, curbTriangles: positions.length / 9 - wallTriangles };
+}
+
 /** Top-down bridge, with exact ink/support for v3 and the original filled deck/strip for v2; both arch gently. */
 export class BridgeDeck {
   readonly group = new THREE.Group();
@@ -204,41 +304,41 @@ export class BridgeDeck {
     this.group.rotation.y = Math.atan2(site.across.z, -site.across.x);
     const length = deckLength(site);
     this.rise = deckArchRise(site.span);
-    const map = assets.own(new THREE.CanvasTexture(deckTexture(art, !!support)));
+    const canvas = deckTexture(art, !!support);
+    const map = assets.own(new THREE.CanvasTexture(canvas));
     if (support) map.flipY = false;
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
-    // Thickness: the silhouette repeated in thin, darkening layers just below the top, one mesh and one draw
-    // call; from the oblique camera the stack reads as the deck's edge in the child's colours.
-    const layers: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < EDGE_LAYERS; i++) {
-      const layer = new THREE.PlaneGeometry(length, DECK_WIDTH, 28, 1).rotateX(-Math.PI / 2)
-        .translate(length / 2 - DECK_OVERRUN, DECK_Y - i * EDGE_STEP, 0);
-      // Only heights change: x and z, and so the drawing seen from above, stay exactly where they were.
-      const position = layer.getAttribute("position");
-      for (let k = 0; k < position.count; k++) position.setY(k, position.getY(k) + deckArch(position.getX(k), site.span, this.rise));
-      const shade = i === 0 ? 1 : 0.68 - i * 0.04;
-      const count = layer.getAttribute("position").count;
-      layer.setAttribute("color", new THREE.Float32BufferAttribute(new Array(count * 3).fill(shade), 3));
-      layers.push(layer);
-    }
-    const slab = assets.own(mergeGeometries(layers)!);
-    layers.forEach((layer) => layer.dispose());
-    const paint = assets.own(applySnowCover(new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true })));
-    const compile = paint.onBeforeCompile;
-    const cacheKey = paint.customProgramCacheKey;
-    paint.onBeforeCompile = (shader, renderer) => {
-      compile.call(paint, shader, renderer);
-      shader.uniforms.uBridgeReveal = this.reveal;
-      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;")
-        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBridgeX = position.x;");
-      shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;\nuniform float uBridgeReveal;")
-        .replace("#include <alphatest_fragment>", "#include <alphatest_fragment>\nif (vBridgeX > uBridgeReveal) discard;");
+    // Keep the saved UV footprint, including legacy v2's orientation. Only y follows the arch.
+    const slab = assets.own(new THREE.PlaneGeometry(length, DECK_WIDTH, Math.ceil(length / ARCH_STEP), 1)
+      .rotateX(-Math.PI / 2).translate(length / 2 - DECK_OVERRUN, DECK_Y, 0));
+    const position = slab.getAttribute("position");
+    for (let k = 0; k < position.count; k++) position.setY(k, position.getY(k) + deckArch(position.getX(k), site.span, this.rise));
+    slab.computeVertexNormals();
+    const paint = assets.own(applySnowCover(new THREE.MeshLambertMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide })));
+    const revealAlong = (material: THREE.Material) => {
+      const compile = material.onBeforeCompile, cacheKey = material.customProgramCacheKey;
+      material.onBeforeCompile = (shader, renderer) => {
+        compile.call(material, shader, renderer);
+        shader.uniforms.uBridgeReveal = this.reveal;
+        shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvBridgeX = position.x;");
+        shader.fragmentShader = shader.fragmentShader.replace("#include <common>", "#include <common>\nvarying float vBridgeX;\nuniform float uBridgeReveal;")
+          .replace("#include <alphatest_fragment>", "#include <alphatest_fragment>\nif (vBridgeX > uBridgeReveal) discard;");
+      };
+      material.customProgramCacheKey = () => `${cacheKey.call(material)}|bridge-reveal`;
     };
-    paint.customProgramCacheKey = () => `${cacheKey.call(paint)}|bridge-reveal`;
+    revealAlong(paint);
     const mesh = new THREE.Mesh(slab, paint);
     mesh.name = "seasons-bridge-deck";
     this.slab.add(mesh);
+    // All sides and curbs share one unlit vertex-colour mesh / one additional draw call, built once.
+    const edge = deckEdgeGeometry(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), site.span, !support);
+    const sidePaint = assets.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    revealAlong(sidePaint);
+    const sides = new THREE.Mesh(assets.own(edge.geometry), sidePaint);
+    sides.name = "seasons-bridge-edges";
+    this.slab.add(sides);
     this.group.add(this.slab);
     // Footings under each bank end, mostly hidden by the deck and the bank.
     const frame = new Parts();
@@ -264,7 +364,8 @@ export class BridgeDeck {
       return this.support.contains(x, z) && this.support.supportedAt(x, z) ? DECK_Y + deckArch(along, this.site.span, this.rise) : null;
     }
     const side = dx * -this.site.across.z + dz * this.site.across.x;
-    if (Math.abs(side) > WALK_HALF + 0.2 || along < -0.4 || along > this.site.span + 0.4) return null;
+    // Legacy v2 retains its original fixed walking strip; v3 uses the complete support query above.
+    if (Math.abs(side) > 0.55 + 0.2 || along < -0.4 || along > this.site.span + 0.4) return null;
     const edge = Math.min(1, (along + 0.4) / 0.6, (this.site.span + 0.4 - along) / 0.6);
     return DECK_Y * Math.max(0, edge) + deckArch(along, this.site.span, this.rise);
   }

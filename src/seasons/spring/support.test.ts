@@ -42,6 +42,27 @@ describe("ink-only bridge support", () => {
     expect(deck.contains(3, 1.71)).toBe(false);
   });
 
+  it("opens the entire reachable width of a wide drawing, beyond the walking guide", () => {
+    const deck = support([line(0, 0, 6, 0, 2.8)]);
+    expectSupportedRoute(deck);
+    for (const z of [-1.3, -0.9, 0, 0.9, 1.3]) expect(deck.reachableAt(3, z)).toBe(true);
+    expect(deck.reachableAt(3, 1.68)).toBe(false);
+    expect(deck.reachableAt(3, 1.71)).toBe(false);
+  });
+
+  it("opens narrow connected ink while retaining an unsupported gap and an isolated side stroke", () => {
+    const deck = support([
+      line(0.8, 0, 5.2, 0, 0.08),
+      line(2.4, 1.25, 3.6, 1.25, 0.08)
+    ]);
+    expectSupportedRoute(deck);
+    expect(deck.reachableAt(3, 0)).toBe(true);
+    expect(deck.supportedAt(3, 1.25)).toBe(true);
+    expect(deck.reachableAt(3, 1.25)).toBe(false);
+    expect(deck.reachableAt(3, 0.65)).toBe(false);
+    expect(deck.classify(3, 0.65)).toBe("gap");
+  });
+
   it("steps across closely spaced planks with gaps smaller than 0.4 metres", () => {
     const planks: ArtStroke[] = [];
     for (let x = 0.8; x <= 5.3; x += 0.45) planks.push(line(x, -1.5, x, 1.5, 0.15));
@@ -78,7 +99,9 @@ describe("ink-only bridge support", () => {
       line(5.2, 1.2, 0.8, 1.2, 0.1), line(0.8, 1.2, 0.8, -1.2, 0.1)
     ]);
     expect(deck.supportedAt(3, 0)).toBe(false);
+    expect(deck.reachableAt(3, 0)).toBe(false);
     expect(deck.supportedAt(3, 1.2)).toBe(true);
+    expect(deck.reachableAt(3, 1.2)).toBe(true);
     expectSupportedRoute(deck); // The outline itself can still be followed around the empty centre.
   });
 
