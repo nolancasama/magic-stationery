@@ -63,6 +63,7 @@ import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./pos
 import { PET_IDS, petsDrawn } from "./pets.ts";
 import { CAT_OWNER_STATION, createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
+import * as townPets from "./town/pets.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
 import { followSignals, Visit } from "./visit.ts";
 import { shopMenu } from "./toys/shopMenu.ts";
@@ -1079,6 +1080,10 @@ export class Game {
       for (const [n, m] of TOWN_ACTIVITY_MODULES.entries()) {
         const objects = m.townPickables(this);
         const hit = objects.length ? this.engine.pick(x, y, objects) : null;
+        if (hit && m === townPets) {
+          void m.townClick(this, hit.object);
+          return;
+        }
         const spot = hit && this.townSpots.find((s) => s.activity === TOWN_ACTIVITY_NAMES[n]);
         if (hit && spot) {
           void this.runTownActivity(spot, () => m.townClick(this, hit.object));
@@ -1161,6 +1166,8 @@ export class Game {
    * waits, as for a conversation, until the bike has passed. Never left set after a ride.
    */
   readonly bikeYield = new Set<Character>();
+  /** Brief pet encounters share the existing stroller pause gate. */
+  readonly petYield = new Set<Character>();
   /** Townsfolk strolling now (stopped on leaving the town). */
   private strollers = new Set<NpcId>();
   private strollToken = 0;
@@ -1328,12 +1335,23 @@ export class Game {
 
   private townPickables(): THREE.Object3D[] {
     const people = this.canAfterTalk ? this.afterTalkers().map((id) => this.cast[id].root) : [];
-    return [...this.town.pickables, ...this.townSpotHotspots(), ...(this.canTalkTaro ? [this.cast.taro.root] : []), ...people];
+    return [...this.town.pickables, ...this.townSpotHotspots(), ...townPets.townPickables(this), ...(this.canTalkTaro ? [this.cast.taro.root] : []), ...people];
+  }
+
+  /** Fill a reused buffer with residents free for a brief ambient pet encounter. */
+  townPetResidents(out: Character[]): void {
+    out.length = 0;
+    if (!this.townInteractionReady || this.scripting) return;
+    for (const id of this.strollers) {
+      const c = this.cast[id];
+      if (!this.strollPaused(id) && !this.ownerChatting.has(id) && !c.seated && !c.holdPosition &&
+        c.root.parent === this.town.scene) out.push(c);
+    }
   }
 
   /** A stroller is stopped for a conversation (Taro: his guide talk; others: an optional talk). */
   private strollPaused(id: NpcId): boolean {
-    return !!this.townActivity || this.bikeYield.has(this.cast[id]) || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id);
+    return !!this.townActivity || this.bikeYield.has(this.cast[id]) || this.petYield.has(this.cast[id]) || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id);
   }
 
   private updateTaroBubble() {
