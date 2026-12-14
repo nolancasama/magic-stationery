@@ -401,13 +401,34 @@ async function playLandscape(page, renderer, errors) {
   await page.waitForTimeout(300);
   await shot("3-river-preview");
   await page.locator("[data-test=landscape-ok]").click();
+  // The creation cinematic's two shots (2026-12-14 fs10): the rush camera over the real fill, then the admire pose.
   const river = await page.evaluate(async () => {
     const result = await window.__riverResult;
-    const world = window.__ms.game.seasons.town.spring;
-    await world.buildRiver(result.art, result.params, false);
-    return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length };
+    const { game } = window.__ms, world = game.seasons.town.spring;
+    window.__building = world.buildRiver(result.art, result.params, true);
+    const shots = world.riverShots();
+    if (shots) { game.seasons.debugView(shots.rush.pos.toArray(), shots.rush.look.toArray()); game.focus(shots.rush, true); }
+    return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length, shots: !!shots };
   });
   console.log("river", JSON.stringify(river));
+  const started = Date.now();
+  for (const at of [0.8, 1.8, 2.5, 3.1, 3.7, 4.5]) {
+    await page.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - started)));
+    await shot(`4-rush-${at}s`);
+  }
+  await page.evaluate(() => window.__building);
+  await page.evaluate(() => {
+    const { game } = window.__ms, shots = game.seasons.town.spring.riverShots();
+    if (!shots) return;
+    const haru = game.seasons.stories.resident("spring-farmer"), player = game.player;
+    for (const [who, spot] of [[haru, shots.haru], [player, shots.player]]) {
+      who.stop(); who.root.visible = true; who.place(spot.x, spot.z); who.faceTo(spot.look.x, spot.look.z);
+    }
+    haru.emote("cheer", 3); player.emote("jump", 3);
+    game.seasons.debugView(shots.admire.pos.toArray(), shots.admire.look.toArray()); game.focus(shots.admire, true);
+  });
+  await page.waitForTimeout(500);
+  await shot("4-admire");
   await page.evaluate(() => { const v = window.__ms.game.seasons.town.spring.views.river; window.__ms.game.seasons.debugView(v.pos.toArray(), v.look.toArray()); });
   await page.waitForTimeout(300); await settle(); await page.waitForTimeout(300);
   await shot("4-river-built");

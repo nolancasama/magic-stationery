@@ -16,7 +16,8 @@ export const PAVEMENT: Rect = { minX: -17.8, maxX: 10.8, minZ: MAIN_ROAD.maxZ, m
 // x is the door threshold; z is the centre line of the parked bus.
 export const BUS_STOP = { x: -5.45, z: 6 };
 export const BUS_SHELTER = { x: -10.7, z: 9.08 };
-export const BUS_SIGN = { x: -8.95, z: 8.88 };
+/** Moved 1 m right (2026-12-14) into the space Cal the robot left, clear of the shelter in the arrival shot. */
+export const BUS_SIGN = { x: -7.95, z: 8.88 };
 export const ARRIVAL = { x: -4.95, z: 8.65, heading: -Math.PI / 2 };
 
 export function rect(x: number, z: number, width: number, depth: number): Rect {
@@ -135,12 +136,16 @@ export const FARM = rect(15, -12.5, 9, 7.5);
 export const HANAMI_MEADOW = rect(-0.2, -16.8, 7.6, 9.4);
 export const FARMER_START = { x: 1.6, z: -4.2 } as const;
 
-/** Organic house lots: centre, size and heading (rotation about y; 0 = door faces south, the camera). */
+/**
+ * Organic house lots: centre, size and heading (rotation about y; 0 = door faces south, the camera).
+ * 2026-12-14: moved 4–4.6 m west, each by its own amount, so the houses form a neighbourhood apart from the
+ * riverside park and the grove has open grass around it. Saved houses follow their lot index, so they move too.
+ */
 export const LOTS_V2 = [
-  { x: -7, z: -5.7, w: 4.7, d: 4.6, heading: 0.32 },     // west of the meadow's approach sightline
-  { x: -14.2, z: -3.4, w: 4.7, d: 4.6, heading: 0.18 },  // west hillside, near the road
-  { x: -10.6, z: -14.4, w: 4.7, d: 4.6, heading: -0.75 }, // overlooking the summer lake reserve
-  { x: -6.8, z: -21, w: 4.7, d: 4.6, heading: 0.12 }     // west foothills, clear of the north lawn frame
+  { x: -11.4, z: -5.4, w: 4.7, d: 4.6, heading: 0.32 },  // west of the meadow's approach, off the grove's south-west
+  { x: -18.6, z: -6.2, w: 4.7, d: 4.6, heading: 0.18 },  // west hillside, clear of the clothing-store reserve
+  { x: -15.2, z: -13.8, w: 4.7, d: 4.6, heading: -0.75 }, // north-west meadow
+  { x: -11.2, z: -21.2, w: 4.7, d: 4.6, heading: 0.12 }  // west foothills, clear of the north lawn frame
 ] as const;
 /** Axis-aligned lot bounds for legacy rect consumers; saved houses still follow their lot index. */
 export const HOUSE_LOTS: readonly Rect[] = LOTS_V2.map((lot) => rect(lot.x, lot.z, lot.w, lot.d));
