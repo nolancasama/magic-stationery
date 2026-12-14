@@ -159,6 +159,44 @@ export interface Dab extends XZ { r: number }
 export const WIDTH_V2 = { min: 1.6, max: 3.8 } as const;
 /** How far the water may reach from the spine: the v1 corridor plus its widest half-river. */
 const reachAt = (s: number) => corridorAt(s) + RIVER_WIDTH.max / 2;
+
+/** Cached painting boundary, sampled from the same variable reach used by the fit. */
+const CORRIDOR_POLYGON: XZ[] = (() => {
+  const left: XZ[] = [], right: XZ[] = [];
+  const count = Math.ceil((ACTIVE.s1 - ACTIVE.s0) / 0.6);
+  for (let i = 0; i <= count; i++) {
+    const s = ACTIVE.s0 + (ACTIVE.s1 - ACTIVE.s0) * i / count;
+    const p = spineAt(s), length = Math.hypot(p.tx, p.tz), r = reachAt(s);
+    const nx = -p.tz / length, nz = p.tx / length;
+    left.push({ x: p.x + nx * r, z: p.z + nz * r });
+    right.push({ x: p.x - nx * r, z: p.z - nz * r });
+  }
+  return left.concat(right.reverse());
+})();
+
+export function riverCorridor() {
+  return { polygon: CORRIDOR_POLYGON, inside: corridorInside, clearance: corridorClearance };
+}
+
+function corridorClearance(x: number, z: number) {
+  let distance = Infinity;
+  for (let i = 0; i < CORRIDOR_POLYGON.length; i++) {
+    const a = CORRIDOR_POLYGON[i], b = CORRIDOR_POLYGON[(i + 1) % CORRIDOR_POLYGON.length];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+    distance = Math.min(distance, Math.hypot(x - a.x - t * dx, z - a.z - t * dz));
+  }
+  return distance;
+}
+
+function corridorInside(x: number, z: number) {
+  let inside = false;
+  for (let i = 0, j = CORRIDOR_POLYGON.length - 1; i < CORRIDOR_POLYGON.length; j = i++) {
+    const a = CORRIDOR_POLYGON[i], b = CORRIDOR_POLYGON[j];
+    if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+  }
+  return inside || corridorClearance(x, z) < 1e-8;
+}
 const MAX_BEND_V2 = 0.84;
 const MAX_WIDTH_STEP = 0.32;
 const END_EASE = 5;
