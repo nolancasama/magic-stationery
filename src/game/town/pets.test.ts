@@ -42,7 +42,8 @@ function game() {
   return {
     save, town: { scene: new THREE.Scene(), nav: townNav(true, true) },
     seasons: null, player: { position: new THREE.Vector3(0, 0, 12) },
-    engine: { camera }, petYield: new Set(), townPetResidents: () => {}, seasonsBusReady: false
+    engine: { camera }, petYield: new Set(), bikeYield: new Set(), townPetResidents: () => {}, seasonsBusReady: false,
+    ui: { appendChild: vi.fn() }
   } as unknown as Game;
 }
 
@@ -191,60 +192,57 @@ describe("town pet lifecycle", () => {
     expect(petsState().pets).toHaveLength(1);
   });
 
-  it("forcing a pet interaction still requires visible, nearby actors and respects its cooldown", () => {
-    release(g, "dog"); release(g, "cat");
+  it.each(["dogChasesCat", "catStalksBird", "snakeSurprisesResident", "residentPetsDog"] as const)("stages %s from normal starting positions", (kind) => {
+    for (const id of PET_IDS) release(g, id);
+    const who = resident(kind === "snakeSurprisesResident" ? -12 : -18, kind === "snakeSurprisesResident" ? -1.4 : 5.5);
+    Object.assign(g, { seasonsBusReady: true, townPetResidents(out: Character[]) { out.length = 0; out.push(who); } });
     enterTown(g);
-    advance(g, 40);
-    // Wait for the cat to finish any natural jump before arranging a ground encounter.
-    for (let i = 0; i < 200; i++) {
-      const mode = petsState().pets.find((p) => p.id === "cat")!.mode;
-      if (mode === "rest" || mode === "wander" || mode === "roof") break;
+    const previousCount = petsState().interactions.filter((entry) => entry.kind === kind).length;
+    expect(petsForce(kind)).toBe(true);
+    expect(petsState().staging?.kind).toBe(kind);
+    const positions = cards.created.map((p) => p.root.position.clone());
+    for (let i = 0; i < 140 && petsState().staging; i++) {
       townUpdate(g, 0.1);
+      cards.created.forEach((p, n) => {
+        expect(p.root.position.distanceTo(positions[n])).toBeLessThan(0.7);
+        positions[n].copy(p.root.position);
+      });
     }
-    expect(["rest", "wander", "roof"]).toContain(petsState().pets.find((p) => p.id === "cat")!.mode);
-    const dog = cards.created.find((p) => p.id === "dog")!;
-    const cat = cards.created.find((p) => p.id === "cat")!;
-    dog.root.position.set(-18.5, 0.07, 5.5);
-    cat.root.position.set(0, 0.07, 5.5);
-    Object.assign(g, { seasonsBusReady: true });
-    expect(petsForce("dogChasesCat")).toBe(false);
-    cat.root.position.set(-17.5, 0.07, 5.5);
-    g.engine.camera.lookAt(PET_SHOP.door.x, 6, 30);
-    g.engine.camera.updateMatrixWorld();
-    expect(petsForce("dogChasesCat")).toBe(false);
-    g.engine.camera.lookAt(PET_SHOP.door.x, 0, PET_SHOP.door.z);
-    g.engine.camera.updateMatrixWorld();
-    expect(petsForce("dogChasesCat")).toBe(true);
-    expect(petsState().pets.find((p) => p.id === "dog")!.mode).toBe("chase");
-    expect(petsForce("dogChasesCat")).toBe(false);
-    expect(petsState().interactions.at(-1)?.kind).toBe("dogChasesCat");
-  });
-
-  it.each(["residentPetsDog", "snakeSurprisesResident"] as const)("releases the resident pause after %s and on departure", (kind) => {
-    const id = kind === "residentPetsDog" ? "dog" : "snake";
-    release(g, id);
-    enterTown(g);
-    advance(g, 40);
-    const actor = cards.created.find((p) => p.id === id)!;
-    actor.root.position.set(-18.5, 0.07, 5.5);
-    const who = resident(-18, 5.5);
-    Object.assign(g, {
-      seasonsBusReady: true,
-      townPetResidents(out: Character[]) { out.length = 0; out.push(who); }
-    });
-    expect(petsForce(kind)).toBe(true);
-    expect(g.petYield.has(who)).toBe(true);
-    expect(who.emote).toHaveBeenCalledWith(kind === "residentPetsDog" ? "bow" : "surprised", 2);
-    if (kind === "snakeSurprisesResident") expect(who.go).toHaveBeenCalledOnce();
-    advance(g, 3.1);
-    expect(g.petYield.has(who)).toBe(false);
-    Object.assign(g, { seasonsBusReady: false });
-    advance(g, 40);
-    actor.root.position.set(-18.5, 0.07, 5.5);
-    Object.assign(g, { seasonsBusReady: true });
-    expect(petsForce(kind)).toBe(true);
-    expect(g.petYield.has(who)).toBe(true);
+    expect(petsState().interactions.filter((entry) => entry.kind === kind)).toHaveLength(previousCount + 1);
+    expect(petsState().staging).toBeNull();
     leaveTown(g);
     expect(g.petYield.has(who)).toBe(false);
+  });
+
+  it("aborts a stalled resident staging after twelve seconds and releases the stroller", () => {
+    release(g, "snake");
+    const who = resident(-25, 5.5);
+    Object.assign(g, { seasonsBusReady: true, townPetResidents(out: Character[]) { out.length = 0; out.push(who); } });
+    enterTown(g);
+    expect(petsForce("snakeSurprisesResident")).toBe(true);
+    expect(g.petYield.has(who)).toBe(true);
+    advance(g, 12.2);
+    expect(petsState().staging).toBeNull();
+    expect(g.petYield.has(who)).toBe(false);
+    expect(who.stop).toHaveBeenCalled();
+  });
+
+  it("rejects only requests lacking required pets or a free resident", () => {
+    release(g, "dog"); enterTown(g);
+    Object.assign(g, { seasonsBusReady: true });
+    expect(petsForce("dogChasesCat")).toBe(false);
+    expect(petsForce("residentPetsDog")).toBe(false);
+  });
+
+  it("starts and completes a natural encounter when the player is near", () => {
+    release(g, "dog"); release(g, "cat");
+    Object.assign(g, { seasonsBusReady: true });
+    g.player.position.set(-18, 0, 7);
+    enterTown(g);
+    const before = petsState().interactions.filter((entry) => entry.kind === "dogChasesCat").length;
+    for (let i = 0; i < 1800 && petsState().interactions.filter((entry) => entry.kind === "dogChasesCat").length === before; i++) {
+      townUpdate(g, 0.1);
+    }
+    expect(petsState().interactions.filter((entry) => entry.kind === "dogChasesCat")).toHaveLength(before + 1);
   });
 });

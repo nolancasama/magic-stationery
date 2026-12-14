@@ -1358,12 +1358,15 @@ export class Game {
   }
 
   /** Fill a reused buffer with residents free for a brief ambient pet encounter. */
-  townPetResidents(out: Character[]): void {
+  townPetResidents(out: Character[], reserved?: Character): void {
     out.length = 0;
     if (!this.townInteractionReady || this.scripting) return;
     for (const id of this.strollers) {
       const c = this.cast[id];
-      if (!this.strollPaused(id) && !this.ownerChatting.has(id) && !c.seated && !c.holdPosition &&
+      const paused = c === reserved
+        ? !!this.townActivity || this.bikeYield.has(c) || (id === "taro" ? this.taroPaused : this.afterTalk?.id === id)
+        : this.strollPaused(id);
+      if (!paused && !this.ownerChatting.has(id) && !c.seated && !c.holdPosition &&
         c.root.parent === this.town.scene) out.push(c);
     }
   }

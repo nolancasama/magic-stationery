@@ -3,7 +3,7 @@ import * as L from "../../world/areas/townLayout.ts";
 import { roofY } from "../../world/town/roofCat.ts";
 import {
   interactionReady, PET_EXIT_END, PET_EXIT_START, PET_GROUND, PET_INTERACTION_COOLDOWN,
-  PET_PERCHES, PET_ROOFS, type PetInteraction, type PetPoint
+  PET_PERCHES, PET_ROOFS, PET_LOW_LANDING, chooseEncounter, type PetInteraction, type PetPoint
 } from "./petLife.ts";
 
 const nav = L.townNav(true, true);
@@ -29,7 +29,7 @@ describe("released pets' curated town destinations", () => {
   });
 
   it("reserves the west Pet Shop slope and uses actual low roof surfaces elsewhere", () => {
-    expect(PET_ROOFS).toHaveLength(6);
+    expect(PET_ROOFS).toHaveLength(4);
     for (let i = 0; i < PET_ROOFS.length; i += 2) {
       const a = PET_ROOFS[i], b = PET_ROOFS[i + 1];
       expect(a.y).toBe(b.y);
@@ -46,10 +46,6 @@ describe("released pets' curated town destinations", () => {
       } else if (p.x < 5) {
         expect(Math.abs(p.x - L.BOOKSTORE.at.x)).toBeLessThan(L.BOOKSTORE.w / 2);
         expect(p.y).toBeCloseTo(2.68 + 0.9 * (1 - (p.z - L.BOOKSTORE.at.z) / ((L.BOOKSTORE.d + 0.38) / 2)) + 0.01);
-      } else {
-        const [x, z, w, d] = L.HOUSES[1];
-        expect(Math.abs(p.x - x)).toBeLessThan(w / 2);
-        expect(p.y).toBeCloseTo(2.3 + 1.1 * (1 - (p.z - z) / ((d + 0.5) / 2)) + 0.01);
       }
       expect(p.y).toBeGreaterThan(2.3);
       expect(p.y).toBeLessThan(3.6);
@@ -67,9 +63,17 @@ describe("released pets' curated town destinations", () => {
         expect(L.POLES).toContain(p.x);
       }
     }
-    for (const x of L.POLES) expect(PET_PERCHES.some((p) => p.x === x && p.z === L.POLE_Z)).toBe(true);
+    for (const x of L.POLES.filter((x) => x <= 3)) expect(PET_PERCHES.some((p) => p.x === x && p.z === L.POLE_Z)).toBe(true);
     const [x, z, r] = L.BENCHES[0];
     expect(PET_PERCHES[0]).toEqual({ x: x - Math.sin(r) * 0.2, y: 0.89, z: z - Math.cos(r) * 0.2 });
+  });
+
+  it("keeps every destination in the shop end of town", () => {
+    for (const p of [...Object.values(PET_GROUND).flat(), ...PET_ROOFS, ...PET_PERCHES, PET_LOW_LANDING]) {
+      expect(p.x).toBeGreaterThanOrEqual(-26);
+      expect(p.x).toBeLessThanOrEqual(3);
+    }
+    expect(nav.collides(PET_LOW_LANDING.x, PET_LOW_LANDING.z, nav.agentRadius)).toBe(false);
   });
 
   it("steps from inside the south wall through the door to walkable pavement", () => {
@@ -84,6 +88,16 @@ describe("released pets' curated town destinations", () => {
 });
 
 describe("pet encounter chooser", () => {
+  it("selects only free actors whose cooldown has elapsed", () => {
+    const last = Object.fromEntries(interactions.map((kind) => [kind, 0])) as Record<PetInteraction, number>;
+    const available = Object.fromEntries(interactions.map((kind) => [kind, false])) as Record<PetInteraction, boolean>;
+    available.dogChasesCat = true;
+    expect(chooseEncounter(20, last, available, () => 0)).toBeNull();
+    expect(chooseEncounter(40, last, available, () => 0)).toBe("dogChasesCat");
+    available.dogChasesCat = false;
+    available.catStalksBird = true;
+    expect(chooseEncounter(40, last, available, () => 0)).toBe("catStalksBird");
+  });
   it("requires visibility, proximity and each encounter's full cooldown", () => {
     for (const kind of interactions) {
       const cooldown = PET_INTERACTION_COOLDOWN[kind];
