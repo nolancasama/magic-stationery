@@ -40,6 +40,7 @@ import { ToyStoreArea } from "../world/areas/toyStore.ts";
 import { GraphicsArea } from "../world/areas/graphics.ts";
 import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { PetShopArea } from "../world/areas/petShop.ts";
+import { PetShopActivity } from "./petShopActivity.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
 import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
@@ -309,6 +310,7 @@ export class Game {
   private graphicsArea: GraphicsArea | null = null;
   private bookstoreArea: BookstoreArea | null = null;
   private petShopArea: PetShopArea | null = null;
+  readonly petShopActivity = new PetShopActivity(this);
   private marker: THREE.Vector3 | null = null;
   /**
    * `idle`: a restored optional shop waiting for a display click in free roam (2026-12-02): people,
@@ -641,6 +643,7 @@ export class Game {
     // Every level room, not a list of names: the zoo was missing from such a list and stood frozen.
     if (this.inLevelRoom) {
       this.room.update(t);
+      if (this.area === "pets") this.petShopActivity.update(dt, t);
       for (const c of this.characters) if (c.root.parent === this.room.scene) c.update(dt);
       if (this.cutaway) {
         // A level's outdoor cutaway (cutaway.ts) plays in the town scene.
@@ -819,6 +822,10 @@ export class Game {
   private useDoorShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || !this.doorShortcutAllowed(e.target)) return;
     if (this.seasons?.active) return;
+    if (this.area === "pets" && !e.repeat && this.petShopActivity.openPrompt()) {
+      e.preventDefault();
+      return;
+    }
     if (this.area === "town" && this.placeWait) {
       const id = this.nearestTownDoor();
       const spot = id ? null : this.nearestTownSpot();
@@ -951,6 +958,11 @@ export class Game {
       c.lookTarget = engaged ? playerFace : null;
       // The host works facing the shop; shoppers keep their own heading.
       c.bodyTurn = isHost ? 1.15 : wandering ? Infinity : c === partner ? 0.75 : 1.2;
+      if (this.area === "pets" && id === "neko" && this.scripting) {
+        c.lookTarget = null;
+        c.bodyTurn = Infinity;
+        c.faceTo(this.engine.camPos.x, this.engine.camPos.z);
+      }
       if (isHost && !engaged && !c.moving && !this.scripting) {
         this.hostIdle += dt;
         if (this.hostIdle > 1.5) c.faceHeading(this.room.hostSpot.facing);
@@ -969,7 +981,10 @@ export class Game {
     this.bindKeys();
     this.hud.onTalkTaro = () => { void this.talkToTaro(); };
     this.hud.onTalkAmbient = () => { if (this.nearbyTalker) void this.talkToAmbient(this.nearbyTalker); };
-    this.hud.onTownSpot = () => { if (this.townSpotPrompt) void this.runTownActivity(this.townSpotPrompt); };
+    this.hud.onTownSpot = () => {
+      if (this.area === "pets") this.petShopActivity.openPrompt();
+      else if (this.townSpotPrompt) void this.runTownActivity(this.townSpotPrompt);
+    };
     this.hud.onDoorExit = (yes) => {
       if (!this.canUseDoor || this.doorExit !== "open") return;
       this.doorExit = updateDoorExit(this.doorExit, this.doorDistance(), true, "dismiss");
@@ -1027,6 +1042,10 @@ export class Game {
       return;
     }
     const id = hit?.object.userData.slot as string | undefined;
+    if (this.area === "pets" && id && (PET_IDS as readonly string[]).includes(id)) {
+      this.petShopActivity.click(id as typeof PET_IDS[number]);
+      return;
+    }
     if (id && this.slotWait?.ids.includes(id)) {
       const slot = this.room.slots[id];
       const index = this.slotWait.pick && slot ? this.nearestPickedCopy(slot, x, y) : undefined;
@@ -1796,6 +1815,7 @@ export class Game {
     const visit = this.visit = new Visit();
     this.unsaved.clear();
     visit.signal.addEventListener("abort", () => {
+      if (this.place === "pets") this.petShopActivity.leave();
       this.finishAfterTalk();
       this.scripting = true;
       this.dialogue.hide();
@@ -1863,6 +1883,7 @@ export class Game {
   /** The room as the next visit should find it: no half-played scene, open door or thing in a hand. */
   endVisit() {
     if (!this.visit) return;
+    if (this.place === "pets") this.petShopActivity.leave();
     this.visit = null;
     this.unsaved.clear();
     this.arrivals.clear();
@@ -1967,6 +1988,7 @@ export class Game {
     // Just arrived: do not ask about leaving until they have stepped away.
     this.doorRest.copy(this.player.position);
     if (!this.hostAway) this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
+    if (place === "pets") this.petShopActivity.enter();
     this.rebuildSlots();
     this.syncShops();
     clearTownCarry(this.cast.penny);
@@ -1980,6 +2002,7 @@ export class Game {
   }
 
   enterTown(from: PlaceId | null) {
+    if (this.area === "pets") this.petShopActivity.leave();
     this.town.setPetShop(petShopOpen(this.save));
     const newlyComplete = from && !isFreeRoomPlace(from) && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
     this.finishAfterTalk();

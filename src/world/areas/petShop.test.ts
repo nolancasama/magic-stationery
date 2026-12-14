@@ -1,4 +1,4 @@
-import { Light } from "three";
+import { Light, Mesh } from "three";
 import { describe, expect, it } from "vitest";
 import { PET_IDS } from "../../game/pets.ts";
 import { doorInside } from "./room.ts";
@@ -41,16 +41,24 @@ describe("Pet Shop room shell", () => {
     expect(room.nav.collides(room.hostSpot.x, room.hostSpot.z, room.nav.agentRadius)).toBe(false);
   });
 
-  it("has the Bookstore's two lights, no shadow casters, and empty activities", () => {
+  it("has the Bookstore's two lights, no shadow casters, and four enclosure hotspots", () => {
     let lights = 0;
     let shadows = 0;
+    let renderedMeshes = 0;
     room.scene.traverse((o) => {
       if (o instanceof Light) lights++;
       if (o.castShadow) shadows++;
+      if (o instanceof Mesh && !Array.isArray(o.material) && o.material.visible) renderedMeshes++;
     });
     expect(lights).toBe(2);
     expect(shadows).toBe(0);
     expect(room.slots).toEqual({});
-    expect(room.pickables).toEqual([]);
+    expect(room.pickables.map((o) => o.userData.slot)).toEqual(PET_IDS);
+    // Floor, walls, counter, room door + one enclosure body mesh and four doors.
+    expect(renderedMeshes).toBe(9);
+    for (const id of PET_IDS) {
+      expect(room.enclosureSpots[id].hotspot).toBe(room.pickables[PET_IDS.indexOf(id)]);
+      expect(room.enclosureSpots[id].stand).toEqual(petShopLayout.plots[id].outside);
+    }
   });
 });

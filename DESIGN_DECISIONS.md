@@ -2657,6 +2657,10 @@ User plan (9 sections), accepted with one change; Claude placed the lots from re
 
 Accepted with these changes and additions:
 
+- **Slice B implementation (2026-12-15):** the current brief supersedes the earlier release/redraw bullets below: save `released` at the indoor doorway (or on leaving mid-walk), then queue `pendingExits`; released enclosures stay empty/open and tapping them explains that the pet is in town. Redraw is offered only before release.
+- **Slice B floor/cards:** each kind owns one living drawing card, disposed on replacement and visit cleanup. A small-pet nav map excludes only its own enclosure; routes cross its outside anchor, visit three clear floor points, and end at the room door. The room door opens on approach and closes after departure; enclosure doors remain open after release.
+- **Slice B rendering/UI:** all enclosure bodies share one merged toon mesh, with four hinge meshes (five added draw calls, no new lights/shadows). Enclosure views leave the drawing target beside the panel at 1366×768; Neko's counter view faces her. The existing activity bubble supplies Space/click/touch release input without locking player movement.
+
 - **Unlock = the festival AND Mrs. Neko's cat restored** (`petShopOpen` in `save.ts`). The missing-cat
   quest is told at her house, so the house can only become the shop once that quest is done. Saves
   that already restored the cat see the shop at their next town visit. Rejected: opening it with the
