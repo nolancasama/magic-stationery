@@ -182,6 +182,16 @@ describe("river painting corridor", () => {
     expect(riverArt([{ erase: false, r: 1.2, points: [outside] }]).strokes).toHaveLength(0);
   });
 
+  it("leaves paint for other fits (the summer lake) unclipped when no mask is given", () => {
+    // Regression 2026-12-14: the lake shares liveDabs; clipping it to the river corridor dropped the whole lake.
+    const lake = { erase: false, r: 1.2, points: [{ x: 28, z: -18 }, { x: 31, z: -15 }] };
+    expect(lake.points.some((p) => mask.inside(p.x, p.z))).toBe(false);
+    const dabs = liveDabs([lake], null);
+    expect(dabs.length).toBeGreaterThan(1);
+    expect(dabs.every((dab) => dab.r === 1.2)).toBe(true);
+    expect(liveDabs([lake])).toHaveLength(0);
+  });
+
   it("preserves the fit of paint fully inside", () => {
     const points = drawn(() => 0).filter((p) => mask.inside(p.x, p.z) && mask.clearance(p.x, p.z) > 1.3);
     const stroke = { erase: false, r: 1.2, points };

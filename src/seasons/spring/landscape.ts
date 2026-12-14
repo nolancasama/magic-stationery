@@ -275,9 +275,10 @@ const BRUSHES = { normal: 1.2, wide: 1.8 } as const;
 const ERASER = 1.5;
 
 /** Paint that survives later erasing, as dabs for the fit. */
-export function liveDabs(strokes: readonly PaintStroke[]): Dab[] {
+export function liveDabs(strokes: readonly PaintStroke[], mask: Pick<ReturnType<typeof riverCorridor>, "inside" | "clearance"> | null = riverCorridor()): Dab[] {
   const out: Dab[] = [];
-  const corridor = riverCorridor();
+  // The river's corridor by default; the summer lake (its own fit and zone) passes null (2026-12-14).
+  const corridor = mask ?? { inside: () => true, clearance: () => Infinity };
   strokes.forEach((stroke, index) => {
     if (stroke.erase) return;
     for (const p of densify(stroke.points, 0.3)) {

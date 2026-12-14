@@ -157,7 +157,7 @@ export function drawLakeOnLand(host: LandscapeHost): Promise<{ art: Art; params:
     clearB.addEventListener("click", () => { strokes.length = 0; });
     cancelB.addEventListener("click", () => finish(null));
     doneB.addEventListener("click", () => {
-      const fit = fitLake(liveDabs(strokes));
+      const fit = fitLake(liveDabs(strokes, null));
       if (!fit.ok) {
         if (fit.reason === "empty") mode.showTip("Paint the lake in the bright area!", "あかるい ところに みずうみを かこう！", true);
         else mode.showTip("Make it bigger! We want to swim!", "もっと おおきく！ およぎたいな！", true);
