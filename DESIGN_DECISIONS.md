@@ -2628,3 +2628,27 @@ User plan (27 sections, parts A–F), accepted with the changes below. Four Seas
 - **Bridge sides and curbs (§13–15):** the six stacked darkened planes are replaced by real vertical walls built from the ink outline (one merged mesh, the ink's own colours, slightly darker from lighting), following the arch, so gaps and missing planks stay open. Low curbs appear only on runs of drawn ink along the outer edges; they are visual and never change support.
 - **Bridge implementation:** trace the rendered texture's native alpha pixels (about 1.6 cm), merging collinear boundaries and subdividing along the common arch. One unlit vertex-colour mesh holds 0.16 m sides and 0.07 m curbs; the separate top retains snow cover, and both share the build reveal. Curbs require at least 0.4 m of connected outermost ink; their roughly 0.09 m width narrows on thin strokes to stay entirely on ink. The existing support flood now finishes to open all route-connected ink, retaining the 0.2 m step reach and fall classification; only the first 3 m of each existing bank approach are overpainted wider. Legacy v2 keeps its original UV orientation and fixed walking strip; the saved 3.4 m / 64 px-per-metre frame is unchanged.
 - **Cal (§2):** the robot, its lesson and its collision are removed. Month travel moves to the calendar pill (top left), which becomes a button with the same choice and season questions, spoken by a "Calendar" narrator. Teacher settings, season locks, the spring → summer time-lapse and free travel are unchanged. Saves with `calendarLessonDone: false` never replay the lesson.
+- **Implementation notes (Claude, acceptance):** the bridge request lines moved into the river celebration shot
+  (the farm is across the water in that frame), so `bridge()` only repeats them for saves without `bridgeAsked`.
+  After the child's crossing Haru says "You did it!" before his crossing. The rush shot is fast (the front reaches the
+  camera about 1 s after it appears); kept as "energetic", fill lengthened 2.8 → 3.4 s. The landscape tool bar is
+  `width: max-content` (centred with `left: 50%` it was capped at half the viewport and the 🔊 wrapped), and the mode tag
+  moved to the bottom-left corner because it sat on the river's start at the hills. Saved river art keeps one stroke
+  per clipped run (the slice's dab groups could exceed the art save's stroke limit on a long river).
+
+## 2026-12-14 — Plan review: residential plot relocation
+
+User plan (9 sections), accepted with one change; Claude placed the lots from rendered views.
+- **What:** `LOTS_V2` moved west by 4–4.6 m, each lot by its own amount (lot 0 −11.4/−5.4, lot 1 −18.6/−6.2, lot 2
+  −15.2/−13.8, lot 3 −11.2/−21.2), headings kept. Saved houses are keyed by lot index, so existing houses move with
+  their art, floors and residents, and a reload never shifts them again. Signs, doors, door clearance, walls,
+  nav, paths, approach points, construction and arrival cameras, scenery exclusions and the grove's spacing all
+  derive from `LOTS_V2`.
+- **Changed:** no westward expansion. `BOUNDS`/`LAND` already reach x −26; lot 1 keeps ~5 m from the edge and clear
+  of the clothing-store reserve. The lake, festival, valley and mountain reserves are untouched.
+- **Why:** the 1-floor house on lot 0 stood at the grove's south-west edge where the paths meet, and the sale signs
+  stood in the hanami frame (before/after frames `.ai/fs10-before`, `.ai/fs10-after`). Now the houses read as a
+  neighbourhood to the west with open meadow between them and the grove; the 3-floor house stays in the bus-stop
+  panorama. Placement first; the see-through dither remains a fallback.
+- **Rejected:** one identical offset for all lots (lot 1 would have entered the clothing-store reserve); widening
+  the land (not needed, and it lengthens walks).

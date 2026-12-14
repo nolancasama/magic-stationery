@@ -1,5 +1,32 @@
 # Current State
 
+## Arrival, river creation, bridge refinements and plot relocation — 2026-12-14 (branch `fs10`)
+Two user plans (DESIGN_DECISIONS "Plan review: arrival, river creation and bridge refinements (fs10)" and
+"Plan review: residential plot relocation"). Four Seasons is still debug-only. Claude did the bridge progression fix,
+the river cinematic, dialogue cleanup, sign and lot placement, merges and acceptance; Codex built three slices
+through the router (worktrees `../ms-fs10-{river,bridge,cal}`, all reviewed, accepted and merged; outcomes recorded).
+- **"Let's try crossing the bridge again" (fixed, cause in DESIGN_DECISIONS):** after the child's verified crossing,
+  Haru walked the route backwards and then crossed again to his field, with a 0.15 m check per waypoint that returned
+  early; the stage stuck at `bridge` and a tap entered the old retry branch. Now `haruCrossing` (stories/spring/index.ts)
+  is one idempotent scene: a cut, one forward crossing with bounded `stepWithin` steps, the field, a fade if a walk
+  fails, then the resident arrival under the same lock. The retry line is gone. A save at `bridge` with a verified
+  (or v1/v2) bridge resumes it by itself when the town is free (`updateBridgeStage`); e2e regression added.
+- **River cinematic:** `world.riverShots()` from the real `RiverShape`: low upstream shot as the frothy front comes
+  down the new trench (fill 3.4 s), then a cut behind Haru and the child on the community bank ("A river!",
+  "Thank you!", "Oh no!", "My farm is over there.", the bridge request). The bridge drawing follows in the same
+  activity (no second tap); `bridgeAsked` keeps old saves hearing the request once.
+- **Landscape drawing:** one corridor polygon (`riverCorridor()` in river.ts, variable width) is the guide, the
+  canvas clip, the stored runs, the fit's dabs and the saved art. The instruction strip fades after 4 s or at the
+  first stroke; 🔊 sits in the tool bar; tips and the mode tag stay off the land. Dialogue is hidden before drawing.
+- **Bridge:** ~1.9 m walking guide (frame still 3.4 m for save compatibility), walking on all route-connected ink,
+  vertical ink-coloured walls from the ink outline, curbs only on drawn edge runs, one arch for all of them.
+- **Cal removed:** the calendar pill (top left) is the month-travel button; no arrival lesson. Bus stop sign 1 m right.
+- **Plots:** `LOTS_V2` moved 4–4.6 m west (saved houses follow their lot index); the grove has open meadow around it.
+- **Evidence (local `.ai/`):** `fs10-before/`, `fs10-after/` (town, grove, postcard, bus stop; 1- and 3-floor houses),
+  `fs10-land/` (corridor, clipped paint, rush and admire shots, bridge guide and walls), `fs10-fall/`, `fs10-spec/`.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 1333; frames judged as above with 0 page errors.
+- **Not verified:** Chromebook frame cost of the walls and the rush shot; painting and bridge drawing by finger.
+
 ## Spring arrival cinematic, second-house freeze, bus redesign/overhang, continuous picnic — 2026-12-13 (branch `fs9-arrival`)
 Three user plans in one pass (DESIGN_DECISIONS "Plan review: spring arrival cinematic and post-housing progression fix",
 "Bus redesign lifecycle and rear overhang", "Continuous spring picnic with the player"). Claude diagnosed the freeze and
