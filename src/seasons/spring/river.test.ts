@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
-import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
+import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, riverCorridor, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
+import { clipRiverStroke, liveDabs, riverArt, undoRiverGesture } from "./landscape.ts";
 
 /** Points along the spine inside the land, shifted sideways (x) by `dx` and wiggled. */
 function drawn(dx: (t: number) => number, from = 0, to = 1) {
@@ -153,5 +154,38 @@ describe("river fit v2 (painted on the land)", () => {
     const widths = inLand.map((p) => p.width);
     expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(1.2);
     expect(shape.maxWidth).toBeLessThanOrEqual(WIDTH_V2.max);
+  });
+});
+
+describe("river painting corridor", () => {
+  const mask = riverCorridor();
+  it("contains the spine at several stations and excludes points beyond both banks", () => {
+    const half = mask.polygon.length / 2;
+    for (const i of [10, Math.floor(half / 2), half - 10]) {
+      const a = mask.polygon[i], b = mask.polygon[mask.polygon.length - 1 - i];
+      const centre = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+      expect(mask.inside(centre.x, centre.z)).toBe(true);
+      expect(mask.inside(centre.x + (a.x - centre.x) * 1.2, centre.z + (a.z - centre.z) * 1.2)).toBe(false);
+    }
+  });
+
+  it("splits re-entry, bounds dabs and removes a whole gesture on undo", () => {
+    const half = mask.polygon.length / 2, i = Math.floor(half / 3);
+    const a = mask.polygon[i], b = mask.polygon[mask.polygon.length - 1 - i];
+    const centre = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    const outside = { x: centre.x + (a.x - centre.x) * 2, z: centre.z + (a.z - centre.z) * 2 };
+    const runs = clipRiverStroke({ erase: false, r: 1.2, points: [centre, outside, centre] });
+    expect(runs).toHaveLength(2);
+    for (const run of runs) for (const p of run.points) expect(mask.inside(p.x, p.z)).toBe(true);
+    for (const dab of liveDabs(runs)) expect(dab.r).toBeLessThanOrEqual(mask.clearance(dab.x, dab.z) + 1e-9);
+    const gestures = [runs]; undoRiverGesture(gestures); expect(gestures).toHaveLength(0);
+    expect(riverArt([{ erase: false, r: 1.2, points: [outside] }]).strokes).toHaveLength(0);
+  });
+
+  it("preserves the fit of paint fully inside", () => {
+    const points = drawn(() => 0).filter((p) => mask.inside(p.x, p.z) && mask.clearance(p.x, p.z) > 1.3);
+    const stroke = { erase: false, r: 1.2, points };
+    const fittedDabs = liveDabs([stroke]);
+    expect(fitRiverV2(liveDabs(clipRiverStroke(stroke)))).toEqual(fitRiverV2(fittedDabs));
   });
 });
