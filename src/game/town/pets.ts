@@ -8,8 +8,8 @@ import type { Game } from "../game.ts";
 import { PET_IDS, pendingExits, petsInTown, type PetId } from "../pets.ts";
 import { petShopOpen } from "../save.ts";
 import {
-  PET_GROUND, PET_ROOFS, PET_PERCHES, PET_EXIT_START, PET_EXIT_END,
-  interactionReady, type PetInteraction, type PetPoint
+  PET_GROUND, PET_ROOFS, PET_PERCHES, PET_LOW_LANDING, PET_EXIT_START, PET_EXIT_END,
+  interactionReady, chooseEncounter, PET_INTERACTIONS, type PetInteraction, type PetPoint
 } from "./petLife.ts";
 
 type Mode = "exit" | "wander" | "follow" | "roof" | "perch" | "fly" | "slither" | "rest" |
@@ -45,8 +45,10 @@ const last: Record<PetInteraction, number> = {
   dogChasesCat: -30, catStalksBird: -30, snakeSurprisesResident: -30, residentPetsDog: -30
 };
 const recent: { kind: PetInteraction; t: number }[] = [];
-let time = 0, checkIn = 1;
+let time = 0, checkIn = 40 + Math.random() * 40;
 let residentVisit: { who: Character; until: number; pat: boolean } | null = null;
+interface Staging { kind: PetInteraction; started: number; next: number; forced: boolean; who: Character | null; a: Pet; b: Pet | null }
+let staging: Staging | null = null;
 let active: Game | null = null;
 const get = (id: PetId) => pets.find((p) => p.actor.id === id);
 const distance = (a: PetPoint, b: PetPoint) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -68,6 +70,7 @@ function clearResident(g: Game): void {
 }
 
 export function leaveTown(g: Game): void {
+  abortStage(g);
   clearResident(g);
   for (const p of pets) { p.bubble?.remove(); p.actor.dispose(); }
   pets.length = cards.length = residents.length = 0;
@@ -79,6 +82,7 @@ export function enterTown(g: Game): void {
   if (active && active !== g) leaveTown(active);
   if (!petShopOpen(g.save) || g.seasons?.active) { leaveTown(g); return; }
   active = g;
+  abortStage(g);
   clearResident(g);
   const released = petsInTown(g.save.postgame.pets);
   for (let i = pets.length - 1; i >= 0; i--) {
@@ -278,7 +282,7 @@ function step(g: Game, p: Pet, dt: number): void {
       if (d < 0.03) { p.mode = "rest"; p.rest = 0.5; }
       else at.lerp(p.target, Math.min(1, dt * 0.6 / d));
     } else {
-      if (p.actor.id === "dog" && p.mode !== "pat") {
+      if (p.actor.id === "dog" && p.mode !== "pat" && !isStaged(p)) {
         const yielding = yieldDog(g, p);
         const near = distance(at, g.player.position);
         if (!yielding && p.mode === "follow" && time < p.followUntil && near < 9) {
@@ -326,7 +330,7 @@ function nearDoor(x: number, z: number): boolean {
   return false;
 }
 
-function perform(g: Game, kind: PetInteraction): boolean {
+function perform(g: Game, kind: PetInteraction, forced = false, stagedResident: Character | null = null): boolean {
   const dog = get("dog"), cat = get("cat"), bird = get("bird"), snake = get("snake");
   let a: Pet | undefined, b: Pet | undefined;
   if (kind === "dogChasesCat") { a = dog; b = cat; }
@@ -334,7 +338,7 @@ function perform(g: Game, kind: PetInteraction): boolean {
   if (a && b) {
     if (a.mode === "exit" || b.mode === "exit" || a.mode === "recover" || b.mode === "recover" ||
       a.mode === "jump" || b.mode === "jump" || a.mode === "pat") return false;
-    if (!interactionReady(kind, time, last[kind], a.actor.root.position, b.actor.root.position, a.visible && b.visible)) return false;
+    if (!interactionReady(kind, time, forced ? -Infinity : last[kind], a.actor.root.position, b.actor.root.position, forced || (a.visible && b.visible))) return false;
     if (kind === "dogChasesCat") {
       cat!.roof = closestRoof(cat!.actor.root.position);
       const below = roofApproach(g, cat!.roof);
@@ -348,10 +352,10 @@ function perform(g: Game, kind: PetInteraction): boolean {
   } else if (kind === "snakeSurprisesResident" || kind === "residentPetsDog") {
     a = kind === "snakeSurprisesResident" ? snake : dog;
     if (!a || residentVisit || a.mode === "exit" || a.mode === "recover") return false;
-    g.townPetResidents(residents);
+    if (!stagedResident) g.townPetResidents(residents);
     let who: Character | undefined;
-    for (const c of residents) {
-      if (interactionReady(kind, time, last[kind], a.actor.root.position, c.position, a.visible && visible(g, c.position, 1))) { who = c; break; }
+    for (const c of stagedResident ? [stagedResident] : residents) {
+      if (interactionReady(kind, time, forced ? -Infinity : last[kind], a.actor.root.position, c.position, forced || (a.visible && visible(g, c.position, 1)))) { who = c; break; }
     }
     if (!who) return false;
     g.petYield.add(who); who.stop(); who.faceTo(a.actor.root.position.x, a.actor.root.position.z);
@@ -372,12 +376,113 @@ function perform(g: Game, kind: PetInteraction): boolean {
   return true;
 }
 
+const isStaged = (p: Pet) => !!staging && (staging.a === p || staging.b === p);
+const busy = (p: Pet) => p.mode === "exit" || p.mode === "recover" || p.mode === "jump" || p.mode === "fly" ||
+  p.mode === "chase" || p.mode === "flee" || p.mode === "stalk" || p.mode === "pat" || p.mode === "bark";
+const nearCamera = (g: Game, p: Pet) => p.visible || distance(p.actor.root.position, g.player.position) <= 12;
+
+function abortStage(g: Game): void {
+  if (!staging) return;
+  if (staging.who) { staging.who.stop(); g.petYield.delete(staging.who); }
+  for (const p of [staging.a, staging.b]) {
+    if (!p) continue;
+    // Let an in-progress jump or flight finish; ground routes can stop immediately.
+    if (p.mode !== "jump" && p.mode !== "fly" && p.mode !== "exit") {
+      p.path.length = 0; p.mode = atRoof(p) ? "roof" : p.actor.id === "bird" ? "perch" : "rest"; p.rest = 1;
+    }
+  }
+  staging = null;
+}
+
+function actors(kind: PetInteraction): [Pet | undefined, Pet | undefined] {
+  if (kind === "dogChasesCat") return [get("dog"), get("cat")];
+  if (kind === "catStalksBird") return [get("cat"), get("bird")];
+  return [get(kind === "residentPetsDog" ? "dog" : "snake"), undefined];
+}
+
+function startStage(g: Game, kind: PetInteraction, forced: boolean): boolean {
+  const [a, b] = actors(kind);
+  const needsTwo = kind === "dogChasesCat" || kind === "catStalksBird";
+  if (!a || (needsTwo && !b)) return false;
+  if (!forced && (busy(a) || (b && busy(b)) || !nearCamera(g, a) || (b && !nearCamera(g, b)))) return false;
+  let who: Character | null = null;
+  if (!needsTwo) {
+    g.townPetResidents(residents, staging?.who ?? undefined);
+    let best = Infinity;
+    for (const c of residents) {
+      const d = distance(c.position, a.actor.root.position);
+      if ((forced || visible(g, c.position, 1) || distance(c.position, g.player.position) < 12) && d < best) { who = c; best = d; }
+    }
+    if (!who) return false;
+  }
+  abortStage(g);
+  if (residentVisit) clearResident(g);
+  staging = { kind, a, b: b ?? null, who, forced, started: time, next: 0 };
+  if (who) { g.petYield.add(who); who.stop(); }
+  return true;
+}
+
+/** Actors keep their ordinary walking, flying and jumping; paths are replanned at most once a second. */
+function updateStage(g: Game): void {
+  const s = staging;
+  if (!s) return;
+  if (!g.seasonsBusReady || time - s.started >= 12 || !pets.includes(s.a) || (s.b && !pets.includes(s.b)) ||
+    (s.who && (s.who.root?.parent && s.who.root.parent !== g.town.scene || g.bikeYield?.has(s.who)))) {
+    abortStage(g); return;
+  }
+  if (s.who) {
+    g.townPetResidents(residents, s.who);
+    if (!residents.includes(s.who)) { abortStage(g); return; }
+  }
+  if (time < s.next) return;
+  s.next = time + 1;
+  const { a, b, who, kind } = s;
+  if (a.mode === "exit" || a.mode === "recover" || a.mode === "jump" || a.mode === "fly" ||
+    (b && (b.mode === "exit" || b.mode === "recover" || b.mode === "jump" || b.mode === "fly"))) return;
+  if (kind === "dogChasesCat" || kind === "catStalksBird") {
+    const cat = kind === "dogChasesCat" ? b! : a;
+    if (atRoof(cat)) { air(cat, roofApproach(g, cat.roof), "jump", 0.8, 2.5); return; }
+    if (kind === "catStalksBird") {
+      const bird = b!;
+      if (bird.mode !== "perch" || bird.actor.root.position.y > 1.2 || distance(bird.actor.root.position, cat.actor.root.position) > 5) {
+        let low = PET_PERCHES[0];
+        for (const p of PET_PERCHES) if (p.y <= 1.2 && distance(p, cat.actor.root.position) < distance(low, cat.actor.root.position)) low = p;
+        if (distance(PET_LOW_LANDING, cat.actor.root.position) < distance(low, cat.actor.root.position)) low = PET_LOW_LANDING;
+        air(bird, low, "fly", 0.8, 2.1); return;
+      }
+      bird.rest = 30;
+    }
+  }
+  if (perform(g, kind, s.forced, who)) { staging = null; return; }
+  if (!s.forced && (!nearCamera(g, a) || (b && !nearCamera(g, b)))) { abortStage(g); return; }
+  if (who) {
+    const at = a.actor.root.position;
+    // The stroller walks toward the pet; the pet approaches too, respecting its normal speed.
+    if (distance(who.position, at) > 1) {
+      const [x, z] = g.town.nav.nearestFree(at.x + 0.7, at.z);
+      void who.go(x, z);
+      if ((a.mode !== "slither" && a.mode !== "wander") || distance(a.target, who.position) > 1) {
+        walk(g, a, { x: who.position.x, y: 0.07, z: who.position.z }, a.actor.id === "snake" ? "slither" : "wander");
+      }
+    }
+  } else if (b) {
+    const second = b.actor.root.position;
+    if (kind === "dogChasesCat") {
+      if (a.mode !== "wander" || distance(a.target, second) > 1) walk(g, a, second, "wander");
+      b.path.length = 0; b.mode = "rest"; b.rest = 30;
+    } else if (a.mode !== "wander" || distance(a.target, second) > 2) {
+      walk(g, a, { x: second.x, y: 0.07, z: second.z + 1 }, "wander");
+    }
+  }
+}
+
 export function townUpdate(g: Game, dt: number): void {
   if (active !== g || g.seasons?.active) return;
   time += dt;
   if (residentVisit && (time >= residentVisit.until || !g.seasonsBusReady)) {
     clearResident(g);
   }
+  updateStage(g);
   for (let i = 0; i < pets.length; i++) {
     const p = pets[i];
     p.visible = visible(g, p.actor.root.position);
@@ -396,25 +501,33 @@ export function townUpdate(g: Game, dt: number): void {
     }
   }
   checkIn -= dt;
-  if (checkIn <= 0 && g.seasonsBusReady) {
-    checkIn = 0.5;
-    if (!perform(g, "dogChasesCat") && !perform(g, "catStalksBird") && Math.random() < 0.3) {
-      if (!perform(g, "snakeSurprisesResident")) perform(g, "residentPetsDog");
+  if (checkIn <= 0 && g.seasonsBusReady && !staging && !residentVisit) {
+    checkIn = 40 + Math.random() * 40;
+    const available = {} as Record<PetInteraction, boolean>;
+    g.townPetResidents(residents);
+    for (const kind of PET_INTERACTIONS) {
+      const [a, b] = actors(kind);
+      const needsTwo = kind === "dogChasesCat" || kind === "catStalksBird";
+      available[kind] = !!a && !busy(a) && nearCamera(g, a) && (needsTwo ? !!b && !busy(b) && nearCamera(g, b) : residents.length > 0);
+    }
+    if (pets.some((p) => distance(p.actor.root.position, g.player.position) <= 12)) {
+      const kind = chooseEncounter(time, last, available);
+      if (kind) startStage(g, kind, false);
     }
   }
 }
 
-/** Force the next eligible interaction; never teleport actors or bypass proximity/cooldowns. */
+/** Debug request stages ordinary motion; it can override cooldown and camera framing. */
 export function petsForce(kind: PetInteraction): boolean {
   if (!active || !active.seasonsBusReady) return false;
-  for (const p of pets) p.visible = visible(active, p.actor.root.position);
-  return perform(active, kind);
+  return startStage(active, kind, true);
 }
 
 export function petsState() {
   return {
     pets: pets.map((p) => ({ id: p.actor.id, x: p.actor.root.position.x, y: p.actor.root.position.y,
       z: p.actor.root.position.z, mode: p.mode, target: { x: p.target.x, y: p.target.y, z: p.target.z } })),
-    interactions: recent.map((entry) => ({ ...entry }))
+    interactions: recent.map((entry) => ({ ...entry })),
+    staging: staging ? { kind: staging.kind, elapsed: time - staging.started } : null
   };
 }

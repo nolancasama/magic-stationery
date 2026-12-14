@@ -2688,9 +2688,11 @@ Accepted with these changes and additions:
 - **Slice C town pets:** released drawings use one street-facing card each, separate from Neko's
   original cat. Cat patrol points are paired on each roof; changing roofs requires a visible
   jump to the pavement, a nav route, then a jump up. The west Pet Shop slope is reserved for it.
-- **Slice C encounters:** 28–35 second cooldowns, proximity and camera visibility gate all four
-  encounters. Residents use the existing stroller pause gate with a separately owned pet yield
-  set, so releasing a pet pause cannot release a bike pause. Pet clicks never take the activity lock.
+- **Slice C encounters:** pets stay in the shop end of town. Every 40–80 seconds a director can
+  bring available actors together by their ordinary routes, jumps and flights, with a 12-second
+  staging limit and 28–35 second per-kind cooldowns. Residents use the existing stroller pause
+  gate with a separately owned pet yield set. The debug force hook stages the same encounters,
+  overriding cooldown and camera framing; pet clicks never take the activity lock.
 - **Slice C lifetime:** pending exits clear only on reaching the pavement. Departure disposes all
   cards; repeated entry and replacement art preserve one actor per kind. Offscreen updates run
   at 10 Hz; routes allocate only when destinations change. Debug forcing retains encounter guards.
