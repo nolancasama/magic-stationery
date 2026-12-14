@@ -18,7 +18,6 @@ export const BUS_STOP = { x: -5.45, z: 6 };
 export const BUS_SHELTER = { x: -10.7, z: 9.08 };
 export const BUS_SIGN = { x: -8.95, z: 8.88 };
 export const ARRIVAL = { x: -4.95, z: 8.65, heading: -Math.PI / 2 };
-export const CAL = { x: -7.7, z: 8.45 };
 
 export function rect(x: number, z: number, width: number, depth: number): Rect {
   return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };
@@ -92,7 +91,7 @@ export function wideViewFor(x: number): View {
   };
 }
 
-/** Keep the same direction as the wide shot while moving in close enough to read Cal's display. */
+/** Keep the same direction as the wide shot for resident conversations. */
 export function conversationView(x: number, z: number): View {
   return {
     pos: new THREE.Vector3(x + 0.65, 2.55, z + 4.9),
@@ -167,8 +166,7 @@ export const RESERVES = {
 
 /** Bus-stop panorama: on when the player is south of `enter`, off north of `leave` (hysteresis). */
 export const PANORAMA_ZONE = { enter: 4.3, leave: 3.2 } as const;
-// Searched (2026-12-12): Cal clear of the debug panel and off the bottom edge at 1366x768; the shelter and
-// the farm in frame at 1024x768; the grove and the far lot below the hills.
+// Keep the shelter and farm in frame at 1024x768, and the grove and far lot below the hills.
 export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(-2, 18.5, 29), look: new THREE.Vector3(0.5, 0, -6) };
 
 /** Right frustum edge across the bus's road envelope, including its roof (not just ground contact). */

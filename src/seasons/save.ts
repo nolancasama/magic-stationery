@@ -17,7 +17,7 @@ export const SEASONS_SAVE_KEY = "ms.seasons.v1";
 export const WEATHER_KINDS = ["sun", "cloud", "rain", "snowflake", "lightning", "rainbow", "wind"] as const;
 export type Weather = typeof WEATHER_KINDS[number];
 
-export const FIRST_SEASON_MISSIONS = ["cal", "weather", "mountain", "house", "tree"] as const;
+export const FIRST_SEASON_MISSIONS = ["weather", "mountain", "house", "tree"] as const;
 export type MissionId = typeof FIRST_SEASON_MISSIONS[number];
 
 const HOUSE_PARTS = ["walls", "roof", "door", "windows"] as const;

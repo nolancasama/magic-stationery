@@ -397,15 +397,8 @@ async function finishSpringTurn(page: Page, stage: string, options: {
   throw new Error(`HARNESS_PRECONDITION_FAILED - the spring turn did not return to exploration at ${stage}`);
 }
 
-async function clickCal(page: Page) {
-  await expect.poll(async () => !!(await state(page)).seasons?.cal, ready("Cal is in view")).toBe(true);
-  await settledCamera(page);
-  const cal = (await state(page)).seasons!.cal!;
-  await page.mouse.click(cal.x, cal.y);
-}
-
-async function openCalTravel(page: Page) {
-  await clickCal(page);
+async function openCalendarTravel(page: Page) {
+  await hud(page).click();
   await nextLine(page, "What month do you want to go to?");
 }
 
@@ -515,6 +508,13 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   test.setTimeout(240_000);
   await seed(page, true);
   await continueTown(page);
+  await page.evaluate(() => {
+    const game = (window as unknown as TestWindow).__ms.game;
+    const original = game.say.bind(game);
+    const lines: string[] = [];
+    (window as unknown as { arrivalLines: string[] }).arrivalLines = lines;
+    game.say = (...args) => { lines.push(args[1]); return original(...args); };
+  });
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
   await page.locator("[data-test=debug] .dbg-head").click();
   await atOriginalStop(page);
@@ -524,17 +524,9 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   await page.mouse.click(busStar.x, busStar.y);
   await nextLine(page, "Where do you want to go?");
   await answer(page, "I want to go to Four Seasons Town.");
-  await nextLine(page, "Hello! Welcome to Four Seasons Town!");
-  await nextLine(page, "What month is it?");
-  await answer(page, "It's March.");
-  await nextLine(page, "What season is it?");
-  await answer(page, "It's summer.");
-  await nextLine(page, "Spring is March, April and May. Try again!");
-  await nextLine(page, "What season is it?");
-  await answer(page, "It's spring.");
-  await nextLine(page, "That's right! Let's go to March!");
   await nextLine(page, "Wow!");
   await nextLine(page, "There's hardly anything here!");
+  expect(await page.evaluate(() => (window as unknown as { arrivalLines: string[] }).arrivalLines)).not.toContain("What month is it?");
   await idle(page);
 
   const arrived = (await state(page)).seasons!;
@@ -546,7 +538,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   } });
   expect(arrived.town!.houses.every((lot) => !lot.built)).toBe(true);
 
-  await openCalTravel(page);
+  await openCalendarTravel(page);
   await expect(sentenceOption(page, "wantToGoToMarch"), ready("the spring travel choices are ready").message).toBeVisible();
   await expect(sentenceChoice(page, "wantToGoToJune")).toHaveCount(0);
   await answer(page, "I want to go to June.");
@@ -613,7 +605,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   expect(await page.evaluate(() => localStorage.getItem("ms.save.v1"))).toBe(originalSave);
 });
 
-test("teacher settings govern Cal's travel and Town View returns after conversations and month changes", async ({ page }) => {
+test("teacher settings govern calendar travel and Town View returns after conversations and month changes", async ({ page }) => {
   test.setTimeout(180_000);
   const expansion = seasonsDefaults(12);
   expansion.teacher = { allowedSeasons: ["spring", "summer", "winter"], startingMonth: 4 };
@@ -624,12 +616,6 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   await seed(page, true, expansion);
   const debugHeader = page.locator(".dbg-head");
   await debugHeader.click();
-  await nextLine(page, "Hello! Welcome to Four Seasons Town!");
-  await nextLine(page, "What month is it?");
-  await answerSentence(page, "itsApril");
-  await nextLine(page, "What season is it?");
-  await answerSentence(page, "itsSpring");
-  await nextLine(page, "That's right! Let's go to April!");
   await idle(page);
   const originalSave = await page.evaluate(() => localStorage.getItem("ms.save.v1"));
   expect((await state(page)).seasons).toMatchObject({ month: 4, season: "spring", weather: "sun" });
@@ -691,8 +677,8 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   await shot(page, "town-view-spring-sun");
   expect(await page.evaluate(() => (window as unknown as TestWindow).__ms.game.canWalk)).toBe(false);
 
-  await openCalTravel(page);
-  await expect.poll(async () => (await state(page)).seasons?.camera, ready("Cal takes over the camera")).toBe("conversation");
+  await openCalendarTravel(page);
+  await expect.poll(async () => (await state(page)).seasons?.camera, ready("calendar keeps Town View")).toBe("townView");
   await expect(sentenceOption(page, "wantToGoToJanuary"), ready("January appears in the tap fallback")).toBeVisible();
   await expect(sentenceChoice(page)).toHaveCount(6);
   await expect(sentenceChoice(page, "wantToGoToJuly")).toHaveCount(0);
@@ -701,14 +687,14 @@ test("teacher settings govern Cal's travel and Town View returns after conversat
   await idle(page, "townView");
   expect((await state(page)).seasons?.month).toBe(4);
 
-  await openCalTravel(page);
+  await openCalendarTravel(page);
   await expect(page.locator("[data-test=mic]")).toBeHidden();
   await answerSentence(page, "wantToGoToJanuary");
   await nextLine(page, "What season is it?");
   await answerSentence(page, "itsSpring");
   await nextLine(page, "Winter is December, January and February. Try again!");
   await nextLine(page, "What season is it?");
-  await expect(sentenceOption(page, "itsWinter"), ready("Cal offers the right answer after the correction")).toBeVisible();
+  await expect(sentenceOption(page, "itsWinter"), ready("Calendar offers the right answer after the correction")).toBeVisible();
   await expect(sentenceChoice(page)).toHaveCount(0);
   await answerSentence(page, "itsWinter");
   await nextLine(page, "That's right! Let's go to January!");
@@ -1302,7 +1288,7 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   // The open debug panel covers the sentence tiles at the left of the answer card.
   const debugPanel = page.locator("[data-test=debug]");
   if (!(await debugPanel.evaluate((panel) => panel.classList.contains("min")))) await debugPanel.locator(".dbg-head").click();
-  await openCalTravel(page);
+  await openCalendarTravel(page);
   await answerSentence(page, "wantToGoToJune");
   await nextLine(page, "What season is it?");
   await answerSentence(page, "itsSummer");
@@ -1314,7 +1300,7 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   } });
   expect((await state(page)).seasons!.town!.houses.map((lot) => lot.built)).toEqual([true, true, false, false]);
 
-  await openCalTravel(page);
+  await openCalendarTravel(page);
   await expect(sentenceOption(page, "wantToGoToJune"), ready("the summer travel choices are available").message).toBeVisible();
   await expect(sentenceChoice(page, "wantToGoToSeptember")).toHaveCount(0);
   await answer(page, "I want to go to September.");
@@ -1322,7 +1308,7 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   await idle(page);
   expect((await state(page)).seasons?.month).toBe(6);
 
-  await openCalTravel(page);
+  await openCalendarTravel(page);
   await answerSentence(page, "wantToGoToApril");
   await nextLine(page, "What season is it?");
   await answerSentence(page, "itsSpring");
