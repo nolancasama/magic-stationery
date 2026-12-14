@@ -2689,6 +2689,15 @@ Accepted with these changes and additions:
   a stuck-recovery step. The interactions in the plan are kept; none changes saved state.
 - **Performance**: at most four cards, no new lights or shadows beyond the existing blob shadows, no
   per-frame allocation; pets out of view update at ~10 Hz.
+- **Slice C town pets:** released drawings use one street-facing card each, separate from Neko's
+  original cat. Cat patrol points are paired on each roof; changing roofs requires a visible
+  jump to the pavement, a nav route, then a jump up. The west Pet Shop slope is reserved for it.
+- **Slice C encounters:** 28–35 second cooldowns, proximity and camera visibility gate all four
+  encounters. Residents use the existing stroller pause gate with a separately owned pet yield
+  set, so releasing a pet pause cannot release a bike pause. Pet clicks never take the activity lock.
+- **Slice C lifetime:** pending exits clear only on reaching the pavement. Departure disposes all
+  cards; repeated entry and replacement art preserve one actor per kind. Offscreen updates run
+  at 10 Hz; routes allocate only when destinations change. Debug forcing retains encounter guards.
 - **Slice A rooms:** `FREE_ROOM_PLACES` shares Bookstore/Pet Shop handling for non-slot saves,
   indoor hosts, after-talk exclusions and restoration totals. Pet progress counts drawings out of four;
   the new shop and its room start in full colour and do not contribute to town restoration.
