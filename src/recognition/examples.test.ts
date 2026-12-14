@@ -34,6 +34,16 @@ describe.skipIf(!present)("hint drawings", () => {
 
   const strict = { strict: true };
 
+  it.each(["dog", "bird", "snake"] as const)("the %s pet hint is accepted only as its own kind", (word) => {
+    const example = exampleFor(word);
+    expect(example).not.toBeNull();
+    const recognized = r!.recognize(example!.strokes.map((stroke) => stroke.points));
+    expect(judge(recognized, word, strict).kind, JSON.stringify(recognized.ranked.slice(0, 5))).toBe("accept");
+    for (const other of ["dog", "bird", "snake"] as const) {
+      if (other !== word) expect(judge(recognized, other, strict).kind, other).not.toBe("accept");
+    }
+  });
+
   it.each(["cat", "rabbit", "balloon", "tree", "bird", "animal"] as const)("the %s postgame hint is accepted in strict mode", (word) => {
     const example = exampleFor(word);
     expect(example).not.toBeNull();
