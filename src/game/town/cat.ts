@@ -13,6 +13,7 @@ import type { Game } from "../game.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { CAT_OWNER_STATION } from "../townSpots.ts";
 import { saveTown, townDrawSpot, townView } from "./common.ts";
+import { petShopOpen } from "../save.ts";
 
 let cat: RoofCat | null = null;
 
@@ -29,13 +30,18 @@ async function playerSays(g: Game, phrase: PhraseId, question: { en: string; ja:
 function showCat(g: Game) {
   const art = g.save.postgame.cat.art;
   if (!art) return;
-  if (cat && cat.art === art && cat.root.parent === g.town.scene) return;
+  if (cat && cat.art === art && cat.root.parent === g.town.scene) {
+    cat.setPetShop(petShopOpen(g.save));
+    return;
+  }
   cat?.dispose();
   cat = new RoofCat(art);
+  cat.setPetShop(petShopOpen(g.save));
   g.town.scene.add(cat.root);
 }
 
 export async function run(g: Game, _index: number): Promise<void> {
+  if (petShopOpen(g.save)) return;
   const pg = g.save.postgame.cat;
   g.townView = houseView();
   if (pg.restored) {
@@ -105,5 +111,5 @@ export async function townClick(_g: Game, _object: THREE.Object3D): Promise<void
 
 /** Debug/test view. */
 export function catState() {
-  return cat ? { ...cat.state, roof: roofY(cat.state.z) } : null;
+  return cat ? { ...cat.state, roof: roofY(cat.state.z, cat.state.petShop) } : null;
 }

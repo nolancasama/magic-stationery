@@ -64,7 +64,8 @@ export function townGuideSuggestion(place: PlaceId): TownGuideLine {
     gym: ["gym", "たいいくかん"],
     toys: ["toy store", "おもちゃや"],
     graphics: ["graphics shop", "グラフィックショップ"],
-    books: ["bookstore", "ほんや"]
+    books: ["bookstore", "ほんや"],
+    pets: ["pet shop", "ペットショップ"]
   };
   const [en, ja] = names[place];
   return { en: `Let's help the **${en}**!`, ja: `${ja}を たすけよう！` };

@@ -7,7 +7,8 @@ import * as L from "./townLayout.ts";
 import type { Rect } from "../nav.ts";
 
 const nav = L.townNav();
-const ids = Object.keys(L.PLACES) as L.PlaceId[];
+// These checks describe the unchanged, closed-shop town. The replacement is checked below.
+const ids = (Object.keys(L.PLACES) as L.PlaceId[]).filter((id) => id !== "pets");
 
 function reaches(a: L.P2, b: L.P2): boolean {
   const r = nav.route(a.x, a.z, b.x, b.z);
@@ -353,6 +354,66 @@ describe("town layout", () => {
       for (const b of buildings()) expect(overlaps(a.rect, b.rect), `${a.name} / ${b.name}`).toBe(false);
       for (let j = i + 1; j < scenery.length; j++) expect(overlaps(a.rect, scenery[j].rect), `${a.name} / ${scenery[j].name}`).toBe(false);
     }
+  });
+});
+
+describe("postgame Pet Shop town layout", () => {
+  const p = L.PET_SHOP;
+  const footprint = box(p.at.x, p.at.z, p.w, p.d);
+  const roof = box(p.at.x, p.at.z, p.w + 2 * p.roof.overhang, p.d + 2 * p.roof.overhang);
+  const open = L.townNav(true, true);
+
+  it("uses the reserved place and covers both replaced buildings beneath its roof", () => {
+    expect(L.PLACES.pets).toBe(p);
+    const [x, z, w, d] = L.SPOT_GEOMETRY.catHouse;
+    const replaced = [box(L.BAKERY.x, L.BAKERY.z, L.BAKERY.w, L.BAKERY.d), box(x, z, w, d)];
+    for (const old of replaced) {
+      expect(roof.minX).toBeLessThanOrEqual(old.minX);
+      expect(roof.maxX).toBeGreaterThanOrEqual(old.maxX);
+      expect(roof.minZ).toBeLessThanOrEqual(old.minZ);
+      expect(roof.maxZ).toBeGreaterThanOrEqual(old.maxZ);
+    }
+  });
+
+  it("clears its neighbours, utility poles and the street pavement", () => {
+    for (const id of ["store", "toys"] as const) {
+      const b = L.PLACES[id];
+      expect(overlaps(roof, box(b.at.x, b.at.z, b.w, b.d)), id).toBe(false);
+    }
+    expect(roof.maxZ).toBeLessThan(L.PAVEMENT.north.minZ);
+    expect(overlaps(footprint, L.SHOP_PAVEMENT_ROUTE)).toBe(false);
+    for (const x of L.POLES) expect(discClearance(x, L.POLE_Z, 0.14, roof)).toBeGreaterThan(0);
+    expect(p.door.x).toBe(p.at.x);
+    expect(p.door.z).toBeGreaterThanOrEqual(L.PAVEMENT.north.minZ);
+    expect(p.door.z).toBeLessThan(L.PAVEMENT.north.maxZ);
+    expect(p.door.z - footprint.maxZ).toBeLessThan(1);
+  });
+
+  it("swaps collision footprints while leaving the frontage and all street stations reachable", () => {
+    const [hx, hz] = L.SPOT_GEOMETRY.catHouse;
+    for (const map of [nav, open]) {
+      expect(map.collides(L.BAKERY.x, L.BAKERY.z, 0.1)).toBe(true);
+      expect(map.collides(hx, hz, 0.1)).toBe(true);
+    }
+    // The only newly blocked floor is the narrow gap between the two former buildings.
+    expect(nav.collides(-16.8, p.at.z, 0.05)).toBe(false);
+    expect(open.collides(-16.8, p.at.z, 0.05)).toBe(true);
+    expect(L.obstacles(true, true).rects).toContainEqual({
+      minX: footprint.minX - 0.1, maxX: footprint.maxX + 0.1,
+      minZ: footprint.minZ - 0.1, maxZ: footprint.maxZ + 0.1
+    });
+    for (let x = footprint.minX; x <= footprint.maxX; x += 0.2) {
+      expect(open.collides(x, p.door.z, open.agentRadius), `frontage ${x}`).toBe(false);
+    }
+    const destinations = [p.door, ...Object.values(L.OWNER_STATIONS), ...Object.values(L.STROLL).flat()];
+    for (const target of destinations) {
+      expect(open.collides(target.x, target.z, open.agentRadius), `${target.x},${target.z}`).toBe(false);
+      const route = open.route(L.SPAWN.x, L.SPAWN.z, target.x, target.z);
+      const end = route.at(-1);
+      expect(end, `${target.x},${target.z} approach`).toBeDefined();
+      expect(Math.hypot(end![0] - target.x, end![1] - target.z)).toBeLessThan(0.15);
+    }
+    expect(L.townNav(false, true).collides(L.BIKES[0][0], L.BIKES[0][1], 0.01)).toBe(false);
   });
 });
 

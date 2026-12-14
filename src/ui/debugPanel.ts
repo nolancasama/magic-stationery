@@ -15,7 +15,7 @@ import { isMonth, MONTHS, monthName, monthsInSeasons, SEASONS, seasonName } from
 import { SUMMER_STAGES } from "../seasons/stories/summer/progress.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
-const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore" };
+const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore", pets: "Pet Shop" };
 
 /** Read before the game starts, so the first town already shows everything open. */
 export function loadDebugUnlock() {

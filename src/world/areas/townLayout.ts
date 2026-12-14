@@ -15,7 +15,7 @@
 import type { SpotId } from "../../game/postgame.ts";
 import { NavMap, type Oval, type Rect } from "../nav.ts";
 
-export type PlaceId = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books";
+export type PlaceId = "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books" | "pets";
 export interface P2 {
   x: number;
   z: number;
@@ -55,6 +55,18 @@ export const BOOKSTORE = {
   label: { x: 1.3, y: 3.8, z: 2.7 }, hotHeight: 3.45
 };
 
+/**
+ * The Pet Shop (postgame, 2026-12-14): once open (`petShopOpen`) it stands on the combined footprint
+ * of the bakery and Mrs. Neko's house (x -20.0 .. -12.8), which are then no longer shown. Gable roof
+ * along x, the south slope faces the street (cats walk on it): eaves at `roof.eave`, ridge `roof.rise`
+ * higher at z = at.z, overhang `roof.overhang` on every side. The street door is under the sign.
+ */
+export const PET_SHOP = {
+  at: { x: -16.4, z: 2.7 }, w: 7.0, d: 3.0, door: { x: -16.4, z: 5.0 },
+  roof: { eave: 2.5, rise: 1.0, overhang: 0.25 },
+  label: { x: -16.4, y: 4.3, z: 2.7 }, hotHeight: 3.6
+};
+
 export const PLACES: Record<PlaceId, PlaceLayout> = {
   store: { at: { x: -9, z: 2.6 }, w: 4.2, d: 3.2, door: { x: -8.1, z: 5.0 } },
   market: { at: { x: 6.6, z: 2.4 }, w: 5.0, d: 3.4, door: { x: 8.4, z: 5.0 } },
@@ -66,7 +78,8 @@ export const PLACES: Record<PlaceId, PlaceLayout> = {
   toys: { at: { x: -22.9, z: 2.6 }, w: 4.8, d: 3.4, door: { x: -21.9, z: 5.0 } },
   /** The east end of the shop row, in place of the last house (2026-12-02). */
   graphics: { at: { x: 16.0, z: 2.6 }, w: 4.4, d: 3.4, door: { x: 17.0, z: 5.0 } },
-  books: BOOKSTORE
+  books: BOOKSTORE,
+  pets: PET_SHOP
 };
 
 /** The graphics shop's own signboard (world metres): the child's sign is made at this aspect. */
@@ -90,18 +103,6 @@ export const TOWN_BALLOON = { x: 18.55, z: 4.35 };
 
 /** The little bakery between the toy store and the house beside the stationery store (scenery). */
 export const BAKERY = { x: -18.6, z: 2.7, w: 2.8, d: 3.0 };
-
-/**
- * The Pet Shop (postgame, 2026-12-14): once open (`petShopOpen`) it stands on the combined footprint
- * of the bakery and Mrs. Neko's house (x -20.0 .. -12.8), which are then no longer shown. Gable roof
- * along x, the south slope faces the street (cats walk on it): eaves at `roof.eave`, ridge `roof.rise`
- * higher at z = at.z, overhang `roof.overhang` on every side. The street door is under the sign.
- */
-export const PET_SHOP = {
-  at: { x: -16.4, z: 2.7 }, w: 7.0, d: 3.0, door: { x: -16.4, z: 5.0 },
-  roof: { eave: 2.5, rise: 1.0, overhang: 0.25 },
-  label: { x: -16.4, y: 4.3, z: 2.7 }, hotHeight: 3.6
-};
 
 /**
  * The toy meadow behind the toy store: a fenced lawn for flying kites (the kite order's outdoor
@@ -295,14 +296,19 @@ export function sceneryFootprints(): { name: string; rect: Rect }[] {
 }
 
 /** Obstacles: buildings, fences, hedges and furniture. Paths stay wide (≥ 2 m). */
-export function obstacles(bikeParked = true): { rects: Rect[]; ovals: Oval[] } {
+export function obstacles(bikeParked = true, petShopOpen = false): { rects: Rect[]; ovals: Oval[] } {
   const rects: Rect[] = [];
   for (const id of ["store", "market", "school", "gym", "toys", "graphics", "books"] as const) {
     const p = PLACES[id];
     rects.push(rect(p.at.x, p.at.z, p.w, p.d, 0.1));
   }
-  for (const [x, z, w, d] of HOUSES) rects.push(rect(x, z, w, d, 0.1));
-  rects.push(rect(BAKERY.x, BAKERY.z, BAKERY.w, BAKERY.d, 0.1));
+  for (const h of HOUSES) {
+    if (petShopOpen && h === SPOT_GEOMETRY.catHouse) continue;
+    const [x, z, w, d] = h;
+    rects.push(rect(x, z, w, d, 0.1));
+  }
+  if (petShopOpen) rects.push(rect(PET_SHOP.at.x, PET_SHOP.at.z, PET_SHOP.w, PET_SHOP.d, 0.1));
+  else rects.push(rect(BAKERY.x, BAKERY.z, BAKERY.w, BAKERY.d, 0.1));
   // The toy meadow's fence (west, north, and east either side of the gate), and the trees beyond it.
   const m = TOY_MEADOW;
   rects.push({ minX: BOUNDS.minX, maxX: m.minX, minZ: BOUNDS.minZ, maxZ: 0.6 });
@@ -341,8 +347,8 @@ export function obstacles(bikeParked = true): { rects: Rect[]; ovals: Oval[] } {
   return { rects, ovals };
 }
 
-export function townNav(bikeParked = true): NavMap {
-  const { rects, ovals } = obstacles(bikeParked);
+export function townNav(bikeParked = true, petShopOpen = false): NavMap {
+  const { rects, ovals } = obstacles(bikeParked, petShopOpen);
   return new NavMap(BOUNDS, rects, 0.3, ovals);
 }
 
@@ -371,7 +377,9 @@ export const OWNER_STATIONS: Record<PlaceId, P2> = {
   gym: { x: 14.8, z: -6.8 },
   toys: { x: -23.9, z: 5.35 },
   graphics: { x: 14.9, z: 5.35 },
-  books: { x: 2.1, z: 5.45 }
+  books: { x: 2.1, z: 5.45 },
+  // Neko lives inside; this remains a clear street approach for shared place consumers.
+  pets: { x: -18.0, z: 5.35 }
 };
 
 /** Where people stroll, by district. Each list is a loop of free spots. */

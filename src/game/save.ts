@@ -8,6 +8,7 @@ import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import type { PhrasePractice } from "../speech/support.ts";
 import { postgameDefaults, sanitizePostgame, type FlowerBook, type PostgameSave } from "./postgame.ts";
 import { OLD_REWARD_IDS, REWARDS, type RewardId } from "./afterTalk.ts";
+import { PET_IDS, petsDrawn } from "./pets.ts";
 
 export type StoreStep = "pen" | "pencils" | "shelf" | "ken" | "crayons" | "books" | "taro";
 export const STORE_STEPS: StoreStep[] = ["pen", "pencils", "shelf", "ken", "crayons", "books", "taro"];
@@ -614,8 +615,9 @@ export function graphicsUnits(data: SaveData): { done: number; total: number } {
   return { done: (steps.includes("sign") ? 1 : 0) + PRODUCT_KINDS.filter((k) => steps.includes(k)).length, total: PRODUCT_KINDS.length + 1 };
 }
 
-export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books"): number {
+export function placeProgress(data: SaveData, place: "store" | "school" | "zoo" | "market" | "gym" | "toys" | "graphics" | "books" | "pets"): number {
   if (place === "books") return data.postgame.bookstore.restored ? 1 : 0;
+  if (place === "pets") return petsDrawn(data.postgame.pets).length / PET_IDS.length;
   if (place === "toys") { const u = toyUnits(data); return u.done / u.total; }
   if (place === "graphics") { const u = graphicsUnits(data); return u.done / u.total; }
   if (place === "store") return storeProgress(data);

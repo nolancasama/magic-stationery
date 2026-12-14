@@ -7,7 +7,7 @@
  */
 import type { PlaceId } from "../../world/areas/town.ts";
 import type { Game } from "../game.ts";
-import { middleOpen, postGameOpen, type SaveData } from "../save.ts";
+import { middleOpen, petShopOpen, postGameOpen, type SaveData } from "../save.ts";
 import { runGym } from "./gym.ts";
 import { runMarket } from "./market.ts";
 import { runSchool } from "./school.ts";
@@ -16,6 +16,7 @@ import { runStore } from "./store.ts";
 import { runToyStore } from "./toyStore.ts";
 import { runGraphics } from "./graphics.ts";
 import { runBookstore } from "./bookstore.ts";
+import { runPetShop } from "./petShop.ts";
 
 export interface LevelDef {
   place: PlaceId;
@@ -71,6 +72,12 @@ export const LEVELS: Record<PlaceId, LevelDef> = {
     focus: "Welcome to the Bookstore! Let's make a picture book!",
     run: runBookstore,
     open: postGameOpen
+  },
+  pets: {
+    place: "pets",
+    focus: "What animal do you like? I like dogs. Can you draw a dog? Yes, I can.",
+    run: runPetShop,
+    open: petShopOpen
   }
 };
 

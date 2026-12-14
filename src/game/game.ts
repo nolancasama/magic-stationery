@@ -39,6 +39,7 @@ import { GymArea } from "../world/areas/gym.ts";
 import { ToyStoreArea } from "../world/areas/toyStore.ts";
 import { GraphicsArea } from "../world/areas/graphics.ts";
 import { BookstoreArea } from "../world/areas/bookstore.ts";
+import { PetShopArea } from "../world/areas/petShop.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
 import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
@@ -59,6 +60,7 @@ import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { discoveries } from "./discovery.ts";
 import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
+import { PET_IDS, petsDrawn } from "./pets.ts";
 import { CAT_OWNER_STATION, createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
@@ -72,6 +74,7 @@ import {
   newShops,
   middleOpen,
   postGameOpen,
+  petShopOpen,
   GLYPH_CHARS,
   GYM_SLOT_KEYS,
   GYM_STEPS,
@@ -104,9 +107,15 @@ import {
 } from "./save.ts";
 
 export type NpcId = Exclude<CastId, "player" | "pen">;
+/** Non-slot rooms keep their hosts inside and stay open after their scripts return. */
+export const FREE_ROOM_PLACES = ["books", "pets"] as const;
+type FreeRoomPlace = typeof FREE_ROOM_PLACES[number];
+export function isFreeRoomPlace(place: PlaceId): place is FreeRoomPlace {
+  return (FREE_ROOM_PLACES as readonly PlaceId[]).includes(place);
+}
 /** Rooms with an optional after-talk challenge. */
-export type RoomPlace = Exclude<PlaceId, "books">;
-export const ROOM_PLACES: PlaceId[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics", "books"];
+export type RoomPlace = Exclude<PlaceId, FreeRoomPlace>;
+export const ROOM_PLACES: PlaceId[] = ["store", "school", "zoo", "market", "gym", "toys", "graphics", "books", "pets"];
 /** sessionStorage flag: the page was reloaded by New Game and starts without the title (once). */
 export const AUTO_START_KEY = "ms-auto-start";
 
@@ -120,7 +129,7 @@ export function takeAutoStart(): boolean {
     return false;
   }
 }
-export const HOSTS: Record<PlaceId, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro", books: "shiori" };
+export const HOSTS: Record<PlaceId, NpcId> = { store: "penny", school: "mori", zoo: "oka", market: "green", gym: "kato", toys: "tomo", graphics: "iro", books: "shiori", pets: "neko" };
 const ROOM_STEPS: Record<RoomPlace, readonly Step[]> = {
   store: STORE_STEPS, school: SCHOOL_STEPS, zoo: ZOO_STEPS, market: MARKET_STEPS, gym: GYM_STEPS, toys: TOY_STEPS, graphics: GRAPHICS_STEPS
 };
@@ -299,6 +308,7 @@ export class Game {
   private toyArea: ToyStoreArea | null = null;
   private graphicsArea: GraphicsArea | null = null;
   private bookstoreArea: BookstoreArea | null = null;
+  private petShopArea: PetShopArea | null = null;
   private marker: THREE.Vector3 | null = null;
   /**
    * `idle`: a restored optional shop waiting for a display click in free roam (2026-12-02): people,
@@ -536,10 +546,15 @@ export class Game {
     return (this.bookstoreArea ??= new BookstoreArea());
   }
 
+  get petShop(): PetShopArea {
+    return (this.petShopArea ??= new PetShopArea());
+  }
+
   areaOf(place: PlaceId): RoomArea {
     if (place === "toys") return this.toys;
     if (place === "graphics") return this.graphics;
     if (place === "books") return this.bookstore;
+    if (place === "pets") return this.petShop;
     if (place === "store") return this.store;
     if (place === "school") return this.school;
     if (place === "zoo") return this.zoo;
@@ -557,7 +572,7 @@ export class Game {
 
   /** Steps and saved displays of each level room. */
   private levelSave(place: PlaceId): { steps: string[]; slots: Partial<Record<string, SlotSave>>; order: readonly string[]; keys: readonly string[] } {
-    if (place === "books") return { steps: [], slots: {}, order: [], keys: [] };
+    if (isFreeRoomPlace(place)) return { steps: [], slots: {}, order: [], keys: [] };
     if (place === "store") return { steps: this.save.store.steps, slots: this.save.store.slots, order: STORE_STEPS, keys: SLOT_KEYS };
     if (place === "school") return { steps: this.save.school.steps, slots: this.save.school.slots, order: SCHOOL_STEPS, keys: SCHOOL_SLOT_KEYS };
     if (place === "zoo") return { steps: this.save.zoo.steps, slots: this.save.zoo.slots, order: ZOO_STEPS, keys: ZOO_SLOT_KEYS };
@@ -1475,7 +1490,7 @@ export class Game {
       void this.stroll(id, spots, n, token);
     }
     for (const place of ROOM_PLACES) {
-      if (place === "books" || p(place) < 1) continue;
+      if (isFreeRoomPlace(place) || p(place) < 1) continue;
       const id = HOSTS[place];
       const c = this.cast[id];
       const station = OWNER_STATIONS[place];
@@ -1491,7 +1506,7 @@ export class Game {
       this.ownerHomes.set(id, station);
       void this.ownerLife(id, token);
     }
-    if (postGameOpen(this.save)) {
+    if (postGameOpen(this.save) && !petShopOpen(this.save)) {
       const c = this.cast.neko;
       this.town.scene.add(c.root);
       c.holdPosition = true;
@@ -1921,7 +1936,7 @@ export class Game {
     this.hud.showMap(false);
     this.area = place;
     this.place = place;
-    this.hostAway = place !== "books" && !keepHost && placeProgress(this.save, place) >= 1;
+    this.hostAway = !isFreeRoomPlace(place) && !keepHost && placeProgress(this.save, place) >= 1;
     this.hostIdle = 0;
     this.room = this.areaOf(place);
     const room = this.room;
@@ -1965,7 +1980,8 @@ export class Game {
   }
 
   enterTown(from: PlaceId | null) {
-    const newlyComplete = from && from !== "books" && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
+    this.town.setPetShop(petShopOpen(this.save));
+    const newlyComplete = from && !isFreeRoomPlace(from) && this.area === from && !this.hostAway && placeProgress(this.save, from) >= 1;
     this.finishAfterTalk();
     this.wardrobe.close();
     this.hud.setTalkBubble(null);
@@ -2001,7 +2017,7 @@ export class Game {
       const p = placeProgress(this.save, place);
       this.town.setPlaceLevel(place, 0.08 + 0.92 * p);
       progress[place] = p;
-      if (place !== "books") restored += p;
+      if (!isFreeRoomPlace(place)) restored += p;
     }
     for (const id of SPOT_IDS) this.town.setSpotRestored(id, spotRestored(this.save.postgame, id));
     this.town.setLife({ progress, festivalOpen: festivalOpen(this.save), festivalDone: this.save.gym.steps.includes("festival") });
@@ -2021,8 +2037,11 @@ export class Game {
     const next = this.nextPlace();
     this.hud.setObjective(next ? next.en : null, next?.ja ?? "");
     this.hud.showPen(this.stepDone("pen"));
+    // A repeated arrival without leaving (debug, harness) must not leave orphaned labels behind.
+    for (const l of this.labels.values()) l.remove();
+    this.labels.clear();
     for (const id of Object.keys(this.town.places) as PlaceId[]) {
-      if (id === "books" && !isOpen(id, this.save)) continue;
+      if (isFreeRoomPlace(id) && !isOpen(id, this.save)) continue;
       const p = this.town.places[id];
       const el = placeLabel(this.ui);
       if (isOpen(id, this.save)) {
@@ -2064,6 +2083,7 @@ export class Game {
     if (place === "graphics") return graphicsUnits(this.save);
     // Finished stories out of three (2026-12-07); restoration itself is placeProgress("books").
     if (place === "books") return bookstoreStories(this.save.postgame);
+    if (place === "pets") return { done: petsDrawn(this.save.postgame.pets).length, total: PET_IDS.length };
     return place === "market" ? marketUnits(this.save) : gymUnits(this.save);
   }
 
@@ -2096,12 +2116,13 @@ export class Game {
   }
 
   roomLevel(place: PlaceId = this.place): number {
+    if (place === "pets") return 1;
     return 0.1 + 0.9 * placeProgress(this.save, place);
   }
 
   private setRoomLevel(level: number, snap: boolean) {
     if (snap) worldUniforms.uRestore.value = level;
-    const p = placeProgress(this.save, this.place);
+    const p = this.place === "pets" ? 1 : placeProgress(this.save, this.place);
     this.room.setLevel(p);
     music.setLevel(p);
   }
@@ -2129,6 +2150,9 @@ export class Game {
       // Finished stories (0 / 3 .. 3 / 3); the room's colour still follows restoration (placeProgress).
       const u = bookstoreStories(this.save.postgame);
       this.hud.setPlace("Bookstore", "ほんや", u.done, u.total);
+    } else if (this.place === "pets") {
+      const u = this.unitsOf("pets");
+      this.hud.setPlace("Pet Shop", "ペットショップ", u.done, u.total);
     } else {
       const u = gymUnits(this.save);
       this.hud.setPlace("The Gym", "たいいくかん", u.done, u.total);
@@ -3328,7 +3352,7 @@ export class Game {
     if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
     if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
-    if (!this.inLevelRoom || this.place === "books" || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
+    if (!this.inLevelRoom || isFreeRoomPlace(this.place) || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
     return true;
@@ -3430,8 +3454,8 @@ export class Game {
     if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
     const c = this.cast[id];
     const town = this.area === "town";
-    if (this.place === "books" && !town) return;
-    const where = this.place === "books" || town ? "town" : this.place;
+    if (isFreeRoomPlace(this.place) && !town) return;
+    const where = isFreeRoomPlace(this.place) || town ? "town" : this.place;
     const talk: AfterTalkSession = {
       id, controller: new AbortController(), phase: "approaching",
       seatedHeading: c.seated ? c.heading : null, resumeFollow: !town && this.followingRoom === this.room,
@@ -3458,7 +3482,7 @@ export class Game {
     const count = this.talkCounts.get(key) ?? 0;
     const rewards = this.save.rewards ?? { earned: [], worn: [] };
     const plan = pickTalk(where, id, count, rewards.earned, rewards.worn,
-      ROOM_PLACES.filter((p): p is RoomPlace => p !== "books" && placeProgress(this.save, p) >= 1));
+      ROOM_PLACES.filter((p): p is RoomPlace => !isFreeRoomPlace(p) && placeProgress(this.save, p) >= 1));
     this.acknowledgeTalk(c);
     try {
       await this.walkUpTo(c, signal);
@@ -3704,6 +3728,7 @@ export function capital(s: string): string {
 
 /** Why a built place is still closed: the shop comes first; the new shops open after the festival. */
 export function lockedWhy(id: PlaceId): { en: string; ja: string } {
+  if (id === "pets") return { en: "After you find Mrs. Neko's cat", ja: "ネコさんの ねこを みつけたら ひらくよ！" };
   if (id === "toys" || id === "graphics" || id === "books") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }

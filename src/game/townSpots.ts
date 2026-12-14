@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { BEDS, BIKES, BUS_STOP, type P2 } from "../world/areas/townLayout.ts";
-import { postGameOpen, type SaveData } from "./save.ts";
+import { petShopOpen, postGameOpen, type SaveData } from "./save.ts";
 import type { TownActivity } from "./town/activities.ts";
 
 export const CAT_OWNER_STATION: P2 = { x: -14.6, z: 5.4 };
@@ -27,7 +27,8 @@ export function createTownSpots(catOwner: () => P2): TownSpot[] {
     const hotspot = new THREE.Mesh(geometry, material);
     hotspot.userData.townSpot = id;
     hotspot.scale.set(...size);
-    return { id, activity, index, anchor, radius, prompt, promptHeight, hotspot, available: postGameOpen };
+    return { id, activity, index, anchor, radius, prompt, promptHeight, hotspot,
+      available: id === "cat" ? (save) => postGameOpen(save) && !petShopOpen(save) : postGameOpen };
   }
   const beds = BEDS.map(([x, z, w, d], index) => {
     const anchor = { x, z };

@@ -27,6 +27,7 @@ import {
   type SlotSave
 } from "./save.ts";
 import type { PlaceId } from "../world/areas/town.ts";
+import { PET_IDS } from "./pets.ts";
 
 export const SEASONS_DEBUG_KEY = "ms.debug.seasons";
 export const SEASONS_MONTH_KEY = "ms.debug.seasons.month";
@@ -61,6 +62,9 @@ export function completePlace(s: SaveData, place: PlaceId) {
     story.finished = book.restored = true;
     book.stories[STORY_ID] = story;
   }
+  else if (place === "pets") {
+    PET_IDS.forEach((id, i) => { s.postgame.pets[id].art = debugArt(i); });
+  }
   else s.gym = { steps: [...GYM_STEPS], slots: fill(GYM_SLOT_KEYS) };
 }
 
@@ -88,6 +92,7 @@ export function resetPlace(s: SaveData, place: PlaceId) {
   const fresh = defaults();
   if (place === "school") s.school = fresh.school;
   else if (place === "books") s.postgame.bookstore = fresh.postgame.bookstore;
+  else if (place === "pets") s.postgame.pets = fresh.postgame.pets;
   else (s as unknown as Record<string, unknown>)[place] = fresh[place];
 }
 

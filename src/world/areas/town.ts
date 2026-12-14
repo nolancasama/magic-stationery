@@ -145,6 +145,38 @@ function buildBookstore(p: Parts): Facade {
   return { width: w, bottom: 2.05, top: 2.62, frontZ: fz };
 }
 
+/** A broad plaster shop with recessed displays, all merged with its roof and trim. */
+function buildPetShop(p: Parts): Facade {
+  const { w, d, roof, at, door } = L.PET_SHOP;
+  const h = roof.eave, fz = d / 2, dx = door.x - at.x;
+  const wall = "#fff0d4", trim = "#588879";
+  // Recess the front wall behind the two display windows instead of covering their props.
+  p.box(w, h, d - 0.35, wall, { p: [0, h / 2, -0.175] });
+  p.box(w, 0.55, 0.35, wall, { p: [0, 0.275, fz - 0.175] });
+  p.box(w, h - 1.9, 0.35, wall, { p: [0, (h + 1.9) / 2, fz - 0.175] });
+  for (const x of [-w / 2 + 0.15, -0.75, 0.75, w / 2 - 0.15]) {
+    p.box(0.3, 1.35, 0.35, wall, { p: [x, 1.225, fz - 0.175] });
+  }
+  gable(p, w + 2 * roof.overhang, d + 2 * roof.overhang, roof.rise, "#608b79", 0, h, 0);
+  p.box(w, 0.12, 0.09, trim, { p: [0, 0.06, fz + 0.025] });
+  p.box(1.04, 1.9, 0.1, trim, { p: [dx, 0.95, fz + 0.025] });
+  p.box(0.82, 1.48, 0.03, "#dcece7", { p: [dx, 1.1, fz + 0.085] });
+  p.box(0.045, 0.18, 0.05, "#d6ab62", { p: [dx + 0.36, 0.94, fz + 0.11] });
+  for (const wx of [-2.1, 2.1]) {
+    p.box(2.2, 1.3, 0.035, "#d5e8df", { p: [wx, 1.225, fz - 0.28] });
+    for (const x of [wx - 1.1, wx + 1.1]) p.box(0.08, 1.39, 0.1, trim, { p: [x, 1.225, fz + 0.015] });
+    for (const y of [0.55, 1.9]) p.box(2.28, 0.08, 0.14, trim, { p: [wx, y, fz + 0.015] });
+    p.box(2.16, 0.05, 0.33, "#b99871", { p: [wx, 0.58, fz - 0.1] });
+  }
+  // A simple perch and bowl behind the west window, a cushion behind the east.
+  p.cyl(0.045, 0.065, 0.95, "#b68a5b", { p: [-2.1, 1.08, fz - 0.1] }, 8);
+  p.box(0.92, 0.06, 0.08, "#b68a5b", { p: [-2.1, 1.54, fz - 0.1] });
+  p.cyl(0.17, 0.13, 0.11, "#e8b76c", { p: [-2.65, 0.67, fz - 0.1] }, 12);
+  p.rbox(1.05, 0.24, 0.28, 0.1, "#e5a49b", { p: [2.1, 0.73, fz - 0.1] });
+  p.rbox(0.78, 0.12, 0.25, 0.06, "#f5d1b7", { p: [2.1, 0.87, fz - 0.1] });
+  return { width: 3.5, bottom: 1.98, top: h - 0.02, frontZ: fz + 0.045 };
+}
+
 const BIKE_SEAT: V3 = [0, 0.845, -0.22];
 const BIKE_BARS: V3 = [0, 0.87, 0.36];
 const WHEEL_Z = { rearWheel: -0.42, frontWheel: 0.42 };
@@ -472,6 +504,17 @@ const SPECS: PlaceSpec[] = [
     build: buildBookstore
   },
   {
+    id: "pets",
+    name: "Pet Shop",
+    ja: "ペットショップ",
+    label: L.PET_SHOP.label.y,
+    hotHeight: L.PET_SHOP.hotHeight,
+    signText: "PET SHOP",
+    signColor: "#588879",
+    signMax: 2.8,
+    build: buildPetShop
+  },
+  {
     id: "gym",
     name: "Gym",
     ja: "たいいくかん",
@@ -498,6 +541,10 @@ export class TownArea {
   readonly bike: THREE.Group;
   private readonly parkedNav = L.townNav();
   private unparkedNav?: NavMap;
+  private petParkedNav?: NavMap;
+  private petUnparkedNav?: NavMap;
+  private petOpen = false;
+  private bakeryMesh!: THREE.Mesh;
   private bikeParked = true;
   private readonly spots = Object.fromEntries(SPOT_IDS.map((id) => [id, makeRestoreUniforms(0.1)])) as Record<SpotId, RestoreUniforms>;
   private readonly spotMeshes = {} as Record<SpotId, THREE.Object3D>;
@@ -566,7 +613,7 @@ export class TownArea {
     const places = {} as Record<PlaceId, Place>;
     for (const s of SPECS) {
       const lay = L.PLACES[s.id];
-      const uniforms = s.id === "books" ? this.spots.bookstore : makeRestoreUniforms(0.08);
+      const uniforms = s.id === "books" ? this.spots.bookstore : makeRestoreUniforms(s.id === "pets" ? 1 : 0.08);
       const group = new THREE.Group();
       const p = new Parts();
       const facade = s.build(p);
@@ -611,6 +658,7 @@ export class TownArea {
     }
     this.places = places;
     this.spotMeshes.bookstore = places.books.group;
+    this.setPetShop(false);
     this.decor = this.buildShopDecor();
     // Window and onlooker follow the save: Game.enterTown sets them on every visit.
     this.setWindowBroken(false);
@@ -633,7 +681,11 @@ export class TownArea {
 
   private buildStreetThings(street: Parts, shops: Parts) {
     for (const h of L.HOUSES) if (h !== L.SPOT_GEOMETRY.catHouse) neighbour(shops, ...h);
-    bakery(shops, L.BAKERY);
+    const bakeryParts = new Parts();
+    bakery(bakeryParts, L.BAKERY);
+    this.bakeryMesh = bakeryParts.mesh(worldMaterial({}, this.districts.shops));
+    this.bakeryMesh.name = "bakery";
+    this.scene.add(this.bakeryMesh);
     this.buildMeadow(street);
     for (const [x, z, w, d, wall, roof] of L.FAR_HOUSES) {
       neighbour(street, x, z, w, d, wall, roof);
@@ -1009,11 +1061,11 @@ export class TownArea {
 
   // ------------------------------------------------------------ progress
   get pickables(): THREE.Object3D[] {
-    return Object.values(this.places).map((p) => p.hotspot);
+    return Object.values(this.places).filter((p) => p.id !== "pets" || this.petOpen).map((p) => p.hotspot);
   }
 
   setPlaceLevel(id: PlaceId, level: number) {
-    if (id !== "books") this.places[id].uniforms.uRestore.value = level;
+    if (id !== "books" && id !== "pets") this.places[id].uniforms.uRestore.value = level;
   }
 
   /** Snapshot of the spot uniforms for the debug harness. */
@@ -1047,8 +1099,23 @@ export class TownArea {
   }
 
   get nav(): NavMap {
+    if (this.petOpen) return this.bikeParked
+      ? (this.petParkedNav ??= L.townNav(true, true))
+      : (this.petUnparkedNav ??= L.townNav(false, true));
     return this.bikeParked ? this.parkedNav : (this.unparkedNav ??= L.townNav(false));
   }
+
+  /** Called from the save on every town visit; geometry is constructed only once. */
+  setPetShop(open: boolean) {
+    this.petOpen = open;
+    this.places.pets.group.visible = open;
+    this.places.pets.hotspot.visible = open;
+    this.bakeryMesh.visible = !open;
+    this.spotMeshes.catHouse.visible = !open;
+  }
+
+  /** Visible state shared with the debug harness and place-label filtering. */
+  get petShopOpen(): boolean { return this.petOpen; }
 
   setBikeParked(parked: boolean) {
     this.bikeParked = parked;

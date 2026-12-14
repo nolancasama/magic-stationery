@@ -41,4 +41,17 @@ describe("debug presets", () => {
     for (const p of places) expect(isOpen(p, s), p).toBe(true);
     expect(festivalOpen(s)).toBe(true);
   });
+
+  it("finishes and resets pet drawings independently of the main story and cat quest", () => {
+    const s = presetSave("done", settings);
+    s.postgame.cat.restored = true;
+    const gym = structuredClone(s.gym);
+    completePlace(s, "pets");
+    expect(placeProgress(s, "pets")).toBe(1);
+    expect(placeProgress(sanitize(JSON.parse(JSON.stringify(s))), "pets")).toBe(1);
+    resetPlace(s, "pets");
+    expect(placeProgress(s, "pets")).toBe(0);
+    expect(s.postgame.cat.restored).toBe(true);
+    expect(s.gym).toEqual(gym);
+  });
 });

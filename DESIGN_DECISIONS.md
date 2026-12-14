@@ -2685,3 +2685,15 @@ Accepted with these changes and additions:
   a stuck-recovery step. The interactions in the plan are kept; none changes saved state.
 - **Performance**: at most four cards, no new lights or shadows beyond the existing blob shadows, no
   per-frame allocation; pets out of view update at ~10 Hz.
+- **Slice A rooms:** `FREE_ROOM_PLACES` shares Bookstore/Pet Shop handling for non-slot saves,
+  indoor hosts, after-talk exclusions and restoration totals. Pet progress counts drawings out of four;
+  the new shop and its room start in full colour and do not contribute to town restoration.
+- **Slice A town:** construct the shop once and swap its meshes, hotspot and cached nav map on each
+  town visit. The frozen 7 m walls are inset 0.1 m from the former buildings' outer edges; their roof
+  overhang covers both old footprints and the normal 0.1 m collision pad reaches both edges.
+  Neko's street activity disappears while open; her original cat uses the east south-roof slope,
+  selected from the save on every town visit, leaving the west half free for the later pet cat.
+- **Slice A interior:** four empty low plinths reserve enclosure footprints with floor-level door
+  anchors and reachable outside approaches. The room has its own hemisphere and sun light like the
+  Bookstore (review change: borrowing the town's lights by re-parenting them was rejected as fragile;
+  only the shown scene renders, so the cost is the same).
