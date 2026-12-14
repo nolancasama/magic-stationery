@@ -589,7 +589,8 @@ export function postGameOpen(data: SaveData): boolean {
  * the missing-cat quest happens at her house, so it must never be removed before it is done.
  */
 export function petShopOpen(data: SaveData): boolean {
-  return debugUnlock.all || (mainStoryDone(data) && data.postgame.cat.restored);
+  // Even with debug unlock-all the cat comes first: the quest has nowhere to happen otherwise.
+  return postGameOpen(data) && data.postgame.cat.restored;
 }
 
 export const POSTGAME_SHOPS = [
