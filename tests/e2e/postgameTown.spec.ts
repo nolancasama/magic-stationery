@@ -184,7 +184,7 @@ test("six flowerbeds keep distinct designs after reuse, changing a bed, and relo
   expect(all.map((i) => restored[`bed${i}` as keyof typeof restored])).toEqual(all.map(() => 1));
 });
 
-test("the missing cat: scribble refused, cat accepted, roof cat and coloured house persist", async ({ page }) => {
+test("the missing cat: scribble refused, cat accepted, roof cat persists and the Pet Shop opens", async ({ page }) => {
   await startTown(page);
   await standAt(page, -13.9, 5.6);
   await expect(page.locator("[data-test=town-spot]")).toContainText("Mrs. Neko");
@@ -213,11 +213,15 @@ test("the missing cat: scribble refused, cat accepted, roof cat and coloured hou
   expect(cat!.z).toBeGreaterThan(2.7);
   expect(Math.abs(cat!.y - cat!.roof)).toBeLessThan(0.05);
 
+  // On the next arrival the found cat opens the Pet Shop (2026-12-14): Neko moves inside, her street spot is
+  // gone, and the one roof cat sits on the shop roof.
   await startTown(page, true);
   expect((await levels(page)).catHouse).toBe(1);
-  await standAt(page, -13.9, 5.6);
-  await page.keyboard.press("Space");
-  await drive(page, { answer: "itsOnTheRoof" });
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.petShopOpen)).toBe(true);
+  expect(await page.evaluate(() => (window.__ms as unknown as { postgame: { cat(): { petShop: boolean } | null } }).postgame.cat()?.petShop)).toBe(true);
+  await page.evaluate(() => { const { player } = (window.__ms as unknown as Api).game; player.stop(); player.place(-13.9, 5.6); });
+  await page.waitForTimeout(500); // a few frames for the prompt check (it never appears here now)
+  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt)).not.toBe("cat");
   expect(await page.evaluate(() => {
     let n = 0;
     (window.__ms as unknown as Api).game.town.scene.traverse((o) => { if (o.name === "roof-cat") n++; });

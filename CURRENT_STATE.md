@@ -1,5 +1,33 @@
 # Current State
 
+## Post-game Pet Shop — 2026-12-14 (branch `petshop`)
+User plan "Post-Game Pet Shop" (DESIGN_DECISIONS "Plan review: post-game Pet Shop" + slice bullets). Claude froze the save
+model and unlock rule, reviewed, corrected and did acceptance; Codex built slices A (shop/town), B (interior), C (town
+pets, one correction round) and the spec through the router (worktree `../ms-petshop-c` for C; all outcomes recorded).
+- **Unlock:** after the festival AND once Mrs. Neko's cat is found (`petShopOpen`), from the next town arrival. The bakery and her house become one
+  full-colour Pet Shop (sign, windows with props, street door); her street spot hides; her roof cat moves to the east half
+  of the shop roof. Not part of town restoration; the label and room HUD count pets drawn (0 / 4).
+- **Inside:** dog pen, cat condo, bird cage, snake terrarium with hinged doors. Neko: "What animal do you like?" →
+  "I like dogs." → "Can you draw a dog?" → "Yes, I can." → strict drawing (cancellable); tapping an empty enclosure skips
+  the question. The drawing lives in its enclosure, saved at once. Near it, "Open cage / ケージをあける" (Space, click,
+  tap): the door opens, the pet walks out, crosses the floor and leaves by the room door (`released` saved there, or on
+  leaving mid-walk). "Draw again?" replaces art; one pet per kind. `src/game/petShopActivity.ts`, `petShopWalk.ts`.
+- **Town:** released pets step out of the street door (`pendingExits`) and live near the shop end of town as upright
+  cards of the child's art (`src/game/town/pets.ts`, `petLife.ts`, `src/world/town/petCard.ts`): the snake slithers in
+  the gardens, the bird flies between poles/trees/ridges, the dog wanders and follows the player, the cat uses the west
+  half of the shop roof and two nearby roofs. An encounter director (every 40–80 s) stages dog-chases-cat (cat to a
+  roof, "Woof!"), cat-stalks-bird, snake-startles-resident and resident-pets-dog with normal motion; clicking a pet
+  shows its sound. Four Seasons town has no pets.
+- **Evidence (local `.ai/pg-shots/`):** `petshop/` (row closed/open, roof cat, door, interior) and `petshop-life/`
+  (enclosures empty/alive, prompt, walk-out, step-out, town life, interactions, bark, click). Scripts
+  `scripts/petshop-shots.mjs`, `scripts/petshop-life-shots.mjs`.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 1388; `petShop.spec` 5/5 (its town-life test shown
+  failing with one interaction unlogged); frames judged with 0 page errors; Tier 1 94/98 (27.8 min, 2 workers). The four:
+  afterTalk waiting bubble, bike "Ken strolls again" and petShop town-life passed on a 1-worker rerun; the missing-cat
+  test expected Neko's street talk after the cat, which the Pet Shop now replaces, so it checks the shop instead (3/3).
+- **Not verified:** Chromebook frame cost with four pet cards; real (finger) drawings of dog/bird/snake by children —
+  recognition is strict and only the hand-made hints are tested.
+
 ## Arrival, river creation, bridge refinements and plot relocation — 2026-12-14 (branch `fs10`)
 Two user plans (DESIGN_DECISIONS "Plan review: arrival, river creation and bridge refinements (fs10)" and
 "Plan review: residential plot relocation"). Four Seasons is still debug-only. Claude did the bridge progression fix,
