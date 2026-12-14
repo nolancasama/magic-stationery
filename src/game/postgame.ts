@@ -8,6 +8,7 @@
  */
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import { alphabetDefaults, sanitizeAlphabet, type AlphabetProgress } from "./alphabet/progress.ts";
+import { petsDefaults, sanitizePets, type PetsSave } from "./pets.ts";
 
 export const BED_COUNT = 6;
 /** Safety ceiling for the Flower Book and for imported saves. */
@@ -85,6 +86,8 @@ export interface PostgameSave {
     restored: boolean;
     alphabet: AlphabetProgress;
   };
+  /** The Pet Shop (2026-12-14), opened after the festival once Mrs. Neko's cat is home (`petShopOpen`). */
+  pets: PetsSave;
 }
 
 export type FlowerBook = PostgameSave["flowers"];
@@ -108,7 +111,8 @@ export function postgameDefaults(): PostgameSave {
       stories: {},
       restored: false,
       alphabet: alphabetDefaults()
-    }
+    },
+    pets: petsDefaults()
   };
 }
 
@@ -226,6 +230,7 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
     out.bookstore.restored = bs.restored === true;
     out.bookstore.alphabet = sanitizeAlphabet(bs.alphabet);
   }
+  out.pets = sanitizePets(r.pets);
   return out;
 }
 

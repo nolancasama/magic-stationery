@@ -92,6 +92,18 @@ export const TOWN_BALLOON = { x: 18.55, z: 4.35 };
 export const BAKERY = { x: -18.6, z: 2.7, w: 2.8, d: 3.0 };
 
 /**
+ * The Pet Shop (postgame, 2026-12-14): once open (`petShopOpen`) it stands on the combined footprint
+ * of the bakery and Mrs. Neko's house (x -20.0 .. -12.8), which are then no longer shown. Gable roof
+ * along x, the south slope faces the street (cats walk on it): eaves at `roof.eave`, ridge `roof.rise`
+ * higher at z = at.z, overhang `roof.overhang` on every side. The street door is under the sign.
+ */
+export const PET_SHOP = {
+  at: { x: -16.4, z: 2.7 }, w: 7.0, d: 3.0, door: { x: -16.4, z: 5.0 },
+  roof: { eave: 2.5, rise: 1.0, overhang: 0.25 },
+  label: { x: -16.4, y: 4.3, z: 2.7 }, hotHeight: 3.6
+};
+
+/**
  * The toy meadow behind the toy store: a fenced lawn for flying kites (the kite order's outdoor
  * play, `game/toys/kite.ts`). Reached from the park path, through a gap in its east fence.
  */

@@ -2652,3 +2652,36 @@ User plan (9 sections), accepted with one change; Claude placed the lots from re
   panorama. Placement first; the see-through dither remains a fallback.
 - **Rejected:** one identical offset for all lots (lot 1 would have entered the clothing-store reserve); widening
   the land (not needed, and it lengthens walks).
+
+## 2026-12-14 — Plan review: post-game Pet Shop
+
+Accepted with these changes and additions:
+
+- **Unlock = the festival AND Mrs. Neko's cat restored** (`petShopOpen` in `save.ts`). The missing-cat
+  quest is told at her house, so the house can only become the shop once that quest is done. Saves
+  that already restored the cat see the shop at their next town visit. Rejected: opening it with the
+  other post-game shops (it would delete an unfinished quest's house).
+- **One building on the combined footprint** of the bakery and her house (`PET_SHOP`, x -20.0..-12.8,
+  door under the sign at x -16.4). Both old buildings are hidden once it is open. It opens in full
+  colour: it is new, not a grey building to restore, so it is not a restoration spot.
+- **Mrs. Neko is the owner and stands at the counter**; she leaves her street station. Her black roof
+  cat moves to the east half of the Pet Shop roof and keeps its behaviour. The shop's own cat is a
+  separate pet the child draws. Rejected: making her old cat one of the four pets (it would undo a
+  finished quest and its saved art).
+- **English** (Let's Try! 2 Unit "What animal do you like?"): the owner asks "What animal do you
+  like?" and the child answers "I like dogs/cats/birds/snakes." (new phrases), then "Can you draw a
+  dog?" — "Yes, I can." Tapping an empty enclosure skips the question for that animal. Any order.
+- **Restoring**: strict recognition (new `dog` and `snake` words; `cat` and `bird` exist). The
+  drawing comes to life in its enclosure exactly as drawn and is saved at once (`postgame.pets`).
+- **Releasing**: near a filled, closed enclosure the prompt "Open cage / ケージをあける" (Space, click
+  or tap). The door swings open; the pet walks out on the room's walkable floor, looks around the
+  shop, and leaves through the shop's door. `released` is saved when the door opens. In town it steps
+  out of the shop's street door the next time the town is shown (`pendingExits`, not saved) — no
+  teleport into the middle of town.
+- **Redraw**: tapping a pet's enclosure (full, or empty after release) offers "Draw again?"; the new
+  drawing replaces that pet's art, in town too. There is only ever one pet of each kind.
+- **Town life** uses the same upright drawing cards as the roof cat; each pet keeps to curated
+  places (perches, rooftops, pavements, park) with bounded walks, cooldowns on every interaction and
+  a stuck-recovery step. The interactions in the plan are kept; none changes saved state.
+- **Performance**: at most four cards, no new lights or shadows beyond the existing blob shadows, no
+  per-frame allocation; pets out of view update at ~10 Hz.

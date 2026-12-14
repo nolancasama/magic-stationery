@@ -80,7 +80,11 @@ type SeasonsPhraseId =
   | "iLikeStrawberries"
   | "iLikeBananas"
   | "summerMonths"
-  | "letsBuildAHouse";
+  | "letsBuildAHouse"
+  | "iLikeDogs"
+  | "iLikeCats"
+  | "iLikeBirds"
+  | "iLikeSnakes";
 
 export interface Phrase {
   id: PhraseId;
@@ -428,6 +432,11 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     forbid: ["can't", "cant", "cannot", "not", "summer", "spring", "autumn", "fall"],
     distractors: ["itsWinter", "iWantSnow"]
   },
+  // ---- Pet Shop (postgame): "What animal do you like?" answered with one of its four pets.
+  iLikeDogs: { id: "iLikeDogs", en: "I like dogs.", ja: "いぬが すきです。", keys: [LIKE, ["dog", "dogs", "doggy", "doggie", "dug", "doug", "dock", "dawg"]], distractors: ["iLikeCats", "iLikeBirds"] },
+  iLikeCats: { id: "iLikeCats", en: "I like cats.", ja: "ねこが すきです。", keys: [LIKE, ["cat", "cats", "kat", "kats", "kitty", "kitten", "kittens", "cut"]], distractors: ["iLikeDogs", "iLikeSnakes"] },
+  iLikeBirds: { id: "iLikeBirds", en: "I like birds.", ja: "とりが すきです。", keys: [LIKE, ["bird", "birds", "burd", "burds", "berd", "bert", "bud"]], distractors: ["iLikeSnakes", "iLikeDogs"] },
+  iLikeSnakes: { id: "iLikeSnakes", en: "I like snakes.", ja: "へびが すきです。", keys: [LIKE, ["snake", "snakes", "snak", "snack", "snacks", "sneak", "snaik"]], distractors: ["iLikeBirds", "iLikeCats"] },
   // ---- end Four Seasons Town
   ...alphabetPhrases()
 };

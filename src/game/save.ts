@@ -584,6 +584,14 @@ export function postGameOpen(data: SaveData): boolean {
   return debugUnlock.all || mainStoryDone(data);
 }
 
+/**
+ * The Pet Shop (2026-12-14) replaces Mrs. Neko's house and the bakery only once her cat is home:
+ * the missing-cat quest happens at her house, so it must never be removed before it is done.
+ */
+export function petShopOpen(data: SaveData): boolean {
+  return debugUnlock.all || (mainStoryDone(data) && data.postgame.cat.restored);
+}
+
 export const POSTGAME_SHOPS = [
   { id: "toys", en: "Toy Store", ja: "おもちゃや" },
   { id: "graphics", en: "Graphics Shop", ja: "グラフィックショップ" }

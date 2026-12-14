@@ -39,7 +39,7 @@ export type WordId =
   | "racket"
   | "bat";
 /** Postgame drawing checks (2026-12-04): recognised, then shown as the child's own art only. */
-export type PostgameWordId = "cat" | "rabbit" | "balloon" | "tree" | "bird" | "animal";
+export type PostgameWordId = "cat" | "rabbit" | "balloon" | "tree" | "bird" | "animal" | "dog" | "snake";
 /** Anything a drawing can be checked against. */
 export type TargetId = WordId | PostgameWordId | "sun" | "cloud" | "snowflake" | "lightning" | "rainbow" | "mountain" | "house" | "sandwich" | "strawberry" | "juice";
 
@@ -103,6 +103,9 @@ export const WORDS: Record<TargetId, Word> = {
   balloon: { id: "balloon", en: "balloon", plural: "balloons", article: "a", ja: "ふうせん", accepts: { lollipop: 0.9, "light bulb": 0.7, circle: 0.5, apple: 0.35, "tennis racquet": 0.3, key: 0.2, blueberry: 0.2 } },
   tree: { id: "tree", en: "tree", plural: "trees", article: "a", ja: "き", accepts: { tree: 1, "palm tree": 0.7, bush: 0.6, broccoli: 0.5, mushroom: 0.3, leaf: 0.25, cactus: 0.2 } },
   bird: { id: "bird", en: "bird", plural: "birds", article: "a", ja: "とり", accepts: { bird: 1, duck: 0.7, owl: 0.6, parrot: 0.6, swan: 0.6, flamingo: 0.5, penguin: 0.4, airplane: 0.2 } },
+  // Pet Shop pets (postgame). A child's dog is often read as another four-legged animal; a snake as a squiggle.
+  dog: { id: "dog", en: "dog", plural: "dogs", article: "a", ja: "いぬ", accepts: { dog: 1, cat: 0.4, horse: 0.35, cow: 0.3, pig: 0.3, sheep: 0.3, bear: 0.3, "teddy-bear": 0.3, lion: 0.3, mouse: 0.25 } },
+  snake: { id: "snake", en: "snake", plural: "snakes", article: "a", ja: "へび", accepts: { snake: 1, squiggle: 0.4, zigzag: 0.3, "hockey stick": 0.2 } },
   // The stuffed animal: any animal the model knows counts in full.
   animal: { id: "animal", en: "animal", plural: "animals", article: "an", ja: "どうぶつ", accepts: Object.fromEntries(SPECIES.flatMap((s) => s.labels.map((label) => [label, 1]))) },
   sun: { id: "sun", en: "sun", plural: "suns", article: "a", ja: "たいよう", accepts: { sun: 1 } },
