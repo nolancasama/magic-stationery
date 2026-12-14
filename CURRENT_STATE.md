@@ -24,7 +24,9 @@ through the router (worktrees `../ms-fs10-{river,bridge,cal}`, all reviewed, acc
 - **Plots:** `LOTS_V2` moved 4–4.6 m west (saved houses follow their lot index); the grove has open meadow around it.
 - **Evidence (local `.ai/`):** `fs10-before/`, `fs10-after/` (town, grove, postcard, bus stop; 1- and 3-floor houses),
   `fs10-land/` (corridor, clipped paint, rush and admire shots, bridge guide and walls), `fs10-fall/`, `fs10-spec/`.
-- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 1333; frames judged as above with 0 page errors.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 1333; frames judged as above with 0 page errors;
+  Tier 1 91/93 (28.0 min, 2 workers, CPU 88%). The two were seasons.spec timing races under load (the regular bus
+  already "gone" when polled; `__ms` read during a reload); both passed on a 1-worker rerun (2/2, 5.9 min).
 - **Not verified:** Chromebook frame cost of the walls and the rush shot; painting and bridge drawing by finger.
 
 ## Spring arrival cinematic, second-house freeze, bus redesign/overhang, continuous picnic — 2026-12-13 (branch `fs9-arrival`)
