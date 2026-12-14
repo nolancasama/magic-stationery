@@ -168,8 +168,21 @@ export class SpringScenery implements SpringWorld {
       const nav = this.host.nav();
       const toTown = nav.route(site.community.x, site.community.z, JUNCTION[0], JUNCTION[1]);
       const toFarm = nav.route(site.farm.x, site.farm.z, L.FARM.minX + 0.6, L.FARM.maxZ - 0.5);
-      if (toTown.length) this.addPath({ points: [[site.community.x, site.community.z], ...toTown], width: 0.85 });
-      if (toFarm.length) this.addPath({ points: [[site.farm.x, site.farm.z], ...toFarm], width: 0.8 });
+      const approach = (points: readonly (readonly [number, number])[], width: number) => {
+        this.addPath({ points, width });
+        // Widen only the final three metres at the landing, following the existing path exactly.
+        const bank: (readonly [number, number])[] = [points[0]];
+        let left = 3;
+        for (let i = 1; i < points.length && left > 0; i++) {
+          const a = points[i - 1], b = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          const t = length ? Math.min(1, left / length) : 1;
+          bank.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+          left -= length;
+        }
+        this.addPath({ points: bank, width: 1.3 });
+      };
+      if (toTown.length) approach([[site.community.x, site.community.z], ...toTown], 0.85);
+      if (toFarm.length) approach([[site.farm.x, site.farm.z], ...toFarm], 0.8);
     } else {
       // v1 saves: side-view art at the fixed site, as built on 2026-12-12.
       site = shape.bridgeSite();
@@ -539,12 +552,8 @@ export class SpringScenery implements SpringWorld {
     }
     return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings,
       ...(verified ? {
-        // Navigation remains inside both the route corridor and the supported surface, even at a sharp bend.
-        openingAt: (x: number, z: number) => this.support!.supportedAt(x, z) && openings.some((c) => {
-          const dx = c.bx - c.ax, dz = c.bz - c.az;
-          const t = Math.max(0, Math.min(1, ((x - c.ax) * dx + (z - c.az) * dz) / (dx * dx + dz * dz || 1)));
-          return (x - c.ax - dx * t) ** 2 + (z - c.az - dz * t) ** 2 < c.r * c.r;
-        }),
+        // Open all supported ink connected to the crossing; holes and isolated ink remain closed.
+        openingAt: (x: number, z: number) => this.support!.reachableAt(x, z),
         crossingRoute: (ax: number, az: number, bx: number, bz: number) => this.crossingRoute(this.host.nav(), ax, az, bx, bz)
       } : {}) };
   }
