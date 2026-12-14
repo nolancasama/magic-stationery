@@ -80,7 +80,7 @@ describe("Four Seasons save", () => {
       ...seasonsDefaults(5),
       visited: true,
       firstJourneyDone: true,
-      missions: ["cal", "weather"],
+      missions: ["weather"],
       stories: { spring: { stage: "houses", done: false } },
       houses: [{ parts: { walls: ART }, params: { width: 4 }, floors: 1 }, null, null, null],
       mountains: [ART, null, ART],
@@ -242,16 +242,21 @@ describe("Four Seasons save", () => {
 
   it("records each mission once and unlocks when the first season is complete", () => {
     const state = seasonsDefaults(12);
-    expect(completeMission(state, "cal")).toBe(true);
-    expect(completeMission(state, "cal")).toBe(false);
-    expect(state.missions).toEqual(["cal"]);
-    for (const mission of ["weather", "mountain", "house"] as const) completeMission(state, mission);
+    expect(completeMission(state, "weather")).toBe(true);
+    expect(completeMission(state, "weather")).toBe(false);
+    expect(state.missions).toEqual(["weather"]);
+    for (const mission of ["mountain", "house"] as const) completeMission(state, mission);
     expect(state.calendarUnlocked).toBe(false);
     completeMission(state, "tree");
     expect(state.missions).toEqual(FIRST_SEASON_MISSIONS);
     expect(state.calendarUnlocked).toBe(true);
     expect(sanitizeSeasonsSave({ ...state, calendarUnlocked: false }).calendarUnlocked).toBe(true);
     expect(sanitizeSeasonsSave({ ...seasonsDefaults(12), calendarUnlocked: true }).calendarUnlocked).toBe(true);
+  });
+
+  it("keeps the legacy calendar lesson flag readable", () => {
+    expect(sanitizeSeasonsSave({ v: 1, calendarLessonDone: false }).calendarLessonDone).toBe(false);
+    expect(sanitizeSeasonsSave({ v: 1, calendarLessonDone: true }).calendarLessonDone).toBe(true);
   });
 
   it("keeps wind art and small registered story progress across reload", () => {

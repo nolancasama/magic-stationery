@@ -19,10 +19,9 @@ import { BUS_SIGN as MAGIC_BUS_SIGN, FOLLOW } from "../world/areas/townLayout.ts
 import type { Character } from "../world/characters.ts";
 import { DrawnBus } from "../world/town/bus.ts";
 import { animate, ease, wait } from "../world/tween.ts";
-import { CalendarRobot } from "./cal.ts";
-import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, monthPhrase, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
+import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
-import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, CAL, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
 import { allowedTravelSeasons, firstVisitMonth, isTeacherOverride, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
@@ -91,11 +90,10 @@ export class SeasonsExpansion {
   private originalBus: ParkedBus | null = null;
   private town: SeasonsTown | null = null;
   private tracks: SnowTracks | null = null;
-  private cal: CalendarRobot | null = null;
   private talkView: ReturnType<typeof conversationView> | null = null;
   private defaultDrawCalls: number | null = null;
   private readonly sparkle = new TownSparkles();
-  private readonly pill = h("div", { class: "seasons-pill passthrough", "data-test": "seasons-hud", hidden: true });
+  private readonly pill = h("button", { type: "button", class: "seasons-pill", "data-test": "seasons-hud", hidden: true });
   private readonly returnPoint = new THREE.Vector3(BUS_SIGN.x, 2.3, BUS_SIGN.z);
   private readonly arrivalMotion = { phase: "idle", busX: null as number | null, door: 0 };
   private stories: StoryEngine | null = null;
@@ -120,14 +118,18 @@ export class SeasonsExpansion {
     this.save = loadSeasonsSave(g.storage ?? undefined, this.suggestedMonth());
     if (!this.save.visited) this.save.month = firstVisitMonth(this.save.month, this.save.teacher);
     this.save.weather = weatherForMonth(this.save, this.save.month);
+    this.pill.addEventListener("click", () => {
+      if (this.g.canInteractInSeasons && !this.g.draw.isOpen) void this.runActivity("calendar", () => this.calendarTravel());
+    });
     this.weatherButton.addEventListener("click", () => { void this.runActivity("weather", () => this.chooseWeather()); });
     this.viewButton.addEventListener("click", () => this.toggleTownView());
     g.ui.append(this.pill, this.weatherButton, this.viewButton, h("style", {}, `
       body.ms-scenic #ui > :not(.scenic-keep), body.ms-scenic .dbg { opacity: 0 !important; pointer-events: none !important;
         transition: opacity 0.6s; }
       .seasons-pill { position: absolute; top: 66px; left: 16px; border-radius: 18px; padding: 6px 13px;
-        background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-weight: 800; }
-      .seasons-weather { position: absolute; top: 106px; left: 16px; padding: 6px 13px; border-radius: 18px; }
+        min-height: 44px; border: none; cursor: pointer; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-weight: 800; }
+      .seasons-pill:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+      .seasons-weather { position: absolute; top: 116px; left: 16px; padding: 6px 13px; border-radius: 18px; }
       .seasons-view { position: absolute; top: 76px; right: 14px; min-height: 44px; min-width: 132px;
         display: flex; gap: 8px; align-items: center; justify-content: center; padding: 5px 12px; border: none;
         border-radius: 16px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
@@ -242,16 +244,16 @@ export class SeasonsExpansion {
     this.town?.setSeason(season);
     const stored = Number(this.save.seasonal[season]?.data?.snow ?? 0);
     this.town?.weather.restoreSnowCoverage(Number.isFinite(stored) ? stored : 0, !changing);
-    this.cal?.setMonth(month);
     const weather = this.save.weather;
     const date = `${month} ${monthName(month)} · ${seasonName(season)}`;
     this.pill.textContent = `${date} · ${WEATHER_ICON[weather]}`;
-    this.pill.setAttribute("aria-label", `${date} · ${WEATHER_NAME[weather]}`);
+    this.pill.setAttribute("aria-label", `Calendar: ${date} · ${WEATHER_NAME[weather]}`);
     this.weatherButton.disabled = this.busy || !this.availableWeather().length;
   }
 
   private setBusy(on: boolean) {
     this.busy = on;
+    this.pill.disabled = on;
     this.viewButton.disabled = on;
     this.weatherButton.disabled = on || !this.availableWeather().length;
     this.g.setSeasonsBusy(on);
@@ -590,12 +592,10 @@ export class SeasonsExpansion {
       this.arrivalMotion.door = door;
     };
     Object.assign(this.arrivalMotion, { phase: "fade", busX: null, door: 0 });
-    const needsLesson = !(this.save.calendarLessonDone ?? this.save.visited);
     if (!this.save.visited) {
       const startingMonth = firstVisitMonth(this.save.month, this.save.teacher);
       if (startingMonth !== this.save.month) this.switchMonth(startingMonth);
     }
-    if (needsLesson) this.save.calendarLessonDone = false;
     await g.fadeTo(async () => {
       if (reset) this.disposeTown(false);
       journey?.dispose();
@@ -605,8 +605,7 @@ export class SeasonsExpansion {
       this.defaultDrawCalls = null;
       const town = this.town = new SeasonsTown(g);
       this.tracks = new SnowTracks(town.scene);
-      this.cal = new CalendarRobot(this.save.month);
-      town.scene.add(this.cal.root, g.player.root);
+      town.scene.add(g.player.root);
       g.player.root.visible = !bus;
       g.player.place(ARRIVAL.x, ARRIVAL.z, ARRIVAL.heading);
       g.player.collide = (x, z, r) => town.nav.collides(x, z, r);
@@ -624,7 +623,7 @@ export class SeasonsExpansion {
       this.pill.hidden = false;
       this.weatherButton.hidden = false;
       this.viewButton.hidden = false;
-      this.unregisterCal = registerGuestSpeaker("cal", { name: "Cal the Calendar Robot", look: CAST.taro.look, voice: NARRATOR_VOICE, portrait: "🤖" });
+      this.unregisterCal = registerGuestSpeaker("cal", { name: "Calendar", look: CAST.taro.look, voice: NARRATOR_VOICE, portrait: "📅" });
       this.applyMonth(this.save.month);
       town.syncDrawings(this.save);
       await restoreSpringWorld(town.spring, this.save);
@@ -692,11 +691,6 @@ export class SeasonsExpansion {
     } else await wait(1.5); // No-bus debug visit keeps the opening panorama pause.
     this.arrivalMotion.phase = "complete";
     this.stage = "town";
-    if (needsLesson) {
-      await this.talkToCal(true);
-      this.save.calendarLessonDone = true;
-      this.persist();
-    }
     if (seasonOfMonth(this.save.month) === "spring") {
       const stage = springStage(this.save.stories.spring);
       if (stage === "arrival" || stage === "arrivals") {
@@ -778,9 +772,7 @@ export class SeasonsExpansion {
     g.objective(null);
     g.player.root.removeFromParent();
     this.sparkle.group.removeFromParent();
-    this.cal?.dispose();
     this.town.dispose();
-    this.cal = null;
     this.town = null;
   }
 
@@ -791,15 +783,10 @@ export class SeasonsExpansion {
     finally { this.prompt = null; }
   }
 
-  private async talkToCal(initial = false) {
+  private async calendarTravel() {
     const { g } = this;
-    this.talkView = conversationView(CAL.x + 0.65, CAL.z);
-    g.player.faceTo(CAL.x, CAL.z);
-    let month = this.save.month;
-    if (initial) {
-      await g.say("guest:cal", "Hello! Welcome to Four Seasons Town!", "こんにちは！ しきの まちへ ようこそ！");
-      await this.calQuestion("month", "What month is it?", "いまは なんがつ？", { kind: "command", options: [monthPhrase(month)] });
-    } else {
+    let month: Month;
+    {
       const seasons = allowedTravelSeasons(this.save);
       const allowed = monthsInSeasons(seasons);
       const answer = await this.calQuestion("month", "What month do you want to go to?", "なんがつに いきたい？", {
@@ -821,15 +808,14 @@ export class SeasonsExpansion {
       month = target;
     }
     const season = seasonOfMonth(month);
-    this.cal?.setMonth(month);
     const said = await this.calQuestion("season", "What season is it?", "いまは どの きせつ？", { kind: "choice", options: SEASON_PHRASES });
     if (said !== seasonPhrase(season)) {
       await g.say("guest:cal", `${seasonName(season)} is ${seasonMonthNames(season)}. Try again!`, `${month}がつは ${seasonJapanese(season)}だよ。もういちど！`);
       await this.calQuestion("season", "What season is it?", "いまは どの きせつ？", { kind: "command", options: [seasonPhrase(season)] });
     }
     await g.say("guest:cal", `That's right! Let's go to ${monthName(month)}!`, `せいかい！ ${month}がつへ いこう！`);
-    await this.changeMonth(month, !initial);
-    if ((season === "autumn" || season === "winter") && !initial) {
+    await this.changeMonth(month, true);
+    if (season === "autumn" || season === "winter") {
       await g.say("guest:cal", `${seasonName(season)} stories are coming soon!`, `${seasonJapanese(season)}の おはなしは もうすぐだよ！`);
     }
     this.updateObjective();
@@ -975,20 +961,16 @@ export class SeasonsExpansion {
 
   hits(x: number, y: number): boolean {
     if (!this.active) return this.hitsOriginalBus(x, y);
-    if (!this.g.canInteractInSeasons || !this.town || !this.cal) return false;
+    if (!this.g.canInteractInSeasons || !this.town) return false;
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
-      [this.cal.root, this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
+      [this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
   }
 
   click(x: number, y: number) {
-    const { g, town, cal } = this;
-    if (!town || !cal || !g.canInteractInSeasons) return;
+    const { g, town } = this;
+    if (!town || !g.canInteractInSeasons) return;
     if (g.engine.pick(x, y, [town.busStop])) { void this.returnToOriginal(); return; }
     const star = this.requestAt(x, y);
-    if (star === "cal" || g.engine.pick(x, y, [cal.root])) {
-      void this.runActivity("cal", () => this.approachCal());
-      return;
-    }
     const picked = star ? null : g.engine.pick(x, y, [...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
     const lot = picked ? town.lots.hit(picked.object) : null;
     const id = star ?? lot?.storyId ?? (picked ? this.stories?.hit(picked.object) : null);
@@ -1033,14 +1015,6 @@ export class SeasonsExpansion {
     if (!this.canWalk) return;
     const ground = g.engine.pick(x, y, [town.ground]);
     if (ground) void g.player.go(ground.point.x, ground.point.z);
-  }
-
-  private async approachCal() {
-    const { player } = this.g;
-    if (Math.hypot(player.position.x - CAL.x, player.position.z - CAL.z) > 2.4) {
-      if (!await player.go(CAL.x + 1.35, CAL.z + 0.35)) return;
-    }
-    await this.talkToCal();
   }
 
   private async changeMonth(month: Month, showPanorama: boolean, onArrival?: () => void) {
@@ -1216,7 +1190,6 @@ export class SeasonsExpansion {
       arrivalMotion: { ...this.arrivalMotion },
       star: star && !this.active && this.g.seasonsBusReady ? project(star.position) : null,
       stop: this.town && this.canInteract ? project(this.returnPoint) : null,
-      cal: this.cal && this.canInteract ? project(this.cal.root.position.clone().setY(1.2)) : null,
       month: this.save.month, visited: this.save.visited, firstJourneyDone: this.save.firstJourneyDone,
       defaultDrawCalls: this.defaultDrawCalls,
       camera: this.panorama ? "cinematic" as const : this.g.draw.isOpen ? "drawing" as const

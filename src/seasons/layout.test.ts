@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Rect } from "../world/nav.ts";
-import { ARRIVAL, arrivalRoadRightEdge, BUS_STOP, CAL, FARM, HOUSE_LOTS, LAND, LOTS_V2, MAIN_ROAD, PANORAMA_VIEW, PANORAMA_ZONE, RESERVES, skyFraction, WIDE_VIEW, wideViewFor } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BUS_STOP, FARM, HOUSE_LOTS, LAND, LOTS_V2, MAIN_ROAD, PANORAMA_VIEW, PANORAMA_ZONE, RESERVES, skyFraction, WIDE_VIEW, wideViewFor } from "./layout.ts";
 import { freeGround, lotFront, PATHS, riverZone } from "./spring/land.ts";
 
 function overlaps(a: Rect, b: Rect) {
@@ -23,7 +23,7 @@ describe("Four Seasons spring countryside layout (2026-12-12)", () => {
   });
 
   it("keeps the bus stop, Cal and the arrival on the south pavement, with the panorama there", () => {
-    for (const p of [ARRIVAL, CAL, BUS_STOP]) expect(p.z).toBeGreaterThan(MAIN_ROAD.minZ);
+    for (const p of [ARRIVAL, BUS_STOP]) expect(p.z).toBeGreaterThan(MAIN_ROAD.minZ);
     expect(ARRIVAL.z).toBeGreaterThan(PANORAMA_ZONE.enter);
     expect(PANORAMA_ZONE.leave).toBeLessThan(PANORAMA_ZONE.enter);
     expect(PANORAMA_ZONE.leave).toBeLessThan(MAIN_ROAD.minZ);
