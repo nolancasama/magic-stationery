@@ -145,13 +145,70 @@ try {
   }
   report.life = life;
   report.forced = {};
+  // Interactions only run in normal play (not the map view): stand in front of the shop.
+  await page.evaluate(() => {
+    const g = window.__ms.game;
+    g.setTownMap(false);
+    g.player.stop(); g.player.place(-16.4, 6.4, Math.PI);
+  });
+  await page.waitForTimeout(1500);
   for (const kind of ["dogChasesCat", "catStalksBird", "snakeSurprisesResident", "residentPetsDog"]) {
-    report.forced[kind] = await page.evaluate((k) => window.__ms.postgame.petsForce(k), kind);
-    for (const [ms, i] of [[1200, 0], [2500, 1]]) {
-      await page.waitForTimeout(ms);
-      await page.screenshot({ path: join(out, `16-${kind}-${i}.png`) });
+    let ok = false;
+    for (let i = 0; i < 30 && !ok; i++) {
+      ok = await page.evaluate((k) => window.__ms.postgame.petsForce(k), kind);
+      if (!ok) await page.waitForTimeout(1000);
+    }
+    report.forced[kind] = ok;
+    // Follow the staging with the camera, a frame a second, until it has played plus 1.5 s.
+    let frame = 0, played = 0;
+    for (let i = 0; i < 25; i++) {
+      const s = await page.evaluate(() => window.__ms.postgame.pets());
+      const pts = s.pets.filter((p) => kind.toLowerCase().includes(p.id) || (kind.includes("Resident") && false));
+      const cx = pts.length ? pts.reduce((a, p) => a + p.x, 0) / pts.length : -14;
+      const cz = pts.length ? pts.reduce((a, p) => a + p.z, 0) / pts.length : 2;
+      // Keep the camera on the action by walking the player beside it.
+      await page.evaluate(({ cx, cz }) => {
+        const g = window.__ms.game;
+        const [x, z] = g.town.nav.nearestFree(cx, Math.max(cz + 3, 5.6));
+        if (Math.hypot(g.player.position.x - x, g.player.position.z - z) > 4) void g.player.go(x, z);
+      }, { cx, cz });
+      // Catch a pet's bubble (the bark) or a resident's emote when it shows.
+      for (let j = 0; j < 4; j++) {
+        if (await page.locator("[data-test^=pet-bubble-]:visible").count()) {
+          await page.screenshot({ path: join(out, `17-${kind}-bubble-${frame}.png`) });
+          report.bubbles = [...(report.bubbles ?? []), { kind, text: await page.locator("[data-test^=pet-bubble-]:visible").first().innerText() }];
+          break;
+        }
+        await page.waitForTimeout(125);
+      }
+      await page.screenshot({ path: join(out, `16-${kind}-${String(frame++).padStart(2, "0")}.png`) });
+      if (s.interactions.some((e) => e.kind === kind)) { if (++played > 2) break; }
+      await page.waitForTimeout(500);
     }
     report.forced[`${kind}State`] = await page.evaluate(() => window.__ms.postgame.pets());
+  }
+  // A click on the dog: hop and "Woof!". Then a fresh chase, waiting for the bark at its end.
+  const dogAt = await page.evaluate(() => {
+    const g = window.__ms.game;
+    const p = window.__ms.postgame.pets().pets.find((q) => q.id === "dog");
+    const v = new g.engine.camera.position.constructor(p.x, p.y + 0.35, p.z).project(g.engine.camera);
+    return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight };
+  });
+  await page.mouse.click(dogAt.x, dogAt.y);
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: join(out, "18-click-dog.png") });
+  report.clickBubble = await page.locator("[data-test=pet-bubble-dog]:visible").count();
+  await page.waitForTimeout(26000); // the chase cooldown (timed mechanic)
+  report.forced.chase2 = await page.evaluate(() => window.__ms.postgame.petsForce("dogChasesCat"));
+  const t0 = Date.now();
+  report.bark = null;
+  while (Date.now() - t0 < 25000) {
+    if (await page.locator("[data-test=pet-bubble-dog]:visible").count()) {
+      await page.screenshot({ path: join(out, "19-bark.png") });
+      report.bark = { after: Date.now() - t0, text: await page.locator("[data-test=pet-bubble-dog]").innerText() };
+      break;
+    }
+    await page.waitForTimeout(100);
   }
   report.drawCalls = await page.evaluate(() => window.__ms.game.engine.renderer.info.render.calls);
 
@@ -165,7 +222,7 @@ try {
   await shot("02-empty-dog-pen-and-released");
   report.errors = errors;
   await writeFile(join(out, "report.json"), JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ forced: Object.fromEntries(Object.entries(report.forced).filter(([k]) => !k.endsWith("State"))), afterLeave: report.afterLeave, promptText: report.promptText, errors }));
+  console.log(JSON.stringify({ bark: report.bark, clickBubble: report.clickBubble, forced: Object.fromEntries(Object.entries(report.forced).filter(([k]) => !k.endsWith("State"))), afterLeave: report.afterLeave, promptText: report.promptText, errors }));
   console.log(`Wrote screenshots to ${out}`);
 } finally {
   try {

@@ -49,6 +49,19 @@ async function enter(page: Page, space = false) {
   await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("pets");
 }
 
+/** Leave through the normal Town button, advancing any announcement, back to waiting for a place. */
+async function leave(page: Page) {
+  await page.locator("[data-test=town]").click();
+  await expect.poll(async () => {
+    const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
+    if (await next.isVisible()) await next.click().catch(() => {});
+    return page.evaluate(() => {
+      const g = (window.__ms as Api).game;
+      return g.area === "town" && g.waitingFor === "place" && !g.scripting;
+    });
+  }, { timeout: 30_000 }).toBe(true);
+}
+
 async function clickEnclosure(page: Page, id: PetId) {
   const point = await page.evaluate((id) => {
     const g = (window.__ms as Api).game;
@@ -147,7 +160,8 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   await expect(page.locator("[data-test=town-spot]")).toContainText("ケージをあける");
   await page.locator("[data-test=town-spot]").click();
   await expect.poll(async () => (await pet(page, "bird")).walking).toBe(true);
-  await page.evaluate(() => (window.__ms as Api).game.enterTown("pets"));
+  // Leave mid-walk: the release still completes.
+  await leave(page);
   expect((await saved(page, "bird")).released).toBe(true);
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "dog").length)).toBe(1);
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "bird").length)).toBe(1);
@@ -169,7 +183,51 @@ test("redrawing replaces the unreleased pet", async ({ page }) => {
   expect(await cards(page, "dog")).toBe(1);
 });
 
-test.fixme("released pets live and interact in town", async () => {
-  // The force hook exists, but staging actors for guarded encounters does not.
-  expect(PET_IDS).toHaveLength(4);
+test("released pets step out, live and interact in town", async ({ page }) => {
+  test.setTimeout(180_000);
+  type PetsApi = { pets(): { pets: { id: string; x: number; y: number; z: number; mode: string }[]; interactions: { kind: string }[]; staging: unknown }; petsForce(kind: string): boolean };
+  const town = () => page.evaluate(() => (window.__ms as unknown as { postgame: PetsApi }).postgame.pets());
+  await startTown(page, { cat: true, pets: [...PET_IDS] });
+  // Release the dog in the shop, then leave: it steps out of the street door and away from it.
+  await enter(page);
+  await play(page, () => idle(page));
+  await stand(page, petShopLayout.plots.dog.outside);
+  await expect(page.locator("[data-test=town-spot]")).toContainText("Open cage");
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await saved(page, "dog")).released, { timeout: 60_000 }).toBe(true);
+  await leave(page);
+  const first = (await town()).pets.find((p) => p.id === "dog")!;
+  expect(Math.hypot(first.x - PET_SHOP.door.x, first.z - PET_SHOP.door.z), "starts at the street door").toBeLessThan(1.5);
+  await expect.poll(async () => {
+    const d = (await town()).pets.find((p) => p.id === "dog")!;
+    return Math.hypot(d.x - PET_SHOP.door.x, d.z - PET_SHOP.door.z);
+  }, { timeout: 20_000 }).toBeGreaterThan(1.5);
+
+  // All four in town: each kind keeps to its element, exactly one card each.
+  await page.evaluate(() => {
+    const g = (window.__ms as Api).game;
+    for (const id of ["dog", "cat", "bird", "snake"] as const) g.save.postgame.pets[id].released = true;
+    g.persist();
+  });
+  await startTown(page, { keep: true });
+  const seen: Record<string, { high: boolean; low: boolean }> = {};
+  await expect.poll(async () => {
+    const s = await town();
+    expect(s.pets.map((p) => p.id).sort()).toEqual(["bird", "cat", "dog", "snake"]);
+    for (const p of s.pets) {
+      const k = (seen[p.id] ??= { high: false, low: false });
+      if (p.y > 0.5) k.high = true;
+      if (p.y < 0.3) k.low = true;
+    }
+    return !!seen.bird?.high && !!seen.dog?.low && !!seen.snake?.low;
+  }, { timeout: 30_000, intervals: [250] }).toBe(true);
+  expect(seen.dog.high, "the dog stays on the ground").toBe(false);
+  expect(seen.snake.high, "the snake stays on the ground").toBe(false);
+
+  // Each interaction can be staged and then plays, with normal motion.
+  for (const kind of ["dogChasesCat", "catStalksBird", "snakeSurprisesResident", "residentPetsDog"]) {
+    await expect.poll(() => page.evaluate((k) => (window.__ms as unknown as { postgame: PetsApi }).postgame.petsForce(k), kind),
+      { timeout: 30_000, intervals: [1000] }).toBe(true);
+    await expect.poll(async () => (await town()).interactions.some((i) => i.kind === kind), { timeout: 30_000 }).toBe(true);
+  }
 });
