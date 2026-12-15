@@ -207,13 +207,27 @@ export function deckTexture(art: Art, exact = true): HTMLCanvasElement {
   return canvas;
 }
 
-/** Mid-span rise of a bridge's arch (metres): gentle, and smaller on short spans. */
-export function deckArchRise(span: number) { return Math.min(0.35, 0.12 * span); }
+/**
+ * Mid-span rise of a bridge's arch (metres). 2026-12-15 (DESIGN_DECISIONS "Plan review: picnic cinematic, … arched
+ * bridge …" §4): a Japanese arched footbridge, about 30 % of the span (was min(0.35, 0.12·span)), capped so the
+ * steepest walking slope stays near 30° on the widest rivers.
+ */
+export const ARCH_RISE_SHARE = 0.3;
+export const ARCH_RISE_MAX = 1.15;
+export function deckArchRise(span: number) { return Math.min(ARCH_RISE_MAX, ARCH_RISE_SHARE * span); }
 
-/** Arch height at `along` metres from the community bank (0 beyond the banks). */
+/** Share of the bell (sin²) in the profile: eases the toes onto the banks while the crown stays round. */
+const ARCH_TOE = 0.35;
+
+/**
+ * Arch height at `along` metres from the community bank. The arch spans the whole deck, overruns included (they rest
+ * on the banks), so it starts at the deck's ends with a gentle toe; 0 beyond them.
+ */
 export function deckArch(along: number, span: number, rise: number) {
-  if (along <= 0 || along >= span) return 0;
-  return rise * Math.sin(Math.PI * along / span);
+  const u = (along + DECK_OVERRUN) / (span + DECK_OVERRUN * 2);
+  if (u <= 0 || u >= 1) return 0;
+  const s = Math.sin(Math.PI * u);
+  return rise * ((1 - ARCH_TOE) * s + ARCH_TOE * s * s);
 }
 
 /** Trace the rendered alpha at native resolution (about 1.6 cm), including every interior hole.
@@ -418,9 +432,13 @@ export class BridgeDeck {
     sides.name = "seasons-bridge-edges";
     this.slab.add(sides);
     this.group.add(this.slab);
-    // Footings under each bank end, mostly hidden by the deck and the bank.
+    // Stone abutments under each bank end, from below the bank up to the underside of the higher arch (2026-12-15).
     const frame = new Parts();
-    for (const x of [0.2, site.span - 0.2]) frame.box(0.7, 0.5, WALK_HALF * 2 + 0.5, "#8b8a80", { p: [x, -0.18, 0] });
+    // Tucked under the walking strip (narrower than the planks) so they read as supports, not slabs beside the deck.
+    for (const x of [0.15, site.span - 0.15]) {
+      const top = DECK_Y + deckArch(x, site.span, this.rise) - WALL_DEPTH - 0.03, bottom = -0.43;
+      frame.box(0.5, top - bottom, WALK_HALF * 1.5, "#8b8a80", { p: [x, (top + bottom) / 2, 0] });
+    }
     const stone = frame.mesh(assets.own(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true }))));
     assets.own(stone.geometry);
     stone.name = "seasons-bridge-frame";
