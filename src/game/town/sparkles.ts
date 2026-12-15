@@ -18,7 +18,6 @@ import type { TownSpotId } from "../townSpots.ts";
 /** Which restoration a town spot finishes. */
 export function spotTarget(id: TownSpotId): SpotId {
   if (id === "bus") return "busStop";
-  if (id === "cat") return "catHouse";
   if (id === "bike") return "bike";
   return `bed${Number(id.slice(7))}` as SpotId;
 }
@@ -29,7 +28,7 @@ export function spotTarget(id: TownSpotId): SpotId {
  */
 export function sparkleSpots(save: SaveData, ids: readonly TownSpotId[]): TownSpotId[] {
   if (!postGameOpen(save)) return [];
-  const open = ids.filter((id) => !spotRestored(save.postgame, spotTarget(id)));
+  const open = ids.filter((id) => !spotRestored(save, spotTarget(id)));
   const firstBed = open.find((id) => id.startsWith("flowers"));
   return open.filter((id) => !id.startsWith("flowers") || id === firstBed);
 }

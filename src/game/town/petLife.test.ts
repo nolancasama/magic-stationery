@@ -28,18 +28,18 @@ describe("released pets' curated town destinations", () => {
     }
   });
 
-  it("reserves the west Pet Shop slope and uses actual low roof surfaces elsewhere", () => {
+  it("covers both halves of the Pet Shop slope and uses actual roof surfaces elsewhere", () => {
     expect(PET_ROOFS).toHaveLength(4);
     for (let i = 0; i < PET_ROOFS.length; i += 2) {
       const a = PET_ROOFS[i], b = PET_ROOFS[i + 1];
       expect(a.y).toBe(b.y);
       expect(a.z).toBe(b.z);
-      expect(Math.abs(a.x - b.x)).toBeLessThan(2);
+      expect(Math.abs(a.x - b.x)).toBeLessThan(5);
     }
     for (const p of PET_ROOFS) {
-      if (p.x < L.PET_SHOP.at.x) {
+      if (p.x < L.PET_SHOP.at.x + L.PET_SHOP.w / 2) {
         expect(p.x).toBeGreaterThan(L.PET_SHOP.at.x - L.PET_SHOP.w / 2);
-        expect(p.x).toBeLessThan(L.PET_SHOP.at.x - 0.5);
+        expect(p.x).toBeLessThan(L.PET_SHOP.at.x + L.PET_SHOP.w / 2);
         expect(p.z).toBeGreaterThan(L.PET_SHOP.at.z);
         expect(p.z).toBeLessThan(L.PET_SHOP.at.z + L.PET_SHOP.d / 2 + L.PET_SHOP.roof.overhang);
         expect(p.y).toBeCloseTo(roofY(p.z, true) + 0.01);

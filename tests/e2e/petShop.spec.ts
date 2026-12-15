@@ -9,16 +9,15 @@ import { petShopLayout } from "../../src/world/areas/petShop.ts";
 import { PET_SHOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence } from "./englishHelpers.ts";
 
-type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; postgame: { cat(): { petShop: boolean } | null; pets(): { pets: { id: string; x: number; y: number; z: number; mode: string }[] } } };
+type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; postgame: { pets(): { pets: { id: string; x: number; y: number; z: number; mode: string }[] } } };
 
-async function startTown(page: Page, options: { cat?: boolean; pets?: PetId[]; keep?: boolean } = {}) {
+async function startTown(page: Page, options: { cat?: boolean; pets?: PetId[]; keep?: boolean; fresh?: boolean } = {}) {
   if (!options.keep) {
     const save = defaults();
     save.started = true;
     save.settings.mic = false;
-    for (const place of ["store", "school", "zoo", "market", "gym"] as const) completePlace(save, place);
-    if (!save.gym.steps.includes("festival")) save.gym.steps.push("festival");
-    if (options.cat) save.postgame.cat = { art: artFromDrawing(exampleFor("cat")!), restored: true };
+    if (!options.fresh) for (const place of ["store", "school", "zoo", "market", "gym"] as const) completePlace(save, place);
+    if (!options.fresh && !save.gym.steps.includes("festival")) save.gym.steps.push("festival");
     for (const id of options.pets ?? []) save.postgame.pets[id] = { art: artFromDrawing(exampleFor(id)!), released: false };
     await page.addInitScript((seed) => {
       if (!sessionStorage.getItem("seeded")) {
@@ -92,28 +91,11 @@ const cards = (page: Page, id: PetId) => page.evaluate((id) => {
 }, id);
 const idle = (page: Page) => page.evaluate(() => !(window.__ms as Api).game.scripting);
 
-test("the cat quest unlocks the shop and moves Neko's roof cat", async ({ page }) => {
-  await startTown(page);
-  expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(false);
-  await expect(page.locator(".place-label", { hasText: "Pet Shop" })).toHaveCount(0);
-  // 2026-12-15: the closed shop already stands (grey, in the cat house's colour); no bakery or house is built.
-  expect(await page.evaluate(() => {
-    const town = (window.__ms as Api).game.town;
-    let bakery = 0;
-    town.scene.traverse((o) => { if (o.name === "bakery") bakery++; });
-    return { shop: town.places.pets.group.visible, level: town.places.pets.uniforms.uRestore.value, bakery };
-  })).toEqual({ shop: true, level: expect.closeTo(0.1, 2), bakery: 0 });
-  await page.evaluate((art) => {
-    const g = (window.__ms as Api).game;
-    g.save.postgame.cat = { art, restored: true };
-    g.persist();
-  }, artFromDrawing(exampleFor("cat")!));
-  await startTown(page, { keep: true });
+test("a fresh game can enter the Pet Shop through its door", async ({ page }) => {
+  await startTown(page, { fresh: true });
   expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(true);
-  await expect(page.locator(".place-label", { hasText: "Pet Shop" }).locator(".prog")).toContainText("0 / 4");
-  expect(await page.evaluate(() => (window.__ms as Api).postgame.cat()?.petShop)).toBe(true);
-  await stand(page, { x: -13.9, z: 5.6 });
-  await expect(page.locator("[data-test=town-spot]")).not.toContainText("Mrs. Neko");
+  expect(await page.evaluate(() => (window.__ms as Api).game.town.places.pets.uniforms.uRestore.value)).toBeCloseTo(0.1);
+  await enter(page, true);
 });
 
 test("draw pets, reject a scribble, and restore both enclosures after reload", async ({ page }) => {

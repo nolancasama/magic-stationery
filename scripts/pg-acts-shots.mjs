@@ -65,7 +65,7 @@ try {
   // on its roof from three follow positions.
   await stand(-14.6, 5.8);
   await shot("01-cat-house-grey");
-  await setState(function () { pg.cat.art = arg; pg.cat.restored = true; }, CAT);
+  await setState(function () { pg.pets.cat = { art: arg, released: true }; }, CAT);
   for (const [n, x] of [["02-cat-roof-left", -16.5], ["03-cat-roof-centre", -14.6], ["04-cat-roof-right", -12.2]]) {
     await stand(x, 5.8);
     await shot(n);
@@ -73,7 +73,7 @@ try {
   await page.evaluate(() => { const g = window.__ms.game; g.setTownMap(true); g.engine.focus({ x: -14.2, y: 4.6, z: 9.8 }, { x: -14.2, y: 2.4, z: 3.0 }, true); });
   await page.waitForTimeout(500);
   await shot("05-cat-roof-close");
-  console.log("cat", JSON.stringify(await page.evaluate(() => window.__ms.postgame.cat())));
+  console.log("cat", JSON.stringify(await page.evaluate(() => window.__ms.postgame.pets())));
 
   // One coloured bed with the child's flowers beside a grey bed.
   await setState(function () { pg.flowers.designs = [arg]; pg.flowers.beds[0] = 0; }, FLOWER);

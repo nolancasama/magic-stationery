@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { debugUnlock, defaults } from "../save.ts";
+import { debugUnlock, defaults, petActivitiesOpen } from "../save.ts";
 import { isBuilt, isOpen, LEVELS } from "./index.ts";
 import { runPetShop } from "./petShop.ts";
 
@@ -7,9 +7,9 @@ describe("Pet Shop level registry", () => {
   afterEach(() => { debugUnlock.all = false; });
 
   it.each([
-    [false, false, false],
-    [true, false, false],
-    [false, true, false],
+    [false, false, true],
+    [true, false, true],
+    [false, true, true],
     [true, true, true]
   ])("festival=%s, cat restored=%s opens=%s", (festival, catRestored, open) => {
     const save = defaults();
@@ -17,14 +17,14 @@ describe("Pet Shop level registry", () => {
     save.postgame.cat.restored = catRestored;
     expect(isBuilt("pets")).toBe(true);
     expect(isOpen("pets", save)).toBe(open);
+    expect(petActivitiesOpen(save)).toBe(festival);
   });
 
-  it("preserves the cat quest even with debug unlock-all", () => {
+  it("opens activities with debug unlock-all", () => {
     debugUnlock.all = true;
     const save = defaults();
-    expect(isOpen("pets", save)).toBe(false);
-    save.postgame.cat.restored = true;
     expect(isOpen("pets", save)).toBe(true);
+    expect(petActivitiesOpen(save)).toBe(true);
   });
 
   it("registers the room greeting and animal-language focus", () => {

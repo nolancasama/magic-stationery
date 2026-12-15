@@ -46,7 +46,6 @@ try {
       bird: art("#2f7de0", [[20, 70, 45, 45, 80, 45, 100, 65, 80, 85, 40, 85, 20, 70], [100, 62, 115, 66, 100, 70], [50, 60, 70, 40, 85, 62]]),
       snake: art("#3a9b3a", [[5, 80, 25, 60, 45, 80, 65, 60, 85, 80, 105, 60, 115, 62], [105, 60, 112, 56]])
     };
-    g.save.postgame.cat = { restored: true, art: window.__petArt.cat };
     g.enterTown(null);
   });
   const focus = (pos, look) => page.evaluate(({ pos, look }) => {

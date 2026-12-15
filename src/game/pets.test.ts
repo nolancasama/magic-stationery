@@ -26,8 +26,8 @@ describe("pet shop save", () => {
     expect(petsInTown(pets)).toEqual(["dog"]);
   });
 
-  it("old saves without pets load with empty enclosures; pets survive a save round trip", () => {
-    expect(sanitizePostgame({ cat: { art, restored: true } }).pets).toEqual(petsDefaults());
+  it("migrates a legacy cat and preserves pets in a save round trip", () => {
+    expect(sanitizePostgame({ cat: { art, restored: true } }).pets.cat).toEqual({ art, released: true });
     const pg = postgameDefaults();
     pg.pets.snake = { art, released: true };
     const back = sanitizePostgame(JSON.parse(JSON.stringify(pg)));

@@ -77,7 +77,6 @@ async function grownBeds(page: Page): Promise<number[]> {
 }
 
 const levels = (page: Page) => page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
-const drawExample = (page: Page, word: string, color?: string) => page.evaluate(([w, c]) => (window.__ms as unknown as { drawExample(w: string, c?: string): boolean }).drawExample(w, c), [word, color] as const);
 
 test("six flowerbeds keep distinct designs after reuse, changing a bed, and reload", async ({ page }) => {
   test.setTimeout(150_000);
@@ -138,7 +137,8 @@ test("six flowerbeds keep distinct designs after reuse, changing a bed, and relo
   await draw(0);
   const first = await levels(page);
   expect(first.bed0).toBe(1);
-  for (const id of ["bed1", "bed2", "bed3", "bed4", "bed5", "catHouse", "busStop", "bike", "bookstore"] as const) expect(first[id], id).toBeCloseTo(0.1);
+  for (const id of ["bed1", "bed2", "bed3", "bed4", "bed5", "busStop", "bike", "bookstore"] as const) expect(first[id], id).toBeCloseTo(0.1);
+  expect(first.catHouse).toBe(1);
   // Visible at once: no reload, and still there after a visit to a building.
   expect(await grownBeds(page)).toEqual([0]);
   await page.evaluate(() => { const g = (window.__ms as unknown as Api).game; g.enterRoom("store", true); g.enterTown("store"); });
@@ -182,57 +182,6 @@ test("six flowerbeds keep distinct designs after reuse, changing a bed, and relo
   expect(await grownBeds(page)).toEqual(all);
   const restored = await levels(page);
   expect(all.map((i) => restored[`bed${i}` as keyof typeof restored])).toEqual(all.map(() => 1));
-});
-
-test("the missing cat: scribble refused, cat accepted, roof cat persists and the Pet Shop opens", async ({ page }) => {
-  await startTown(page);
-  await standAt(page, -13.9, 5.6);
-  await expect(page.locator("[data-test=town-spot]")).toContainText("Mrs. Neko");
-  await page.keyboard.press("Space");
-  let refused = false;
-  await drive(page, {
-    answer: "whatDoesItLookLike",
-    draw: async () => {
-      // A scribble first: the panel must stay open with feedback.
-      await page.evaluate(() => {
-        const zig = { strokes: [{ color: "#212121", points: Array.from({ length: 30 }, (_, i) => [i * 8, (i % 2) * 200] as [number, number]) }] };
-        (window.__ms as unknown as { drawStrokes(d: unknown): void }).drawStrokes(zig);
-      });
-      await page.waitForTimeout(1500); // the feedback shake; the panel must still be open after it
-      expect(await page.evaluate(() => (window.__ms as unknown as Api).game.draw.isOpen)).toBe(true);
-      refused = await page.evaluate(() => (window.__ms as unknown as Api).game.save.postgame.cat.art === null);
-      expect(await drawExample(page, "cat", "#212121")).toBe(true);
-    }
-  });
-  expect(refused, "the scribble was not accepted").toBe(true);
-  const l = await levels(page);
-  expect(l.catHouse).toBe(1);
-  for (const id of ["bed0", "busStop", "bike", "bookstore"] as const) expect(l[id], id).toBeCloseTo(0.1);
-  const cat = await page.evaluate(() => (window.__ms as unknown as { postgame: { cat(): { x: number; y: number; z: number; roof: number } | null } }).postgame.cat());
-  expect(cat).not.toBeNull();
-  expect(cat!.z).toBeGreaterThan(2.7);
-  expect(Math.abs(cat!.y - cat!.roof)).toBeLessThan(0.05);
-  // 2026-12-15: the cat lands on the Pet Shop's roof (the only building there) and the shop opens at once:
-  // Mrs. Neko walks in, without the building being swapped.
-  expect(await page.evaluate(() => (window.__ms as unknown as { postgame: { cat(): { petShop: boolean } | null } }).postgame.cat()?.petShop)).toBe(true);
-  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.town.petShopOpen), { timeout: 15_000 }).toBe(true);
-  await expect.poll(() => page.evaluate(() => !(window.__ms as unknown as Api).game.cast.neko.root.parent), { timeout: 15_000 }).toBe(true);
-  await expect(page.locator(".place-label", { hasText: "Pet Shop" })).toHaveCount(1);
-
-  // On the next arrival the shop is still open: Neko is inside, her street spot is gone, and the one roof cat
-  // sits on the shop roof.
-  await startTown(page, true);
-  expect((await levels(page)).catHouse).toBe(1);
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.petShopOpen)).toBe(true);
-  expect(await page.evaluate(() => (window.__ms as unknown as { postgame: { cat(): { petShop: boolean } | null } }).postgame.cat()?.petShop)).toBe(true);
-  await page.evaluate(() => { const { player } = (window.__ms as unknown as Api).game; player.stop(); player.place(-13.9, 5.6); });
-  await page.waitForTimeout(500); // a few frames for the prompt check (it never appears here now)
-  expect(await page.evaluate(() => (window.__ms as unknown as Api).game.townSpotState.prompt)).not.toBe("cat");
-  expect(await page.evaluate(() => {
-    let n = 0;
-    (window.__ms as unknown as Api).game.town.scene.traverse((o) => { if (o.name === "roof-cat") n++; });
-    return n;
-  })).toBe(1);
 });
 
 test("the bus: first arrival restores the stop, a return visit boards Mr. Sato, leaving town mid-visit is clean", async ({ page }) => {
