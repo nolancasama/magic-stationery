@@ -114,7 +114,7 @@ try {
     throw new Error(`HARNESS_PRECONDITION_FAILED: comparison requires baseline renderer ${baseline.renderer}`);
   }
   await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
-  await wait("finished preset ready", () => window.__ms.state().waiting === "place");
+  await wait("finished preset ready", () => window.__ms?.state?.().waiting === "place");
   await page.evaluate(() => {
     document.querySelector(".dbg").hidden = true;
     const g = window.__ms.game;
