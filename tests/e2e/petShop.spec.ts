@@ -16,6 +16,8 @@ async function startTown(page: Page, options: { cat?: boolean; pets?: PetId[]; k
     const save = defaults();
     save.started = true;
     save.settings.mic = false;
+    // Past the narrator's first-town intro, still before the sports festival.
+    if (options.fresh) save.store.steps.push("pen");
     if (!options.fresh) for (const place of ["store", "school", "zoo", "market", "gym"] as const) completePlace(save, place);
     if (!options.fresh && !save.gym.steps.includes("festival")) save.gym.steps.push("festival");
     for (const id of options.pets ?? []) save.postgame.pets[id] = { art: artFromDrawing(exampleFor(id)!), released: false };
@@ -96,6 +98,27 @@ test("a fresh game can enter the Pet Shop through its door", async ({ page }) =>
   expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(true);
   expect(await page.evaluate(() => (window.__ms as Api).game.town.places.pets.uniforms.uRestore.value)).toBeCloseTo(0.1);
   await enter(page, true);
+  expect(await page.evaluate(() => {
+    const g = (window.__ms as Api).game;
+    return g.cast.neko.root.parent === g.petShop.scene;
+  })).toBe(true);
+  await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("Welcome to the Pet Shop!") ?? false);
+  await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("Come back later!") ?? false);
+  await expect(page.locator(".dialogue:not(.hidden)")).toContainText("うんどうかいの あとで また きてね！");
+  await play(page, () => idle(page));
+  for (const id of PET_IDS) {
+    await clickEnclosure(page, id);
+    expect(await page.evaluate(() => {
+      const g = (window.__ms as Api).game;
+      return { draw: g.draw.isOpen, ask: g.asker.open };
+    })).toEqual({ draw: false, ask: false });
+    expect(await saved(page, id)).toMatchObject({ art: null, released: false });
+    expect(await pet(page, id)).toMatchObject({ inRoom: false, doorOpen: 0, walking: false });
+  }
+  await stand(page, petShopLayout.plots.dog.outside);
+  await page.keyboard.press("Space");
+  expect(await saved(page, "dog")).toMatchObject({ art: null, released: false });
+  expect(await page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(0);
 });
 
 test("draw pets, reject a scribble, and restore both enclosures after reload", async ({ page }) => {
@@ -128,6 +151,7 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   await startTown(page, { cat: true, pets: [...PET_IDS] });
   await enter(page);
   await play(page, () => idle(page));
+  expect(await page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(0);
   await stand(page, petShopLayout.plots.dog.outside);
   await expect(page.locator("[data-test=town-spot]")).toContainText("Open cage");
   await page.keyboard.press("Space");
@@ -145,6 +169,7 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   expect(positions.some((p, i) => i > 0 && Math.hypot(p.x - positions[i - 1].x, p.z - positions[i - 1].z) > 0.01)).toBe(true);
   for (let i = 1; i < positions.length; i++) expect(Math.hypot(positions[i].x - positions[i - 1].x, positions[i].z - positions[i - 1].z)).toBeLessThan(0.5);
   expect((await pet(page, "dog")).doorOpen).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(1);
   await stand(page, petShopLayout.plots.bird.outside);
   await expect(page.locator("[data-test=town-spot]")).toContainText("ケージをあける");
   await page.locator("[data-test=town-spot]").click();
@@ -155,10 +180,14 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "dog").length)).toBe(1);
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "bird").length)).toBe(1);
   await enter(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(2);
   for (const id of ["dog", "bird"] as const) expect(await pet(page, id)).toMatchObject({ inRoom: false, doorOpen: 1 });
   await play(page, () => idle(page));
   await clickEnclosure(page, "dog");
   await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("in the town") ?? false);
+  await startTown(page, { keep: true });
+  await enter(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(2);
 });
 
 test("redrawing replaces the unreleased pet", async ({ page }) => {

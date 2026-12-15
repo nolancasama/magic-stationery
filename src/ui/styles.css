@@ -86,6 +86,7 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   pointer-events: none;
 }
 .door-bubble .ja { margin-top: 3px; font-size: 12px; color: var(--ink-soft); }
+.door-bubble[data-test="neko-bark"] .ja { display: block; }
 .town-door-prompt {
   --panel: #fff6d5;
   border: 2px solid #c78220;

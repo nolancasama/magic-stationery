@@ -959,12 +959,12 @@ export class Game {
       c.lookTarget = engaged ? playerFace : null;
       // The host works facing the shop; shoppers keep their own heading.
       c.bodyTurn = isHost ? 1.15 : wandering ? Infinity : c === partner ? 0.75 : 1.2;
-      if (this.area === "pets" && id === "neko" && this.scripting) {
+      if (this.area === "pets" && id === "neko") {
         c.lookTarget = null;
         c.bodyTurn = Infinity;
-        c.faceTo(this.engine.camPos.x, this.engine.camPos.z);
+        if (this.scripting) c.faceTo(this.player.position.x, this.player.position.z);
       }
-      if (isHost && !engaged && !c.moving && !this.scripting) {
+      if (isHost && this.area !== "pets" && !engaged && !c.moving && !this.scripting) {
         this.hostIdle += dt;
         if (this.hostIdle > 1.5) c.faceHeading(this.room.hostSpot.facing);
       } else if (isHost) this.hostIdle = 0;
@@ -2032,6 +2032,9 @@ export class Game {
     this.town.scene.add(this.effects.points);
     this.ambient.clear();
     for (const c of [this.player, ...Object.values(this.cast)]) c.root.removeFromParent();
+    // Neko lives in the shop even while its scene is inactive, for every save.
+    this.petShop.scene.add(this.cast.neko.root);
+    this.cast.neko.place(this.petShop.hostSpot.x, this.petShop.hostSpot.z, this.petShop.hostSpot.facing);
     this.player.carry(null);
     this.town.scene.add(this.player.root);
     this.ensurePen();
@@ -3394,6 +3397,7 @@ export class Game {
     if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
     if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
+    if (this.area === "pets") return !this.leavingRoom;
     if (!this.inLevelRoom || isFreeRoomPlace(this.place) || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
@@ -3494,6 +3498,7 @@ export class Game {
 
   private async talkToAmbient(id: NpcId) {
     if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
+    if (this.area === "pets" && id === "neko") { this.petShopActivity.talk(); return; }
     const c = this.cast[id];
     const town = this.area === "town";
     if (isFreeRoomPlace(this.place) && !town) return;
