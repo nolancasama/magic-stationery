@@ -2988,3 +2988,30 @@ User plan (10 sections), extending §6 of the plan above. Accepted with these de
 Implementation: the house panel and bridge share the opt-in shape controls and gesture handling. Bridge shapes and
 enclosed fills are committed as ordinary deck-pixel strokes, with gesture boundaries kept only while editing for Undo;
 existing saved art and bridge support remain unchanged.
+
+Picnic implementation (2026-12-15, Claude): `stories/spring/picnicSetup.ts` `layPicnic` (5 shots, ~14 s measured on
+the GPU at speed 1), world `setPicnicSetup`/`picnicProp`/`lowerOntoBlanket`; `finale.ts` `picnicComplete` with
+`audio.giggle` (per-person pitch) and `audio.fanfare`. Evidence `../ms-picnic/.ai/shots-picnic/` (`spring-shots.mjs
+preset=picnic`): set-up, seated dialogue, card, rain; positions unchanged from the seat-down to the rain.
+
+## 2026-12-15 — Plan review: Four Seasons Town re-entry freeze
+User plan (9 sections). Claude reviewed, reproduced and fixed it directly. The cause was one flag, the fix is
+two lines plus a guard, so a worker brief would have cost more than the change.
+- **Root cause (confirmed by reproduction, not inferred):** Town View was never reset when leaving. A new e2e round
+  trip (`seasons.spec` "bus round trips after spring") left town with Town View on and came back by the real bus:
+  arrival `complete`, stage `town`, no input lock, no activity, dialogue, modal, fade, map or talk, but
+  `viewingTown: true`, so `canWalk` was false and the camera held the town overview. That is the reported freeze.
+  Without Town View, round trips (incl. a reload) walked normally on the old code, so no second cause was found.
+- **Fix:** `setTownView(on)` owns the flag, `aria-pressed` and label; `disposeTown()` turns it off and each arrival
+  starts with it off on the bus-stop panorama. Town View still survives conversations and month changes inside one
+  visit (teacher-settings test unchanged). Town View's walking restriction is unchanged.
+- **Accepted as hardening (§4):** the bus-exit `walkTo` is bounded (`EXIT_WALK_LIMIT` 6 s; ~1–2 s normally). On a
+  timeout or a landing > 0.5 m off, the child is stopped and stood at the clear spot (or the arrival mark if that is
+  blocked), with a console warning. Height callback, speed, arms and collision were already restored in `finally`.
+- **Rejected / not done:** no blanket reset of other state on arrival (the probe showed nothing else stale, and
+  resetting live cinematic state would hide real bugs); no save migration (the flag is not saved, so affected players
+  recover by riding again). §5's wider audit: the probe covers every lock that `canWalk`/`doorShortcutAllowed` read.
+- **Tests:** three round trips with Town View left on once, reload then round trip, summer begun plus a month
+  change. Each arrival requires `complete`, `town`, `canWalk`, no activity, follow/bus-stop camera, key movement
+  > 0.4 m and a ground click walking > 1 m, Return button and calendar pill enabled. Before: failed at trip 2 with
+  the state above. After: 3/3 (GTX 1080).

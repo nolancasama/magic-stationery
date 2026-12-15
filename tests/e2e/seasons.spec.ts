@@ -1645,3 +1645,152 @@ test("reloading mid-matsuri restores the open evening festival without repeating
   await expect(dialogue(page).locator(".en"), ready("Ren still offers the finale after reload").message)
     .toContainText("Let's watch the fireworks!");
 });
+
+/**
+ * Re-entry freeze (2026-12-15 report): spring finished with "Not yet", back to the original town and back again by
+ * the real bus, the child stood still off the bus. These round trips use only the player-facing bus (never debugGo)
+ * and require real movement, by keys and by a ground click, after every arrival.
+ */
+test.describe("bus round trips after spring", () => {
+  function springDone() {
+    const save = augustAfterSpring();
+    save.month = 4;
+    save.weather = "sun";
+    save.stories.spring = { stage: "complete", done: true,
+      data: { foodLabel: "sandwich", summerAccepted: false, springCompleted: true, finaleBeat: "complete", best: 40, lastScore: 30 } };
+    save.creations["hanami-sakura"] = artFromDrawing(treeDrawing("#e91e63"));
+    save.weatherDrawings.sun = artFromDrawing(sunDrawing());
+    return save;
+  }
+  /** Everything that can hold the child still, for the failure message. */
+  const probe = (page: Page) => page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    // Private fields are read loosely: this probe only describes the failure.
+    const g = game as unknown as { scripting: boolean; fade: HTMLElement; cutaway: unknown; townMap: unknown; taroTalk: unknown; afterTalk: unknown };
+    const seasons = game.seasons!;
+    const viewing = (seasons as unknown as { viewingTown: boolean }).viewingTown;
+    const s = seasons.state();
+    const p = game.player as unknown as Game["player"] & { seated?: unknown };
+    return {
+      canWalk: game.canWalk, canInteract: seasons.canInteract, inputLocked: seasons.inputLocked, scripting: g.scripting,
+      viewingTown: viewing, stage: s.stage, arrival: s.arrivalMotion.phase, camera: s.camera, activity: s.activity,
+      month: s.month, season: s.season, spring: s.spring?.stage, summer: s.summer?.stage, prompt: s.prompt,
+      dialogue: !document.querySelector(".dialogue")?.classList.contains("hidden"), asking: !!document.querySelector(".ask:not(.hidden)"),
+      drawing: game.draw.isOpen, modal: !!document.querySelector("dialog[open], [aria-modal=true]:not([hidden]), .modal-veil:not([hidden])"),
+      fade: g.fade.style.opacity, cutaway: g.cutaway, townMap: g.townMap, taroTalk: !!g.taroTalk, afterTalk: !!g.afterTalk,
+      focus: document.activeElement?.tagName, player: { x: +p.position.x.toFixed(2), y: +p.position.y.toFixed(2), z: +p.position.z.toFixed(2),
+        moving: p.moving, seated: p.seated ?? null, speed: p.speed, visible: p.root.visible, inScene: !!p.root.parent }
+    };
+  });
+  const playerAt = (page: Page) => page.evaluate(() => {
+    const { x, z } = (window as unknown as TestWindow).__ms.game.player.position;
+    return { x, z };
+  });
+  async function arriveByBus(page: Page) {
+    await atOriginalStop(page);
+    await expect.poll(async () => !!(await state(page)).seasons?.star, ready("the Seasons bus star appears")).toBe(true);
+    const star = (await state(page)).seasons!.star!;
+    await page.mouse.click(star.x, star.y);
+    await expect.poll(async () => (await state(page)).seasons?.arrivalMotion.phase, ready("the bus arrival completes"))
+      .toBe("complete");
+    // Normal control must return promptly once the bus has gone (the reported freeze never released).
+    await expect.poll(async () => {
+      const s = await probe(page);
+      return s.stage === "town" && s.canWalk && s.activity === null && (s.camera === "busStop" || s.camera === "follow");
+    }, { timeout: 15_000, message: "control returns after the bus arrival" }).toBe(true)
+      .catch(async (error) => { throw new Error(`${error.message}\nstate: ${JSON.stringify(await probe(page))}`); });
+  }
+  async function walkFreely(page: Page) {
+    await page.locator("canvas").first().click({ position: { x: 5, y: 760 } }).catch(() => {});
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    let from = await playerAt(page);
+    await page.keyboard.down("ArrowUp");
+    await page.waitForTimeout(700); // timed-mechanic: hold the key long enough to walk a measurable distance
+    await page.keyboard.up("ArrowUp");
+    let to = await playerAt(page);
+    expect(Math.hypot(to.x - from.x, to.z - from.z), `keys move the child: ${JSON.stringify(await probe(page))}`).toBeGreaterThan(0.4);
+    await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.player.moving)).toBe(false);
+    // A click on open ground a few metres away walks there.
+    from = await playerAt(page);
+    const target = await page.evaluate(({ x, z }) => {
+      const { game } = (window as unknown as TestWindow).__ms;
+      const nav = (game.seasons as unknown as { town: SeasonsTown }).town.nav;
+      for (const [dx, dz] of [[2.5, -1.5], [-2.5, -1.5], [2.5, 1], [-2.5, 1], [0, -3]]) {
+        if (nav.collides(x + dx, z + dz, 0.4)) continue;
+        const p = game.engine.toScreen(game.player.position.clone().set(x + dx, 0, z + dz));
+        if (p && p.x > 40 && p.x < innerWidth - 40 && p.y > 160 && p.y < innerHeight - 40) return p;
+      }
+      return null;
+    }, from);
+    expect(target, "a reachable ground point is on screen").not.toBeNull();
+    await page.mouse.click(target!.x, target!.y);
+    await expect.poll(async () => {
+      to = await playerAt(page);
+      return Math.hypot(to.x - from.x, to.z - from.z);
+    }, { timeout: 10_000, message: `a ground click walks: ${JSON.stringify(await probe(page))}` }).toBeGreaterThan(1);
+    expect(await page.evaluate(() => !(window as unknown as TestWindow).__ms.game.hud.townBtn.disabled)).toBe(true);
+    await expect(hud(page)).toBeEnabled();
+  }
+  async function leaveByBus(page: Page) {
+    await page.locator("[data-test=town]").click();
+    await expect.poll(async () => (await state(page)).seasons?.stage, { timeout: 90_000, message: "back in the original town" })
+      .toBe("original");
+    await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.canWalk), ready("original town control"))
+      .toBe(true);
+  }
+
+  test("three round trips after spring keep normal control, with Town View left on once", async ({ page }) => {
+    test.setTimeout(480_000);
+    await seed(page, true, springDone(), false);
+    await continueTown(page);
+    for (const trip of [1, 2, 3]) {
+      await arriveByBus(page);
+      await walkFreely(page);
+      expect((await state(page)).seasons).toMatchObject({ month: 4, weather: "sun" });
+      expect((await persistedSeasons(page)).stories.spring).toMatchObject({ stage: "complete", done: true });
+      expect((await state(page)).seasons!.town!.houses.slice(0, 2).every((lot) => lot.built)).toBe(true);
+      if (trip === 1) {
+        // Leave while Town View is on: the next arrival must still start in normal control.
+        await page.locator("[data-test=seasons-town-view]").click();
+        await expect.poll(async () => (await state(page)).seasons?.camera).toBe("townView");
+      }
+      await leaveByBus(page);
+    }
+    await arriveByBus(page);
+    await expect(page.locator("[data-test=seasons-town-view]")).toHaveAttribute("aria-pressed", "false");
+    // Haru still talks (an ordinary completed-spring line).
+    const haru = (await state(page)).seasons!.stories.find((story) => story.id === "spring");
+    expect(haru?.stage).toBe("complete");
+  });
+
+  test("a reload of the completed save, then a bus round trip, keeps normal control", async ({ page }) => {
+    test.setTimeout(300_000);
+    await seed(page, true, springDone(), false);
+    await continueTown(page);
+    await arriveByBus(page);
+    await page.reload();
+    await continueTown(page);
+    await arriveByBus(page);
+    await walkFreely(page);
+    await leaveByBus(page);
+    await arriveByBus(page);
+    await walkFreely(page);
+  });
+
+  test("after summer has begun, and after a month change, the bus round trip keeps normal control", async ({ page }) => {
+    test.setTimeout(300_000);
+    const save = augustAfterSpring();
+    save.stories.summer = { stage: "arrival", done: false };
+    await seed(page, true, save, false);
+    await continueTown(page);
+    await arriveByBus(page);
+    await walkFreely(page);
+    // The calendar's own travel flow is covered by the teacher-settings test; here only the month left behind matters.
+    await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugSetMonth(7));
+    await expect.poll(async () => (await state(page)).seasons?.month).toBe(7);
+    await leaveByBus(page);
+    await arriveByBus(page);
+    expect((await state(page)).seasons?.month).toBe(7);
+    await walkFreely(page);
+  });
+});

@@ -61,6 +61,8 @@ const WEATHER_DRAW: Record<Weather, [string, string]> = {
   snowflake: ["Draw a snowflake!", "ゆきの けっしょうを かこう！"], lightning: ["Draw lightning!", "いなずまを かこう！"], rainbow: ["Draw a rainbow!", "にじを かこう！"], wind: ["Draw the wind!", "かぜを かこう！"]
 };
 const TRAVEL_SECONDS = 7.5;
+/** Longest the child may take to step off the arriving bus before the walk is recovered (s; the walk takes ~1–2 s). */
+const EXIT_WALK_LIMIT = 6;
 /** How far from their own door a resident still counts as "at home" for the house menu (a zone, not a point). */
 const HOME_ZONE = 5.5;
 
@@ -644,6 +646,8 @@ export class SeasonsExpansion {
       g.player.router = (ax, az, x, z) => town.nav.route(ax, az, x, z);
       g.player.speed = 3.3;
       g.engine.setScene(town.scene);
+      // Every arrival opens on the bus-stop panorama in normal control (also covers a town that was never disposed).
+      this.setTownView(false);
       this.atBusStop = true;
       g.focus(PANORAMA_VIEW, true);
       g.hud.setVisible(true);
@@ -703,7 +707,18 @@ export class SeasonsExpansion {
         player.position.y = path.heightAt(player.position.x, player.position.z);
       });
       player.root.visible = true;
-      try { await player.walkTo(path.clear.x, path.clear.z); }
+      try {
+        // Bounded: the step walk is ~1–2 s. If it never arrives (blocked or lost), stop and stand the child at the
+        // clear spot outside the door rather than holding the arrival's input lock for ever.
+        const walked = await Promise.race([player.walkTo(path.clear.x, path.clear.z).then(() => true), wait(EXIT_WALK_LIMIT).then(() => false)]);
+        if (!walked || Math.hypot(player.position.x - path.clear.x, player.position.z - path.clear.z) > 0.5) {
+          player.stop();
+          const safe = this.town && !this.town.nav.collides(path.clear.x, path.clear.z, player.radius)
+            ? path.clear : { x: ARRIVAL.x, z: ARRIVAL.z };
+          player.place(safe.x, safe.z, heading);
+          console.warn("seasons: bus exit walk recovered", { walked, to: safe });
+        }
+      }
       finally {
         stopHeight();
         player.position.y = 0;
@@ -793,6 +808,7 @@ export class SeasonsExpansion {
     }
     this.tracks?.dispose();
     this.tracks = null;
+    this.setTownView(false);
     g.hud.setVisible(false);
     this.pill.hidden = true;
     this.weatherButton.hidden = true;
@@ -891,12 +907,19 @@ export class SeasonsExpansion {
 
   private toggleTownView() {
     if (!this.g.canInteractInSeasons) return;
-    this.viewingTown = !this.viewingTown;
+    this.setTownView(!this.viewingTown);
     this.g.player.stop();
     this.g.player.drive.set(0, 0);
-    this.viewButton.setAttribute("aria-pressed", String(this.viewingTown));
-    this.viewLabel.replaceChildren(this.viewingTown ? "Return to Player" : "Town View",
-      h("small", { lang: "ja" }, this.viewingTown ? "もどる" : "まちを みる"));
+  }
+
+  /**
+   * Town View belongs to one visit (2026-12-15 re-entry freeze): it survives conversations and month changes inside
+   * the visit, but leaving town turns it off, so every arrival starts with the child under normal control.
+   */
+  private setTownView(on: boolean) {
+    this.viewingTown = on;
+    this.viewButton.setAttribute("aria-pressed", String(on));
+    this.viewLabel.replaceChildren(on ? "Return to Player" : "Town View", h("small", { lang: "ja" }, on ? "もどる" : "まちを みる"));
   }
 
   /** All story wide shots share one input lock and return to the chosen view. */

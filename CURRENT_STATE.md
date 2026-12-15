@@ -1,28 +1,22 @@
 # Current State
 
-## Spring picnic, river gather, arched bridge, grove, shape tools — 2026-12-15 fourth pass (IN PROGRESS, not pushed)
-Two user plans (DESIGN_DECISIONS "Plan review" fourth pass + "shared shape toolkit"). Push live when all is done.
-Codex hit its usage limit (resets 7:03 PM); Claude finishes the remaining slices directly (user: "if codex runs out
-do yourself").
-- **On main (committed, not pushed):**
-  - Bridge arch: `deckArchRise` = min(1.15, 0.3·span), eased toe over the full deck (`deck.ts`); slim abutments. Evidence `.ai/shots-1215c/arch*` (GTX 1080; player/Haru 0 off the deck; peak ~1 m). `spring-shots.mjs preset=arch`.
-  - Grove occupancy (`spring/vegetation.ts`): sakura win, scenery trees move or drop. Default river: 3 moved, 0 dropped. Evidence `.ai/shots-1215c/grove`.
-  - Door leaf (`doorClearance.ts`, `lots.doorDetour`): residents step round an open door leaf and wait for it to close after two failures. This is the likely cause of Ren stuck after the second house (§1).
-- **Branch `shapes` (`../ms-petshop`, main merged in):**
-  - `src/ui/shapeTools.ts`: pen, line, rectangle, rounded rectangle, square, triangle, circle, Filled. Used by DrawPanel (opt-in `shapes`, houses only) and the bridge landscape strip (`.ls-shapes`), with Fill flooding only an enclosed region and one Undo per gesture.
-  - Unit tests pass: 1472/1472, typecheck clean.
-  - Full seasons.spec with `MS_SHOTS=.ai/t2-shots` was running at the time of writing. When it ends: judge the frames, then merge.
-- **Branch `picnic2` (`../ms-picnic`):**
-  - Gather `castReady`: the sakura waits for Emi and Ren, with retries.
-  - Picnic setup cinematic: about 16 s, 5 shots, checkpoint `picnicLaid`. It is written in `stories/spring/picnicSetup.ts` with world `setPicnicSetup`/`picnicProp`/`lowerOntoBlanket`, but it is not yet compiled, wired or tested.
-- **Next steps:**
-  1. Finish the cinematic: wire it into `picnic()`.
-  2. "Picnic Complete!" celebration: remove `player.standUp()` in `minigame()`; laughter, jingle, sparkles, fading card; finale orbit `picnicLife(..., false)`.
-  3. Unit tests, then `spring-shots preset=picnic` frames.
-  4. Merge `shapes` and `picnic2`.
-  5. Tier 1 on the GPU.
-  6. Update DESIGN_DECISIONS and this file.
-  7. Push main.
+## Re-entry freeze fix; spring picnic, river gather, arched bridge, grove, shape tools — 2026-12-15 fourth pass (main)
+Three user plans (DESIGN_DECISIONS "Plan review" fourth pass, "shared shape toolkit", "Four Seasons Town re-entry
+freeze"). Codex built gather, door leaf and shape tools via the router before its usage limit; Claude finished the
+rest directly.
+- **Re-entry freeze (visible to Four Seasons players):** root cause confirmed in the browser: Town View survived
+  leaving town, so the next bus arrival kept `viewingTown` true and `canWalk` false (every other lock clear).
+  `setTownView` in `seasons.ts`; reset in `disposeTown()` and at each arrival; bus-exit walk bounded
+  (`EXIT_WALK_LIMIT`). Regression `seasons.spec` "bus round trips after spring" (3 tests: failed before, 3/3 after).
+- **Picnic:** set-up cinematic (`picnicSetup.ts`, checkpoint `picnicLaid`, ~14 s), child seated through the game,
+  "Picnic Complete!" beat, everyone seated into the rain. Evidence `../ms-picnic/.ai/shots-picnic/` (judged).
+- **Also merged:** bridge arch (`deckArchRise`), grove occupancy, door-leaf detours, gather retries, shared shape tools
+  (houses + bridge).
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 153 files / 1484; Tier 1: TIER1_RESULT.
+- **Not verified:** Chromebook frame cost of the picnic set-up; laughter/fanfare by ear; the exit-walk recovery path
+  has never been triggered in a run (the walk always arrived); month change before leaving used the debug hook
+  (calendar travel itself is covered by the teacher-settings test).
+- **Next steps:** autumn stories.
 
 ## Pet Shop storefront wall and z-fighting; spring paths, river cinematic, bridge default — 2026-12-15 third pass (main)
 User plan (7 sections; DESIGN_DECISIONS "Plan review: Pet Shop geometry and storefront wall, spring paths, river
