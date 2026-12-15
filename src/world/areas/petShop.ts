@@ -3,6 +3,7 @@ import { PET_IDS, type PetId } from "../../game/pets.ts";
 import { worldMaterial, makeRestoreUniforms } from "../materials.ts";
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts } from "../parts.ts";
+import { buildPetShopDisplays, buildPetShopWindowFrames, petShopDisplayGlass, petShopDisplayObstacles, PET_SHOP_WINDOW_LAYOUT } from "../petShopDisplays.ts";
 import { addIndoorDoorFrame, addIndoorDoorWall, INDOOR_DOOR_FRAME, type RoomArea, type WriteSpot } from "./room.ts";
 
 type FloorPoint = { x: number; z: number };
@@ -13,6 +14,8 @@ export interface PetShopPlot {
   hinge: FloorPoint;
   inside: FloorPoint;
   outside: FloorPoint;
+  /** Reserved even when closed, so a released gate never clips a walking actor. */
+  doorSweep?: Rect;
 }
 
 const at = (x: number, z: number, w: number, d: number): Rect =>
@@ -21,23 +24,23 @@ const at = (x: number, z: number, w: number, d: number): Rect =>
 const plots: Record<PetId, PetShopPlot> = {
   dog: {
     footprint: at(-3.3, -2.2, 1.6, 1.2),
-    hinge: { x: -3.7, z: -1.6 }, inside: { x: -3.3, z: -2.2 }, outside: { x: -3.3, z: -1.0 }
+    hinge: { x: -3.7, z: -1.6 }, inside: { x: -3.3, z: -2.2 }, outside: { x: -3.3, z: -0.3 }
   },
   cat: {
-    footprint: at(-3.8, 0, 1.2, 1.0),
-    hinge: { x: -3.2, z: -0.3 }, inside: { x: -3.8, z: 0 }, outside: { x: -2.6, z: 0 }
+    footprint: at(0.1, -2.3, 1.2, 1.0),
+    hinge: { x: -0.2, z: -1.8 }, inside: { x: 0.1, z: -2.3 }, outside: { x: 0.1, z: -0.65 }
   },
   bird: {
     footprint: at(-1.4, -2.3, 0.9, 0.9),
-    hinge: { x: -1.7, z: -1.85 }, inside: { x: -1.4, z: -2.3 }, outside: { x: -1.4, z: -1.25 }
+    hinge: { x: -1.7, z: -1.85 }, inside: { x: -1.4, z: -2.3 }, outside: { x: -1.4, z: -0.65 }
   },
   snake: {
-    footprint: at(0.6, -2.45, 1.4, 0.7),
-    hinge: { x: 0.15, z: -2.1 }, inside: { x: 0.6, z: -2.45 }, outside: { x: 0.6, z: -1.5 }
+    footprint: at(1.9, -2.45, 1.4, 0.7),
+    hinge: { x: 1.45, z: -2.1 }, inside: { x: 1.9, z: -2.45 }, outside: { x: 1.9, z: -0.65 }
   }
 };
 
-const counter = { x: -2.9, z: 1.85, w: 2.2, d: 0.65, h: 0.98 };
+const counter = { x: 2.75, z: 0.65, w: 2.2, d: 0.65, h: 0.98 };
 const bounds: Rect = { minX: -4.45, maxX: 4.45, minZ: -2.95, maxZ: 2.95 };
 const door = { x: 4.25, z: 1.7, outsideX: 5.6 };
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -53,13 +56,42 @@ export const enclosurePetHeight: Record<PetId, number> = { dog: 0.14, cat: 0.16,
 // These wide, offset views put the whole enclosure in that strip while drawing.
 const enclosureView = (id: PetId, y: number) => {
   const p = plots[id].inside;
-  return { pos: v(p.x + 5.35, y + 2.9, p.z + 10), look: v(p.x + 5.35, y, p.z) };
+  // The east terrarium needs a less oblique sight line past the right doorway pier.
+  return { pos: v(p.x + (id === "snake" ? 3.7 : 5.35), y + 2.9, p.z + 10), look: v(p.x + 5.35, y, p.z) };
 };
 
-export const petShopLayout = {
-  ownerStation: { x: counter.x, z: 0.95, facing: 0 },
-  plots
+/** Door sweeps are also furniture: actors must never walk through an open leaf. */
+const gateWidths: Record<PetId, number> = { dog: 0.8, cat: 0.6, bird: 0.6, snake: 0.9 };
+const gateSweep = (id: PetId): Rect => {
+  const h = plots[id].hinge, w = gateWidths[id];
+  // 1.65 rad passes 90 degrees by a few cm; include the frame's thickness.
+  return { minX: h.x - 0.1, maxX: h.x + w + 0.035, minZ: h.z - 0.035, maxZ: h.z + w + 0.035 };
 };
+for (const id of PET_IDS) plots[id].doorSweep = gateSweep(id);
+// A rigid translation of the storefront coordinate system, with metre scale unchanged.
+const displayPlacement = { z: 1.5 };
+
+/** Freeze plain layout data recursively; geometry, nav and future owner routines share it. */
+function freezeLayout<T extends object>(value: T): T {
+  Object.values(value).forEach((child) => { if (child && typeof child === "object") freezeLayout(child); });
+  return Object.freeze(value);
+}
+
+export const petShopLayout = freezeLayout({
+  ownerStation: { x: counter.x, z: -0.3, facing: 0 },
+  plots,
+  counter: { x: counter.x, z: -0.3, look: { x: counter.x, z: counter.z + 0.8 } },
+  cages: Object.fromEntries(PET_IDS.map((id) => [id, {
+    door: { x: plots[id].hinge.x + gateWidths[id] / 2, z: plots[id].hinge.z },
+    front: plots[id].outside, look: plots[id].inside
+  }])) as Record<PetId, { door: FloorPoint; front: FloorPoint; look: FloorPoint }>,
+  windows: PET_SHOP_WINDOW_LAYOUT.centers.map((x) => ({ x, z: 2.0, look: { x, z: 3.6 } })),
+  entrance: { x: door.x - 0.7, z: door.z },
+  bounds,
+  obstacles: [at(counter.x, counter.z, counter.w + 0.08, counter.d + 0.08), ...Object.values(plots).map((p) => p.footprint),
+    ...PET_IDS.map((id) => plots[id].doorSweep!), ...petShopDisplayObstacles(displayPlacement)],
+  doorSweeps: PET_IDS.map((id) => plots[id].doorSweep!)
+});
 
 /** A full-colour free-walk room with four child-sized animal enclosures. */
 export class PetShopArea implements RoomArea {
@@ -70,14 +102,16 @@ export class PetShopArea implements RoomArea {
     overview: { pos: v(0.2, 6.5, 9.6), look: v(0, 1.05, -0.45) },
     door: { pos: v(1.6, 2.6, 4.6), look: v(3.6, 1, 1.4) },
     // Straight on to Neko: the counter stays below her face rather than beside it.
-    counter: { pos: v(-2.7, 2.9, 5.8), look: v(counter.x, 1.1, 1.1) },
+    counter: { pos: v(2.55, 2.9, 4.6), look: v(counter.x, 1.1, -0.3) },
+    frontWindows: { pos: v(0, 2.4, -0.9), look: v(0, 1.25, 3) },
+    catSnake: { pos: v(1, 3.3, 2.8), look: v(1, 0.85, -2.25) },
     dog: enclosureView("dog", 0.65),
     cat: enclosureView("cat", 0.95),
     bird: enclosureView("bird", 0.8),
     snake: enclosureView("snake", 0.6)
   };
   readonly hostSpot = petShopLayout.ownerStation;
-  readonly nav = new NavMap(bounds, [at(counter.x, counter.z, counter.w, counter.d), ...Object.values(plots).map((p) => p.footprint)]);
+  readonly nav = new NavMap(bounds, petShopLayout.obstacles);
   readonly slots = {};
   readonly spots: Record<string, WriteSpot> = {};
   readonly enclosureSpots = {} as Record<PetId, WriteSpot>;
@@ -91,7 +125,7 @@ export class PetShopArea implements RoomArea {
   private readonly enclosureDoors = {} as Record<PetId, THREE.Group>;
 
   constructor() {
-    this.scene.background = new THREE.Color("#50433b");
+    this.scene.background = new THREE.Color("#c9d6e3");
     // The same two lights as the Bookstore; only the room being shown is ever rendered.
     this.scene.add(new THREE.HemisphereLight("#fff4e0", "#c5aba4", 1.9));
     const sun = new THREE.DirectionalLight("#fff7ef", 1.65);
@@ -103,6 +137,8 @@ export class PetShopArea implements RoomArea {
       floor.box(0.75, 0.02, 6, i % 2 ? "#dfba91" : "#e8c9a2", { p: [-4.125 + i * 0.75, 0.01, 0] });
     }
     floor.box(1.04, 0.022, 1.36, sage, { p: [3.92, 0.026, door.z] });
+    // A strip of the street beyond the cutaway front, visible through both real panes.
+    floor.box(7, 0.02, 2.6, "#d4c9b4", { p: [0, -0.025, 4.4] });
     this.floor = floor.mesh(this.material);
     this.scene.add(this.floor);
 
@@ -115,20 +151,23 @@ export class PetShopArea implements RoomArea {
     walls.box(0.075, 0.055, 6, sage, { p: [-4.46, 0.85, 0] });
     addIndoorDoorWall(walls, cream, { color: "#b6c6a7", x: 4.48, depth: 0.05, height: 0.82 });
     addIndoorDoorFrame(walls, edge);
+    walls.box(7, 0.51, 0.2, "#fff0d4", { p: [0, 0.255, 3.1] });
+    buildPetShopWindowFrames(walls, displayPlacement);
+    buildPetShopDisplays(walls, displayPlacement);
     this.addSolid(walls);
+    this.scene.add(petShopDisplayGlass(makeRestoreUniforms(1), displayPlacement));
 
     const furniture = new Parts();
     furniture.box(counter.w, 0.88, counter.d, wood, { p: [counter.x, 0.44, counter.z] });
     furniture.box(counter.w - 0.18, 0.6, 0.025, sage, { p: [counter.x, 0.45, counter.z + counter.d / 2 + 0.013] });
     furniture.rbox(counter.w + 0.08, 0.1, counter.d + 0.08, 0.025, edge, { p: [counter.x, counter.h - 0.05, counter.z] }, 1);
-    this.addSolid(furniture);
-    this.buildEnclosures();
+    // Counter and permanent enclosure bodies share a mesh, paying for the glass draw call.
+    this.buildEnclosures(furniture);
     this.buildDoor();
   }
 
-  private buildEnclosures() {
+  private buildEnclosures(p: Parts) {
     // All permanent bodies, furnishings and bars share this one vertex-colour mesh.
-    const p = new Parts();
     const wire = "#79a9a8", lightWire = "#bad4cc", coral = "#e89d7b";
 
     // Dog: a low, open pen. The front gate is a real gap between two short rails.
@@ -149,16 +188,20 @@ export class PetShopArea implements RoomArea {
     p.rbox(0.59, 0.055, 0.32, 0.025, "#ffe4b8", { p: [-3.3, 0.29, -2.46] });
 
     // Cat: a tall condo, with a shelf tucked behind the living drawing.
-    p.rbox(1.2, 0.13, 1, 0.045, "#c9b0d6", { p: [-3.8, 0.085, 0] }, 1);
-    p.box(1.11, 1.57, 0.06, "#e2cfdf", { p: [-3.8, 0.91, -0.46] });
-    for (const x of [-4.34, -3.26]) for (const z of [-0.44, 0.44]) p.box(0.075, 1.65, 0.075, wire, { p: [x, 0.95, z] });
-    p.rbox(1.2, 0.1, 1, 0.04, "#aa8cba", { p: [-3.8, 1.8, 0] }, 1);
-    p.rbox(0.86, 0.09, 0.38, 0.03, wood, { p: [-3.85, 1.06, -0.2] }, 1);
-    p.cyl(0.065, 0.065, 0.88, "#d2b98f", { p: [-4.13, 0.63, -0.2] }, 8);
-    p.rbox(0.75, 0.12, 0.61, 0.055, "#f2bd96", { p: [-3.8, 0.22, 0.06] });
-    for (const x of [-4.1, -3.8, -3.5]) p.box(0.035, 1.53, 0.035, lightWire, { p: [x, 0.96, 0.44] });
-    for (const z of [-0.2, 0.1, 0.35]) p.box(0.035, 1.53, 0.035, lightWire, { p: [-4.34, 0.96, z] });
-    for (const z of [-0.39, 0.43]) p.box(0.06, 1.53, 0.08, wire, { p: [-3.25, 0.96, z] });
+    const c = plots.cat.inside;
+    p.rbox(1.2, 0.13, 1, 0.045, "#c9b0d6", { p: [c.x, 0.085, c.z] }, 1);
+    p.box(1.11, 1.57, 0.06, "#e2cfdf", { p: [c.x, 0.91, c.z - 0.46] });
+    for (const x of [c.x - 0.54, c.x + 0.54]) for (const z of [c.z - 0.44, c.z + 0.44]) p.box(0.075, 1.65, 0.075, wire, { p: [x, 0.95, z] });
+    p.rbox(1.2, 0.1, 1, 0.04, "#aa8cba", { p: [c.x, 1.8, c.z] }, 1);
+    p.rbox(0.86, 0.09, 0.38, 0.03, wood, { p: [c.x - 0.05, 1.06, c.z - 0.2] }, 1);
+    p.cyl(0.065, 0.065, 0.88, "#d2b98f", { p: [c.x - 0.33, 0.63, c.z - 0.2] }, 8);
+    p.rbox(0.75, 0.12, 0.61, 0.055, "#f2bd96", { p: [c.x, 0.22, c.z + 0.06] });
+    // Side bars and two narrow front panels leave a true 0.6 m front doorway.
+    for (const x of [c.x - 0.54, c.x + 0.54]) for (const dz of [-0.2, 0.1, 0.35]) {
+      p.box(0.035, 1.53, 0.035, lightWire, { p: [x, 0.96, c.z + dz] });
+    }
+    for (const dx of [-0.45, 0.45]) p.box(0.035, 1.53, 0.035, lightWire, { p: [c.x + dx, 0.96, c.z + 0.44] });
+    for (const dx of [-0.3, 0.3]) p.box(0.06, 1.53, 0.08, wire, { p: [c.x + dx, 0.96, c.z + 0.5] });
 
     // Bird: upright round wire cage, a broad front opening, and a wooden perch.
     const b = plots.bird.inside;
@@ -174,25 +217,25 @@ export class PetShopArea implements RoomArea {
     }
     p.sphere(0.075, "#e3be72", { p: [b.x, 1.72, b.z] }, 8, 6);
     p.cyl(0.04, 0.04, 0.65, wood, { p: [b.x, 0.65, b.z - 0.08], r: [0, 0, Math.PI / 2] }, 8);
-    for (const x of [b.x - 0.29, b.x + 0.29]) p.box(0.045, 1.2, 0.045, wire, { p: [x, 0.85, -1.85] });
+    for (const x of [b.x - 0.29, b.x + 0.29]) p.box(0.045, 1.2, 0.045, wire, { p: [x, 0.85, plots.bird.hinge.z] });
 
     // Snake: a low glass terrarium. Clear viewing faces use frame + glints,
     // while the tinted rear/side glazing keeps the animal's silhouette readable.
     const s = plots.snake.inside;
     p.rbox(1.4, 0.14, 0.7, 0.035, wood, { p: [s.x, 0.11, s.z] }, 1);
     p.box(1.3, 0.055, 0.61, "#dbc895", { p: [s.x, 0.21, s.z] });
-    for (const x of [0, 1.2]) for (const z of [-2.72, -2.18]) p.box(0.09, 0.12, 0.09, edge, { p: [x, 0.045, z] });
-    p.box(1.3, 0.78, 0.025, "#c4ded0", { p: [s.x, 0.65, -2.77] });
-    for (const x of [-0.06, 1.26]) {
-      p.box(0.025, 0.78, 0.59, "#d5e8dc", { p: [x, 0.65, -2.45] });
-      for (const z of [-2.76, -2.12]) p.box(0.055, 0.86, 0.055, sage, { p: [x, 0.65, z] });
+    for (const x of [s.x - 0.6, s.x + 0.6]) for (const z of [s.z - 0.27, s.z + 0.27]) p.box(0.09, 0.12, 0.09, edge, { p: [x, 0.045, z] });
+    p.box(1.3, 0.78, 0.025, "#c4ded0", { p: [s.x, 0.65, s.z - 0.32] });
+    for (const x of [s.x - 0.66, s.x + 0.66]) {
+      p.box(0.025, 0.78, 0.59, "#d5e8dc", { p: [x, 0.65, s.z] });
+      for (const z of [s.z - 0.31, s.z + 0.33]) p.box(0.055, 0.86, 0.055, sage, { p: [x, 0.65, z] });
     }
     p.box(1.4, 0.075, 0.7, sage, { p: [s.x, 1.1, s.z] });
-    p.box(0.065, 0.79, 0.035, sage, { p: [0.12, 0.65, -2.1] });
-    p.box(0.065, 0.79, 0.035, sage, { p: [1.08, 0.65, -2.1] });
-    p.sphere(0.18, "#a4afa6", { p: [0.99, 0.27, -2.58], s: [1, 0.65, 0.8] }, 9, 6);
-    p.box(0.055, 0.055, 0.72, wood, { p: [0.51, 0.44, -2.63], r: [-0.35, 1.15, 0] });
-    p.box(0.045, 0.045, 0.28, wood, { p: [0.62, 0.56, -2.64], r: [-0.7, -0.55, 0] });
+    p.box(0.065, 0.79, 0.035, sage, { p: [s.x - 0.48, 0.65, plots.snake.hinge.z] });
+    p.box(0.065, 0.79, 0.035, sage, { p: [s.x + 0.48, 0.65, plots.snake.hinge.z] });
+    p.sphere(0.18, "#a4afa6", { p: [s.x + 0.39, 0.27, s.z - 0.13], s: [1, 0.65, 0.8] }, 9, 6);
+    p.box(0.055, 0.055, 0.72, wood, { p: [s.x - 0.09, 0.44, s.z - 0.18], r: [-0.35, 1.15, 0] });
+    p.box(0.045, 0.045, 0.28, wood, { p: [s.x + 0.02, 0.56, s.z - 0.19], r: [-0.7, -0.55, 0] });
     this.addSolid(p);
 
     for (const id of PET_IDS) {
@@ -201,13 +244,13 @@ export class PetShopArea implements RoomArea {
       leaf.position.set(hinge.x, 0, hinge.z);
       const q = new Parts();
       const cat = id === "cat";
-      const w = id === "dog" ? 0.8 : id === "snake" ? 0.9 : 0.6;
+      const w = gateWidths[id];
       const low = id === "snake" ? 0.25 : 0.2;
       const high = cat ? 1.72 : id === "bird" ? 1.43 : id === "snake" ? 1.04 : 0.75;
       const barColor = id === "dog" ? coral : id === "snake" ? sage : wire;
-      // Model each leaf in hinge-local coordinates (cat opens on the right side).
+      // Every leaf opens from the front into its reserved aisle sweep.
       const frame = (u: number, y: number, width: number, height: number, color: string) => {
-        q.box(cat ? 0.055 : width, height, cat ? width : 0.055, color, { p: [cat ? 0 : u, y, cat ? u : 0] });
+        q.box(width, height, 0.055, color, { p: [u, y, 0] });
       };
       frame(0, (low + high) / 2, 0.055, high - low, barColor);
       frame(w, (low + high) / 2, 0.055, high - low, barColor);
@@ -261,6 +304,6 @@ export class PetShopArea implements RoomArea {
   update(_t: number) {}
   setDoor(open: number) { this.doorLeaf.rotation.y = -open * 1.5; }
   setEnclosureDoor(id: PetId, open01: number) {
-    this.enclosureDoors[id].rotation.y = Math.max(0, Math.min(1, open01)) * (id === "cat" ? 1.65 : -1.65);
+    this.enclosureDoors[id].rotation.y = Math.max(0, Math.min(1, open01)) * -1.65;
   }
 }
