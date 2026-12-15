@@ -17,7 +17,7 @@ cinematic and bridge (third pass)"). Claude built §4–5 and corrected §1–2;
   river+bridge, two houses from above; `MS_SHOTS` on seasons.spec).
 - **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 150 files / 1462 (merged main); petShop.spec 5/5;
   seasons.spec 12/12 (11.8 min, 1 worker) incl. the new cinematic regression, which failed on the old rule (0 carve
-  frames in the rush shot) before passing; frames judged. Pushed live before Tier 1 finished (user request); Tier 1 result to follow.
+  frames in the rush shot) before passing; frames judged. Pushed live before Tier 1 finished (user request). Tier 1 93/97 (27.3 min, 2 workers, CPU 77%): bike "Ken strolls again", market Penny fallback and Pet Shop release step 0.53 > 0.5 m passed on a 1-worker rerun; Pet Shop catStalksBird failed once more solo, then passed 3/3 (the known town-life intermittent).
 - **Not verified:** Chromebook cost of path fades (≤8 bounded repaints per change); the 10 mm "nearby layer" audit was
   dropped as below depth resolution (3 mm kept); house build order is not saved, so a reload plans house branches in
   lot order.
