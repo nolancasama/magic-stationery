@@ -3141,3 +3141,21 @@ browser acceptance and judged the frames.
 - Validation: unit coverage checks real texture cells/repetition, shared folded material, dimensions, seat/leg boxes,
   pairwise spacing, unscaled dish reach and separation, straight/curved narrow/wide river envelopes and grove trunks.
   Browser capture and final aesthetic judgment remain with the controller for this order.
+
+## 2026-12-15 — Plan review: automatic bridge placement, simplified spring quests, spacious picnic (sixth pass)
+
+User plan (6 sections: auto-select a bridge crossing and snap, Emi alone leads the sakura quest, a 50 % larger 6×6
+blanket, 1.5 m river clearance, adapted cameras, saves/tests/docs). Accepted with one change: the plan's "the player
+approaches the crossing" is a smooth camera move to the selected crossing; the child is no longer walked there while
+choosing (walking during a drag fought the snapping). Routing: §1 and §3–5 to Codex in separate worktrees (entries
+above), §2 by Claude directly (story text and gating, small and judgment-led).
+
+- **Emi alone (§2).** After the second house only Emi walks to the riverbank (`GATHERER`); the sakura star needs only
+  her within `GATHER_REACH` = 1.5 m; the objective while she walks is "Meet Emi by the river!" /
+  「かわの そばで エミに あおう！」; she says all three lines, and "Let's have a picnic!" is said once, by her. Ren
+  stays home until the picnic set-up, which already places him carrying the blanket. *Rejected:* keeping Ren as a
+  silent second walker (a second resident was the main source of stuck gathering in the fifth pass).
+- **Controller additions.** `placePicnic` no longer throws when no site reaches 1.5 m clearance: it logs
+  `picnic:clearance-fallback` and keeps the driest otherwise-valid clearing, so an unusual painted river cannot break
+  the town (a sweep of 400 varied v2 rivers found a 1.5 m site every time). The bridge chooser may rotate a deck up to
+  ±15° (Codex addition, kept: it widens the usable crossings on bends without relaxing any safety rule).

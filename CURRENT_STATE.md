@@ -1,5 +1,18 @@
 # Current State
 
+## Auto bridge placement, Emi-only sakura quest, spacious picnic — 2026-12-15 sixth pass (main)
+User plan (6 sections; DESIGN_DECISIONS "Plan review: automatic bridge placement ... (sixth pass)"). Codex did the
+bridge (branch stab-bridge) and the picnic (stab-picnic) via the router (outcomes recorded); Claude did the Emi-only quest.
+
+| # | Requirement | Status | Functional | Visual | Saves |
+|---|---|---|---|---|---|
+| 1 | Bridge: auto-selected valid crossing, snapping, geometric deck check, river-level feasibility | Visually verified | river/deck unit tests; seasons.spec first visit, bridge-stage save, spring chain 3/3 | `../ms-picnic/.ai/stab/bridge-sheet.png` (opens with Build enabled; a tap snapped and turned 15°; built span) | old v2/v3 bridges keep their exact site (`legacySiteAt`); new ones save `arc: true` (+ `angle`) |
+| 2 | Emi alone leads the sakura quest | Functionally verified | life unit tests; seasons.spec second house + spring chain 2/2 | per-line frames `.ai/stab/emi-shots` | Ren no longer restored to the river |
+| 3–5 | 3.75 × 3.19 m 6×6 blanket, spaced seats/dishes, ≥1.5 m from the bank, adapted set-up and cameras | Visually verified | picnic/grove unit tests; 400-river sweep, 0 failures | `../ms-petshop/.ai/stab/pic-sheet1.png`, `fin-sheet.png` | layout recomputed on load, nothing stored |
+
+- **Limits:** the e2e bridge helper and `spring-shots` draw the deck with `siteAt(s)` without the chosen angle (fine
+  on the default river, where the angle is 0). Chromebook frame cost of the larger cloth is not measured.
+
 ## Spring stabilization, debug checkpoints, bus shapes, 3D water front — 2026-12-15 fifth pass (main)
 User plan (13 sections; DESIGN_DECISIONS "Plan review: spring stabilization, outstanding fixes and debug checkpoints
 (fifth pass)"). Codex built checkpoints and the water front via the router (outcomes recorded); Claude the rest.
