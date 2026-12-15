@@ -1,5 +1,26 @@
 # Current State
 
+## Pet Shop interior, Mrs. Neko's panic and one cat — 2026-12-15 (main)
+User plan (12 sections; DESIGN_DECISIONS "Plan review: Pet Shop interior, Mrs. Neko's behaviour and one cat" + its
+implementation subsection). Codex built slices A–C through the router; Claude reviewed and accepted. Visible to everyone.
+- **Access:** the shop opens from a fresh game (`petShopOpen` true); drawing/releasing pets waits for the festival
+  (`petActivitiesOpen`). The building is grey until then. The missing-cat quest, `town/cat.ts`, Neko's street
+  station and star are gone; a legacy cat drawing becomes the Pet Shop cat (`sanitizePostgame`).
+- **Building:** shared storefront displays (`src/world/petShopDisplays.ts`) outside and in; cat cage beside the snake;
+  counter by the door (`petShopLayout`).
+- **Mrs. Neko:** always inside behind the counter. Panic = released pets (0–4), `src/game/nekoPanic.ts` (pure),
+  `petShopNeko.ts` (presentation), `nekoWalk.ts` (safe targets); debug `__ms.state().petShop.neko {level, action}`.
+- **Evidence (local):** `../ms-petshop-c/.ai/ps2-b-shots/` (building before/after), `../ms-petshop/.ai/neko-shots2/`
+  (levels 0/1/2/4 every 5 s + pre-festival greeting, `report.json` with distance moved). Scripts:
+  `scripts/petshop-building-shots.mjs before|after`, `scripts/petshop-neko-shots.mjs <dir>` (fails if level 2 or 4
+  moves < 1.5 m).
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 146 files / 1435 (merged main); Tier 1 92/97 at 2 workers
+  (CPU 75%). Of the 5 failures, two were tests still expecting the removed cat spot and an outdoor Neko (fixed). One
+  was the roof-point regression (reverted). Two were load (afterTalk, bike Ken). All 5 passed solo afterwards.
+- **Not verified:** Chromebook frame cost of Neko's walks (one sprite, no per-frame allocation, interior only); level 3
+  frames (covered by the state machine's unit tests); the barks by ear.
+- **Next steps:** autumn stories.
+
 ## Spring cinematic, arrival and environment second pass — 2026-12-15 (main)
 User plan (6 sections; DESIGN_DECISIONS "Plan review: spring cinematic, arrival and environmental refinements (second
 pass)"). Claude built it directly. Four Seasons is still debug-only.
@@ -25,7 +46,7 @@ pass)"). Claude built it directly. Four Seasons is still debug-only.
 ## Pet Shop visibility and spring refinements — 2026-12-15 (main)
 User plan (17 sections; DESIGN_DECISIONS "Plan review: Pet Shop visibility and spring refinements"). Claude built it
 directly (user: no router). Four Seasons is still debug-only; the Pet Shop change is visible to everyone.
-- **Pet Shop:** the building stands from the start in place of the bakery and Mrs. Neko's house, grey until the cat
+- **Pet Shop (superseded by the Pet Shop interior section at the top):** the building stands from the start in place of the bakery and Mrs. Neko's house, grey until the cat
   quest (played on its roof) restores it; then Neko walks in and it opens at once. `petShopOpen` = access only;
   `townNav` is one map for all saves; a locked click shows `lockedWhy`. `src/world/areas/town.ts`, `townLayout.ts`,
   `src/game/game.ts` (`openPetShop`), `src/game/town/cat.ts`.
@@ -50,7 +71,7 @@ directly (user: no router). Four Seasons is still debug-only; the Pet Shop chang
 User plan "Post-Game Pet Shop" (DESIGN_DECISIONS "Plan review: post-game Pet Shop" + slice bullets). Claude froze the save
 model and unlock rule, reviewed, corrected and did acceptance; Codex built slices A (shop/town), B (interior), C (town
 pets, one correction round) and the spec through the router (worktree `../ms-petshop-c` for C; all outcomes recorded).
-- **Unlock (changed 2026-12-15, see the section above):** the Pet Shop building stands from the start, grey until the cat
+- **Unlock (superseded 2026-12-15 by the Pet Shop interior section at the top; no cat quest, roof cat or outdoor Neko now):** the Pet Shop building stands from the start, grey until the cat
   quest restores it; access after the festival AND once Mrs. Neko's cat is found (`petShopOpen`), at once (Neko walks in).
   Her roof cat sits on the east half of the shop roof. Not part of town restoration; the label (shown once open) and
   room HUD count pets drawn (0 / 4).

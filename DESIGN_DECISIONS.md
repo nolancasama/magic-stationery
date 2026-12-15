@@ -2831,3 +2831,22 @@ User plan (12 sections), routed (Codex, two parallel slices then a third). Froze
   behaviour slice.
 - **Mrs. Neko's panic** is derived from the saved release count (no stored animation state), with escape reactions
   as non-blocking exclamations (never compulsory dialogue), and pauses while the child talks to her.
+
+### Implementation and acceptance (2026-12-15)
+
+Codex built three slices through the router (A town/save, B building, C Neko; C had one correction round). Claude
+reviewed every diff and ran all browser acceptance.
+- **Building (B):** `src/world/petShopDisplays.ts` is the one storefront definition (cat tree + bowl, bed) used by the
+  facade and the interior window displays; the counter moved beside the door; the cat condo stands between the bird cage
+  and the snake terrarium. `petShopLayout` exports counter, cage fronts/doors, windows, entrance and obstacles.
+  Before/after frames: exterior pixel-identical, interior draw calls 33 → 33.
+- **Neko (C):** `nekoPanic.ts` is a pure, seeded state machine (level = released pets, 0–4): calm/tidy → glances →
+  pacing between the counter and empty cages → running → frenzy/slump, with a quiet or sigh beat after every action.
+  Escape barks ("My cat!", "My dog!", "My bird!", "A snake!"; "Oh no!", "Come back!") are bubbles at least 2.5 s
+  apart, never during dialogue; the snake gets a longer surprise. `petShopNeko.ts` presents it (one pooled "!" sprite
+  for levels 2+, one bubble element), stops walking while a pet is leaving, and pauses while she talks. `nekoWalk.ts`
+  picks the first reachable, collision-free target, so a blocked route chooses another cage rather than standing still
+  (the first version never moved at level 2: 0.00 m in 20 s; corrected 9.4 m). Before the festival she greets with
+  "Come back later!" and the enclosures only show a hint.
+- **Rejected in review:** moving the town cat's second roof point to the roof's east end (−14.2, slice A). It broke the
+  cat-stalks-bird stage in three solo runs; the cat keeps the west half (−17.15).
