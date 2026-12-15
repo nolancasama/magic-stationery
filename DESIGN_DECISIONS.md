@@ -2942,6 +2942,8 @@ and does all browser acceptance.
   occupancy function decides both: sakura first (they win), then each decor plant whose canopy/trunk overlaps a
   sakura canopy is nudged outward (deterministic small search) or dropped. Decor is hidden per instance; the
   swap happens under the planting cut. Deterministic from the saved geography; no per-frame checks.
+  Implementation (default river, default crossing and farm paths, maximum-width drawing): the evergreens at
+  (-9.4, -23.4) and (-3.1, -27.5), and the tree at (11.6, -27.6), move; none are dropped.
 - **§6 House shape tools — accepted, representation frozen.** Shapes become ordinary strokes (closed polylines) in
   the existing `Drawing`/`Art` format, so saves and the house pipeline are unchanged. A filled shape is its outline
   plus solid scanline strokes inside, in drawing order (paint-bucket fills do not keep draw order). Tools appear only
