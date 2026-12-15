@@ -40,6 +40,14 @@ async function shot(page: Page, name: string) {
   const dir = process.env.MS_SHOTS;
   if (dir) await page.screenshot({ path: `${dir}/seasons-${name}.png` });
 }
+/** Evidence only (MS_SHOTS): the whole countryside from above, for the worn-path progression (2026-12-15). */
+async function overhead(page: Page, name: string) {
+  if (!process.env.MS_SHOTS) return;
+  await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugView([0, 46, 9], [0, 0, -8]));
+  await page.waitForTimeout(700); // timed-mechanic: the debug camera and a repaint land before the frame
+  await shot(page, `paths-${name}`);
+  await page.evaluate(() => (window as unknown as TestWindow).__ms.game.seasons!.debugView(null));
+}
 const BUS_ART = artFromDrawing({ strokes: [{ color: "#1565c0", width: 9,
   points: [[52, 55], [460, 55], [460, 282], [52, 282], [52, 55]] }] });
 const STALE_SAVE = { v: 1, visited: true, firstJourneyDone: true, month: 8, weather: "sun", calendarUnlocked: true, missions: ["cal"] };
@@ -551,6 +559,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   await nextLine(page, "Let's finish spring first!");
   await idle(page);
   expect((await state(page)).seasons!.month).toBe(3);
+  await overhead(page, "1-fresh");
 
   async function openRiver() {
     await clickSpringRequest(page, "river", "spring-farmer");
@@ -644,6 +653,7 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   // Arrivals finish just after the verified crossing (2026-12-13 fs7): wait for Emi's request rather than one read.
   await expect.poll(async () => (await state(page)).seasons!.stories.filter((story) => story.marker), ready("Emi's house request appears"))
     .toMatchObject([{ id: "spring", stage: "houses", marker: "house-lot-1" }]);
+  await overhead(page, "2-river-bridge");
   await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi!");
   await shot(page, "river-bridge-arrivals");
 
@@ -1135,6 +1145,7 @@ test("building the second house with the player on its plot resumes spring explo
   }), { timeout: 60_000, message: "exploration resumes after the second house" }).toBe(true);
   await expect.poll(() => spring(page), ready("Emi's riverbank request appears")).toMatchObject({ stage: "sakura", marker: "house-lot-1" });
   await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
+  await overhead(page, "3-two-houses-v1-river");
   await expect.poll(async () => {
     const { residents, riverbank } = (await state(page)).seasons!.spring!;
     return Math.max(...["house-lot-1", "house-lot-2"].map((id, i) => Math.hypot(residents[id].x - riverbank[i].x, residents[id].z - riverbank[i].z)));

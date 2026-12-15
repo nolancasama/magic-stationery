@@ -1,5 +1,28 @@
 # Current State
 
+## Pet Shop storefront wall and z-fighting; spring paths, river cinematic, bridge default — 2026-12-15 third pass (main)
+User plan (7 sections; DESIGN_DECISIONS "Plan review: Pet Shop geometry and storefront wall, spring paths, river
+cinematic and bridge (third pass)"). Claude built §4–5 and corrected §1–2; Codex built §1–2, §3, §6 via the router
+(worktrees `../ms-petshop` ps3, `../ms-fs10-river` paths, `../ms-fs10-bridge` bridge4; outcomes recorded).
+- **Pet Shop (visible to everyone):** storefront on the right wall (window, centred door at z 0.6, window) from the
+  shared display definition; room 1.2 m deeper; counter along the west wall, Mrs. Neko facing east; no coplanar cage
+  faces (`petShopGeometry.test.ts`). Evidence: `../ms-petshop/.ai/petshop-interior3/` (all room views, gates
+  closed/open, storefront straight on), `../ms-petshop/.ai/neko3/` (panic levels: 5.4 m / 8.9 m moved at 2 / 4).
+  Script `scripts/petshop-interior-shots.mjs <dir>`.
+- **Four Seasons (debug-only):** paths are derived (`spring/pathNetwork.ts` `planPaths`; state `spring.paths`,
+  `spring.pathFade`): none at arrival except the farm lanes. River fill has `riverFillPhase`; shot 1 holds through the
+  carve until the front reaches `rushLens`. Arrival faces north. `MAX_WATER` follows `WIDTH_V2.max`;
+  `initialCrossing`/`fallbackCrossing` in deck.ts; Build starts disabled. Evidence: `.ai/cine-shots/` (both river
+  shots from the real "Make the river!" press, `sheet-cine.png`), `.ai/seasons-shots/seasons-paths-*.png` (fresh,
+  river+bridge, two houses from above; `MS_SHOTS` on seasons.spec).
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 150 files / 1462 (merged main); petShop.spec 5/5;
+  seasons.spec 12/12 (11.8 min, 1 worker) incl. the new cinematic regression, which failed on the old rule (0 carve
+  frames in the rush shot) before passing; frames judged. Pushed live before Tier 1 finished (user request); Tier 1 result to follow.
+- **Not verified:** Chromebook cost of path fades (≤8 bounded repaints per change); the 10 mm "nearby layer" audit was
+  dropped as below depth resolution (3 mm kept); house build order is not saved, so a reload plans house branches in
+  lot order.
+- **Next steps:** autumn stories.
+
 ## Pet Shop interior, Mrs. Neko's panic and one cat — 2026-12-15 (main)
 User plan (12 sections; DESIGN_DECISIONS "Plan review: Pet Shop interior, Mrs. Neko's behaviour and one cat" + its
 implementation subsection). Codex built slices A–C through the router; Claude reviewed and accepted. Visible to everyone.

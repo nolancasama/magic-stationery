@@ -2850,3 +2850,52 @@ reviewed every diff and ran all browser acceptance.
   "Come back later!" and the enclosures only show a hint.
 - **Rejected in review:** moving the town cat's second roof point to the roof's east end (−14.2, slice A). It broke the
   cat-stalks-bird stage in three solo runs; the cat keeps the west half (−17.15).
+
+## 2026-12-15 — Plan review: Pet Shop geometry and storefront wall, spring paths, river cinematic and bridge (third pass)
+
+User plan (7 sections). Claude checked each claim against the source before building; all six diagnoses were right.
+Claude did §4–5 directly; Codex built §1–2, §3 and §6 through the router in parallel worktrees; Claude reviewed,
+corrected §1–2 and did all browser acceptance.
+
+- **§1 Cage z-fighting — accepted.** Causes: duplicate stationary doorway uprights around the cat, bird and snake
+  gate leaves (2.5–5 mm apart, i.e. coplanar); gate frames whose rails overlapped their stiles face to face; dog wires
+  7.5 mm from the rails; and (found by the new test, also on the town facade) the display shelves ending in the same
+  plane as the window jambs. Fixes remove the redundant boxes, butt the gate joints and narrow the shelves 4 cm.
+  *Modified:* the regression is an axis-aligned box-face audit (`petShopGeometry.test.ts`, failed with 110 pairs on the
+  old geometry) at 3 mm, not 1 cm: with near 0.1 / far 200 the depth step at the room's ~10 m is ~0.06 mm, so only
+  truly coplanar faces flicker. Camera near/far and polygon offset were not touched.
+- **§2 Storefront on the right wall — accepted.** The shared display definition is placed by a rigid +π/2 rotation:
+  north window (cushion), door centred at z 0.6, south window (perch), the same order as the facade seen from inside.
+  The 2.28 m frames either side of a centred door do not fit the old 6.2 m wall, so the room is 1.2 m deeper towards
+  the camera (low sill); displays are never scaled. `indoorDoorFrame(offset)` moves only this room's door; the other
+  eight rooms keep `INDOOR_DOOR_FRAME`. *Rejected in review:* Codex's counter in the middle front of the room — the
+  child entering by the east door made Mrs. Neko turn away from every camera, so the greeting showed the back of her
+  head over the counter. The counter now runs along the west wall with Neko behind it facing east (towards the door
+  and three-quarters to the camera). The drawing views (enclosure in the ~200 px strip left of the 960 px panel) now
+  stand on a bearing that clears the storefront wall's south end and turn so the enclosure lands in the strip; the
+  terrarium uses a narrower bearing and the dog pen stands further back.
+- **§3 Progressive paths — accepted, design frozen by Claude.** `planPaths` (`spring/pathNetwork.ts`) is a pure
+  function of the geography: the river's bank walk, the bridge landings (3 m widened), each built house's door, rooted
+  at the road crossing in front of the bus stop; each destination is nav-routed to the nearest point of the existing
+  network, smoothed (corner cuts that hit an obstacle fall back to the router's line) and kept clear of empty lots'
+  doors. *Modified:* the farm's two field lanes stay from the start (the farm exists from the start). Live changes fade
+  over 1.5 s in at most 8 repaints; any geography change repaints the union of old and new paths; restore paints once.
+  Decor keeps the old fixed routes only as a placement reserve and also hides instances under real paths; puddles,
+  parking and summer use the current network. *Limitation:* saves do not record the order houses were built, so a
+  reload plans them in lot order (branches may attach differently; every built door still gets its path).
+- **§4 Arrival heading — accepted.** `ARRIVAL.heading` π (north, up the screen); after stepping off the bus the child
+  turns to it at the normal turn rate (the walk out had left them facing along the exit path).
+- **§5 River cinematic — accepted; cause confirmed.** During the 1.4 s trench carve `riverFront` is null and the wait
+  read null as "finished", so shot 1 ended at once and shot 2's cue fired too. An explicit `riverFillPhase`
+  (carving / filling / settling / idle) and `frontPassed()` now drive both waits; shot 1 holds until the front reaches
+  the lens's own station (`rushLens`, 1.5 m past `rushAt`); the timeout is recovery only. Why the second pass looked
+  verified: its evidence harness called `buildRiver` and held its own camera, bypassing the story's wait. The new e2e
+  regression records every frame through the child's real "Make the river!" press and was shown failing on the old
+  rule (0 carve frames in the rush shot) before passing.
+- **§6 Default bridge crossing — accepted, one point corrected.** Causes: rivers fit up to `WIDTH_V2.max` 3.8 m but
+  `MAX_WATER` was 3.5 m; `nearestValid` returned the target when nothing was valid; "Build here!" started enabled.
+  `MAX_WATER` now derives from `WIDTH_V2.max`; `initialCrossing` prefers the story site, Build starts disabled and the
+  first selection goes through the same `choose()` as a tap, so the highlighted, marked and submitted crossing are one
+  value. *Corrected:* the plan asked to size the drawing frame by span — it already was (`deckLength`). A last-resort
+  `fallbackCrossing` relaxes only width or bend and logs `bridge:fallback`; a sweep of 108 fitted rivers found a valid
+  crossing in every case.
