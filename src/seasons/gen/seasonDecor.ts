@@ -7,40 +7,9 @@ import { avenuePlacements } from "../stories/hanamiGeometry.ts";
 import { seasonPalette, type Season } from "./season.ts";
 import { applySnowCover, snowUniform } from "./snowCover.ts";
 import { picnicLawn } from "../spring/land.ts";
-import { RESERVES } from "../layout.ts";
+import { PLANTS, type Plant, type PlantOverride } from "../spring/vegetation.ts";
 
 type Uniform = { value: number };
-type Plant = { x: number; z: number; height: number; grove: number; kind: "tree" | "shrub" | "evergreen" };
-
-// Groves sit beyond the playable plots and leave the roads, river and building approaches open.
-// 2026-12-12 spring layout: groves at the edges of the countryside and flanking the river's valley entrance.
-const PLANTS: readonly Plant[] = ([
-  { x: -23.2, z: -21.2, height: 2.9, grove: 0, kind: "tree" },
-  { x: -20.6, z: -22.6, height: 2.3, grove: 0, kind: "evergreen" },
-  { x: -21.8, z: -19.8, height: 0.6, grove: 0, kind: "shrub" },
-  { x: -24.6, z: -8.8, height: 2.6, grove: 1, kind: "tree" },
-  { x: -24, z: -6.2, height: 0.55, grove: 1, kind: "shrub" },
-  { x: -9.4, z: -23.4, height: 2.7, grove: 2, kind: "evergreen" },
-  { x: -1.9, z: -23.3, height: 2.4, grove: 2, kind: "tree" },
-  { x: -3.1, z: -27.5, height: 3.1, grove: 3, kind: "evergreen" },
-  { x: -5.6, z: -29.6, height: 2.8, grove: 3, kind: "tree" },
-  { x: 11.6, z: -27.6, height: 2.9, grove: 3, kind: "tree" },
-  { x: 14, z: -30.2, height: 3.2, grove: 3, kind: "evergreen" },
-  { x: 13.2, z: -19.6, height: 2.5, grove: 1, kind: "evergreen" },
-  { x: 22.6, z: -26.2, height: 2.8, grove: 1, kind: "tree" },
-  { x: 25.4, z: -27.3, height: 2.2, grove: 2, kind: "evergreen" },
-  { x: 21.2, z: -25.4, height: 0.62, grove: 2, kind: "shrub" },
-  { x: -8.3, z: 2.3, height: 2.6, grove: 0, kind: "tree" },
-  { x: -15.4, z: 11.8, height: 1.95, grove: 3, kind: "tree" },
-  { x: -16.6, z: 12.5, height: 0.63, grove: 3, kind: "shrub" },
-  { x: 9, z: 12, height: 2.3, grove: 1, kind: "tree" },
-  { x: 15.5, z: 11.6, height: 0.6, grove: 1, kind: "shrub" },
-] satisfies Plant[]).filter(({ x, z, height }) => {
-  const reach = height * 0.45;
-  const valley = RESERVES.valley;
-  return !picnicLawn(x, z, reach) && !(x > valley.minX - reach && x < valley.maxX + reach &&
-    z > valley.minZ - reach && z < valley.maxZ + reach);
-});
 
 function noise(index: number, channel: number) {
   const n = Math.sin(index * 127.1 + channel * 311.7) * 43758.5453;
@@ -49,27 +18,32 @@ function noise(index: number, channel: number) {
 
 /** One batch for woody stems, one for broad leaves, and one for evergreen needles. */
 function addGroves(root: THREE.Group, assets: SceneAssets) {
-  const wood = new Parts();
-  for (const [index, { x, z, height, kind }] of PLANTS.entries()) {
-    const branch = kind !== "evergreen";
-    const bark = index % 2 ? "#786c5e" : "#8d7966";
-    const stem = height * (branch ? 0.82 : 0.7);
-    wood.cyl(height * 0.012, height * 0.039, stem, bark, { p: [x, stem / 2, z] }, 5);
-    if (branch) {
-      const heading = noise(index, 6) * Math.PI;
-      for (let side = 0; side < 3; side++) {
-        const angle = heading + side * Math.PI * 2 / 3;
-        const limbHeight = height * (0.29 + noise(index, side + 9) * 0.09);
-        const limb = new THREE.CylinderGeometry(height * 0.005, height * 0.018, limbHeight, 4);
-        limb.translate(0, limbHeight / 2, 0);
-        limb.rotateZ(0.63 + side * 0.13);
-        limb.rotateY(angle);
-        wood.add(limb, bark, { p: [x, height * (0.46 + side * 0.075), z] });
+  let plants = PLANTS.map((plant) => ({ ...plant } as typeof plant | null));
+  function woodGeometry() {
+    const wood = new Parts();
+    for (const [index, plant] of plants.entries()) {
+      if (!plant) continue;
+      const { x, z, height, kind } = plant;
+      const branch = kind !== "evergreen";
+      const bark = index % 2 ? "#786c5e" : "#8d7966";
+      const stem = height * (branch ? 0.82 : 0.7);
+      wood.cyl(height * 0.012, height * 0.039, stem, bark, { p: [x, stem / 2, z] }, 5);
+      if (branch) {
+        const heading = noise(index, 6) * Math.PI;
+        for (let side = 0; side < 3; side++) {
+          const angle = heading + side * Math.PI * 2 / 3;
+          const limbHeight = height * (0.29 + noise(index, side + 9) * 0.09);
+          const limb = new THREE.CylinderGeometry(height * 0.005, height * 0.018, limbHeight, 4);
+          limb.translate(0, limbHeight / 2, 0);
+          limb.rotateZ(0.63 + side * 0.13);
+          limb.rotateY(angle);
+          wood.add(limb, bark, { p: [x, height * (0.46 + side * 0.075), z] });
+        }
       }
     }
+    return assets.own(wood.empty ? new THREE.BufferGeometry() : wood.build());
   }
-  const stems = wood.mesh(assets.own(applySeeThrough(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.5)));
-  assets.own(stems.geometry);
+  const stems = new THREE.Mesh(woodGeometry(), assets.own(applySeeThrough(applySnowCover(new THREE.MeshLambertMaterial({ vertexColors: true })), 0.5)));
   stems.name = "seasons-grove-branches";
 
   const foliageMaterial = assets.own(applySeeThrough(applySnowCover(new THREE.MeshLambertMaterial()), 1));
@@ -79,10 +53,12 @@ function addGroves(root: THREE.Group, assets: SceneAssets) {
   needles.name = "seasons-grove-evergreens";
   root.add(stems, broadleaf, needles);
   const transform = new THREE.Object3D(), color = new THREE.Color(), accent = new THREE.Color();
-  return (season: Season) => {
+  function setSeason(season: Season) {
     const palette = seasonPalette(season);
     broadleaf.count = needles.count = 0;
-    for (const [index, { x, z, height, grove, kind }] of PLANTS.entries()) {
+    for (const [index, plant] of plants.entries()) {
+      if (!plant) continue;
+      const { x, z, height, grove, kind } = plant;
       if (kind !== "evergreen" && season === "winter") continue;
       const evergreen = kind === "evergreen";
       const mesh = evergreen ? needles : broadleaf;
@@ -109,6 +85,19 @@ function addGroves(root: THREE.Group, assets: SceneAssets) {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       if (mesh.visible) mesh.computeBoundingSphere();
     }
+  }
+  return {
+    setSeason,
+    setPlants(overrides: readonly PlantOverride[] | null) {
+      plants = PLANTS.map((plant, index) => {
+        const override = overrides?.[index];
+        return override?.status === "dropped" ? null : override ? { ...plant, x: override.x, z: override.z } : { ...plant };
+      });
+      const old = stems.geometry;
+      stems.geometry = woodGeometry();
+      old.dispose();
+    },
+    plants: () => plants,
   };
 }
 
@@ -146,7 +135,6 @@ function decorAtlas() {
 export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime: Uniform, windStrength: Uniform) {
   const setGroves = addGroves(root, assets);
   const avenue = avenuePlacements();
-  const groves = PLANTS.filter(({ kind }) => kind === "tree");
   const tile = { value: 0 };
   const geometry = assets.own(new THREE.PlaneGeometry().rotateX(-Math.PI / 2));
   const material = assets.own(new THREE.MeshLambertMaterial({ map: assets.own(decorAtlas()), alphaTest: 0.5, side: THREE.DoubleSide }));
@@ -192,7 +180,7 @@ export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime:
       scatter.setMatrixAt(i, transform.matrix);
       scatter.setColorAt(i, color.set(colors[i % colors.length]));
     }
-    const clusters = spring && hasAvenue ? avenue : groves;
+    const clusters = spring && hasAvenue ? avenue : setGroves.plants().filter((plant): plant is Plant => plant !== null && plant.kind === "tree");
     for (const [index, { x, z }] of clusters.entries()) {
       const count = spring ? hasAvenue ? 19 : 5 : 15;
       for (let i = 0; i < count; i++) {
@@ -222,8 +210,18 @@ export function addSeasonDecor(root: THREE.Group, assets: SceneAssets, windTime:
     scatter.visible = scatter.count > 0 && snowUniform.value < 0.65;
   }
 
+  let overrideKey = "null";
   return {
-    setSeason(next: Season) { season = next; setGroves(next); lastAvenue = undefined; update(); },
+    setSeason(next: Season) { season = next; setGroves.setSeason(next); lastAvenue = undefined; update(); },
+    setPlantOverrides(overrides: readonly PlantOverride[] | null) {
+      const key = JSON.stringify(overrides);
+      if (key === overrideKey) return;
+      overrideKey = key;
+      setGroves.setPlants(overrides);
+      setGroves.setSeason(season);
+      lastAvenue = undefined;
+      update();
+    },
     setCreations(art: Readonly<Record<string, Art>>) { creations = art; void creations; update(); },
     update,
   };

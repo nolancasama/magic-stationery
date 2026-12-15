@@ -26,6 +26,7 @@ import { BridgeDeck, DECK_Y } from "./deck.ts";
 import { createBridgeSupport, type BridgeSupport } from "./support.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
 import { riverFillKeys, riverFrontCurve, RiverView } from "./water.ts";
+import { PLANTS, vegetationOccupancy, type PlantOverride } from "./vegetation.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
@@ -49,6 +50,7 @@ export interface SpringHost {
   pathNav(): NavMap;
   extraPaths(): readonly Path[];
   pathsChanged(paths: readonly Path[]): void;
+  setPlantOverrides(overrides: readonly PlantOverride[] | null): void;
   /** Hold the camera on a view during a landscape activity; null returns it to the story's camera. */
   holdCamera(view: View | null, snap?: boolean): void;
 }
@@ -76,6 +78,7 @@ export class SpringScenery implements SpringWorld {
   private floatPose: { x: number; y: number; z: number; turn: number; tilt: number } | null = null;
   private splash: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null = null;
   private groveArt: Art | null = null;
+  private groveCrossing = "";
   private season: Season = "spring";
   private signs = false;
   private paths: Path[] = [...FARM_PATHS];
@@ -124,6 +127,7 @@ export class SpringScenery implements SpringWorld {
     this.farm.setRiver(shape);
     // A walk along the west bank: from the bend up through the meadow.
     this.refreshPaths(animate_);
+    if (this.groveArt) void this.plantGrove(this.groveArt, false);
     this.host.rebuildNav();
     if (!animate_) { this.host.carve.value = 1; return; }
     const view = this.river;
@@ -227,6 +231,7 @@ export class SpringScenery implements SpringWorld {
     this.river?.clearAround(site.centre, site.span / 2 + 0.9);
     this.host.rebuildNav();
     this.refreshPaths(animate_);
+    if (this.groveArt) void this.plantGrove(this.groveArt, false);
     if (animate_) {
       this.bridge.setProgress(0);
       const bridge = this.bridge;
@@ -447,12 +452,15 @@ export class SpringScenery implements SpringWorld {
   // ───────────── grove, farm, picnic, signs ─────────────
   async plantGrove(art: Art, animate_: boolean) {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
-    if (!this.grove || this.grove.shape !== shape) {
+    const site = this.bridge?.site;
+    const crossings = site ? [site.community, site.farm, site.centre] : null;
+    const crossingKey = JSON.stringify(crossings);
+    if (!this.grove || this.grove.shape !== shape || this.groveCrossing !== crossingKey) {
       this.grove?.dispose();
       // Sakura come after the bridge: only the real crossing is kept clear, so the avenue lines both banks.
-      const site = this.bridge?.site;
       this.grove = new SakuraGrove(shape, this.host.assets, this.host.windTime, this.host.windStrength,
-        site ? [site.community, site.farm, site.centre] : null);
+        crossings);
+      this.groveCrossing = crossingKey;
       this.host.root.add(this.grove.root);
       this.picnic?.root.removeFromParent();
       this.picnic?.dispose();
@@ -463,10 +471,20 @@ export class SpringScenery implements SpringWorld {
     }
     this.groveArt = art;
     this.grove.setArt(art, this.season);
+    this.refreshVegetation();
     if (animate_) {
       this.grove.grow();
       await animate(3.4, () => {});
     }
+  }
+
+  refreshVegetation() {
+    if (!this.grove) { this.host.setPlantOverrides(null); return; }
+    const site = this.bridge?.site;
+    this.host.setPlantOverrides(vegetationOccupancy(this.grove.shape, this.grove.plan.trees, {
+      aspect: this.grove.canopyAspect, crossings: site ? [site.community, site.farm, site.centre] : null,
+      paths: [...this.paths, ...this.host.extraPaths()], plants: PLANTS
+    }));
   }
 
   setStrawberries(art: Art | null, growth: number, picked: number) {
@@ -563,7 +581,11 @@ export class SpringScenery implements SpringWorld {
     }
     const sakura = save.creations["spring-sakura"];
     if (sakura) void this.plantGrove(sakura, false);
-    else if (this.grove) this.grove.setArt(this.groveArt!, season);
+    else if (this.grove) {
+      this.grove.dispose(); this.grove = null; this.groveArt = null;
+      this.picnic?.root.removeFromParent(); this.picnic?.dispose(); this.picnic = null;
+      this.refreshVegetation();
+    }
     this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
     if (season !== "spring") this.picnic?.set(null);
     else this.picnic?.set(this.picnicItems);

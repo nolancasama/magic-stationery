@@ -9,15 +9,13 @@ import type { SceneAssets } from "../scenery.ts";
 import type { Seat, XZ } from "./api.ts";
 import { BANK, type RiverShape } from "./river.ts";
 import { PICNIC_SEATS } from "./picnic.ts";
+import { CROSSING_CLEAR, decorTrunkClearance, GROVE_CANOPY_RADIUS, PLANTS } from "./vegetation.ts";
+export { CROSSING_CLEAR, GROVE_CANOPY_RADIUS } from "./vegetation.ts";
 
 type Uniform = { value: number };
 interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number; main: boolean }
 
 const NORTH = -21.6, SOUTH = -13.4;
-/** Trunks stay this far from the built bridge's ends and centre (m). */
-export const CROSSING_CLEAR = 3.4;
-/** Maximum rendered billboard width is 3.8 m, regardless of the child's drawing's aspect. */
-export const GROVE_CANOPY_RADIUS = 1.9;
 export const groveTreeSpacing = (a: { scale: number }, b: { scale: number }) =>
   0.72 * GROVE_CANOPY_RADIUS * (a.scale + b.scale);
 
@@ -67,34 +65,38 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
     if (back < 1.65) return false;
     return crossings ? crossings.every((c) => Math.hypot(x - c.x, z - c.z) > CROSSING_CLEAR) : z <= -23 || back > 5.5;
   };
+  const available = (x: number, z: number, scale: number) =>
+    allowed(x, z) && !trees.some((t) => Math.hypot(x - t.x, z - t.z) < groveTreeSpacing(t, { scale }));
+  const clearDecorTrunks = (x: number, z: number, scale: number) => PLANTS.every((p) =>
+    Math.hypot(x - p.x, z - p.z) >= decorTrunkClearance(p) + 0.2 * scale);
   const add = (x: number, z: number, scale: number, main: boolean) => {
-    if (!allowed(x, z) || trees.some((t) => Math.hypot(x - t.x, z - t.z) < groveTreeSpacing(t, { scale }))) return false;
     trees.push({ x, z, scale, main, lean: (rand() - 0.5) * 0.12, flip: rand() < 0.5, delay: trees.length * 0.11 + rand() * 0.1 });
-    return true;
+  };
+  // Prefer a nearby candidate clear of scenery trunks, but retain the original valid spot if none exists.
+  const choose = (candidates: readonly XZ[], scale: number, main: boolean) => {
+    const valid = candidates.filter((p) => available(p.x, p.z, scale));
+    const p = valid.find((p) => clearDecorTrunks(p.x, p.z, scale)) ?? valid[0];
+    if (p) add(p.x, p.z, scale, main);
   };
   // One blanket for everyone (2026-12-15 §12): 25 % larger than each of the two it replaces, between their places.
   const blankets = [bankAt(-18.65, 2.6)];
   // West framers sit beyond the lawn's full canopy margin; a moved saved lot can nudge the northern one
   // uphill. The third tree frames from the north, never between the blankets and the water.
   for (const [targetZ, back, scale] of [[-17, 6.4, 1], [-21.2, 6.4, 1.03], [-24.2, 2.3, 1.08]]) {
-    let placed = false;
+    const candidates: XZ[] = [];
     for (const shift of [0, -0.7, -1.4, -2.1, -2.8, -3.5, -4.2]) {
       for (const extra of [0, 0.6, 1.2]) {
-        const p = bankAt(targetZ + shift, back + extra);
-        if (add(p.x, p.z, scale, true)) { placed = true; break; }
+        candidates.push(bankAt(targetZ + shift, back + extra));
       }
-      if (placed) break;
     }
+    choose(candidates, scale, true);
   }
   for (const side of [1, -1]) {
     // bank() describes the community side. Reflect across the actual centre to follow the other bank,
     // including its changing width and normal, rather than using world-x rows.
     for (let z = -28.7; z < (crossings ? FARM.minZ : -23.4); z += 0.7) {
       const target = z + (rand() - 0.5) * 0.3, back = 2.1 + rand() * 0.5, scale = 0.87 + rand() * 0.2;
-      for (const extra of [0, 0.8, 1.6, 2.4]) {
-        const p = bankAt(target, back + extra, side);
-        if (add(p.x, p.z, scale, false)) break;
-      }
+      choose([0, 0.8, 1.6, 2.4].map((extra) => bankAt(target, back + extra, side)), scale, false);
     }
   }
   const seat = (p: { x: number; z: number; nx: number; nz: number }, back: number, side = 0): Seat => ({
@@ -140,6 +142,7 @@ export class SakuraGrove {
   private season?: Season;
   private height = 3;
   private aspect = 1;
+  get canopyAspect() { return this.aspect; }
   private growth = 10;
   private time = 0;
 
