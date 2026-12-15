@@ -15,13 +15,14 @@ verified / Failed verification). Evidence under `.ai/stab/` unless noted.
 | 4 | Haru: no teleport / second crossing | test leaves him on farm bank; `haruCrosses` re-placed him | Visually verified (farm-bank path) | `spring-shots preset=crossing` checks pass | `.ai/stab/crossing-sheet.png` (before farm framing) | n/a | community-bank path is the old code |
 | 5 | Progression after second house | recovery needed resident off screen | Implemented, functionally verified (objective) | checkpoint "Riverside gathering" shows "Meet Emi and Ren by the river!" | — | n/a | the placed-in-view fallback (5 failures) never triggered in a run |
 | 6 | Progression after strawberries | **not reproduced** | Implemented (hardening), not reproduced | handover 1/3/5 on v2 and v3 bridges: Emi star + "Talk to Emi!" in ~1 s | handover frames | old saves resume (pin placement + "Find Emi!") | need the affected save to confirm the original cause |
-| 7 | Bus shape toolkit | flags not passed | Visually verified | bus.spec 4/4 incl. shapes-only bus | `test-results` frame judged | saved buses unchanged | drawn wheels on the guide circles are refused ("door") — pre-existing, user decision |
+| 7 | Bus shape toolkit | flags not passed | Visually verified | bus.spec 4/4 incl. shapes-only bus | `test-results` frame judged | saved buses unchanged | drawn wheels refused with a wheels advisory (user decision) |
 | 8 | "Let's make a house!" | — | Functionally verified | houses unit, seasons.spec house tests | — | phrase ids not saved | "build" still recognised |
 | 9 | 3D rushing water front | flat ribbon at WATER_Y | Visually verified | water/waterFront unit tests | `../ms-picnic/.ai/water-close2.png` (real cinematic, GTX 1080) | n/a | base flares slightly at the walls; Chromebook cost unmeasured |
 | 10–11 | Audit / full spring playthrough | — | Functionally verified (scripted) | seasons.spec real-UI spring chain in Tier 1 | — | — | no human playthrough |
 
-- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 156 files / 1502; Tier 1 still running at push (user asked to push first): afterTalk "click from afar" and bike "Hana's town ride" had failed mid-run (both known load intermittents, areas untouched); bus.spec 4/4, petShop.spec 4/5 (:204 town pets, known intermittent), seasons Town View test, handover/crossing/checkpoint scripts and the river cinematic re-recorded.
-- **Next steps:** decide on drawn bus wheels; if a player still hits §6, export that save (debug panel) to reproduce;
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 156 files / 1502; Tier 1 96/101 (31.4 min, 2 workers, CPU 77%); on a 1-worker rerun 4/5 passed (seasons non-debug load, afterTalk far click, Pet Shop town pets, town middle choices); bike "Hana's town ride" failed again, then passed on the pre-pass commit, 2/2 on main in a worktree and 3/3 in the main checkout (intermittent). bus.spec 4/4 incl. the drawn-wheels advisory.
+- **Drawn bus wheels (user decision 2026-12-15):** not allowed. The paper says "Wheels are ready! Don't draw wheels.・タイヤは もう あるよ"; ink in a guide wheel below the body is refused with "The wheels are ready! Erase the wheels you drew." (`drewBusWheels`).
+- **Next steps:** if a player still hits §6, export that save (debug panel) to reproduce;
   then autumn stories.
 
 ## Re-entry freeze fix; spring picnic, river gather, arched bridge, grove, shape tools — 2026-12-15 fourth pass (main)

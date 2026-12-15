@@ -374,6 +374,17 @@ test("the bus designer offers the shared shape tools and a bus built from shapes
   await page.locator("[data-test=draw-undo]").click();
   expect((await drawing(page)).strokes.length).toBeLessThan(before);
   await drag(.25, .55, .9, .55);
+  // Wheels drawn on the guide's wheel circles are refused with a wheels message (the game supplies the wheels).
+  await page.locator(".draw-veil:not(.hidden) .crayon-btn[data-color=black]").click();
+  await page.locator("[data-test=shape-circle]").click();
+  await drag(.34, .66, .46, .83);
+  await drag(.73, .66, .85, .83);
+  await page.locator("[data-test=draw-finish]").click();
+  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("The wheels are ready! Erase the wheels you drew.");
+  await expect(page.locator(".draw-veil:not(.hidden) .pen-bubble")).toContainText("タイヤは もう あるよ！");
+  await page.screenshot({ path: test.info().outputPath("bus-wheels-advisory.png") });
+  await page.locator("[data-test=draw-undo]").click();
+  await page.locator("[data-test=draw-undo]").click();
   await page.screenshot({ path: test.info().outputPath("bus-shapes.png") });
   await page.locator("[data-test=draw-finish]").click();
   await preview(page);

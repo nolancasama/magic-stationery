@@ -372,6 +372,25 @@ export function busPreview(art: Art, shape: Silhouette, fit: BusFit): HTMLCanvas
 }
 
 /** The design paper: a faint body outline, the wheels the game adds, and which end is the front. */
+/** The guide's finished wheels in paper pixels (the game supplies them; the child never draws wheels). */
+export function busGuideWheels(Wd: number, Hd: number) {
+  const { x: x0, y: y0, w, h } = busGuideArea(Wd, Hd);
+  const x1 = x0 + w, y1 = y0 + h, scale = busScale(w, h);
+  const r = wheelRadius(w * scale) / scale, road = y1 + BODY_Y / scale;
+  return { bodyBottom: y1, wheels: [x0 + w * 0.38, x1 - w * 0.16].map((x) => ({ x, y: road - r, r })) };
+}
+
+/** True when ink sits in a guide wheel below the body line: the child drew wheels (2026-12-15: not allowed). */
+export function drewBusWheels(drawing: Drawing, Wd: number, Hd: number): [number, number] | null {
+  const { bodyBottom, wheels } = busGuideWheels(Wd, Hd);
+  for (const stroke of drawing.strokes) for (const [x, y] of stroke.points) {
+    if (y <= bodyBottom + 2) continue;
+    const wheel = wheels.find((c) => Math.hypot(x - c.x, y - c.y) <= c.r * 1.15);
+    if (wheel) return [wheel.x, wheel.y];
+  }
+  return null;
+}
+
 export function drawBusGuide(g: CanvasRenderingContext2D, Wd: number, Hd: number) {
   const { x: x0, y: y0, w, h } = busGuideArea(Wd, Hd);
   const x1 = x0 + w, y1 = y0 + h, scale = busScale(w, h);
@@ -409,5 +428,8 @@ export function drawBusGuide(g: CanvasRenderingContext2D, Wd: number, Hd: number
   g.textBaseline = "middle";
   g.textAlign = "left";
   g.fillText("⬅ Front・まえ", x0 - Hd * 0.07, y1 + Hd * 0.06);
+  // Advisory (2026-12-15): the wheels are supplied, so nobody draws them.
+  g.textAlign = "right";
+  g.fillText("Wheels are ready! Don't draw wheels.・タイヤは もう あるよ", x1, y1 + Hd * 0.13);
   g.restore();
 }

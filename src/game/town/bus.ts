@@ -10,7 +10,7 @@ import { audio } from "../../audio/audio.ts";
 import { artFromDrawing, type Art } from "../../draw/art.ts";
 import type { FreeDrawing } from "../../ui/drawPanel.ts";
 import { BUS_STOP } from "../../world/areas/townLayout.ts";
-import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide } from "../../world/town/bus.ts";
+import { DrawnBus, busDrawingOnGuide, busPreview, drawBusGuide, drewBusWheels } from "../../world/town/bus.ts";
 import { releaseSeat, reserveSeat, seatById, sitPoint } from "../../world/town/seats.ts";
 import { animate, wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
@@ -325,6 +325,7 @@ type BusDesign = { art: Art; shape: NonNullable<ReturnType<typeof busSilhouette>
 async function design(g: Game, saved: Art | null): Promise<BusDesign | null> {
   const my = token;
   const spot = townDrawSpot("bus", BUS_STOP, stopView());
+  let paper: { width: number; height: number } | null = null;
   let initial: FreeDrawing["initial"] = saved ? (width, height) => busDrawingOnGuide(saved, width, height) : undefined;
   try {
     while (my === token) {
@@ -335,7 +336,7 @@ async function design(g: Game, saved: Art | null): Promise<BusDesign | null> {
         // 2026-12-15 stabilization §7: the shared shape toolkit (pen, line, rectangles, triangle, circle, filled or
         // outline, eraser, fill, undo), as in the house and bridge designers. Validation is unchanged.
         shapes: true, eraser: true,
-        guide: drawBusGuide,
+        guide: (ctx, width, height) => { paper = { width, height }; drawBusGuide(ctx, width, height); },
         initial,
         validate: (drawing) => {
           const art = artFromDrawing(drawing);
@@ -345,6 +346,9 @@ async function design(g: Game, saved: Art | null): Promise<BusDesign | null> {
             accepted = { art, shape, fit: result.fit };
             return null;
           }
+          // Drawn wheels never fit (the body's silhouette carries the game's own wheels): say so, not "door".
+          const wheel = paper && drewBusWheels(drawing, paper.width, paper.height);
+          if (wheel) return { en: "The wheels are ready! Erase the wheels you drew.", ja: "タイヤは もう あるよ！ かいた タイヤを けしてね！", at: wheel };
           const problem = result.problems[0]!;
           // Translate the cropped Art coordinate back to the child's paper.
           const [x, y] = drawing.strokes[0].points[0];

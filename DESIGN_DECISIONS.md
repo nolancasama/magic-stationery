@@ -3085,3 +3085,7 @@ browser acceptance and judged the frames.
 - *Modified:* §11's full playthrough is the scripted real-UI chain in `seasons.spec` (first bus → river → bridge →
   residents; two houses → riverside → strawberries → picnic → finale → summer) plus the checkpoint sweep; no human
   session was run. Roof generation untouched (§10).
+- **Drawn bus wheels (user decision, same day):** stay refused (the fit supplies wheels); the guide paper now says
+  "Wheels are ready! Don't draw wheels.・タイヤは もう あるよ", and ink inside a guide wheel below the body line turns
+  the refusal into "The wheels are ready! Erase the wheels you drew." / 「タイヤは もう あるよ！ かいた タイヤを けしてね！」
+  marked on that wheel, instead of the misleading door message. *Rejected:* silently ignoring the drawn wheels.
