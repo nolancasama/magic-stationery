@@ -4,15 +4,29 @@ import type { Art } from "../../draw/art.ts";
 import type { BridgeSite } from "./bridge.ts";
 import { createBridgeSupport } from "./support.ts";
 
-describe("bridge deck arch (2026-12-13)", () => {
-  it("rises gently in the middle and is level at both banks", () => {
+describe("bridge deck arch (2026-12-15: arched footbridge)", () => {
+  it("rises about 30 % of the span, round at the crown, from the deck's ends", () => {
     const span = 3.2, rise = deckArchRise(span);
-    expect(rise).toBeGreaterThan(0.2);
-    expect(rise).toBeLessThanOrEqual(0.35);
-    expect(deckArch(0, span, rise)).toBe(0);
-    expect(deckArch(span, span, rise)).toBe(0);
+    expect(rise / span).toBeGreaterThanOrEqual(0.28);
+    expect(rise / span).toBeLessThanOrEqual(0.4);
+    expect(deckArch(-DECK_OVERRUN, span, rise)).toBe(0);
+    expect(deckArch(span + DECK_OVERRUN, span, rise)).toBeCloseTo(0, 9);
+    expect(deckArch(-DECK_OVERRUN - 0.3, span, rise)).toBe(0);
     expect(deckArch(span / 2, span, rise)).toBeCloseTo(rise);
-    expect(deckArch(-0.3, span, rise)).toBe(0);
+    // Already well up where the banks end, and symmetric.
+    expect(deckArch(0, span, rise)).toBeGreaterThan(0.2 * rise);
+    expect(deckArch(0.7, span, rise)).toBeCloseTo(deckArch(span - 0.7, span, rise));
+  });
+
+  it("keeps every walking slope at or under about 32° on all spans", () => {
+    for (const span of [1.5, 2.4, 3.2, 4.4, 5.4]) {
+      const rise = deckArchRise(span);
+      let steepest = 0;
+      for (let a = -DECK_OVERRUN; a < span + DECK_OVERRUN; a += 0.01) {
+        steepest = Math.max(steepest, Math.abs(deckArch(a + 0.01, span, rise) - deckArch(a, span, rise)) / 0.01);
+      }
+      expect(Math.atan(steepest) * 180 / Math.PI).toBeLessThan(32.5);
+    }
   });
 
   it("is smaller on short spans", () => {

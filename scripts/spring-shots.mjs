@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (["complete", "minigame", "finale", "bridgefall", "crossing", "baskets"].includes(preset)) {
+if (["complete", "minigame", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -106,7 +106,7 @@ if (preset === "bridgefall") {
   for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
   expansion.houses = expansion.houses.map(() => null);
 }
-if (preset === "crossing") {
+if (preset === "crossing" || preset === "arch") {
   // 2026-12-13 fs8: an untested v3 bridge with no gaps (planks 0.3 m apart, 0.22 m wide), so the test crossing
   // succeeds, Haru crosses, and the residents arrive: the sequence that used to replay its bus.
   const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
@@ -165,6 +165,7 @@ try {
   else if (preset === "finale") await playFinale(page, renderer, errors);
   else if (preset === "bridgefall") await playBridgeFall(page, renderer, errors);
   else if (preset === "crossing") await playCrossing(page, renderer, errors);
+  else if (preset === "arch") await playArch(page, renderer, errors);
   else if (preset === "baskets") await shootBaskets(page, renderer, errors);
   else await shootViews(page, renderer, errors);
   if (errors.length) throw new Error(errors.join("\n"));
@@ -844,4 +845,64 @@ async function shootBaskets(page, renderer, errors) {
   await view(null);
   console.log("baskets", JSON.stringify({ picnic, held, hand, cloudDrift: [before.cloudDrift, after.cloudDrift], cloudPace: after.cloudPace,
     sunPulse: [before.sunPulse, after.sunPulse] }), "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=arch (2026-12-15, the arched footbridge): the crossing preset's gapless v3 bridge. Side-on and three-quarter
+ * stills, the player's test crossing filmed side-on every 0.25 s with the root height against the deck height
+ * (`report-arch.json`: max |player y − heightAt|), then Haru's crossing through the story's own camera.
+ */
+async function playArch(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `arch-${name}.png`) });
+  const view = (pos, lookAt) => page.evaluate(([p, l]) => window.__ms.game.seasons.debugView(p, l), [pos, lookAt]);
+  await page.waitForFunction(() => window.__ms.game.seasons?.town?.spring?.bridgeTest?.phase === "testing", null, { timeout: 30000 });
+  const geo = await page.evaluate(() => {
+    const ends = window.__ms.game.seasons.town.spring.spots().bridge;
+    return { a: ends.community, b: ends.farm };
+  });
+  const mid = { x: (geo.a.x + geo.b.x) / 2, z: (geo.a.z + geo.b.z) / 2 };
+  const len = Math.hypot(geo.b.x - geo.a.x, geo.b.z - geo.a.z), ux = (geo.b.x - geo.a.x) / len, uz = (geo.b.z - geo.a.z) / len;
+  // Perpendicular to the crossing, on the downstream side and the upstream side.
+  const side = (d, y) => [mid.x - uz * d, y, mid.z + ux * d];
+  await view(side(7.5, 0.9), [mid.x, 0.6, mid.z]); await page.waitForTimeout(1500); await shot("0-side");
+  await view(side(-7.5, 0.9), [mid.x, 0.6, mid.z]); await page.waitForTimeout(1500); await shot("0-side-far");
+  await view([mid.x - uz * 5 - ux * 5, 2.6, mid.z + ux * 5 - uz * 5], [mid.x, 0.5, mid.z]); await page.waitForTimeout(1500); await shot("0-three-quarter");
+  await view(side(5.5, 1.0), [mid.x, 0.7, mid.z]); await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const { game } = window.__ms, ends = game.seasons.town.spring.spots().bridge;
+    const dx = ends.farm.x - ends.community.x, dz = ends.farm.z - ends.community.z, d = Math.hypot(dx, dz);
+    void game.player.go(ends.farm.x + dx / d * 0.8, ends.farm.z + dz / d * 0.8);
+  });
+  const samples = [];
+  for (let i = 0; i < 40; i++) {
+    const s = await page.evaluate(() => {
+      const { game } = window.__ms, p = game.player;
+      return { x: p.position.x, z: p.position.z, y: p.root.position.y, deck: game.seasons.town.spring.heightAt(p.position.x, p.position.z),
+        phase: game.seasons.town.spring.bridgeTest?.phase ?? null };
+    });
+    samples.push(s);
+    await shot(`1-player-${String(i).padStart(2, "0")}`);
+    if (s.phase !== "testing" && i > 4) break;
+    await page.waitForTimeout(250);
+  }
+  await view(null);
+  // Haru's crossing follows on its own once the test is verified (the story's camera).
+  const haru = [];
+  for (let i = 0; i < 60; i++) {
+    const s = await page.evaluate(() => {
+      const { game } = window.__ms, st = game.seasons.state(), c = game.seasons.stories.resident("spring-farmer");
+      return { camera: st.camera, x: c.position.x, z: c.position.z, y: c.root.position.y,
+        deck: game.seasons.town.spring.heightAt(c.position.x, c.position.z),
+        next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)") };
+    });
+    haru.push(s);
+    if (i % 2 === 0) await shot(`2-haru-${String(i).padStart(2, "0")}`);
+    if (s.next) await page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)").click().catch(() => {});
+    await page.waitForTimeout(300);
+  }
+  const off = (list) => Math.max(0, ...list.filter((s) => s.deck > 0.2).map((s) => Math.abs(s.y - s.deck)));
+  const report = { renderer, errors, playerMaxOff: off(samples), playerPeak: Math.max(...samples.map((s) => s.y)),
+    haruMaxOff: off(haru), haruPeak: Math.max(...haru.map((s) => s.y)), samples, haru };
+  await writeFile(join(out, "report-arch.json"), JSON.stringify(report, null, 1));
+  console.log("arch", JSON.stringify({ playerMaxOff: report.playerMaxOff, playerPeak: report.playerPeak, haruMaxOff: report.haruMaxOff, haruPeak: report.haruPeak, errors: errors.length }));
 }
