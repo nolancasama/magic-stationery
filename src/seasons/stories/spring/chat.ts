@@ -20,7 +20,7 @@ export function springChatLines(id: string, stage: ReturnType<typeof springStage
   }
   if (id === REN) {
     return [
-      picnicDone ? [["self", "The picnic was fun!", "ピクニック たのしかったね！"]] : [["self", "Let's have a picnic!", "ピクニックを しよう！"]],
+      picnicDone ? [["self", "The picnic was fun!", "ピクニック たのしかったね！"]] : [["self", "I like picnics!", "ピクニックが すき！"]],
       [["self", "What food do you like?", "なにが すき？"], ["player", "I like strawberries!", "いちごが すき！"], ["self", "Me too!", "ぼくも！"]],
       rainy ? [["self", "It's rainy today.", "きょうは あめだね。"]] : [["self", "It's a beautiful day!", "いい てんきだね！"]]
     ];

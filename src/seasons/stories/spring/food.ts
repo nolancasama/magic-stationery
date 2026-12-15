@@ -123,7 +123,8 @@ export async function hungryFood(ctx: StoryContext, residentId: string): Promise
   await handOverAndEat(ctx.g.player, ctx.resident(residentId), art, ctx.town.scene, ctx.g.engine.camera);
   await ctx.say(speaker, "Delicious!", "おいしい！");
   await ctx.say(speaker, "Thank you!", "ありがとう！");
-  await ctx.say(speaker, "Let's have a picnic!", "ピクニックを しよう！");
+  // 2026-12-15 second pass: no "Let's have a picnic!" here. Ren proposes the picnic once, by the sakura; the
+  // strawberries and this food prepare it, and the picnic itself follows straight on.
   checkpoint(ctx, { foodServed: true });
   return true;
 }

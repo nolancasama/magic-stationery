@@ -77,8 +77,16 @@ export interface SpringBusDirector {
   approaching?(door: THREE.Vector3, heading: number): void;
   /** The bus has stopped at the kerb, doors still shut. `door` is the doorway sill in the world. */
   stopped(door: THREE.Vector3, heading: number): void;
-  /** Both residents are off beside the bus. The bus closes up and leaves once this resolves. */
+  /**
+   * Both residents are off, waiting on the pavement beside the bus. The bus closes up and leaves once this resolves
+   * (2026-12-15 second pass: they no longer set off while it is still parked, which walked them through it).
+   */
   unloaded(): Promise<void>;
+  /**
+   * Called once while the bus drives away, as soon as its whole body is past the residents' side of the road (or
+   * when it has gone): the road in front of them is clear to cross. The bus finishes leaving on its own.
+   */
+  cleared?(): void;
 }
 
 const ARRIVAL_BUS = { x: BUS_STOP.x - DOOR_FROM_CENTRE, z: BUS_STOP.z };
@@ -460,12 +468,19 @@ export class SeasonsExpansion {
         await director.unloaded();
       }
       await animate(0.68, (t) => bus.pose(at.x, at.z, 1 - ease.inOut(t), 0));
+      // It drives off towards -x: the road is clear for them once its rear is past the westmost waiting resident.
+      const crossX = Math.min(...residents.map((person) => person.position.x - person.radius)) - 0.6;
+      let cleared = !director?.cleared;
+      const clear = () => { if (!cleared) { cleared = true; director?.cleared?.(); } };
       let last = at.x;
-      await animate(3.5, (t) => {
-        const x = at.x - departure * t * t;
-        bus.pose(x, at.z, 0, last - x);
-        last = x;
-      });
+      try {
+        await animate(3.5, (t) => {
+          const x = at.x - departure * t * t;
+          bus.pose(x, at.z, 0, last - x);
+          last = x;
+          if (body.maxX + (x - at.x) < crossX) clear();
+        });
+      } finally { clear(); }
     } finally {
       bus.root.visible = false;
       bus.root.removeFromParent();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
+import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SOURCE_Z, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
 import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, riverCorridor, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
 import { clipRiverStroke, liveDabs, riverArt, undoRiverGesture } from "./landscape.ts";
 
@@ -190,6 +190,27 @@ describe("river painting corridor", () => {
     expect(dabs.length).toBeGreaterThan(1);
     expect(dabs.every((dab) => dab.r === 1.2)).toBe(true);
     expect(liveDabs([lake])).toHaveLength(0);
+  });
+
+  it("runs on past the land to beyond the view's top and right edges, short of the hill (2026-12-15 second pass)", () => {
+    const north = RIVER_SPINE[1], east = RIVER_SPINE[RIVER_SPINE.length - 2];
+    // Up the valley floor to z -38 and along the east leg to x 42 (the landscape view ends well inside both)...
+    expect(mask.inside(north[0], -38)).toBe(true);
+    expect(mask.inside(42, east[1])).toBe(true);
+    // ...but never up to the source at the foot of the northern hill.
+    expect(mask.inside(north[0], RIVER_SOURCE_Z + 2)).toBe(false);
+    expect(Math.min(...mask.polygon.map((p) => p.z))).toBeGreaterThan(RIVER_SOURCE_Z + 4);
+  });
+
+  it("ignores paint in the run-out: the fitted (and so the saved) river is unchanged", () => {
+    const points = drawn((t) => Math.sin(t * 9) * 1.2);
+    const stroke = { erase: false, r: 1.2, points };
+    const runOut = { erase: false, r: 1.2, points: [{ x: 4.3, z: -38 }, { x: 4.2, z: -31 }] };
+    const runOutEast = { erase: false, r: 1.2, points: [{ x: 33, z: -0.5 }, { x: 41, z: -0.6 }] };
+    const base = fitRiverV2(liveDabs([stroke]));
+    expect(base.ok).toBe(true);
+    expect(liveDabs([runOut, runOutEast]).length).toBeGreaterThan(10);
+    expect(fitRiverV2(liveDabs([stroke, runOut, runOutEast]))).toEqual(base);
   });
 
   it("preserves the fit of paint fully inside", () => {

@@ -12,7 +12,7 @@ vi.mock("../../../world/tween.ts", async (importOriginal) => ({
 }));
 vi.mock("./world.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./world.ts")>(),
-  walkTo: vi.fn(async () => true),
+  walkTo: vi.fn(async (person: { events?: string[] }) => { person.events?.push("walk"); return true; }),
   moveTo: vi.fn((person: { placed?: boolean; events: string[] }) => { person.placed = true; person.events.push("moveTo"); })
 }));
 
@@ -35,6 +35,7 @@ function fixture(data: Record<string, unknown> = {}, gate?: Promise<void>) {
     approaching?: (door: { x: number; y: number; z: number }, heading: number) => void;
     stopped: (door: { x: number; y: number; z: number }, heading: number) => void;
     unloaded: () => Promise<void>;
+    cleared?: () => void;
   }) => {
     expect(locked).toBe(1);
     await gate;
@@ -45,6 +46,10 @@ function fixture(data: Record<string, unknown> = {}, gate?: Promise<void>) {
     residents.forEach((person) => { person.root.visible = true; });
     events.push("unloaded");
     await director.unloaded();
+    // The bus closes up and drives off; the residents may only start across once it has cleared the road.
+    events.push("cleared");
+    director.cleared?.();
+    events.push("gone");
   });
   const ctx = {
     g: { seasons: { unloadSpringResidents: unload }, dialogue: { hide: vi.fn() }, objective: vi.fn(),
@@ -103,7 +108,11 @@ describe("resident arrival runs once (2026-12-13 fs8)", () => {
   it("cuts to the doorway, riverside and plots before placing the residents", async () => {
     const f = fixture();
     await residentArrival(f.ctx, f.life);
-    expect(f.events.slice(0, 2)).toEqual(["stopped", "unloaded"]);
+    // 2026-12-15 second pass: nobody walks while the bus is parked (they used to walk through it); they cross once
+    // it has cleared, and the riverside placement (moveTo) comes only after the bus has gone.
+    expect(f.events.slice(0, 3)).toEqual(["stopped", "unloaded", "cleared"]);
+    expect(f.events.indexOf("walk")).toBeGreaterThan(f.events.indexOf("cleared"));
+    expect(f.events.indexOf("moveTo")).toBeGreaterThan(f.events.indexOf("gone"));
     expect(f.events.filter((event) => event === "moveTo")).toHaveLength(4);
     expect(f.camera.set).toHaveBeenCalledWith(doorwayView(f.door, f.heading), true);
     expect(f.camera.set).toHaveBeenCalledWith(riversideView([seat(3), seat(4)]), true);

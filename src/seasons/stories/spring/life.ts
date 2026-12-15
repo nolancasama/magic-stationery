@@ -3,7 +3,6 @@ import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
-import { BENCH_SEAT_Y, benchFront } from "../../spring/grove.ts";
 import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
@@ -13,7 +12,7 @@ import { goWithin } from "./direct.ts";
 import { animate, wait } from "../../../world/tween.ts";
 import { itemPicture } from "../../minigame/pictures.ts";
 import { atLeast, savedStrawberryCount, springStage, type SpringStage } from "./progress.ts";
-import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, sit, walkTo } from "./world.ts";
+import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, walkTo } from "./world.ts";
 
 export const FARMER = "spring-farmer";
 /** Longest the residents' walk to the river after the second house may take before it is finished for them (s). */
@@ -429,12 +428,13 @@ export class SpringLife {
       if (reached && generation === this.generation) this.farmer.emote("bow");
     });
     const residents = this.residents.map(async (person, index) => {
-      const bench = dry && (this.stroll + index) % 2 === 1 ? spots.benches[index] : undefined;
-      // A bench is walked up to from the front, then sat on at its real seat height (§15).
-      const destination = bench ? { ...benchFront(bench), look: bench.look } : dry ? spots.riverbank[index] : spots.shelter[index];
+      // 2026-12-15 second pass: no grove benches. In fine weather they alternate between the water's edge and a
+      // stand under the blossoms (the shelter spots); in rain they keep under the trees. Nobody sits on air.
+      const underTrees = !dry || (this.stroll + index) % 2 === 1;
+      const destination = (underTrees ? spots.shelter[index] : undefined) ?? spots.riverbank[index];
       if (!destination) return;
       person.setBase("idle");
-      if (await walkTo(person, destination) && bench && generation === this.generation) sit(person, bench, BENCH_SEAT_Y);
+      await walkTo(person, destination);
     });
     void Promise.all([farmer, ...residents]).finally(() => {
       if (generation === this.generation) this.walking = false;

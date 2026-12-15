@@ -80,12 +80,12 @@ export function leadIn(nav: NavMap, spot: XZ, from: XZ, radius: number, taken: X
  * Places people at their lead-ins (call only at a camera cut) and walks them in, each a little behind the one
  * before so they do not move as one. Resolves when all have arrived or stopped.
  */
-export function directedArrival(nav: NavMap, people: Character[], seats: Seat[], from: XZ, seconds = 4.5) {
+export function directedArrival(nav: NavMap, people: Character[], seats: Seat[], from: XZ, seconds = 4.5, lead = 2.4) {
   const taken: XZ[] = [...seats];
   const starts = people.map((person, index) => {
     const seat = seats[index];
     if (!seat) return null;
-    const start = leadIn(nav, seat, from, person.radius, taken.filter((p) => p !== seat), 2.4 + index * 0.45);
+    const start = leadIn(nav, seat, from, person.radius, taken.filter((p) => p !== seat), lead + index * 0.45);
     taken.push(start);
     person.root.visible = true;
     moveTo(person, { ...seat, x: start.x, z: start.z });

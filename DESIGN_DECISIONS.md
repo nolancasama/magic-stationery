@@ -2775,3 +2775,59 @@ changes, additions and rejections:
   merged (rails in the deck mesh, benches one mesh, vehicles one each).
 - **Acceptance:** GPU (GTX 1080) evidence via `spring-shots` presets landscape/crossing/finale/complete and
   `petshop-shots` (which now shoots the grey shop mid-game), judged from frames; Tier 1 e2e.
+
+## 2026-12-15 — Plan review: spring cinematic, arrival and environmental refinements (second pass)
+
+User plan (6 sections). Claude implemented it directly (each item a small, judgement-heavy edit in code already in
+context; a brief would have cost more than the change). Accepted with these changes:
+
+- **§1 River shot restored as one continuous fill.** Cause of the missing shot: the 12-14 rush camera stood ~3 m
+  *downstream* of Haru and the child, and the 12-15 story cut away when the front was still 7 m short of *them*,
+  i.e. ~10 m short of the camera, so the water never reached the lens. Now `riverShots()` puts the low rush
+  camera ~9 m *upstream* of the two (`rushAt`, at least 2 m inside the land) and shot 1 holds until the front
+  reaches it (dry trench → water rushing at the lens); the cut then finds the same front about a second short of
+  the two, who face upstream (`upstream`), Haru pointing, and turn and cheer as it passes them. One `buildRiver`
+  call for both shots; nothing restarts. Fill beats come from distances at set speeds (`riverFillKeys`: ~9.5 m/s
+  down the trench, ~7 m/s past the two, ~13 m/s downstream; the default river fills in 7.3 s instead of 8.6 s and
+  the 3.75 m/s crawl past the two is gone). Foam, spray, turbulence and the bounded rush sound are unchanged.
+- **§2 Drawing corridor to the screen edges.** Only the guide/clip polygon runs on (`RUN_OUT`: 14 m north up the
+  valley floor, 18 m east); the fit's stations still span `ACTIVE`, so every saved river is unchanged, and paint
+  in the run-out is ignored by the fit (`project().beyond`) because the built river already continues along the
+  spine there. North it stops ≥4 m short of `RIVER_SOURCE_Z`, so no trench and no paint on the hill. The fitted
+  preview already draws the whole built river, so guide, clip, preview and river agree. Rejected: widening
+  `ACTIVE` (it would re-map every saved river's stations).
+- **§3 Bus arrival.** The residents step off and wait on the pavement; the bus closes up and drives off; a new
+  `SpringBusDirector.cleared` fires once the bus body's rear is past the westmost waiting resident (or when it
+  has gone) and only then do they cross the road and head up the meadow (3.2 s, the camera turning from the
+  doorway shot). The story waits until the bus has finished leaving and been removed before the cut to the
+  riverside, where they start 5.2 m out and walk up to their places (bounded 6 s). The child is still never moved
+  unless the bus itself would hit them. Evidence harness: `preset=crossing` now samples every rendered frame for
+  a resident inside the bus body once out of the door; on the old code it reported 165 frames, up to 0.73 m deep.
+- **§4 No grove benches.** Mesh, nav capsules, `SpringSpots.benches`, the finale's "bench" activity and the
+  residents' bench strolls are gone; in fine weather they alternate between the water's edge and a stand under the
+  blossoms (the shelter spots), in rain they keep under the trees. Planting the grove no longer rebuilds the nav
+  map (nothing solid is added).
+- **§5 "Let's have a picnic!" once.** It was said three times: Ren by the sakura (the proposal), Emi after the
+  food, and Emi again as the picnic began (the back-to-back pair the user heard). Kept: Ren by the sakura, where
+  the picnic is proposed and the strawberries and food then prepare it. Ren's optional pre-picnic chat line is now
+  "I like picnics!". Unit test: the picnic sequence never says it.
+
+## 2026-12-15 — Plan review: Pet Shop interior, Mrs. Neko's behaviour and one cat
+
+User plan (12 sections), routed (Codex, two parallel slices then a third). Frozen by Claude before dispatch:
+
+- **Access vs. activities.** `petShopOpen` = access, true for every save (the door works from a fresh game);
+  `petActivitiesOpen` = `postGameOpen` (main story + sports festival). The missing-cat condition is gone. The
+  exterior stays grey (the `catHouse` restore) until `petActivitiesOpen`, matching the still-grey town; it is
+  never a second building.
+- **No missing-cat quest.** The outdoor quest, Mrs. Neko's street station and star, its dialogue ("What does it look
+  like?"; the proposed "What color is it?" is not added) and the legacy `RoofCat` are removed. Mrs. Neko lives
+  inside, behind the counter.
+- **One cat.** The Pet Shop cat is the only cat. Migration at load: a legacy `postgame.cat.art` with no Pet Shop cat
+  becomes `pets.cat = { art, released: postgame.cat.restored }` (a legacy cat was already out on the roof); when
+  both exist the Pet Shop cat wins. `postgame.cat` stays in the save type, read-only, for old saves.
+- **Building.** Storefront window displays come from one shared definition used outside and inside; cat cage beside
+  the snake; the interior exports a layout contract (counter, cage fronts, window spots, entrance) for the
+  behaviour slice.
+- **Mrs. Neko's panic** is derived from the saved release count (no stored animation state), with escape reactions
+  as non-blocking exclamations (never compulsory dialogue), and pauses while the child talks to her.

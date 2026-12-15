@@ -67,12 +67,13 @@ async function river(ctx: StoryContext) {
   await ctx.scene(async (camera) => {
     let building: Promise<void> | null = null;
     if (!world.riverBuilt) {
-      // Shot 1: low over the child's own trench, looking upstream as the water rushes down it.
+      // Shot 1: low over the child's own empty trench, looking upstream as the water rushes down it at the lens.
       building = world.buildRiver(riverArt, riverParams, true);
       const shots = world.riverShots();
       camera.set(shots?.rush ?? world.views.river, true);
-      // 2026-12-15: cut while the water is still coming, a few metres before it reaches the two on the bank.
-      if (shots) await Promise.race([building, frontReaches(world, shots.at - 7, 8)]);
+      // 2026-12-15 second pass: hold until the front reaches the camera (it stands upstream of the two), then cut
+      // to them as the same front comes on: one fill, never restarted between the shots.
+      if (shots) await Promise.race([building, frontReaches(world, shots.rushAt, 9)]);
       else await building;
     }
     await celebrateRiver(ctx, camera);
@@ -100,21 +101,28 @@ function frontReaches(world: StoryContext["town"]["spring"], s: number, limit: n
 async function celebrateRiver(ctx: StoryContext, camera: SceneCamera) {
   const world = ctx.town.spring, haru = ctx.resident(FARMER), player = ctx.g.player;
   const shots = world.riverShots();
+  // Still filling: the two watch it come down from upstream, then turn with it as it reaches them.
+  const coming = !!shots && world.riverFront != null && world.riverFront < shots.at - 1;
   if (shots) {
+    const look = coming ? shots.upstream : null;
     haru.stop();
     haru.standUp();
     haru.root.visible = true;
     haru.place(shots.haru.x, shots.haru.z);
-    haru.faceTo(shots.haru.look.x, shots.haru.look.z);
+    haru.faceTo(look?.x ?? shots.haru.look.x, look?.z ?? shots.haru.look.z);
     player.stop();
     player.drive.set(0, 0);
     player.place(shots.player.x, shots.player.z);
-    player.faceTo(shots.player.look.x, shots.player.look.z);
+    player.faceTo(look?.x ?? shots.player.look.x, look?.z ?? shots.player.look.z);
     camera.set(shots.admire, true);
   } else camera.set(world.views.river, true);
-  await wait(0.5); // timed-mechanic: the cut reads before the cheer
-  // The two react as the rushing front comes past them (immediately when the river was already full).
-  if (shots && world.riverFront != null) await frontReaches(world, shots.at - 1, 4);
+  if (shots && coming) {
+    haru.emote("point", 1.2);
+    // The cheer lands as the rushing front comes past them (about a second after the cut).
+    await frontReaches(world, shots.at - 1, 3);
+    haru.faceTo(shots.haru.look.x, shots.haru.look.z);
+    player.faceTo(shots.player.look.x, shots.player.look.z);
+  } else await wait(0.5); // timed-mechanic: the cut reads before the cheer
   haru.emote("cheer", 1.8);
   player.emote("jump", 1.4);
   await ctx.say(farmer, "A river!", "かわだ！");
@@ -317,12 +325,18 @@ function updateBridgeStage(ctx: StoryContext) {
   })().finally(() => bridgeHandling.delete(ctx));
 }
 
-/** Seconds the residents are seen walking off from the bus before the cut to the riverside (§4: 2–3 s). */
-export const SET_OFF_SECONDS = 2.6;
+/**
+ * Seconds the residents are seen crossing the road and heading up the meadow before the cut to the riverside
+ * (§4: 2–3 s; 3.2 s since 2026-12-15 second pass so the crossing itself is seen, the bus already gone).
+ */
+export const SET_OFF_SECONDS = 3.2;
+/** How far from their riverside places the cut finds them, so the shot shows them walking up to the water. */
+export const RIVER_APPROACH = 5.2;
 
 /**
  * The residents leave the bus stop for the river on their own routes (bounded) while the camera stays where it is
  * and only turns to keep them in frame; the child is not moved. The riverside cut that follows places them.
+ * Called only once the departing bus has cleared the road in front of them (`SpringBusDirector.cleared`).
  */
 async function setOff(people: Character[], riverbank: Seat[], camera: SceneCamera, from: View | null) {
   const look = new Vector3();
@@ -362,8 +376,10 @@ export function residentArrival(ctx: StoryContext, life: SpringLife, camera?: Sc
 /**
  * Three shots instead of a walk across town (2026-12-13, DESIGN_DECISIONS "Plan review: spring arrival cinematic
  * and post-housing progression fix"): (1) the wide shot of the bus driving in from the right and stopping; (2) a
- * cut to the doorway, Emi and Ren stepping off and a short hold on them; (3) a cut to the riverside from the north,
- * the two already a few steps from the water, while the bus pulls away behind them. After their lines, one more
+ * cut to the doorway, Emi and Ren stepping off to the pavement; the bus closes up and drives away, and once it has
+ * cleared the road they cross it and head up the meadow, the camera turning to follow (2026-12-15 second pass:
+ * before, they set off while the bus was still parked and walked through it); (3) when the bus has gone, a cut to
+ * the riverside from the north, the two a few metres out, walking up to the water. After their lines, one more
  * cut to the plots instead of the long walk there. People are only placed at cuts; every walk is bounded.
  */
 async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCamera) {
@@ -378,23 +394,24 @@ async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCam
   // They come up the meadow from the road (south), towards the camera.
   const toRiver = () => {
     camera.set(riversideView(riverbank, spots.groveTrees), true);
-    return directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 4);
+    return directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 6, RIVER_APPROACH);
   };
   let walks: Promise<unknown> | null = null;
   if (!done("arrivalBus")) {
     await settle(world.views.panorama);
     let doorView: View | null = null;
+    let crossing: Promise<void> | null = null;
     await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals, {
       // 2026-12-15 §4: the child is never moved for the shot; the camera frames the doorway on its own.
       stopped: (door, heading) => camera.set(doorView = doorwayView(door, heading), true),
-      unloaded: async () => {
-        await wait(0.6); // timed-mechanic: a beat on the new residents beside the bus
-        // They set off towards the river and the bridge, the camera turning to follow them for a few steps.
-        await setOff(life.residents, riverbank, camera, doorView);
-        walks = toRiver();
-        await wait(0.5); // timed-mechanic: the riverside reads before the bus moves
-      }
+      // 2026-12-15 second pass: they wait on the pavement while the bus closes up and pulls away (setting off
+      // while it was still parked walked them through it)...
+      unloaded: () => wait(0.6), // timed-mechanic: a beat on the new residents beside the bus
+      // ...and cross the road the moment it is clear, the camera turning to follow them up the meadow.
+      cleared: () => { crossing = setOff(life.residents, riverbank, camera, doorView); }
     });
+    // The bus has finished leaving and is out of the scene before the cut, so it is never behind them at the river.
+    await crossing;
     checkpoint(ctx, { arrivalBus: true });
   }
   if (springStage(ctx.progress) !== "arrivals") return;
@@ -593,7 +610,7 @@ export async function picnic(ctx: StoryContext, life: SpringLife) {
   await ctx.scene(async (camera) => {
     await life.arriveForPicnic(camera);
     life.sitForPicnic();
-    await ctx.say(emi, "Let's have a picnic!", "ピクニックを しよう！");
+    // The picnic was proposed once, by the sakura (Ren); it is not proposed again here (2026-12-15 second pass).
     await ctx.say(ren, "Look at the cherry blossoms!", "さくらを みて！");
     life.picnicPeople.forEach((person) => person.emote("nod", 1.1));
     await ctx.say(farmer, "I like strawberries!", "いちごが すきだよ！");

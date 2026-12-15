@@ -1,5 +1,27 @@
 # Current State
 
+## Spring cinematic, arrival and environment second pass — 2026-12-15 (main)
+User plan (6 sections; DESIGN_DECISIONS "Plan review: spring cinematic, arrival and environmental refinements (second
+pass)"). Claude built it directly. Four Seasons is still debug-only.
+- **River fill:** `riverShots()` has `rushAt` (low camera ~9 m upstream of the two) and `upstream`; shot 1 holds until
+  the front reaches the camera, the cut finds the same front ~1.2 s short of Haru and the child (facing upstream,
+  Haru pointing), they turn and cheer as it passes. `riverFillKeys` (water.ts) times the fill from distances (7.3 s
+  for the default river, was 8.6 s).
+- **Corridor:** `RUN_OUT` in river.ts extends only the guide/clip past the view's top and right edges; the fit's
+  stations (saved rivers) are unchanged and run-out paint is ignored by the fit.
+- **Arrival:** `SpringBusDirector.cleared` (seasons.ts); residents wait on the pavement, cross once the bus has
+  passed, the riverside cut comes after the bus has gone and they walk the last 5.2 m (`RIVER_APPROACH`).
+- **Grove:** benches removed (mesh, nav, spots, finale bench activity, bench strolls → water's edge / under trees).
+- **Dialogue:** "Let's have a picnic!" only by the sakura (Ren).
+- **Evidence (local `.ai/shots-1215b/`):** `landscape/` (corridor, rush and admire frames every 0.25 s at speed 1,
+  `report-river-fill.json`), `crossing/` (arrival every 0.35 s, `report-crossing.json`), `old-crossing/` (the same
+  harness on the old code: noBusClip false, 165 frames, 0.73 m), contact sheets `sheet-*.png`. Script:
+  `spring-shots.mjs` takes `speed=` (default 3); `preset=crossing` checks noBusClip / busGoneAtRiver / playerKept.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 144 files / 1411; frames judged (0 page errors);
+  crossing checks all true on the new code.
+- **Not verified:** Chromebook frame cost (unchanged systems; the grove now has one draw call fewer); the rush sound
+  by ear.
+
 ## Pet Shop visibility and spring refinements — 2026-12-15 (main)
 User plan (17 sections; DESIGN_DECISIONS "Plan review: Pet Shop visibility and spring refinements"). Claude built it
 directly (user: no router). Four Seasons is still debug-only; the Pet Shop change is visible to everyone.
@@ -13,7 +35,7 @@ directly (user: no router). Four Seasons is still debug-only; the Pet Shop chang
 - **Story/town:** bus arrival without moving the child + 2.6 s set-off walk; riverside cut avoids sakura crowns
   (`riversideView(seats, groveTrees)`); top-hinged windows, car/bicycle, "Completed!" banner; door swing sector blocks
   only the child (second-house obstruction); "Change my house" only at home; season quiz; spring chat; quick
-  "Thank you."; hand-to-mouth food; one larger blanket; seated rain, no umbrellas; smooth sun pulse; grove benches.
+  "Thank you."; hand-to-mouth food; one larger blanket; seated rain, no umbrellas; smooth sun pulse; grove benches (removed again in the second pass above).
 - **Evidence (local `.ai/shots-1215/`: landscape2, crossing, finale, complete; `.ai/pg-shots/petshop/` incl.
   `00-row-mid-game`):** river rush/admire/settled/source, railings (built + crossing), arrival cut, rain picnic, benches,
   vehicles, Pet Shop mid-game/closed/open/roof cat — all judged, 0 page errors.

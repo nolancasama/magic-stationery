@@ -61,6 +61,8 @@ describe("spring food, picnic and game form one activity", () => {
     expect(f.stages).toEqual(["picnic", "minigame", "finale"]);
     expect(f.ctx.g.objective).toHaveBeenCalledExactlyOnceWith(null);
     expect(f.lines).toContain("Do you like cherry blossoms?");
+    // 2026-12-15 second pass: proposed once by the sakura, never again after the food or at the blanket.
+    expect(f.lines).not.toContain("Let's have a picnic!");
     expect(f.ctx.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ options: ["likeYes"] }));
     expect(f.events).toEqual(["arrive", "seat", "stand", "seat"]);
     expect(f.progress.data).toMatchObject({ foodLabel: "apple", best: 8, lastScore: 5, minigameCompleted: true });

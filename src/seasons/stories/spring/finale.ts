@@ -9,8 +9,7 @@ import { REN, type SpringLife } from "./life.ts";
 import { checkpoint } from "./progress.ts";
 import { BlendedTimeOfDay } from "../../gen/timeOfDay.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
-import { BENCH_SEAT_Y, benchFront } from "../../spring/grove.ts";
-import { reachableSpot, sit, walkTo } from "./world.ts";
+import { reachableSpot, walkTo } from "./world.ts";
 
 const child = `guest:${REN}` as const;
 const gestures: Pose[] = ["laugh", "nod", "point", "cheer", "talk", "wave"];
@@ -149,7 +148,8 @@ function nightAt(clock: number) {
   return nightLook.at(clock).night;
 }
 
-type ActivityKind = "home" | "farm" | "field" | "river" | "bridge" | "bench" | "picnic" | "play" | "stop" | "talk";
+// 2026-12-15 second pass: no "bench" (the grove has none; a natural hanami meadow).
+type ActivityKind = "home" | "farm" | "field" | "river" | "bridge" | "picnic" | "play" | "stop" | "talk";
 interface ActivitySpot { x: number; z: number; look: XZ; kind: ActivityKind }
 
 /** Where the town's life happens: every spot is checked against the walkable map (no river, walls or trees). */
@@ -163,11 +163,6 @@ export function activitySpots(ctx: StoryContext, radius: number): ActivitySpot[]
   spots.harvest.forEach((spot) => add(spot, "farm"));
   add(spots.farmField, "field");
   spots.riverbank.forEach((spot) => add(spot, "river"));
-  // A bench's seat spot is inside its own nav footprint (§15): check the ground in front of it instead.
-  spots.benches.forEach((spot) => {
-    const front = benchFront(spot);
-    if (!nav.collides(front.x, front.z, radius)) out.push({ x: spot.x, z: spot.z, look: spot.look, kind: "bench" });
-  });
   spots.picnic.forEach((spot) => add(spot, "picnic"));
   spots.picnicPlay.forEach((spot) => add(spot, "play"));
   spots.arrivals.forEach((spot) => add(spot, "stop"));
@@ -183,11 +178,11 @@ export function activitySpots(ctx: StoryContext, radius: number): ActivitySpot[]
 /** What each person tends to do: Haru farms; the residents keep near home and the river. */
 const WEIGHTS: Readonly<Record<"farmer" | "resident", Partial<Record<ActivityKind, number>>>> = {
   farmer: { farm: 6, field: 3, bridge: 2, river: 1, picnic: 1, stop: 1, talk: 1 },
-  resident: { home: 3, river: 3, bridge: 2, bench: 2, picnic: 2, play: 2, talk: 2, stop: 1, farm: 1 }
+  resident: { home: 3, river: 3, bridge: 2, picnic: 2, play: 2, talk: 2, stop: 1, farm: 1 }
 };
 const POSES: Readonly<Record<ActivityKind, readonly Pose[]>> = {
   home: ["wave", "idle", "nod"], farm: ["bow", "bow", "give"], field: ["point", "think"], river: ["point", "wave", "laugh"],
-  bridge: ["walk"], bench: ["sit"], picnic: ["sit"], play: ["jump", "cheer", "laugh"], stop: ["wave", "idle"],
+  bridge: ["walk"], picnic: ["sit"], play: ["jump", "cheer", "laugh"], stop: ["wave", "idle"],
   talk: ["talk", "laugh", "nod"]
 };
 
@@ -211,7 +206,7 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
     return { person, farmer, homes, indoors: !!lot?.home, next: 0.15 + index * 0.17, at: null as ActivitySpot | null,
       slide: { x: 0, z: 0 } };
   });
-  const free = (x: number, z: number, self: typeof actors[number], seat = false) => (seat || !nav.collides(x, z, self.person.radius))
+  const free = (x: number, z: number, self: typeof actors[number]) => !nav.collides(x, z, self.person.radius)
     && actors.every((other) => other === self || !other.person.root.visible
       || Math.hypot(other.person.position.x - x, other.person.position.z - z) > 1.0);
 
@@ -250,13 +245,11 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
       let pick = random() * total, chosen = choices[0];
       for (const choice of choices) { pick -= choice.weight; if (pick <= 0) { chosen = choice; break; } }
       const spot = chosen.spot;
-      const seated = spot.kind === "bench" || spot.kind === "picnic";
+      const seated = spot.kind === "picnic";
       // A little variety around open spots, never into anything solid.
       const jitter = seated || spot.kind === "bridge" ? 0 : 0.35;
       const x = spot.x + (random() - 0.5) * 2 * jitter, z = spot.z + (random() - 0.5) * 2 * jitter;
-      // A bench seat lies inside the bench's own footprint; activitySpots checked the ground in front of it.
-      const bench = spot.kind === "bench";
-      const at = free(x, z, actor, bench) ? { x, z } : free(spot.x, spot.z, actor, bench) ? spot : null;
+      const at = free(x, z, actor) ? { x, z } : free(spot.x, spot.z, actor) ? spot : null;
       if (!at) {
         total -= chosen.weight;
         choices.splice(choices.indexOf(chosen), 1);
@@ -267,7 +260,6 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
       const poses = POSES[spot.kind];
       const pose = poses[Math.floor(random() * poses.length)];
       if (spot.kind === "picnic") person.sitAt(at.x, at.z, spot.look.x, spot.look.z, PICNIC_BLANKET_TOP_Y, "ground");
-      else if (spot.kind === "bench") sit(person, spot, BENCH_SEAT_Y);
       else {
         person.place(at.x, at.z, Math.atan2(spot.look.x - at.x, spot.look.z - at.z));
         if (pose === "walk") {

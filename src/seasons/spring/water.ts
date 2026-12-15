@@ -80,6 +80,29 @@ export function riverMaterial(time: { value: number }, fill: { value: number }, 
  * The creation front's arc length over time through (seconds, s) keys: a monotone cubic (Fritsch–Carlson), so the
  * water never runs back and its speed changes smoothly where the keys slow it for the admire shot.
  */
+/**
+ * (seconds, s) keys for the creation fill (2026-12-15 second pass, DESIGN_DECISIONS "Plan review: spring cinematic,
+ * arrival and environmental refinements"): from the source down the empty trench to the low rush camera at
+ * `rushAt` (shot 1 holds until it gets there), on past Haru and the child at `at` (shot 2), then downstream to
+ * `end`. Durations follow the distances at set speeds, bounded, so every river fills at the same brisk pace
+ * (the 12-14 fill slowed to 3.75 m/s past the two and took 8.6 s).
+ */
+export function riverFillKeys(start: number, rushAt: number, at: number, end: number): [number, number][] {
+  const span = (from: number, to: number, speed: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.abs(to - from) / speed));
+  const keys: [number, number][] = [[0, start]];
+  const push = (s: number, seconds: number) => {
+    const [t, last] = keys[keys.length - 1];
+    keys.push([t + seconds, Math.max(s, last + 0.5)]);
+  };
+  push(rushAt - 4, span(start, rushAt - 4, 9.5, 1.8, 3.2));
+  // The last metres at the low camera: the water rushes at the lens.
+  push(rushAt + 1.5, 0.6);
+  push(at + 1.5, span(rushAt + 1.5, at + 1.5, 7, 0.9, 1.8));
+  push(end, span(at + 1.5, end, 13, 1.6, 3.2));
+  return keys;
+}
+
 export function riverFrontCurve(keys: readonly (readonly [number, number])[]) {
   const n = keys.length, slope: number[] = [], tangent: number[] = new Array(n).fill(0);
   for (let i = 0; i + 1 < n; i++) slope.push((keys[i + 1][1] - keys[i][1]) / Math.max(1e-6, keys[i + 1][0] - keys[i][0]));

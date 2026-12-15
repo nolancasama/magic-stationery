@@ -16,7 +16,7 @@ import type { Character } from "../../world/characters.ts";
 import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, RiverShots, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
 import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
-import { benchCapsule, grovePlan, SakuraGrove } from "./grove.ts";
+import { grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
 import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
@@ -24,7 +24,7 @@ import { StrawberryBasket } from "./basket.ts";
 import { BridgeDeck, DECK_Y } from "./deck.ts";
 import { createBridgeSupport, type BridgeSupport } from "./support.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
-import { riverFrontCurve, RiverView } from "./water.ts";
+import { riverFillKeys, riverFrontCurve, RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
@@ -140,15 +140,16 @@ export class SpringScenery implements SpringWorld {
         sound.level(0.05 + 0.1 * k);
       });
       const end = (shape.points.find((p) => p.x > L.LAND.maxX + 8)?.s ?? shape.length) + 4;
-      const land = shape.points.find((p) => p.z > L.LAND.minZ)?.s ?? start + 20;
-      const at = this.riverShots()?.at ?? shape.points.find((p) => p.z > -12)?.s ?? (land + end) / 2;
-      const keys: [number, number][] = [[0, start], [1.6, land], [3.2, at - 7], [6.4, at + 5], [8.6, end]];
-      for (let i = 1; i < keys.length; i++) keys[i][1] = Math.max(keys[i][1], keys[i - 1][1] + 0.5);
+      const shots = this.riverShots();
+      const at = shots?.at ?? shape.points.find((p) => p.z > -12)?.s ?? (start + end) / 2;
+      const rushAt = shots?.rushAt ?? at - 9;
+      const keys = riverFillKeys(start, rushAt, at, end);
       const front = riverFrontCurve(keys);
+      const total = keys[keys.length - 1][0];
       this.filling = true;
       view.rush.value = 1;
-      await animate(8.6, (k, dt) => {
-        const s = front(k * 8.6);
+      await animate(total, (k, dt) => {
+        const s = front(k * total);
         view.fill.value = s;
         view.spray(dt, s, 1);
         sound.level(0.18 + 0.82 * Math.max(loudness(s), 0.5));
@@ -467,8 +468,7 @@ export class SpringScenery implements SpringWorld {
       this.picnic = new Picnic(this.grove.plan.blankets, this.host.assets);
       this.host.root.add(this.picnic.root);
       this.picnic.set(this.picnicItems);
-      // The grove's benches are solid (§15).
-      this.host.rebuildNav();
+      // 2026-12-15 second pass: no benches (a natural hanami meadow), so planting adds nothing solid to the nav map.
     }
     this.groveArt = art;
     this.grove.setArt(art, this.season);
@@ -597,8 +597,7 @@ export class SpringScenery implements SpringWorld {
         openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.12 });
       }
     }
-    const benches = this.grove?.plan.benches.map(benchCapsule) ?? [];
-    return { capsules: [...capsules, ...benches, ...this.host.lots.wallCapsules()], openings,
+    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings,
       ...(verified ? {
         // Open all supported ink connected to the crossing; holes and isolated ink remain closed.
         openingAt: (x: number, z: number) => this.support!.reachableAt(x, z),
@@ -631,7 +630,6 @@ export class SpringScenery implements SpringWorld {
       riverbank: plan.riverbank,
       picnic: plan.picnic,
       shelter: plan.shelter,
-      benches: plan.benches,
       groveTrees: plan.trees,
       // Play spots around the one blanket, clear of the cloth and the seated feet (§12).
       picnicPlay: plan.blankets.flatMap((b) => ([[2.3, 0.9], [-2.3, 0.8], [2.0, -0.9]] as const).map((p) => onBlanket(b, p))),
@@ -646,9 +644,8 @@ export class SpringScenery implements SpringWorld {
     const leg = shape.points.filter((p) => Math.abs(p.tz) > 0.6 && p.z > -24 && p.z < -5);
     if (!leg.length) return null;
     const near = (z: number) => leg.reduce((best, p) => Math.abs(p.z - z) < Math.abs(best.z - z) ? p : best, leg[0]);
-    // (1) Low over the water a little downstream of the farm's middle, looking up the trench towards the hills.
-    const c = near(-9.5), up = shape.at(c.s - 11);
-    const rush: View = { pos: v(c.x + c.tx * 1.5 + c.nx * 0.35, 0.75, c.z + c.tz * 1.5 + c.nz * 0.35), look: v(up.x, -0.1, up.z) };
+    // The first ground the water crosses on the land (the trench north of it is the valley floor, off the map).
+    const land = shape.points.find((p) => p.z > L.LAND.minZ)?.s ?? leg[0].s;
     // (2) The two on the community bank facing the farm across the water; the camera behind Haru's shoulder.
     const nav = this.host.nav();
     for (const z of [-12.5, -11.5, -13.5, -10.5, -14.5, -9.5]) {
@@ -658,8 +655,17 @@ export class SpringScenery implements SpringWorld {
       const player = { x: base.x + q.tx * 0.55, z: base.z + q.tz * 0.55 };
       if (nav.collides(haru.x, haru.z, 0.35) || nav.collides(player.x, player.z, 0.35)) continue;
       const across = (p: XZ) => ({ x: p.x - q.nx * 6, z: p.z - q.nz * 6 });
+      // (1) 2026-12-15 second pass: low over the empty trench ~9 m UPSTREAM of the two, looking up it towards the
+      // hills. Shot 1 holds until the front reaches this camera; the cut then finds the same front a second short
+      // of the two, so both shots are one continuous fill (the 12-14 rush camera stood downstream of them, so the
+      // story had to cut away while the water was still far off).
+      const rushAt = Math.max(land + 2, q.s - 9);
+      const c = shape.at(rushAt), up = shape.at(rushAt - 12), ahead = shape.at(q.s - 6);
+      const rush: View = { pos: v(c.x + c.tx * 1.5 + c.nx * 0.35, 0.75, c.z + c.tz * 1.5 + c.nz * 0.35), look: v(up.x, -0.1, up.z) };
       return {
         rush,
+        rushAt,
+        upstream: { x: ahead.x + q.nx * edge, z: ahead.z + q.nz * edge },
         at: q.s,
         admire: {
           // Far enough back for both whole figures (judged from frames, 2026-12-14); Haru's shoulder nearest.

@@ -149,7 +149,7 @@ try {
       sessionStorage.setItem("spring-shots-seeded", "1");
     }
   }, { save, expansion });
-  await page.goto(`${base}?e2e=1&debug=1&go=1&speed=3`);
+  await page.goto(`${base}?e2e=1&debug=1&go=1&speed=${options.speed ?? 3}`);
   await page.locator("[data-test=seasons-toggle]").click();
   await page.waitForFunction(() => !!window.__ms?.game.seasons);
   await page.locator("[data-test=seasons-go]").click();
@@ -403,59 +403,62 @@ async function playLandscape(page, renderer, errors) {
   await page.waitForTimeout(300);
   await shot("3-river-preview");
   await page.locator("[data-test=landscape-ok]").click();
-  // The creation cinematic's two shots (2026-12-14 fs10): the rush camera over the real fill, then the admire pose.
+  // The creation cinematic's two shots (2026-12-15 second pass): the low rush camera stands upstream of the two and
+  // holds until the front reaches it; the cut finds the same front about a second short of Haru and the child.
   const river = await page.evaluate(async () => {
     const result = await window.__riverResult;
     const { game } = window.__ms, world = game.seasons.town.spring;
     window.__building = world.buildRiver(result.art, result.params, true);
     const shots = world.riverShots();
     if (shots) { game.seasons.debugView(shots.rush.pos.toArray(), shots.rush.look.toArray()); game.focus(shots.rush, true); }
-    return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length, shots: !!shots };
+    return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length,
+      shots: shots ? { rushAt: shots.rushAt, at: shots.at } : null };
   });
   console.log("river", JSON.stringify(river));
-  // 2026-12-15: carve 1.4 s, then the rushing fill (8.6 s) slows past the two; the story cuts to the admire shot
-  // when the front is 7 m short of them, so the water is seen still arriving, then it settles (3 s).
   const started = Date.now();
   const front = () => page.evaluate(() => {
-    const w = window.__ms.game.seasons.town.spring;
-    return { front: w.riverFront, at: w.riverShots()?.at ?? null };
+    const w = window.__ms.game.seasons.town.spring, shots = w.riverShots();
+    return { front: w.riverFront, at: shots?.at ?? null, rushAt: shots?.rushAt ?? null };
   });
-  for (const at of [0.8, 1.8, 2.6, 3.4, 4.2]) {
-    await page.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - started)));
+  const timeline = [];
+  for (let k = 0; k < 40; k++) {
     const f = await front();
-    if (f.front !== null && f.at !== null && f.front >= f.at - 7) break;
-    await shot(`4-rush-${at}s`);
-  }
-  for (let k = 0; k < 60; k++) {
-    const f = await front();
-    if (f.front === null || f.at === null || f.front >= f.at - 7) break;
-    await page.waitForTimeout(100);
+    timeline.push({ t: (Date.now() - started) / 1000, shot: "rush", front: f.front });
+    if (f.front !== null && f.rushAt !== null && f.front >= f.rushAt) break;
+    await shot(`4-rush-${String(k).padStart(2, "0")}`);
+    await page.waitForTimeout(250);
   }
   const cut = await page.evaluate(() => {
     const { game } = window.__ms, w = game.seasons.town.spring, shots = w.riverShots();
     if (!shots) return null;
     const haru = game.seasons.stories.resident("spring-farmer"), player = game.player;
     for (const [who, spot] of [[haru, shots.haru], [player, shots.player]]) {
-      who.stop(); who.root.visible = true; who.place(spot.x, spot.z); who.faceTo(spot.look.x, spot.look.z);
+      who.stop(); who.root.visible = true; who.place(spot.x, spot.z); who.faceTo(shots.upstream.x, shots.upstream.z);
     }
+    haru.emote("point", 1.2);
     game.seasons.debugView(shots.admire.pos.toArray(), shots.admire.look.toArray()); game.focus(shots.admire, true);
-    return { front: w.riverFront, at: shots.at };
+    return { front: w.riverFront, at: shots.at, rushAt: shots.rushAt };
   });
-  console.log("admire cut", JSON.stringify(cut), "after", ((Date.now() - started) / 1000).toFixed(1), "s");
   const cutAt = Date.now();
-  let cheered = false;
-  for (const at of [0.3, 1.0, 1.7, 2.4, 3.2, 4.2, 5.4]) {
-    await page.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - cutAt)));
+  console.log("admire cut", JSON.stringify(cut), "after", ((cutAt - started) / 1000).toFixed(2), "s");
+  let cheered = null;
+  for (let k = 0; k < 24; k++) {
     const f = await front();
+    timeline.push({ t: (Date.now() - started) / 1000, shot: "admire", front: f.front });
     if (!cheered && (f.front === null || f.front >= f.at - 1)) {
-      cheered = true;
+      cheered = (Date.now() - cutAt) / 1000;
       await page.evaluate(() => {
-        const { game } = window.__ms;
-        game.seasons.stories.resident("spring-farmer").emote("cheer", 3); game.player.emote("jump", 3);
+        const { game } = window.__ms, w = game.seasons.town.spring, shots = w.riverShots();
+        const haru = game.seasons.stories.resident("spring-farmer");
+        haru.faceTo(shots.haru.look.x, shots.haru.look.z); game.player.faceTo(shots.player.look.x, shots.player.look.z);
+        haru.emote("cheer", 3); game.player.emote("jump", 3);
       });
     }
-    await shot(`4-admire-${at}s`);
+    await shot(`4-admire-${String(k).padStart(2, "0")}`);
+    await page.waitForTimeout(250);
   }
+  console.log("cheer after cut", cheered, "s");
+  await writeFile(join(out, "report-river-fill.json"), JSON.stringify({ river, cut, cutAfter: (cutAt - started) / 1000, cheered, timeline }, null, 1));
   await page.evaluate(() => window.__building);
   await page.waitForTimeout(300);
   await shot("4-admire-settled");
@@ -666,9 +669,46 @@ async function playCrossing(page, renderer, errors) {
     return { stage: spring?.stage, data: spring?.data ?? null, activity: st.activity, camera: st.camera, unloads: seasons.__unloads,
       phase: seasons.town.spring.bridgeTest?.phase, people, lots, signs: !!seasons.town.scene.getObjectByName("seasons-sale-sign") || null,
       next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
+      bus: seasons.town.scene.getObjectsByProperty("name", "drawn-bus").some((b) => b.visible && b.parent),
+      player: { x: +window.__ms.game.player.position.x.toFixed(2), z: +window.__ms.game.player.position.z.toFixed(2) },
       line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null };
   });
   await instrument();
+  // 2026-12-15 second pass: every frame, is a visible resident inside the arrival bus's body (x/z box of the
+  // "bus-body" mesh)? And which residents are moving while the bus still stands at the stop?
+  await page.evaluate(() => {
+    const seasons = window.__ms.game.seasons, clip = window.__busClip = { frames: 0, inside: 0, maxDepth: 0, busFrames: 0, events: [] };
+    const people = ["house-lot-1", "house-lot-2"].map((id) => seasons.stories.resident(id));
+    let corner = null;
+    // Stepping out through the door starts inside the body; only a return into it, once out, is a clip.
+    const out = people.map(() => false);
+    const tick = () => {
+      requestAnimationFrame(tick);
+      const bus = (seasons.town?.scene.getObjectsByProperty("name", "drawn-bus") ?? []).find((b) => b.visible && b.parent);
+      const body = bus ? bus.getObjectByName("bus-body") : null;
+      if (!body) return;
+      clip.busFrames++;
+      corner ??= new body.position.constructor();
+      const g = body.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      const b = g.boundingBox;
+      body.updateWorldMatrix(true, false);
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+        corner.set(x, y, z).applyMatrix4(body.matrixWorld);
+        minX = Math.min(minX, corner.x); maxX = Math.max(maxX, corner.x); minZ = Math.min(minZ, corner.z); maxZ = Math.max(maxZ, corner.z);
+      }
+      clip.frames++;
+      for (const [i, person] of people.entries()) {
+        if (!person.root.visible) continue;
+        const { x, z } = person.position, r = person.radius;
+        const depth = Math.min(x + r - minX, maxX - (x - r), z + r - minZ, maxZ - (z - r));
+        if (depth <= 0) out[i] = true;
+        if (out[i] && depth > 0.02) { clip.inside++; clip.maxDepth = Math.max(clip.maxDepth, depth); if (clip.events.length < 20) clip.events.push({ x: +x.toFixed(2), z: +z.toFixed(2), box: [minX, maxX, minZ, maxZ].map((v) => +v.toFixed(2)) }); }
+      }
+    };
+    tick();
+  });
   await page.waitForFunction(() => window.__ms.game.seasons?.town?.spring?.bridgeTest?.phase === "testing", null, { timeout: 30000 });
   await page.waitForTimeout(600);
   await shot("0-test-start");
@@ -683,7 +723,7 @@ async function playCrossing(page, renderer, errors) {
   while (Date.now() - start < 120000) {
     const s = await look();
     const now = Date.now();
-    if (now - last > 600) { last = now; await shot(`t${String(frame++).padStart(3, "0")}-${s.stage}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (now - last > (s.stage === "arrivals" ? 350 : 600)) { last = now; await shot(`t${String(frame++).padStart(3, "0")}-${s.stage}`); log.push({ t: (now - start) / 1000, ...s }); }
     if (s.unloads >= 1 && !beats.has("bus")) { beats.add("bus"); await shot("1-bus"); }
     if (s.line && !beats.has(s.line)) { beats.add(s.line); await shot(`2-line-${beats.size}`); }
     if (s.stage === "arrivals") {
@@ -722,7 +762,18 @@ async function playCrossing(page, renderer, errors) {
     housesAfterLines: firstHouses > lastLine,
     lockedThroughout: log.every((e) => e.stage !== "arrivals" || e.camera === "cinematic")
   };
-  const report = { renderer, duplicates, checks, lines, after, log };
+  // 2026-12-15 second pass: nobody inside the bus body in any rendered frame; the bus gone before the riverside
+  // lines; the child not moved during the arrival (largest jump between samples).
+  const clip = await page.evaluate(() => window.__busClip);
+  const admiring = ["It's beautiful!", "I like this river.", "I want to live here!"];
+  const during = log.filter((e) => e.stage === "arrivals");
+  const playerJump = during.slice(1).reduce((most, e, i) => Math.max(most, Math.hypot(e.player.x - during[i].player.x, e.player.z - during[i].player.z)), 0);
+  Object.assign(checks, {
+    noBusClip: clip.frames > 0 && clip.inside === 0,
+    busGoneAtRiver: log.every((e) => !admiring.includes(e.line) || !e.bus),
+    playerKept: playerJump < 0.3
+  });
+  const report = { renderer, duplicates, checks, clip, playerJump, lines, after, log };
   // Reload: progress is kept (the seed runs once per tab), and the town is entered again.
   await page.reload();
   await page.waitForFunction(() => !!window.__ms?.game.seasons, null, { timeout: 30000 });

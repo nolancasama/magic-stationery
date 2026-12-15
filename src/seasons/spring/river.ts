@@ -76,17 +76,31 @@ export function corridorAt(s: number) {
   return RIVER_CORRIDOR.northSouth + (RIVER_CORRIDOR.east - RIVER_CORRIDOR.northSouth) * eastness;
 }
 
-/** Nearest spine sample within the active span (the river beyond the land never takes the drawing). */
+/**
+ * Nearest spine sample within the active span (the river beyond the land never takes the drawing). `beyond` is
+ * true when the point lies along the spine past either end of that span (paint in the drawing corridor's run-out).
+ */
 function project(x: number, z: number) {
-  let best = SPINE[0], bestD = Infinity;
+  let best = SPINE[0], bestD = Infinity, anyS = 0, anyD = Infinity;
   for (const p of SPINE) {
-    if (p.s < ACTIVE.s0 || p.s > ACTIVE.s1) continue;
     const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+    if (d < anyD) { anyD = d; anyS = p.s; }
+    if (p.s < ACTIVE.s0 || p.s > ACTIVE.s1) continue;
     if (d < bestD) { bestD = d; best = p; }
   }
   // Normal (-tz, tx) points to the community side on both legs.
-  return { s: best.s, d: (x - best.x) * -best.tz + (z - best.z) * best.tx, distance: Math.sqrt(bestD) };
+  return { s: best.s, d: (x - best.x) * -best.tz + (z - best.z) * best.tx, distance: Math.sqrt(bestD),
+    beyond: anyS < ACTIVE.s0 - 0.5 || anyS > ACTIVE.s1 + 0.5 };
 }
+
+/**
+ * The drawing corridor runs on past the fitted span to beyond the landscape view's top and right edges (2026-12-15
+ * second pass: the guide used to stop short inside the screen). Only the guide and the brush clip use the run-out;
+ * the fit's stations (and so every saved river) still span ACTIVE, and the built river already continues along the
+ * spine past both ends. North it stops on the valley floor, short of the source (RIVER_SOURCE_Z), so the hill is
+ * never painted.
+ */
+const RUN_OUT = { north: 14, east: 18 } as const;
 
 export type RiverFit = { ok: true; params: RiverParams; coverage: number } | { ok: false; coverage: number };
 
@@ -163,9 +177,10 @@ const reachAt = (s: number) => corridorAt(s) + RIVER_WIDTH.max / 2;
 /** Cached painting boundary, sampled from the same variable reach used by the fit. */
 const CORRIDOR_POLYGON: XZ[] = (() => {
   const left: XZ[] = [], right: XZ[] = [];
-  const count = Math.ceil((ACTIVE.s1 - ACTIVE.s0) / 0.6);
+  const from = ACTIVE.s0 - RUN_OUT.north, to = Math.min(SPINE_LENGTH, ACTIVE.s1 + RUN_OUT.east);
+  const count = Math.ceil((to - from) / 0.6);
   for (let i = 0; i <= count; i++) {
-    const s = ACTIVE.s0 + (ACTIVE.s1 - ACTIVE.s0) * i / count;
+    const s = from + (to - from) * i / count;
     const p = spineAt(s), length = Math.hypot(p.tx, p.tz), r = reachAt(s);
     const nx = -p.tz / length, nz = p.tx / length;
     left.push({ x: p.x + nx * r, z: p.z + nz * r });
@@ -213,6 +228,8 @@ export function fitRiverV2(dabs: readonly Dab[]): RiverFit {
   for (const { x, z, r } of dabs) {
     const p = project(x, z);
     if (p.distance > reachAt(p.s) * 2 + 3) continue; // a stray mark far from any river: ignore, don't distort
+    // Paint in the run-out past the land: the river there follows the spine (and eases into it), never the ends.
+    if (p.beyond) continue;
     // Only the dab's middle counts: its rim would read as a narrow river where the stroke merely ended.
     const f = (p.s - ACTIVE.s0) / spacing, reach = r * 0.7 / spacing;
     for (let k = Math.ceil(f - reach); k <= Math.floor(f + reach); k++) {
