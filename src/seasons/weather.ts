@@ -10,6 +10,7 @@ import { getSky, type TownSky } from "./gen/sky.ts";
 import { SnowCover, snowUniform, updateWetness } from "./gen/snowCover.ts";
 import { arcProgress, BlendedTimeOfDay, DAY_CLOCK, litUniform, type TimeOfDay } from "./gen/timeOfDay.ts";
 import type { Weather } from "./save.ts";
+import type { Path } from "./spring/land.ts";
 
 const WEATHER_TRANSITION = 2.6;
 const windClock = { value: 0 };
@@ -403,6 +404,8 @@ export class TownWeather {
     this.trees = positions;
     this.syncSeasonalField();
   }
+
+  setPaths(paths: readonly Path[]) { this.puddles.setPaths(paths); }
 
   /** Separate fixed particle storage keeps town snowfall dense while reaching the skyline. */
   setMountainSnowArea(bounds: THREE.Box3 | null) {

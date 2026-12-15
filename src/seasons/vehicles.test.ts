@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Capsule } from "../world/nav.ts";
 import { LOTS_V2 } from "./layout.ts";
-import { pathWear, riverZone } from "./spring/land.ts";
+import { FARM_PATHS, pathWear, riverZone, type Path } from "./spring/land.ts";
 import { LOT_VEHICLES, placeVehicle } from "./vehicles.ts";
 
 /** A house's four walls as capsules, as HouseLots builds them (door gap ignored: a closed front is stricter). */
@@ -40,7 +40,7 @@ describe("residents' vehicles (2026-12-15 §5)", () => {
       for (const index of [0, 1]) {
         const kind = LOT_VEHICLES[index]!.kind;
         const lot = LOTS_V2[index];
-        const p = placeVehicle(kind, index, w, d, []);
+        const p = placeVehicle(kind, index, w, d, [], FARM_PATHS);
         // Lot-local centre: beside the side wall, never in front of the front wall (door, approach, idle spot).
         const dx = p.x - lot.x, dz = p.z - lot.z, c = Math.cos(lot.heading), s = Math.sin(lot.heading);
         const lx = dx * c - dz * s, lz = dx * s + dz * c;
@@ -48,7 +48,7 @@ describe("residents' vehicles (2026-12-15 §5)", () => {
         for (const end of [{ x: p.capsule.ax, z: p.capsule.az }, { x: p.capsule.bx, z: p.capsule.bz }]) {
           const ez = (end.x - lot.x) * s + (end.z - lot.z) * c;
           expect(ez + p.capsule.r).toBeLessThan(d / 2 + 0.01);
-          expect(pathWear(end.x, end.z)).toBeLessThan(0.05);
+          expect(pathWear(end.x, end.z, FARM_PATHS)).toBeLessThan(0.05);
           expect(riverZone(end.x, end.z, 0.3)).toBe(false);
         }
         for (const wall of walls(index, w, d)) expect(segmentGap(p.capsule, wall)).toBeGreaterThan(0.3);
@@ -63,5 +63,14 @@ describe("residents' vehicles (2026-12-15 §5)", () => {
     const bike = placeVehicle("bicycle", 1, w, d, [...walls(0, w, d), car.capsule]);
     for (const wall of walls(1, w, d)) expect(segmentGap(car.capsule, wall)).toBeGreaterThan(0.9);
     for (const wall of [...walls(0, w, d), car.capsule]) expect(segmentGap(bike.capsule, wall)).toBeGreaterThan(0.9);
+  });
+
+  it("chooses the other side when the current network occupies its preferred parking side", () => {
+    const initial = placeVehicle("car", 0, 3.4, 2.72, [], []);
+    const path: Path = { points: [[initial.x - 0.3, initial.z], [initial.x + 0.3, initial.z]], width: 2 };
+    const parked = placeVehicle("car", 0, 3.4, 2.72, [], [path]);
+    expect(parked.side).toBe(-initial.side);
+    expect(pathWear(parked.x, parked.z, [path])).toBe(0);
+    expect(placeVehicle("car", 0, 3.4, 2.72, [], [])).toEqual(initial);
   });
 });

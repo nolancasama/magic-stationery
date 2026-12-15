@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Parts } from "../../world/parts.ts";
-import { freeGround, openMeadow } from "../spring/land.ts";
+import { freeGround, openMeadow, pathWear, type Path } from "../spring/land.ts";
 import { outerHillHeight, type SceneAssets } from "../scenery.ts";
 import { applySnowCover } from "./snowCover.ts";
 
@@ -34,6 +34,18 @@ function plantBatch(root: THREE.Group, assets: SceneAssets, name: string, geomet
   }
   mesh.computeBoundingSphere();
   root.add(mesh);
+  // Keep the original transforms so removing or moving a path restores the same seeded planting.
+  const original = items.map((_, index) => {
+    const matrix = new THREE.Matrix4();
+    mesh.getMatrixAt(index, matrix);
+    return matrix;
+  });
+  return (paths: readonly Path[]) => {
+    const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+    items.forEach((item, index) => mesh.setMatrixAt(index,
+      pathWear(item.x, item.z, paths) > 0.05 ? hidden : original[index]));
+    mesh.instanceMatrix.needsUpdate = true;
+  };
 }
 
 function lowGrowth() {
@@ -122,8 +134,11 @@ export function addGroundDecor(root: THREE.Group, assets: SceneAssets) {
     }
   }
   const stoneAndShrub = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.57, 0);
-  plantBatch(root, assets, "seasons-verge-stones-and-shrubs", stoneAndShrub,
-    applySnowCover(new THREE.MeshLambertMaterial({ flatShading: true })), solid);
-  plantBatch(root, assets, "seasons-short-grass-and-clover", lowGrowth(), grassMaterial(), grass);
-  plantBatch(root, assets, "seasons-wildflowers", wildflower(), grassMaterial(), flowers);
+  const batches = [
+    plantBatch(root, assets, "seasons-verge-stones-and-shrubs", stoneAndShrub,
+      applySnowCover(new THREE.MeshLambertMaterial({ flatShading: true })), solid),
+    plantBatch(root, assets, "seasons-short-grass-and-clover", lowGrowth(), grassMaterial(), grass),
+    plantBatch(root, assets, "seasons-wildflowers", wildflower(), grassMaterial(), flowers)
+  ];
+  return { setPaths(paths: readonly Path[]) { for (const update of batches) update(paths); } };
 }

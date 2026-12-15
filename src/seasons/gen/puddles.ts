@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { LAND, MAIN_ROAD, PAVEMENT } from "../layout.ts";
-import { PATHS, riverZone } from "../spring/land.ts";
+import { FARM_PATHS, type Path } from "../spring/land.ts";
 
 interface PuddleSite {
   x: number;
@@ -10,7 +10,7 @@ interface PuddleSite {
   depth: number;
 }
 
-function puddleSites(): PuddleSite[] {
+export function puddleSites(paths: readonly Path[]): PuddleSite[] {
   const sites: PuddleSite[] = [];
   for (const road of [MAIN_ROAD, PAVEMENT]) {
     const pavement = road === PAVEMENT;
@@ -19,12 +19,12 @@ function puddleSites(): PuddleSite[] {
       sites.push({ x, y: pavement ? 0.039 : 0.03, z: edge, width: 0.5 + Math.abs(Math.sin(x * 3.7)) * 0.38, depth: 0.24 + Math.abs(Math.cos(x)) * 0.18 });
     }
   }
-  // Earth paths collect puddles in their dips (2026-12-12 spring layout); skip the river's possible course.
-  for (const { points } of PATHS) {
+  // Only existing earth paths collect puddles, including the walk along the actual river bank.
+  for (const { points } of paths) {
     for (let i = 0; i + 1 < points.length; i++) {
       const [ax, az] = points[i], [bx, bz] = points[i + 1];
       const x = (ax + bx) / 2, z = (az + bz) / 2;
-      if (riverZone(x, z, 0.2) || Math.hypot(bx - ax, bz - az) < 1.6) continue;
+      if (Math.hypot(bx - ax, bz - az) < 1.6) continue;
       sites.push({ x, y: 0.018, z, width: 0.42 + Math.abs(Math.sin(x * 2.1)) * 0.3, depth: 0.26 + Math.abs(Math.cos(z)) * 0.14 });
     }
   }
@@ -38,8 +38,8 @@ export class Puddles {
   private readonly rain = { value: 0 };
   private readonly time = { value: 0 };
 
-  constructor(root: THREE.Group) {
-    const sites = puddleSites();
+  constructor(root: THREE.Group, paths: readonly Path[] = FARM_PATHS) {
+    const sites = puddleSites(paths);
     const geometry = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
     geometry.setAttribute("puddlePhase", new THREE.InstancedBufferAttribute(
       Float32Array.from(sites, (_, index) => index * 0.61803 % 1), 1
@@ -99,6 +99,29 @@ export class Puddles {
     });
     this.mesh.instanceMatrix.needsUpdate = true;
     root.add(this.mesh);
+  }
+
+  /** Geography changes are rare; replace the instance data once when the path plan changes. */
+  setPaths(paths: readonly Path[]) {
+    const sites = puddleSites(paths);
+    // Release the previous GPU instance/attribute buffers before replacing them.
+    // Three.js recreates them on the next render of this same mesh and geometry.
+    this.mesh.dispose();
+    this.mesh.geometry.dispose();
+    this.mesh.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(sites.length * 16), 16);
+    this.mesh.count = sites.length;
+    this.mesh.geometry.setAttribute("puddlePhase", new THREE.InstancedBufferAttribute(
+      Float32Array.from(sites, (_, index) => index * 0.61803 % 1), 1));
+    const transform = new THREE.Object3D();
+    sites.forEach(({ x, y, z, width, depth }, index) => {
+      transform.position.set(x, y, z);
+      transform.scale.set(width, 1, depth);
+      transform.rotation.y = Math.sin(index * 2.17) * 0.16;
+      transform.updateMatrix();
+      this.mesh.setMatrixAt(index, transform.matrix);
+    });
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.computeBoundingSphere();
   }
 
   update(dt: number, wetness: number, rain: number) {

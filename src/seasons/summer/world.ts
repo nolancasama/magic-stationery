@@ -17,7 +17,7 @@ import { eveningBlend } from "../gen/timeOfDay.ts";
 import { BOUNDS, FARM, FESTIVAL_ZONE, LAKE_ZONE } from "../layout.ts";
 import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
-import { PATHS, type Path } from "../spring/land.ts";
+import type { Path } from "../spring/land.ts";
 import type { TownWeather } from "../weather.ts";
 import type { FireworkOptions, FireworkViews, LakeParams, Seat, StallItem, SummerSpots, SummerViews, SummerWorld, XZ, YukataDesign } from "./api.ts";
 import { fallbackFood, Lanterns, Stalls } from "./festival.ts";
@@ -37,6 +37,8 @@ export interface SummerHost {
   ground: THREE.Mesh;
   weather: TownWeather;
   rebuildNav(): void;
+  springPaths(): readonly Path[];
+  pathsChanged(): void;
   holdCamera(view: View | null, snap?: boolean): void;
 }
 
@@ -60,6 +62,9 @@ export class SummerScenery implements SummerWorld {
   private launched = 0;
   private readonly textures = new WeakMap<Art, THREE.Texture>();
   private readonly fallbackArt = new Map<string, Art>();
+  private paths: Path[] = [];
+
+  get currentPaths(): readonly Path[] { return this.paths; }
 
   constructor(readonly g: Game, readonly host: SummerHost) {
     const engine = g.engine;
@@ -104,6 +109,9 @@ export class SummerScenery implements SummerWorld {
     this.lake.group.removeFromParent();
     this.lake = null;
     this.mask = null;
+    this.paths = [];
+    this.repaintSpringPaths();
+    this.host.pathsChanged();
   }
 
   private nearFestival(x: number, z: number) {
@@ -116,14 +124,20 @@ export class SummerScenery implements SummerWorld {
     if (!this.mask) return;
     const loop = shoreRing(this.mask, 1.45, 28).map(({ stand }) => [stand.x, stand.z] as const)
       .filter(([x, z]) => x > LAKE_ZONE.minX - 0.4 && x < LAKE_ZONE.maxX + 0.6 && z > LAKE_ZONE.minZ - 0.6);
-    const paths: Path[] = [
-      ...PATHS,
+    this.paths = [
       { points: [...loop, loop[0]], width: 0.75 },
       { points: [[FARM.maxX - 0.4, FARM.maxZ - 0.5], [FESTIVAL_ENTRY.x, FESTIVAL_ENTRY.z], [24, -5.6], [28.2, -5.5], [31.4, -5.9]], width: 1.35 },
       { points: [[24.45, -6.2], [24.4, -9.6]], width: 0.8 },
       { points: [[27.85, -6.2], [27.9, -9.6]], width: 0.8 }
     ];
-    repaintPaths(this.host.ground.geometry, paths, { minX: FARM.maxX + 0.2, maxX: LAKE_ZONE.maxX + 2, minZ: LAKE_ZONE.minZ - 1.5, maxZ: FESTIVAL_ZONE.maxZ + 0.8 });
+    this.repaintSpringPaths();
+    this.host.pathsChanged();
+  }
+
+  /** A spring replan must retain the lake and festival paths where their paint boxes overlap. */
+  repaintSpringPaths() {
+    repaintPaths(this.host.ground.geometry, [...this.host.springPaths(), ...this.paths],
+      { minX: FARM.maxX + 0.2, maxX: LAKE_ZONE.maxX + 2, minZ: LAKE_ZONE.minZ - 1.5, maxZ: FESTIVAL_ZONE.maxZ + 0.8 });
   }
 
   // ───────────── swimming ─────────────

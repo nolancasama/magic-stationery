@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Rect } from "../world/nav.ts";
 import { ARRIVAL, arrivalRoadRightEdge, BUS_STOP, FARM, HOUSE_LOTS, LAND, LOTS_V2, MAIN_ROAD, PANORAMA_VIEW, PANORAMA_ZONE, RESERVES, skyFraction, WIDE_VIEW, wideViewFor } from "./layout.ts";
-import { freeGround, lotFront, PATHS, riverZone } from "./spring/land.ts";
+import { freeGround, lotFront, pathWear, riverZone } from "./spring/land.ts";
+import { planPaths } from "./spring/pathNetwork.ts";
 
 function overlaps(a: Rect, b: Rect) {
   return a.minX < b.maxX && a.maxX > b.minX && a.minZ < b.maxZ && a.maxZ > b.minZ;
@@ -16,9 +17,12 @@ describe("Four Seasons spring countryside layout (2026-12-12)", () => {
       expect(HOUSE_LOTS.slice(i + 1).some((other) => overlaps(other, lot))).toBe(false);
       expect(riverZone(LOTS_V2[i].x, LOTS_V2[i].z, 0)).toBe(false);
       expect(lot.minX > LAND.minX && lot.maxX < LAND.maxX && lot.minZ > LAND.minZ).toBe(true);
-      // A path reaches each front door.
+      // A path reaches a built front door; empty lots have no pre-painted destination.
       const door = lotFront(i, 1.4);
-      expect(PATHS.some((p) => p.points.some(([x, z]) => Math.hypot(x - door.x, z - door.z) < 0.05))).toBe(true);
+      const nav = { route: (_ax: number, _az: number, x: number, z: number) => [{ x, z }], collides: () => false };
+      const paths = planPaths({ houses: [i] }, nav);
+      expect(paths.some((p) => p.points.some(([x, z]) => Math.hypot(x - door.x, z - door.z) < 0.05))).toBe(true);
+      expect(pathWear(door.x, door.z, planPaths({ houses: [] }, nav))).toBe(0);
     }
   });
 
