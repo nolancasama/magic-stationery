@@ -75,8 +75,9 @@ export const WIDE_VIEW: View = {
  * mountain's peak inside 92% of the frame at 16:9 and 4:3 (searched; see DESIGN_DECISIONS).
  */
 export const TOWN_VIEW: View = {
-  pos: new THREE.Vector3(-2, 30, 42),
-  look: new THREE.Vector3(4, 8, -6)
+  // 2026-12-15 stabilization §2: no yaw (camera and target share x), so the road and lots run level across the frame.
+  pos: new THREE.Vector3(1, 30, 42),
+  look: new THREE.Vector3(1, 8, -6)
 };
 
 /** One permanent story landform, in front of the legacy distant ridges. */
@@ -181,7 +182,8 @@ export const RESERVES = {
 /** Bus-stop panorama: on when the player is south of `enter`, off north of `leave` (hysteresis). */
 export const PANORAMA_ZONE = { enter: 4.3, leave: 3.2 } as const;
 // Keep the shelter and farm in frame at 1024x768, and the grove and far lot below the hills.
-export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(-2, 18.5, 29), look: new THREE.Vector3(0.5, 0, -6) };
+/** 2026-12-15 stabilization §2: camera and target share x (no yaw), so the road runs level across the frame. */
+export const PANORAMA_VIEW: View = { pos: new THREE.Vector3(-0.75, 18.5, 29), look: new THREE.Vector3(-0.75, 0, -6) };
 
 /** Right frustum edge across the bus's road envelope, including its roof (not just ground contact). */
 export function arrivalRoadRightEdge(aspect = 1366 / 768, fov = 38) {
