@@ -1,5 +1,29 @@
 # Current State
 
+## Spring stabilization, debug checkpoints, bus shapes, 3D water front — 2026-12-15 fifth pass (main)
+User plan (13 sections; DESIGN_DECISIONS "Plan review: spring stabilization, outstanding fixes and debug checkpoints
+(fifth pass)"). Codex built checkpoints and the water front via the router (outcomes recorded); Claude the rest.
+
+**Acceptance checklist** (status: Not implemented / Implemented, not verified / Functionally verified / Visually
+verified / Failed verification). Evidence under `.ai/stab/` unless noted.
+
+| # | Requirement | Root cause | Status | Functional | Visual | Saves | Limits / evidence |
+|---|---|---|---|---|---|---|---|
+| 1 | Debug checkpoints (35, sandbox, restore/keep) | — | Functionally verified | 35/35 load with no page error and land on their stage, activity, star or objective; restore byte-for-byte (`checkpoint-check.mjs`, `.ai/stab/checkpoints/`) | frames saved, not judged one by one | real save backed up; untouched unless "Keep" + confirm | rain/sunshine/celebration/river cinematic start from the nearest earlier boundary (labelled) |
+| 2 | Untilted overview cameras | yaw (camera/target x differ), no roll | Visually verified | Town View framing test (3 sizes), Pet Shop unit/spec | before/after `../ms-petshop/.ai/cam-*-sheet.png` | n/a | cinematic obliques unchanged |
+| 3 | No "Talk to Haru!" while drawing | `setBusy` hid markers only | Functionally verified | unit + Tier 1 | not separately framed | n/a | |
+| 4 | Haru: no teleport / second crossing | test leaves him on farm bank; `haruCrosses` re-placed him | Visually verified (farm-bank path) | `spring-shots preset=crossing` checks pass | `.ai/stab/crossing-sheet.png` (before farm framing) | n/a | community-bank path is the old code |
+| 5 | Progression after second house | recovery needed resident off screen | Implemented, functionally verified (objective) | checkpoint "Riverside gathering" shows "Meet Emi and Ren by the river!" | — | n/a | the placed-in-view fallback (5 failures) never triggered in a run |
+| 6 | Progression after strawberries | **not reproduced** | Implemented (hardening), not reproduced | handover 1/3/5 on v2 and v3 bridges: Emi star + "Talk to Emi!" in ~1 s | handover frames | old saves resume (pin placement + "Find Emi!") | need the affected save to confirm the original cause |
+| 7 | Bus shape toolkit | flags not passed | Visually verified | bus.spec 4/4 incl. shapes-only bus | `test-results` frame judged | saved buses unchanged | drawn wheels on the guide circles are refused ("door") — pre-existing, user decision |
+| 8 | "Let's make a house!" | — | Functionally verified | houses unit, seasons.spec house tests | — | phrase ids not saved | "build" still recognised |
+| 9 | 3D rushing water front | flat ribbon at WATER_Y | Visually verified | water/waterFront unit tests | `../ms-picnic/.ai/water-close2.png` (real cinematic, GTX 1080) | n/a | base flares slightly at the walls; Chromebook cost unmeasured |
+| 10–11 | Audit / full spring playthrough | — | Functionally verified (scripted) | seasons.spec real-UI spring chain in Tier 1 | — | — | no human playthrough |
+
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 156 files / 1502; Tier 1 still running at push (user asked to push first): afterTalk "click from afar" and bike "Hana's town ride" had failed mid-run (both known load intermittents, areas untouched); bus.spec 4/4, petShop.spec 4/5 (:204 town pets, known intermittent), seasons Town View test, handover/crossing/checkpoint scripts and the river cinematic re-recorded.
+- **Next steps:** decide on drawn bus wheels; if a player still hits §6, export that save (debug panel) to reproduce;
+  then autumn stories.
+
 ## Re-entry freeze fix; spring picnic, river gather, arched bridge, grove, shape tools — 2026-12-15 fourth pass (main)
 Three user plans (DESIGN_DECISIONS "Plan review" fourth pass, "shared shape toolkit", "Four Seasons Town re-entry
 freeze"). Codex built gather, door leaf and shape tools via the router before its usage limit; Claude finished the

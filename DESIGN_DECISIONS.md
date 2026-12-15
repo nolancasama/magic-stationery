@@ -3045,3 +3045,43 @@ two lines plus a guard, so a worker brief would have cost more than the change.
   change. Each arrival requires `complete`, `town`, `canWalk`, no activity, follow/bus-stop camera, key movement
   > 0.4 m and a ground click walking > 1 m, Return button and calendar pill enabled. Before: failed at trip 2 with
   the state above. After: 3/3 (GTX 1080).
+
+## 2026-12-15 — Plan review: spring stabilization, outstanding fixes and debug checkpoints (fifth pass)
+User plan (13 sections). Accepted in full with three modifications. Claude built §2–8 directly (each was a small,
+already-understood fix); Codex built §1 (checkpoints) and §9 (water front) through the router; Claude ran all
+browser acceptance and judged the frames.
+- **§1 Checkpoints:** 35 debug-only checkpoints (`src/seasons/debugCheckpoints.ts`, `debugSandbox.ts`), applied by
+  writing a sandbox save and reloading straight into the town, so nav, NPCs, houses and runtimes are rebuilt by the
+  normal load path. *Modified:* cinematic replay is the checkpoint placed just before each cinematic (a sandbox jump
+  can never duplicate objects or rewards); no separate replay engine. Beats with no saved boundary (rain, sunshine,
+  picnic celebration, river cinematic) land on the nearest earlier resumable point and say so in their label.
+- **§2 Cameras:** the "tilt" was yaw, not roll: Town View, the bus-stop panorama and the Pet Shop overview had camera
+  and target at different x (7°, 4°, 9°). Each now shares x; heights and framing kept. Cinematic oblique views untouched.
+- **§3 Objective during drawing:** `setBusy(true)` now clears the exploration objective and its cache; the frame loop
+  restores the current one when the activity ends. Seasons never sets objective text during an activity, so no
+  activity instruction is lost.
+- **§4 Haru's double crossing:** confirmed in code: the bridge test waits Haru on the farm bank (`world.ts`
+  `startBridgeTest`), then `haruCrosses` placed him back on the community bank. Now his bank is measured along the
+  bridge route; from the farm bank he walks on to his field under the farm view (no teleport, child not moved); from
+  the community bank the old crossing remains. Frames: `.ai/stab/crossing*`.
+- **§5/§6 Progression:** both recoveries waited on the camera looking away (`offscreen`) with no objective shown.
+  Gather: after `GATHER_PLACE_AFTER` (5) failed attempts a resident is placed at their riverbank place even in view.
+  Required-resident pin: after `PIN_PLACE_AFTER` (3) failed recoveries the resident is placed at the nearest point
+  the child can reach (`spring:pin-placed` warning). New `Story.hint` objective while nobody has a star: "Meet Emi and
+  Ren by the river!" / 「かわの そばで エミと レンに あおう！」 in the sakura gathering, otherwise "Find Emi!" etc.
+  *Modified:* §6 was not reproduced: `spring-shots.mjs preset=handover` played the real harvest, handover and
+  "Thank you." with 1, 3 and 5 strawberries on v2 and verified v3 bridges, and Emi's star and "Talk to Emi!" appeared
+  within ~1 s each time. The hardening covers the only silent-wait path found in the code; the user's own save would
+  be needed to confirm the original cause.
+- **§7 Bus shapes:** the bus designer passes `shapes: true, eraser: true` to the shared draw panel; validation is
+  unchanged. Found: a child who traces wheels onto the guide's (supplied) wheel circles is refused with "Make more
+  room for the door!" (drawn wheels hang below the body and break the fit). Pre-existing, also with the pen; left for
+  the user to decide (options: ignore ink inside the guide wheel circles, or a wheels-specific message).
+- **§8:** `letsBuildAHouse` → `letsMakeAHouse`, "Let's make a house!" / 「いえを つくろう！」; "build" still accepted
+  by recognition. Phrase ids are not saved, so no progress migration was needed.
+- **§9 Water front:** see "Spring river creation: a temporary rolling water front" above, plus one correction round
+  after the first GPU frames read as a pale smooth hump above the banks (now teal body, ragged foam lip, churning
+  uneven crest capped near bank height, clamped to the trench width).
+- *Modified:* §11's full playthrough is the scripted real-UI chain in `seasons.spec` (first bus → river → bridge →
+  residents; two houses → riverside → strawberries → picnic → finale → summer) plus the checkpoint sweep; no human
+  session was run. Roof generation untouched (§10).
