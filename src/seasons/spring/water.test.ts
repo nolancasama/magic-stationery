@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RIVER_SOURCE_Z } from "../layout.ts";
 import { defaultRiverParams, RiverShape } from "./river.ts";
-import { riverBends, riverFillKeys, riverFrontCurve } from "./water.ts";
+import { frontPassed, riverBends, riverFillKeys, riverFrontCurve } from "./water.ts";
 
 describe("river fill beats (2026-12-15 second pass)", () => {
   // The default river's real numbers (head on the valley floor, rush camera 9 m above the two, east exit).
@@ -58,5 +58,33 @@ describe("river source and bends (2026-12-15)", () => {
     expect(Math.max(...bends.map(Math.abs))).toBeGreaterThan(0.3);
     // The source is on the valley floor south of the northern hill.
     expect(RIVER_SOURCE_Z).toBeGreaterThan(-51);
+  });
+});
+
+describe("river cinematic wait (2026-12-15 third pass)", () => {
+  // The rush shot waited with `front == null || front >= s`: during the 1.4 s carve the front is null, so shot 1
+  // ended at once, before any water. The old rule is kept here to show the regression it allowed.
+  const oldRule = (front: number | null, s: number) => front == null || front >= s;
+  it("keeps waiting while the dry trench is carved (no front yet is not 'finished')", () => {
+    expect(oldRule(null, 50)).toBe(true);
+    expect(frontPassed("carving", null, 50)).toBe(false);
+  });
+  it("waits for the front to reach the lens while filling, then lets go", () => {
+    expect(frontPassed("filling", 40, 50)).toBe(false);
+    expect(frontPassed("filling", 50.2, 50)).toBe(true);
+  });
+  it("lets go once the fill is over or when nothing is building", () => {
+    expect(frontPassed("settling", null, 50)).toBe(true);
+    expect(frontPassed("idle", null, 50)).toBe(true);
+  });
+  it("the rush shot holds through the carve and then about 3 s of rushing water before the cut", () => {
+    const start = 21.8, rushAt = 48.5, at = 57.5, end = 98.9;
+    const front = riverFrontCurve(riverFillKeys(start, rushAt, at, end));
+    const lens = rushAt + 1.5 - 0.3;
+    let t = 0;
+    while (!frontPassed("filling", front(t), lens) && t < 20) t += 0.01;
+    // Carve (1.4 s) + this: long enough to see the empty bed and the water coming, short enough to stay brisk.
+    expect(t).toBeGreaterThan(2.2);
+    expect(t).toBeLessThan(4.5);
   });
 });

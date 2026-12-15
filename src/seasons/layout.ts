@@ -18,7 +18,11 @@ export const BUS_STOP = { x: -5.45, z: 6 };
 export const BUS_SHELTER = { x: -10.7, z: 9.08 };
 /** Moved 1 m right (2026-12-14) into the space Cal the robot left, clear of the shelter in the arrival shot. */
 export const BUS_SIGN = { x: -7.95, z: 8.88 };
-export const ARRIVAL = { x: -4.95, z: 8.65, heading: -Math.PI / 2 };
+/**
+ * Where the child stands after leaving the arrival bus. Heading π faces north (-Z, characters face +Z at 0): up the
+ * screen toward the town. It was -π/2 (west, the left of the screen) until 2026-12-15.
+ */
+export const ARRIVAL = { x: -4.95, z: 8.65, heading: Math.PI };
 
 export function rect(x: number, z: number, width: number, depth: number): Rect {
   return { minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2 };

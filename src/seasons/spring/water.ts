@@ -103,6 +103,18 @@ export function riverFillKeys(start: number, rushAt: number, at: number, end: nu
   return keys;
 }
 
+/**
+ * Has the filling river's front passed arc length `s`? (2026-12-15 third pass.) While the trench is still being
+ * carved there is no front yet: that is "not yet", never "done". The old wait treated a null front as finished, so
+ * the low rush shot cut away during the carve before any water came. Once the fill is over (settling, or no
+ * animated build at all) there is nothing left to wait for.
+ */
+export function frontPassed(phase: "idle" | "carving" | "filling" | "settling", front: number | null, s: number) {
+  if (phase === "carving") return false;
+  if (phase === "filling") return front != null && front >= s;
+  return true;
+}
+
 export function riverFrontCurve(keys: readonly (readonly [number, number])[]) {
   const n = keys.length, slope: number[] = [], tangent: number[] = new Array(n).fill(0);
   for (let i = 0; i + 1 < n; i++) slope.push((keys[i + 1][1] - keys[i][1]) / Math.max(1e-6, keys[i + 1][0] - keys[i][0]));

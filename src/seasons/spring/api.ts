@@ -82,6 +82,8 @@ export interface PicnicItem { art: Art | null; label: string }
  * upstream as the front arrives; `admire` over the shoulders of Haru and the child standing at `haru`/`player` on
  * the community bank, the river and the farm in front of them.
  */
+export type RiverFillPhase = "idle" | "carving" | "filling" | "settling";
+
 export interface RiverShots {
   rush: View; admire: View; haru: Seat; player: Seat;
   /** River arc length abreast of Haru and the child (2026-12-15: the front reaches them during the admire shot). */
@@ -91,6 +93,11 @@ export interface RiverShots {
    * reaches the camera, then the same front comes past the two in shot 2.
    */
   rushAt: number;
+  /**
+   * Arc length of the rush camera's own position projected onto the river (2026-12-15 third pass): the lens stands
+   * 1.5 m downstream of `rushAt`, so the water "reaches the camera" here, not at `rushAt`.
+   */
+  rushLens: number;
   /** A point upstream of the two on their bank's river: where they look as the water comes. */
   upstream: XZ;
 }
@@ -113,6 +120,12 @@ export interface SpringWorld {
   buildRiver(art: Art, params: RiverParams, animate: boolean): Promise<void>;
   /** Arc length of the advancing water front while the river fills, else null. */
   readonly riverFront: number | null;
+  /**
+   * Where an animated river build is (2026-12-15 third pass): "carving" the dry trench (no water yet), "filling"
+   * (`riverFront` is set), "settling" (the water has reached the end), "idle" otherwise. Waiters must treat
+   * "carving" as not started, never as finished.
+   */
+  readonly riverFillPhase: RiverFillPhase;
   /** Cameras and standing places for the river cinematic; null before buildRiver has been called. */
   riverShots(): RiverShots | null;
   /**

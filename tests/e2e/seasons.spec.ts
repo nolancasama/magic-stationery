@@ -565,7 +565,55 @@ test("the first bus visit starts in spring, then the river and bridge bring two 
   expect((await persistedSeasons(page)).geography.river).toBeUndefined();
 
   await openRiver();
+  // 2026-12-15 third pass regression: through the player's own "Make the river!" press, record every frame's camera,
+  // fill phase and water front. The rush shot used to end during the trench carve (no front yet read as "done").
+  await page.evaluate(() => {
+    type V = { x: number; y: number; z: number; distanceTo(v: V): number };
+    type W = { riverFillPhase: string; riverFront: number | null;
+      riverShots(): { rush: { pos: V }; admire: { pos: V }; rushLens: number; at: number } | null };
+    const ms = (window as unknown as { __ms: { game: { engine: { camPos: V }; seasons: { town: { spring: W } } } } }).__ms;
+    const frames: { t: number; phase: string; front: number | null; shot: "rush" | "admire" | "other" }[] = [];
+    let shots: ReturnType<W["riverShots"]> = null, t0 = 0;
+    const tick = (now: number) => {
+      const w = ms.game.seasons.town.spring;
+      if (w.riverFillPhase !== "idle" || frames.length) {
+        shots ??= w.riverShots();
+        if (!t0) t0 = now;
+        const cam = ms.game.engine.camPos;
+        const shot = !shots ? "other" : cam.distanceTo(shots.rush.pos) < 0.3 ? "rush" : cam.distanceTo(shots.admire.pos) < 0.3 ? "admire" : "other";
+        frames.push({ t: (now - t0) / 1000, phase: w.riverFillPhase, front: w.riverFront, shot });
+      }
+      if (!frames.length || frames[frames.length - 1].t < 14) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    (window as unknown as { __riverCine: unknown }).__riverCine = { frames, shots: () => shots && { rushLens: shots.rushLens, at: shots.at } };
+  });
   await drawRiver(page);
+  // Evidence only (MS_SHOTS): both shots of the real cinematic, a frame every ~0.25 s from the press.
+  if (process.env.MS_SHOTS) for (let k = 0; k < 28; k++) {
+    await shot(page, `river-cine-${String(k).padStart(2, "0")}`);
+    await page.waitForTimeout(250); // timed-mechanic: evidence frame spacing
+  }
+  await expect.poll(() => page.evaluate(() => {
+    const rec = (window as unknown as { __riverCine: { frames: { phase: string }[] } }).__riverCine;
+    return rec.frames.some((f) => f.phase === "settling");
+  }), ready("the river fill finishes").message).toBe(true);
+  const cine = await page.evaluate(() => {
+    const rec = (window as unknown as { __riverCine: { frames: { t: number; phase: string; front: number | null; shot: string }[]; shots(): { rushLens: number; at: number } } }).__riverCine;
+    return { frames: rec.frames.slice(), ...rec.shots() };
+  });
+  const rush = cine.frames.filter((f) => f.shot === "rush"), firstAdmire = cine.frames.findIndex((f) => f.shot === "admire");
+  // Shot 1 establishes the empty trench, then holds on the water coming at the lens.
+  expect(rush.filter((f) => f.phase === "carving").length, "rush shot shows the dry trench being carved").toBeGreaterThan(20);
+  expect(rush.filter((f) => f.phase === "filling").length, "rush shot shows the water coming").toBeGreaterThan(20);
+  const lastRush = rush[rush.length - 1];
+  expect(lastRush.front ?? 0, "shot 1 holds until the front is at the lens").toBeGreaterThan(cine.rushLens - 1.2);
+  // Shot 2 picks up the same fill, still coming: it was not restarted and has not yet reached the two.
+  expect(firstAdmire, "the cut to Haru and the child happens").toBeGreaterThan(0);
+  const cut = cine.frames[firstAdmire];
+  expect(cut.phase).toBe("filling");
+  expect(cut.front!).toBeGreaterThanOrEqual(lastRush.front!);
+  expect(cut.front!).toBeLessThan(cine.at);
   // 2026-12-14 fs10: the river cinematic flows straight into Haru's bridge request and the bridge drawing (no
   // second tap); after the verified crossing Haru crosses once and the residents arrive under the same lock.
   const [arrivalLines] = await Promise.all([

@@ -13,7 +13,7 @@ import type { SeasonsSave } from "../save.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
-import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, RiverShots, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
+import type { BridgeParams, FinaleViews, PicnicItem, RiverFillPhase, RiverParams, RiverShots, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
 import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
@@ -127,6 +127,9 @@ export class SpringScenery implements SpringWorld {
     this.host.carve.value = 0;
     // 2026-12-15: the rush is heard (one sound, louder as the front nears the camera), seen (churn, froth and
     // spray) and slows where Haru and the child watch, so the admire shot catches it still arriving; then it settles.
+    // From here until the finally: carving → filling → settling. The story's waits read this, so "no water yet"
+    // (carving) is never mistaken for "already filled" (2026-12-15 third pass).
+    this.fillPhase = "carving";
     const sound = audio.waterRush(40);
     const camera = this.g.engine.camera;
     const loudness = (s: number) => {
@@ -146,7 +149,7 @@ export class SpringScenery implements SpringWorld {
       const keys = riverFillKeys(start, rushAt, at, end);
       const front = riverFrontCurve(keys);
       const total = keys[keys.length - 1][0];
-      this.filling = true;
+      this.fillPhase = "filling";
       view.rush.value = 1;
       await animate(total, (k, dt) => {
         const s = front(k * total);
@@ -155,7 +158,7 @@ export class SpringScenery implements SpringWorld {
         sound.level(0.18 + 0.82 * Math.max(loudness(s), 0.5));
       });
       view.fill.value = 1e4;
-      this.filling = false;
+      this.fillPhase = "settling";
       await animate(3, (k, dt) => {
         const settle = 1 - k * k * (3 - 2 * k);
         view.rush.value = settle;
@@ -164,15 +167,16 @@ export class SpringScenery implements SpringWorld {
         sound.level(0.1 + 0.6 * settle);
       });
     } finally {
-      this.filling = false;
+      this.fillPhase = "idle";
       view.rush.value = 0;
       view.spray(1, 0, 0);
       sound.stop(1.6);
     }
   }
 
-  private filling = false;
-  get riverFront(): number | null { return this.filling && this.river ? this.river.fill.value : null; }
+  private fillPhase: RiverFillPhase = "idle";
+  get riverFillPhase(): RiverFillPhase { return this.river ? this.fillPhase : "idle"; }
+  get riverFront(): number | null { return this.fillPhase === "filling" && this.river ? this.river.fill.value : null; }
 
   private clearRiver() {
     this.river?.group.removeFromParent();
@@ -665,6 +669,7 @@ export class SpringScenery implements SpringWorld {
       return {
         rush,
         rushAt,
+        rushLens: shape.nearest(rush.pos.x, rush.pos.z, 6)?.point.s ?? rushAt + 1.5,
         upstream: { x: ahead.x + q.nx * edge, z: ahead.z + q.nz * edge },
         at: q.s,
         admire: {

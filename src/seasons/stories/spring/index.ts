@@ -19,6 +19,7 @@ import { checkpoint, nextSpringStage, springChatStage, savedStrawberryCount, spr
 import { centre, directedArrival, doorwayView, plotsView, riversideView, stepWithin, walkWithin } from "./direct.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat } from "../../spring/api.ts";
+import { frontPassed } from "../../spring/water.ts";
 import { Vector3 } from "three";
 import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
 
@@ -72,8 +73,10 @@ async function river(ctx: StoryContext) {
       const shots = world.riverShots();
       camera.set(shots?.rush ?? world.views.river, true);
       // 2026-12-15 second pass: hold until the front reaches the camera (it stands upstream of the two), then cut
-      // to them as the same front comes on: one fill, never restarted between the shots.
-      if (shots) await Promise.race([building, frontReaches(world, shots.rushAt, 9)]);
+      // to them as the same front comes on: one fill, never restarted between the shots. Third pass: the hold
+      // covers the 1.4 s carve of the empty trench first (no front yet = keep waiting), and ends where the lens
+      // actually stands. The limit is only a recovery bound (carve + fill to the lens is about 4.5 s).
+      if (shots) await Promise.race([building, frontReaches(world, shots.rushLens - 0.3, 12)]);
       else await building;
     }
     await celebrateRiver(ctx, camera);
@@ -85,11 +88,13 @@ async function river(ctx: StoryContext) {
   checkpoint(ctx, { bridgeAsked: true });
 }
 
-/** Resolves when the filling river's front passes arc length `s`, when filling ends, or after `limit` seconds. */
+/**
+ * Resolves when the filling river's front passes arc length `s`, when filling is over, or after `limit` seconds
+ * (recovery only). Carving the dry trench is "not started yet" and keeps waiting (`frontPassed`).
+ */
 function frontReaches(world: StoryContext["town"]["spring"], s: number, limit: number): Promise<void> {
   const job = animate(limit, () => {
-    const front = world.riverFront;
-    if (front == null || front >= s) job.cancel();
+    if (frontPassed(world.riverFillPhase, world.riverFront, s)) job.cancel();
   });
   return job;
 }
@@ -102,7 +107,7 @@ async function celebrateRiver(ctx: StoryContext, camera: SceneCamera) {
   const world = ctx.town.spring, haru = ctx.resident(FARMER), player = ctx.g.player;
   const shots = world.riverShots();
   // Still filling: the two watch it come down from upstream, then turn with it as it reaches them.
-  const coming = !!shots && world.riverFront != null && world.riverFront < shots.at - 1;
+  const coming = !!shots && !frontPassed(world.riverFillPhase, world.riverFront, shots.at - 1);
   if (shots) {
     const look = coming ? shots.upstream : null;
     haru.stop();
@@ -119,7 +124,7 @@ async function celebrateRiver(ctx: StoryContext, camera: SceneCamera) {
   if (shots && coming) {
     haru.emote("point", 1.2);
     // The cheer lands as the rushing front comes past them (about a second after the cut).
-    await frontReaches(world, shots.at - 1, 3);
+    await frontReaches(world, shots.at - 1, 4);
     haru.faceTo(shots.haru.look.x, shots.haru.look.z);
     player.faceTo(shots.player.look.x, shots.player.look.z);
   } else await wait(0.5); // timed-mechanic: the cut reads before the cheer

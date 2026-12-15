@@ -711,6 +711,9 @@ export class SeasonsExpansion {
         player.tuckArms = false;
         player.driveCollide = drive;
       }
+      // Off the step, the child turns (at their normal turn rate) to face up the screen toward the town; the walk
+      // out left them facing along the exit path. Nothing later in the arrival sets the heading again.
+      player.faceHeading(ARRIVAL.heading);
       this.arrivalMotion.phase = "closing";
       await animate(0.68, (t) => poseArrival(ARRIVAL_BUS.x, 1 - ease.inOut(t)));
       this.arrivalMotion.phase = "departure";
