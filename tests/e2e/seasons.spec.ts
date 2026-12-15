@@ -1179,10 +1179,11 @@ test("building the second house with the player on its plot resumes spring explo
   await expect.poll(() => spring(page), ready("Emi's riverbank request appears")).toMatchObject({ stage: "sakura", marker: "house-lot-1" });
   await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
   await overhead(page, "3-two-houses-v1-river");
+  // 2026-12-15 sixth pass: only Emi gathers at the river (Ren keeps to house life until the picnic set-up).
   await expect.poll(async () => {
     const { residents, riverbank } = (await state(page)).seasons!.spring!;
-    return Math.max(...["house-lot-1", "house-lot-2"].map((id, i) => Math.hypot(residents[id].x - riverbank[i].x, residents[id].z - riverbank[i].z)));
-  }, ready("both residents reach their riverbank seats")).toBeLessThan(1.5);
+    return Math.hypot(residents["house-lot-1"].x - riverbank[0].x, residents["house-lot-1"].z - riverbank[0].z);
+  }, ready("Emi reaches her riverbank place")).toBeLessThan(1.5);
   const before = await page.evaluate(() => {
     const { x, z } = (window as unknown as TestWindow).__ms.game.player.position;
     return { x, z };
@@ -1262,18 +1263,13 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     await expect.poll(() => spring(page), ready("the gathering finishes and Emi's riverbank request becomes available"))
       .toMatchObject({ stage: "sakura", done: false, marker: "house-lot-1" });
     await expect(page.locator("[data-test=objective] .en")).toHaveText("Talk to Emi by the river!");
-    // Emi walks from her (moved, 2026-12-13 fs7) house to the river: wait for both to arrive, not one read.
+    // Emi walks from her (moved, 2026-12-13 fs7) house to the river; Ren is not required there (2026-12-15 sixth pass).
     await expect.poll(async () => {
       const { residents, riverbank } = (await state(page)).seasons!.spring!;
-      return Math.max(...["house-lot-1", "house-lot-2"].map((id, index) => Math.hypot(residents[id].x - riverbank[index].x, residents[id].z - riverbank[index].z)));
-    }, ready("Emi and Ren reach the riverbank")).toBeLessThan(1.5);
-    const { residents, riverbank } = (await state(page)).seasons!.spring!;
+      return Math.hypot(residents["house-lot-1"].x - riverbank[0].x, residents["house-lot-1"].z - riverbank[0].z);
+    }, ready("Emi reaches the riverbank")).toBeLessThan(1.5);
+    const { residents } = (await state(page)).seasons!.spring!;
     expect(residents["house-lot-1"]).toMatchObject({ visible: true, reachable: true, pinned: true });
-    expect(residents["house-lot-2"]).toMatchObject({ visible: true });
-    for (const [index, id] of ["house-lot-1", "house-lot-2"].entries()) {
-      const { x, z } = residents[id];
-      expect(Math.hypot(x - riverbank[index].x, z - riverbank[index].z)).toBeLessThan(1.5);
-    }
   }
   await checkRiverbankRequest();
   await page.reload();
@@ -1285,7 +1281,7 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     choices: ["spring-season-summer", "spring-season-spring", "spring-sakura-reuse"],
     answers: [{ question: "What season is April?", response: "It's spring." }]
   });
-  expect(sakuraLines).toEqual(expect.arrayContaining(["It's April!", "That's right!", "I want to see cherry blossoms."]));
+  expect(sakuraLines).toEqual(expect.arrayContaining(["It's April!", "That's right!", "I like cherry blossoms.", "I want to see cherry blossoms.", "Let's have a picnic!"]));
   expect(sakuraLines).not.toContain("It's spring!");
   const grove = await persistedSeasons(page);
   expect(grove.creations["spring-sakura"]).toEqual(expansion.creations["hanami-sakura"]);

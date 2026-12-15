@@ -515,10 +515,11 @@ async function sakura(ctx: StoryContext, life: SpringLife) {
   const riverbank = world.spots().riverbank;
   if (!ctx.progress.data?.seasonQuiz) await seasonQuiz(ctx);
   await ctx.cinematic([world.views.grove], 0, async () => {
-    life.placeMissingCast([EMI, REN]);
-    await ctx.say(ren, "I like cherry blossoms.", "さくらが すき。");
+    // 2026-12-15 sixth pass: Emi alone leads the sakura quest (Ren's lines moved to her; he comes with the blanket).
+    life.placeMissingCast([EMI]);
+    await ctx.say(emi, "I like cherry blossoms.", "さくらが すき。");
     await ctx.say(emi, "I want to see cherry blossoms.", "さくらが みたいな。");
-    await ctx.say(ren, "Let's have a picnic!", "ピクニックを しよう！");
+    await ctx.say(emi, "Let's have a picnic!", "ピクニックを しよう！");
   });
   let art: Art | undefined = ctx.save.creations["spring-sakura"];
   const oldArt = ctx.save.creations["hanami-sakura"];
@@ -704,7 +705,7 @@ function requiredResident(ctx: StoryContext) {
 
 function marker(ctx: StoryContext) {
   if (picnicRuns.has(ctx)) return null;
-  if (springStage(ctx.progress) === "sakura") return runtimes.get(ctx)?.castReady([EMI, REN]) ? EMI : null;
+  if (springStage(ctx.progress) === "sakura") return runtimes.get(ctx)?.castReady([EMI]) ? EMI : null;
   if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   // A built, verified bridge at this stage plays Haru's crossing by itself: no star to tap meanwhile.
   if (springStage(ctx.progress) === "bridge" && (crossingRuns.has(ctx) || ctx.town.spring.bridgeBuilt)) return null;
@@ -737,7 +738,7 @@ export const spring: Story = {
   },
   hint(ctx) {
     // 2026-12-15 stabilization §5/§6: never a silent wait. Shown only while nobody has a star.
-    if (springStage(ctx.progress) === "sakura") return { en: "Meet Emi and Ren by the river!", ja: "かわの そばで エミと レンに あおう！" };
+    if (springStage(ctx.progress) === "sakura") return { en: "Meet Emi by the river!", ja: "かわの そばで エミに あおう！" };
     const id = requiredResident(ctx);
     const name = id === FARMER ? ["Haru", "ハル"] : id === EMI ? ["Emi", "エミ"] : id === REN ? ["Ren", "レン"] : null;
     return name ? { en: `Find ${name[0]}!`, ja: `${name[1]}を さがそう！` } : null;

@@ -17,6 +17,10 @@ import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, walkTo } 
 export const FARMER = "spring-farmer";
 /** Longest the residents' walk to the river after the second house may take before it is finished for them (s). */
 export const GATHER_LIMIT = 18;
+/** Index in ARRIVING_RESIDENTS of the one resident who gathers at the river (Emi; 2026-12-15 sixth pass). */
+const GATHERER = 0;
+/** How close to her riverbank place Emi must be for the sakura quest (m); generous, not a precise mark. */
+export const GATHER_REACH = 1.5;
 /** Failed gather retries before a resident is placed at their riverbank place even while on screen. */
 export const GATHER_PLACE_AFTER = 5;
 /** Failed pin recoveries (about one a second) before the required resident is placed somewhere the child can reach. */
@@ -161,6 +165,8 @@ export class SpringLife {
     moveTo(this.farmer, atLeast(stage, "arrivals") ? spots.farmField : spots.farmerStart);
     if (!atLeast(stage, "sakura")) return;
     this.residents.forEach((person, index) => {
+      // Ren keeps to house life until the picnic set-up brings him (2026-12-15 sixth pass).
+      if (index !== GATHERER && !atLeast(stage, "picnic")) return;
       person.root.visible = true;
       const seat = spots.riverbank[index];
       const p = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius) ?? seat;
@@ -201,7 +207,7 @@ export class SpringLife {
       const person = this.residents[index], seat = this.ctx.town.spring.spots().riverbank[index];
       const lot = this.ctx.town.lots.slots.find((entry) => entry.storyId === id);
       return !!seat && !!lot && lot.phase === "outside" && person.root.visible &&
-        Math.hypot(person.position.x - seat.x, person.position.z - seat.z) <= 0.8;
+        Math.hypot(person.position.x - seat.x, person.position.z - seat.z) <= GATHER_REACH;
     });
   }
 
@@ -223,8 +229,9 @@ export class SpringLife {
   private gathering: Promise<void> | null = null;
 
   /**
-   * After the second house (§6): Emi and Ren come out of their houses (bounded) and walk to their riverbank places
-   * while the child plays on. Nothing here holds the input lock or moves the camera; Emi's star waits for the end.
+   * After the second house (§6): Emi comes out of her house (bounded) and walks to her riverbank place while the
+   * child plays on. 2026-12-15 sixth pass: only Emi (the sakura quest's one speaker); Ren keeps to house life until
+   * the picnic set-up brings him with the blanket. Nothing here holds the input lock or moves the camera.
    */
   gather() {
     if (this.gathering) return this.gathering;
@@ -232,9 +239,9 @@ export class SpringLife {
     this.gatherActive = true;
     this.gatherStates = ARRIVING_RESIDENTS.map(() => ({ state: "walking", failures: 0, timer: 1.5, active: false }));
     const run = (async () => {
-      await Promise.all(this.residents.map((_, index) => leaveHouseForSpring(ctx, index)));
+      await leaveHouseForSpring(ctx, GATHERER);
       if (generation !== this.gatherGeneration) return;
-      await Promise.all(this.residents.map((_, index) => this.gatherAttempt(index, false, generation)));
+      await this.gatherAttempt(GATHERER, false, generation);
     })();
     this.gathering = run.finally(() => {
       this.gathering = null;
@@ -272,7 +279,7 @@ export class SpringLife {
     const work = async () => {
       if (retry) {
         const alternate = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius, person.position,
-          (p) => free(p) && Math.hypot(p.x - seat.x, p.z - seat.z) <= 0.8 && Math.hypot(p.x - seat.x, p.z - seat.z) > 0.01);
+          (p) => free(p) && Math.hypot(p.x - seat.x, p.z - seat.z) <= GATHER_REACH && Math.hypot(p.x - seat.x, p.z - seat.z) > 0.01);
         if (alternate && await attempt(alternate, "alternate")) return true;
         if (!open) return false;
       }
@@ -503,7 +510,7 @@ export class SpringLife {
     const { ctx } = this;
     if (this.gatherActive && this.inSpring && this.stage === "sakura" && !this.gathering && !ctx.busy) {
       this.gatherStates.forEach((state, index) => {
-        if (state.active) return;
+        if (index !== GATHERER || state.active) return;
         if (this.castReady([ARRIVING_RESIDENTS[index]])) { state.state = "arrived"; return; }
         state.state = "retrying";
         if ((state.timer -= dt) <= 0) void this.gatherAttempt(index, true, this.gatherGeneration);
