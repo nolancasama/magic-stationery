@@ -901,12 +901,39 @@ test.describe("spring residential lots", () => {
     await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
     await floors.click();
 
-    for (const [index, [part, drawing]] of Object.entries(houseLayers({ openRoof: true })).entries()) {
+    const drag = async (x1: number, y1: number, x2: number, y2: number) => {
+      const box = (await page.locator("[data-test=draw-canvas]").boundingBox())!;
+      await page.mouse.move(box.x + box.width * x1, box.y + box.height * y1);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * x2, box.y + box.height * y2, { steps: 8 });
+      await page.mouse.up();
+    };
+    for (const [index, part] of ["walls", "roof", "door", "windows"].entries()) {
       await expect.poll(async () => (await designer())?.step, ready(`the ${part} drawing stage opens`)).toBe(part);
       await expect(page.locator("[data-test=draw-canvas]"), ready(`the ${part} canvas is ready`)).toBeVisible();
       expect((await designer())!.guideLayers).toBe(index);
       await shot(page, `house-${part}`);
-      await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
+      if (part === "walls") {
+        await page.locator("[data-test=shape-rectangle]").click();
+        await page.locator("[data-test=shape-filled]").click();
+        await drag(.18, .32, .82, .88);
+      } else if (part === "roof") {
+        await page.locator("[data-test=shape-triangle]").click();
+        await drag(.15, .08, .85, .32);
+      } else if (part === "door") {
+        await page.locator("[data-test=shape-rectangle]").click();
+        await drag(.43, .58, .57, .88);
+      } else {
+        await page.locator("[data-test=shape-square]").click();
+        await drag(.25, .40, .36, .51);
+        await page.locator("[data-test=shape-circle]").click();
+        await drag(.64, .40, .75, .51);
+        await page.locator("[data-test=shape-pen]").click();
+        await drag(.28, .45, .33, .45);
+        await page.locator("[data-test=draw-undo]").click();
+      }
+      await shot(page, `house-${part}-drawn`);
+      await page.locator("[data-test=draw-finish]").click();
     }
 
     const preview = page.locator("[data-test=seasons-house-preview]");
@@ -925,7 +952,20 @@ test.describe("spring residential lots", () => {
     await expect.poll(async () => {
       const { door, resident } = await lot();
       return door > 0 && (resident.phase === "at-door" || resident.phase === "entering");
-    }, { ...ready("the resident reaches the opening door"), intervals: [50] }).toBe(true);
+    }, { ...ready("the resident reaches the opening door"), intervals: [50] }).toBe(true).catch(async (e) => {
+      // PROBE (temporary): where everyone is when the resident never reaches the door.
+      console.log("PROBE", JSON.stringify(await lot()), JSON.stringify(await page.evaluate(() => {
+        const g = (window as unknown as TestWindow).__ms.game as any, r = g.seasons.stories.resident("house-lot-1");
+        const slot = g.seasons.town.lots.slots[0];
+        const lots = g.seasons.town.lots, nav = g.seasons.town.nav, w = lots.waitingSpot(slot, r);
+        const d = slot.home.model.door.clearanceGeometry;
+        const route = nav.route(r.position.x, r.position.z, w.x, w.z);
+        return { player: g.player.position, resident: r.position, radius: r.radius, moving: r.moving, approach: slot.approach, wait: w,
+          waitCollides: nav.collides(w.x, w.z, r.radius), residentCollides: nav.collides(r.position.x, r.position.z, r.radius),
+          route, clearance: d, houseAt: slot.home.model.group.position, heading: slot.home.model.group.rotation.y };
+      })));
+      throw e;
+    });
     await shot(page, "house-resident-at-door");
     await expect.poll(async () => (await lot()).resident, ready("the resident completes both door crossings"))
       .toMatchObject({ entries: 1, exits: 1, phase: "outside" });

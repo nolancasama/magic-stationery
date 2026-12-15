@@ -2947,4 +2947,7 @@ and does all browser acceptance.
   plus solid scanline strokes inside, in drawing order (paint-bucket fills do not keep draw order). Tools appear only
   where a draw spec opts in (the house designer); freehand stays the default; Fill and Eraser both shown there.
   Touchpad "click pen" mode: click to anchor, click to commit. Each shape is one Undo.
+  Implementation: the house opts into a compact shape palette; closed shapes keep their corners through the
+  house art's 0.6 px simplification (Claude restored it in review: Codex had dropped it for every stroke),
+  and filled shapes use inset scanline strokes. Other drawing specs retain their existing controls.
 - **§8–9** accepted as written; Tier 1 runs because `drawPanel.ts` is shared UI.

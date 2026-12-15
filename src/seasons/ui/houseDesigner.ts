@@ -234,6 +234,7 @@ export class HouseDesigner {
         if (index > 0 || revising) draw.veil.querySelector("[data-test=draw-close]")?.before(back);
         const result = await this.g.drawFree(spot, {
           title: `${label} · <span class="word">${en}</span>`, ja, say: en,
+          shapes: true, eraser: true,
           guide: (ctx, width, height) => drawGuide(ctx, width, height, step, earlier.map((key) => draft[key]!), this.floors),
           initial: (width, height) => {
             const next = { width, height };
