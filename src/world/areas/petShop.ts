@@ -116,7 +116,8 @@ export class PetShopArea implements RoomArea {
   readonly bounds = bounds;
   readonly door = door;
   readonly views: RoomArea["views"] = {
-    overview: { pos: v(-1.6, 8.4, 12.2), look: v(0.4, 1.05, 0.45) },
+    // 2026-12-15 stabilization §2: straight down the room's long axis (no yaw), so the walls and floorboards read square.
+    overview: { pos: v(0, 8.6, 12.4), look: v(0, 1.05, 0.45) },
     door: { pos: v(0.8, 3.1, 4.5), look: v(4.5, 1.1, door.z) },
     // Straight on to Neko: the counter stays below her face rather than beside it.
     counter: { pos: v(0.2, 2.9, 3.6), look: v(nekoSpot.x + 0.25, 1.15, nekoSpot.z - 0.1) },
