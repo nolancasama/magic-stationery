@@ -2915,6 +2915,32 @@ corrected §1–2 and did all browser acceptance.
   `fallbackCrossing` relaxes only width or bend and logs `bridge:fallback`; a sweep of 108 fitted rivers found a valid
   crossing in every case.
 
+## 2026-12-15 — Forgiving spring bridge placement
+
+- **One crossing coordinate.** River resampling records actual arc lengths with threshold overshoot; dividing `s`
+  by 0.35 selected a different sample when a returned sample's `s` was looked up again. `RiverShape.at` now searches
+  actual sample arc lengths. The crossing map stores these final values; selection, preview, Build, support,
+  construction and new saved `s` reuse them. New v3 bridges carry `arc: true`. Unmarked v2/v3 bridges use the exact
+  previous index lookup, and v1 keeps its previous fixed site. Repairs retain the original site and saved coordinate
+  convention and cannot move the crossing. No existing save is migrated or reselected.
+- **Actual deck geometry replaces the tangent threshold.** The full straight drawing frame, including overruns,
+  is checked in strips at at most 0.15 m along / 0.2 m across. Each strip crosses water once; both landing sections
+  must clear the soft banks onto stable ground. The footprint must clear houses, farm/navigation obstacles, tree
+  trunks and town bounds. Both landing centres must pass the nav collision check and route to their respective
+  town/farm destinations. Moderate bends are accepted when that geometry works, regardless of tangent dot product.
+- **Forgiving selection.** Every actual sample (~0.35 m, finer than the previous 0.5 m scan) is considered. The
+  initial crossing is the nearest valid one to the preferred story site, checked with the same rule as Build.
+  Pointer selection keeps any valid crossing and otherwise snaps to the nearest valid sample. Valid stretches glow
+  green; placement moves the camera smoothly and does not walk the child or emit rejection tips during dragging.
+- **River-level feasibility before commitment.** The river drawing UI checks the fitted candidate with candidate
+  river capsules and existing town obstacles, before showing its acceptance controls or carving geography. It tries
+  perpendicular decks, then modest rotations of ±7.5° / ±15° supported by the deck frame; a chosen rotation is saved
+  with the crossing. If none works, a bilingual child-friendly problem leaves the paint available for revision.
+  The drawing is never changed to manufacture a crossing.
+- **Rejected alternatives:** relaxing width/bend restrictions as an emergency fallback (could enable an unusable
+  bridge); validating an unsnapped coordinate then snapping later (the original mismatch); straightening the child's
+  river; moving old bridges to satisfy new rules; retaining a tangent-only cutoff for curved reaches.
+
 ## 2026-12-15 — Plan review: picnic cinematic, resident navigation, arched bridge, grove spacing and house shape tools
 
 User plan (9 sections). Claude checked each claim against the source before routing. Split: story slices S1 (§1) and

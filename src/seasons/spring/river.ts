@@ -9,7 +9,7 @@
  * Signed offsets are positive toward the community side (west of the north–south leg, south of the east leg).
  */
 import { BRIDGE_AT, LAND, RIVER_CORRIDOR, RIVER_OFFSETS, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
-import type { RiverParams, XZ } from "./api.ts";
+import type { BridgeParams, RiverParams, XZ } from "./api.ts";
 
 /** Water edge to the top of the bank, where the ground is level again and walking is blocked. */
 export const BANK = 0.75;
@@ -372,8 +372,13 @@ export class RiverShape {
 
   /** Point on the river at arc length s. */
   at(s: number): RiverPoint {
-    const f = Math.max(0, Math.min(this.points.length - 1, s / 0.35));
-    return this.points[Math.round(f)];
+    // Resampling crosses a distance threshold; samples are not exactly 0.35 m apart.
+    let lo = 0, hi = this.points.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.points[mid].s < s) lo = mid + 1; else hi = mid;
+    }
+    return lo && s - this.points[lo - 1].s < this.points[lo].s - s ? this.points[lo - 1] : this.points[lo];
   }
 
   /** Walking stops at the top of the bank. Segments thinned to ~1 m, radius = half width + bank. */
@@ -393,22 +398,32 @@ export class RiverShape {
       const d = (p.x - BRIDGE_AT.x) ** 2 + (p.z - BRIDGE_AT.z) ** 2;
       if (d < bestD) { bestD = d; best = p; }
     }
-    return this.siteAt(best.s);
+    // v1's fixed crossing predates the arc-coordinate fix. Keep its world location.
+    return this.legacySiteAt(best.s);
   }
 
   /** A crossing at arc length s; its ends are on level ground just past each bank. */
-  siteAt(s: number) {
-    const best = this.at(s);
-    const reach = best.width / 2 + BANK + 0.55;
+  siteAt(s: number, angle = 0) { return this.siteFor(this.at(s), angle); }
+
+  /** Exact pre-fix lookup, exclusively for existing bridges and their repairs. */
+  legacySiteAt(s: number) {
+    const index = Math.round(Math.max(0, Math.min(this.points.length - 1, s / 0.35)));
+    return this.siteFor(this.points[index]);
+  }
+
+  private siteFor(best: RiverPoint, angle = 0) {
+    const c = Math.cos(angle), sn = Math.sin(angle);
+    const nx = best.nx * c - best.nz * sn, nz = best.nx * sn + best.nz * c;
+    const reach = (best.width / 2 + BANK + 0.55) / c;
     return {
       s: best.s,
       centre: { x: best.x, z: best.z },
       /** Unit vector across the river, pointing to the community side. */
-      across: { x: best.nx, z: best.nz },
+      across: { x: nx, z: nz },
       span: reach * 2,
       water: best.width,
-      community: { x: best.x + best.nx * reach, z: best.z + best.nz * reach },
-      farm: { x: best.x - best.nx * reach, z: best.z - best.nz * reach }
+      community: { x: best.x + nx * reach, z: best.z + nz * reach },
+      farm: { x: best.x - nx * reach, z: best.z - nz * reach }
     };
   }
 
@@ -417,6 +432,12 @@ export class RiverShape {
     return this.points.filter((p, i) => i % Math.max(1, Math.round(step / 0.35)) === 0 && p.z >= fromZ && p.z <= toZ && Math.abs(p.tz) > 0.6)
       .map((p) => ({ ...p, x: p.x + p.nx * (p.width / 2 + BANK + back), z: p.z + p.nz * (p.width / 2 + BANK + back) }));
   }
+}
+
+/** Loading and repairing never reselect a crossing or migrate its saved coordinate. */
+export function savedBridgeSite(shape: RiverShape, params: BridgeParams | null) {
+  if (!params || params.v === 1) return shape.bridgeSite();
+  return params.v === 3 && params.arc ? shape.siteAt(params.s, params.angle) : shape.legacySiteAt(params.s);
 }
 
 /** A straight-down-the-spine river: the default when nothing usable was drawn (never shown before creation). */

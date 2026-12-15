@@ -27,6 +27,19 @@ function storageFixture() {
 }
 
 describe("Four Seasons save", () => {
+  it("preserves old bridge coordinates and the new arc/orientation convention on reload", () => {
+    for (const bridge of [
+      { v: 1, rise: 0.2 }, { v: 2, s: 48.716 },
+      { v: 3, s: 48.716, verified: false }, { v: 3, s: 48.716, verified: true },
+      { v: 3, s: 48.716, verified: false, arc: true, angle: Math.PI / 24 },
+      { v: 3, s: 48.716, verified: true, arc: true }
+    ]) {
+      const state = sanitizeSeasonsSave({ v: 1, geography: { bridge } });
+      expect(state.geography.bridge).toEqual(bridge);
+      expect(sanitizeSeasonsSave(JSON.parse(JSON.stringify(state))).geography.bridge).toEqual(bridge);
+    }
+  });
+
   it("defaults missing and invalid house floors to one, preserving valid choices", () => {
     const houses = [undefined, 0, 2, 3].map((floors) => ({ parts: { walls: ART }, params: {}, floors }));
     expect(sanitizeSeasonsSave({ v: 1, stories: { spring: { stage: "houses", done: false } }, houses }).houses.map((house) => house?.floors))
