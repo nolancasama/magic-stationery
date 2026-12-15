@@ -17,7 +17,7 @@ import type { View } from "../../world/areas/room.ts";
 import type { NavMap } from "../../world/nav.ts";
 import { BUS_STOP, FARM, FARMER_START, LAND, MAIN_ROAD, RIVER_SPINE } from "../layout.ts";
 import type { BridgeParams, RiverParams, XZ } from "./api.ts";
-import { checkCrossing, checkDeckArt, crossingMap, DECK_PX, DECK_WIDTH, DECK_Y, deckLength, deckTexture, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
+import { checkCrossing, checkDeckArt, crossingMap, fallbackCrossing, initialCrossing, DECK_PX, DECK_WIDTH, DECK_Y, deckLength, deckTexture, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
 import { fitRiverV2, riverCorridor, RiverShape, type Dab } from "./river.ts";
 
 export interface LandscapeHost {
@@ -548,21 +548,27 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
   return new Promise((resolve) => {
     const mode = new LandscapeMode(host, "landscape-bridge");
     const map = crossingMap(shape, nav);
-    let s = repair ? startS : nearestValid(startS);
+    const preferred = { s: startS, ok: !checkCrossing(shape, startS, nav) };
+    const initial = initialCrossing([...map, preferred], startS);
+    const fallback = !repair && initial === null ? fallbackCrossing(shape, nav, map) : null;
+    if (fallback !== null) console.warn("bridge:fallback", fallback);
+    let s = repair ? startS : initial ?? fallback ?? startS;
     let phase: "choose" | "draw" = "choose";
     let problem: { en: string; ja: string } | null = null;
 
-    function nearestValid(target: number) {
-      let best = target, bestD = Infinity;
-      for (const c of map) if (c.ok && Math.abs(c.s - target) < bestD) { bestD = Math.abs(c.s - target); best = c.s; }
-      return best;
+    function crossingProblem(next: number) {
+      const issue = checkCrossing(shape, next, nav);
+      if (next !== fallback || !issue) return issue;
+      const rule = issue.en === "The river is too wide here!" ? "width" : issue.en === "The river bends too much here!" ? "bend" : null;
+      return rule ? checkCrossing(shape, next, nav, rule) : issue;
     }
     const site = () => shape.siteAt(s);
-    const mark = () => { mode.canvas.dataset.s = s.toFixed(2); };
+    const mark = () => { mode.canvas.dataset.s = String(s); };
     mark();
 
     // ── choose ──
     const buildB = mode.button("landscape-build-here", "Build here!", "ここに つくる！", true);
+    buildB.disabled = true;
     const cancelB = mode.button("landscape-cancel", "Cancel", "やめる");
     function follow(snap = false) {
       const { centre } = site();
@@ -570,8 +576,8 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     }
     function choose(next: number, walk: boolean) {
       const c = shape.siteAt(next);
-      problem = checkCrossing(shape, next, nav);
-      if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
+      problem = crossingProblem(next);
+      if (problem) { buildB.disabled = !!crossingProblem(s); mode.showTip(problem.en, problem.ja, true); return; }
       s = c.s;
       mark();
       buildB.disabled = false;
@@ -714,7 +720,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         if (!dragging) return;
         const g = mode.toGround(e.clientX, e.clientY);
         const near = g && shape.nearest(g.x, g.z, 6);
-        if (near && Math.abs(near.point.s - s) > 0.4 && !checkCrossing(shape, near.point.s, nav)) { s = near.point.s; mark(); follow(); }
+        if (near && Math.abs(near.point.s - s) > 0.4) choose(near.point.s, false);
         return;
       }
       if (!current) return;
@@ -748,7 +754,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       e.preventDefault();
       const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -0.5 : 0.5;
       let next = s + step;
-      while (next > 0 && next < shape.length && checkCrossing(shape, next, nav)) next += step;
+      while (next > 0 && next < shape.length && crossingProblem(next)) next += step;
       if (next > 0 && next < shape.length) choose(next, true);
       mark();
     };
@@ -772,8 +778,8 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     }
     cancelB.addEventListener("click", () => finish(null));
     buildB.addEventListener("click", () => {
-      problem = checkCrossing(shape, s, nav);
-      if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
+      problem = crossingProblem(s);
+      if (problem) { buildB.disabled = true; mode.showTip(problem.en, problem.ja, true); return; }
       showDraw();
     });
     backB.addEventListener("click", () => { showChoose(); });
@@ -787,6 +793,6 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     });
 
     mode.instruct("Make a bridge!", "はしを つくろう！");
-    if (repair) showDraw(); else showChoose();
+    if (repair) showDraw(); else { showChoose(); choose(s, false); }
   });
 }

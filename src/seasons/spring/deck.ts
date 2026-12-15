@@ -16,7 +16,7 @@ import type { SceneAssets } from "../scenery.ts";
 import type { Problem, XZ } from "./api.ts";
 import type { BridgeSite } from "./bridge.ts";
 import { bridgeRails, RAIL_HEIGHT, railPosts, type RailLine, type RailPoint } from "./rails.ts";
-import type { RiverShape } from "./river.ts";
+import { WIDTH_V2, type RiverShape } from "./river.ts";
 import type { BridgeSupport } from "./support.ts";
 
 export const DECK_PX = 64;
@@ -33,7 +33,7 @@ const CURB_RUN = 0.4;
 const ARCH_STEP = 0.15;
 const RAIL_POST = 0.08;
 /** Widest water a flat deck may cross. */
-export const MAX_WATER = 3.5;
+export const MAX_WATER = WIDTH_V2.max + 0.01;
 
 export function deckLength(site: BridgeSite) { return site.span + DECK_OVERRUN * 2; }
 
@@ -59,11 +59,11 @@ export function fromDeck(site: BridgeSite, px: number, py: number): XZ {
 const FARM_GATE: XZ = { x: FARM.minX - 0.8, z: FARM.maxZ - 0.5 };
 
 /** Null when the crossing at `s` is usable, otherwise why not (said to the child). */
-export function checkCrossing(shape: RiverShape, s: number, nav: NavMap): Problem | null {
+export function checkCrossing(shape: RiverShape, s: number, nav: NavMap, ignore?: "width" | "bend"): Problem | null {
   const site = shape.siteAt(s);
-  if (site.water > MAX_WATER) return { en: "The river is too wide here!", ja: "ここは かわが ひろすぎるよ！" };
+  if (ignore !== "width" && site.water > MAX_WATER) return { en: "The river is too wide here!", ja: "ここは かわが ひろすぎるよ！" };
   const before = shape.at(s - 1.6), after = shape.at(s + 1.6);
-  if (before.tx * after.tx + before.tz * after.tz < 0.9) return { en: "The river bends too much here!", ja: "ここは かわが まがりすぎて いるよ！" };
+  if (ignore !== "bend" && before.tx * after.tx + before.tz * after.tz < 0.9) return { en: "The river bends too much here!", ja: "ここは かわが まがりすぎて いるよ！" };
   for (const end of [site.community, site.farm]) {
     if (end.x < LAND.minX + 1 || end.x > LAND.maxX - 1 || end.z < LAND.minZ + 1 || end.z > LAND.maxZ - 1) {
       return { en: "Too close to the edge of town!", ja: "まちの はしに ちかすぎるよ！" };
@@ -90,6 +90,30 @@ export function crossingMap(shape: RiverShape, nav: NavMap): { s: number; ok: bo
     out.push({ s, ok: !checkCrossing(shape, s, nav) });
   }
   return out;
+}
+
+/** Prefer the story site when it is valid, otherwise the nearest mapped valid site. */
+export function initialCrossing(map: readonly { s: number; ok: boolean }[], preferredS: number): number | null {
+  let best: number | null = null, distance = Infinity;
+  for (const entry of map) if (entry.ok && Math.abs(entry.s - preferredS) < distance) {
+    best = entry.s; distance = Math.abs(entry.s - preferredS);
+  }
+  return best;
+}
+
+/** Emergency only: preserve all other restrictions and relax just one geometric limit. */
+export function fallbackCrossing(shape: RiverShape, nav: NavMap, map: readonly { s: number }[]): number | null {
+  let best: number | null = null, violation = Infinity;
+  for (const { s } of map) {
+    const water = shape.siteAt(s).water;
+    const a = shape.at(s - 1.6), b = shape.at(s + 1.6);
+    const bend = a.tx * b.tx + a.tz * b.tz;
+    const rule = water > MAX_WATER ? "width" : bend < 0.9 ? "bend" : null;
+    if (!rule || checkCrossing(shape, s, nav, rule)) continue;
+    const excess = rule === "width" ? water - MAX_WATER : 0.9 - bend;
+    if (excess < violation) { best = s; violation = excess; }
+  }
+  return best;
 }
 
 // ───────────── the drawing ─────────────
