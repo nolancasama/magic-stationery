@@ -2953,6 +2953,9 @@ and does all browser acceptance.
   plus solid scanline strokes inside, in drawing order (paint-bucket fills do not keep draw order). Tools appear only
   where a draw spec opts in (the house designer); freehand stays the default; Fill and Eraser both shown there.
   Touchpad "click pen" mode: click to anchor, click to commit. Each shape is one Undo.
+  Implementation: the house opts into a compact shape palette; closed shapes keep their corners through the
+  house art's 0.6 px simplification (Claude restored it in review: Codex had dropped it for every stroke),
+  and filled shapes use inset scanline strokes. Other drawing specs retain their existing controls.
 - **§8–9** accepted as written; Tier 1 runs because `drawPanel.ts` is shared UI.
 
 ## 2026-12-15 — Plan review: shared shape drawing toolkit for houses and bridges
@@ -2978,3 +2981,7 @@ User plan (10 sections), extending §6 of the plan above. Accepted with these de
   the whole frame.
 - **Bridge toolbar.** The landscape bar is already a full row; the shape tools go in a compact vertical strip at
   the right edge, clear of the framed deck, at 1366×768.
+
+Implementation: the house panel and bridge share the opt-in shape controls and gesture handling. Bridge shapes and
+enclosed fills are committed as ordinary deck-pixel strokes, with gesture boundaries kept only while editing for Undo;
+existing saved art and bridge support remain unchanged.

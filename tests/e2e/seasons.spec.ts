@@ -286,7 +286,7 @@ async function designYukata(page: Page) {
 }
 
 /**
- * Keep the offered crossing and paint overlapping ink lanes across it. No enclosed fill is assumed.
+ * Keep the offered crossing and draw a solid deck, undo the whole gesture, then redraw it.
  */
 async function drawBridge(page: Page) {
   await expect(bridgeMode(page), ready("the bridge landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -304,10 +304,16 @@ async function drawBridge(page: Page) {
     return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c] as const;
   };
   const len = site.span + 1.6;
-  await page.locator("[data-test=landscape-pen-paint]").click();
-  for (const side of [1.15, 1.55, 1.95, 2.35]) {
-    await drag(page, [deck(0.5, side), deck(len - 0.5, side)], 12, 0.14); // DECK_Y: the actual ink plane
-  }
+  const canvas = bridgeMode(page).locator("[data-test=landscape-canvas]");
+  await page.locator("[data-test=shape-rectangle]").click();
+  await page.locator("[data-test=shape-filled]").click();
+  const drawDeck = () => drag(page, [deck(0.1, 0.65), deck(len - 0.1, 2.75)], 12, 0.14); // DECK_Y: the actual ink plane
+  await drawDeck();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
+  await page.locator("[data-test=landscape-undo]").click();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "0");
+  await drawDeck();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
   await page.locator("[data-test=landscape-done]").click();
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
@@ -901,12 +907,39 @@ test.describe("spring residential lots", () => {
     await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
     await floors.click();
 
-    for (const [index, [part, drawing]] of Object.entries(houseLayers({ openRoof: true })).entries()) {
+    const drag = async (x1: number, y1: number, x2: number, y2: number) => {
+      const box = (await page.locator("[data-test=draw-canvas]").boundingBox())!;
+      await page.mouse.move(box.x + box.width * x1, box.y + box.height * y1);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * x2, box.y + box.height * y2, { steps: 8 });
+      await page.mouse.up();
+    };
+    for (const [index, part] of ["walls", "roof", "door", "windows"].entries()) {
       await expect.poll(async () => (await designer())?.step, ready(`the ${part} drawing stage opens`)).toBe(part);
       await expect(page.locator("[data-test=draw-canvas]"), ready(`the ${part} canvas is ready`)).toBeVisible();
       expect((await designer())!.guideLayers).toBe(index);
       await shot(page, `house-${part}`);
-      await page.evaluate((art) => (window as unknown as TestWindow).__ms.drawStrokes(art), drawing);
+      if (part === "walls") {
+        await page.locator("[data-test=shape-rectangle]").click();
+        await page.locator("[data-test=shape-filled]").click();
+        await drag(.18, .32, .82, .88);
+      } else if (part === "roof") {
+        await page.locator("[data-test=shape-triangle]").click();
+        await drag(.15, .08, .85, .32);
+      } else if (part === "door") {
+        await page.locator("[data-test=shape-rectangle]").click();
+        await drag(.43, .58, .57, .88);
+      } else {
+        await page.locator("[data-test=shape-square]").click();
+        await drag(.25, .40, .36, .51);
+        await page.locator("[data-test=shape-circle]").click();
+        await drag(.64, .40, .75, .51);
+        await page.locator("[data-test=shape-pen]").click();
+        await drag(.28, .45, .33, .45);
+        await page.locator("[data-test=draw-undo]").click();
+      }
+      await shot(page, `house-${part}-drawn`);
+      await page.locator("[data-test=draw-finish]").click();
     }
 
     const preview = page.locator("[data-test=seasons-house-preview]");

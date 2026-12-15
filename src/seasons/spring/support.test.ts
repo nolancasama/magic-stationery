@@ -3,6 +3,7 @@ import type { Art, ArtStroke } from "../../draw/art.ts";
 import type { BridgeSite } from "./bridge.ts";
 import { createBridgeSupport, SUPPORT_CELL, type BridgeSupport } from "./support.ts";
 import { BANK, WIDTH_V2 } from "./river.ts";
+import { shapeStrokes } from "../../draw/shapes.ts";
 
 // Axis-aligned frame: community at x=0, farm at x=6, water from x=1 to x=5.
 const SITE: BridgeSite = {
@@ -17,6 +18,9 @@ const line = (ax: number, az: number, bx: number, bz: number, width = 0.2): ArtS
 });
 const art = (strokes: ArtStroke[]): Art => ({ w: Math.round(7.6 * 64), h: Math.round(3.4 * 64), lw: 12, strokes });
 const support = (strokes: ArtStroke[]) => createBridgeSupport(art(strokes), SITE, water);
+const rectangle = (ax: number, az: number, bx: number, bz: number, filled: boolean): ArtStroke[] =>
+  shapeStrokes("rectangle", [px(ax), py(az)], [px(bx), py(bz)], { filled, width: 6, color: "#83542e" })
+    .map(s => ({ c: s.color, w: s.width, p: s.points.flat() }));
 
 function expectSupportedRoute(deck: BridgeSupport) {
   const route = deck.route();
@@ -34,6 +38,33 @@ function expectSupportedRoute(deck: BridgeSupport) {
 }
 
 describe("ink-only bridge support", () => {
+  it("supports a crossing drawn as one filled rectangle", () => {
+    const deck = support(rectangle(-0.8, 0.8, 6.8, -0.8, true));
+    expectSupportedRoute(deck);
+    expect(deck.supportedAt(3, 0)).toBe(true);
+  });
+
+  it("supports only the lines of an outline rectangle", () => {
+    const deck = support(rectangle(0.8, 1.2, 5.2, -1.2, false));
+    expect(deck.supportedAt(3, 0)).toBe(false);
+    expect(deck.supportedAt(3, 1.2)).toBe(true);
+  });
+
+  it("keeps a 0.3 metre gap between filled rectangles in the ink", () => {
+    const left = rectangle(0, 0.8, 2.85, -0.8, true);
+    const right = rectangle(3.15, 0.8, 6, -0.8, true);
+    // Stroke capsules end inside the gap even though step reach can cross it.
+    const rightmost = Math.max(...left.flatMap(s => s.p.filter((_, i) => i % 2 === 0).map(x => x + (s.w ?? 0) / 2)));
+    const leftmost = Math.min(...right.flatMap(s => s.p.filter((_, i) => i % 2 === 0).map(x => x - (s.w ?? 0) / 2)));
+    expect(leftmost - rightmost).toBeGreaterThan(0);
+    expectSupportedRoute(support([...left, ...right]));
+  });
+
+  it("cannot cross when a filled rectangle ends half a metre before the far bank", () => {
+    const deck = createBridgeSupport(art(rectangle(0, 0.8, 5.5, -0.8, true)), SITE, x => x > 0 && x < 6);
+    expect(deck.route()).toBeNull();
+    expect(deck.supportedAt(5.8, 0)).toBe(false);
+  });
   it("detects and repairs a gap at the widest river's full span", () => {
     const span = WIDTH_V2.max + 2 * (BANK + 0.55);
     const site: BridgeSite = { community: { x: 0, z: 0 }, farm: { x: span, z: 0 },

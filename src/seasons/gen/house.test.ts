@@ -5,6 +5,8 @@ import { silhouette } from "../../draw/silhouette.ts";
 import { houseExamples } from "./fixtures.ts";
 import { buildHouse, checkHouse, type HouseParts } from "./house.ts";
 import { bounds, houseProfile, strictlyInside } from "./houseFit.ts";
+import { shapeStrokes, type ShapeKind } from "../../draw/shapes.ts";
+import { artToDrawing } from "../../draw/art.ts";
 
 const examples = houseExamples();
 
@@ -22,6 +24,18 @@ function expectBuild(parts: HouseParts) {
 }
 
 describe("checkHouse", () => {
+  it("builds and preserves shape-drawn house parts", () => {
+    const make = (kind: ShapeKind, a: [number, number], b: [number, number], filled = false) =>
+      shapeStrokes(kind, a, b, { filled, width: 4, color: "#69473e" });
+    const asArt = (strokes: ReturnType<typeof make>): Art => ({ w: 240, h: 200, lw: 4,
+      strokes: strokes.map(s => ({ c: s.color, p: s.points.flat(), w: s.width })) });
+    const parts: HouseParts = { walls: asArt(make("rectangle", [30, 75], [210, 180], true)),
+      roof: asArt(make("triangle", [25, 15], [215, 75])), door: asArt(make("rectangle", [95, 110], [145, 180])),
+      windows: asArt([...make("square", [45, 90], [75, 120]), ...make("circle", [165, 90], [195, 120])]) };
+    expect(artToDrawing(parts.windows!).strokes.map(s => s.points)).toEqual([
+      ...make("square", [45, 90], [75, 120]), ...make("circle", [165, 90], [195, 120])].map(s => s.points));
+    expectBuild(parts);
+  });
   it.each(["rectangular", "arched", "round"])("accepts a %s door with usable clearance", (kind) => {
     const result = checkHouse(examples[["rectangular", "arched", "round"].indexOf(kind)]);
     expect(result.problems).toEqual([]);

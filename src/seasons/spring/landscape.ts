@@ -9,6 +9,9 @@
  */
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
+import { floodRegion } from "../../draw/fill.ts";
+import type { DrawnStroke } from "../../draw/drawing.ts";
+import { ShapeTools } from "../../ui/shapeTools.ts";
 import type { Game } from "../../game/game.ts";
 import { audioKey, guardAudioButton } from "../../speech/audioGuard.ts";
 import { tts } from "../../speech/tts.ts";
@@ -58,6 +61,11 @@ const CSS = `
 .ls-tip small { display: block; font-size: 13px; font-weight: 700; color: var(--ink-soft, #6b6155); }
 .ls-tip.problem { background: rgba(255, 238, 226, 0.96); color: #9a3d2e; }
 .ls-tip.hidden { opacity: 0; }
+.ls-shapes { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); pointer-events: auto;
+  display: flex; flex-direction: column; gap: 3px; padding: 5px; background: var(--panel, #fffaf0); border-radius: 14px; box-shadow: var(--shadow); }
+.ls-shapes .shape-bar { display: flex; flex-direction: column; gap: 3px; }
+.ls-shapes button { min-width: 44px; min-height: 36px; padding: 2px 5px; font-size: 13px; }
+.ls-shapes button[aria-pressed="true"], .ls-shapes button.on { outline: 2px solid #3d8ea0; }
 `;
 
 type Button = HTMLButtonElement;
@@ -209,6 +217,8 @@ export class LandscapeMode {
   }
 
   clear() { this.pen.clearRect(0, 0, this.canvas.width, this.canvas.height); }
+
+  mount(element: HTMLElement) { this.root.append(element); }
 
   close() {
     this.stopFrame();
@@ -594,7 +604,10 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
 
     // ── draw ──
     const strokes: BridgeStroke[] = repair ? repair.art.strokes.map((st) => ({ c: st.c, w: st.w ?? repair.art.lw, p: [...st.p] })) : [];
+    // Existing saved marks remain individually undoable; new multi-stroke shapes and fills are one gesture.
+    const gestures = strokes.map(() => 1);
     let current: BridgeStroke | null = null;
+    let shapePreview: BridgeStroke[] = [];
     let dirty = true;
     const previewGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     const previewMaterial = new THREE.MeshLambertMaterial({ alphaTest: 0.5, side: THREE.DoubleSide });
@@ -605,6 +618,36 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     let ink = INKS[0];
     let size: keyof typeof PENS = "thick";
     let erasing = false;
+    let filling = false;
+    const convert = (items: DrawnStroke[]): BridgeStroke[] => items.map((item) => ({
+      c: item.color, w: item.width ?? PENS[size], p: item.points.flatMap(([x, y]) => [x, y])
+    }));
+    const markGestures = () => { mode.canvas.dataset.gestures = String(gestures.length); };
+    function commitGesture(items: BridgeStroke[]) {
+      if (!items.length) return;
+      strokes.push(...items);
+      const saved = finalArt();
+      if (saved.strokes.length > 200 || saved.strokes.some((st) => st.p.length > 4000)) {
+        strokes.splice(strokes.length - items.length, items.length);
+        mode.showTip("So many lines! Undo a little, then try again.", "せんが いっぱい！ すこし もどして みよう。", true);
+      } else gestures.push(items.length);
+      markGestures();
+      dirty = true;
+    }
+    let lastPoint: [number, number] = [0, 0];
+    const shapes = new ShapeTools({
+      point: (e) => deckPoint(e) ?? lastPoint,
+      style: () => ({ color: ink, width: PENS[size] }),
+      preview: (items) => { shapePreview = convert(items); dirty = true; },
+      commit: (items) => { shapePreview = []; commitGesture(convert(items)); },
+      onSelect: () => { erasing = false; filling = false; syncPens(); }
+    });
+    const shapeStrip = h("div", { class: "ls-shapes", "data-test": "bridge-shape-tools" }, shapes.element);
+    const fillB = mode.button("landscape-fill", "Fill", "ぬる");
+    shapeStrip.append(fillB);
+    mode.mount(shapeStrip);
+    shapeStrip.hidden = true;
+    markGestures();
     const swatches = INKS.map((colour, i) => {
       const b = h("button", { type: "button", class: "swatch", "data-test": `landscape-ink-${i}`, style: `background:${colour}`, "aria-label": colour }) as Button;
       b.addEventListener("click", () => { ink = colour; erasing = false; syncPens(); });
@@ -621,18 +664,21 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     const clearB = mode.button("landscape-clear", "Clear", "ぜんぶ けす");
     const backB = mode.button("landscape-back", "Move", "ばしょを かえる");
     const doneB = mode.button("landscape-done", "Done", "できた", true);
-    eraseB.addEventListener("click", () => { erasing = true; syncPens(); });
+    eraseB.addEventListener("click", () => { shapes.select("pen"); erasing = true; filling = false; syncPens(); });
+    fillB.addEventListener("click", () => { shapes.select("pen"); filling = true; erasing = false; syncPens(); });
     function syncPens() {
       swatches.forEach((b, i) => b.setAttribute("aria-pressed", String(!erasing && INKS[i] === ink)));
       thinB.setAttribute("aria-pressed", String(!erasing && size === "thin"));
       thickB.setAttribute("aria-pressed", String(!erasing && size === "thick"));
       paintB.setAttribute("aria-pressed", String(!erasing && size === "paint"));
       eraseB.setAttribute("aria-pressed", String(erasing));
+      fillB.setAttribute("aria-pressed", String(filling));
       if (erasing) mode.setMode("erase", "Erase", "けしゴム");
       else mode.setMode("draw", "Draw mode", "かく モード");
     }
     function showDraw() {
       phase = "draw";
+      shapeStrip.hidden = false;
       const c = site();
       dirty = true;
       const centre = fromDeck(c, deckLength(c) * DECK_PX / 2, DECK_WIDTH * DECK_PX / 2);
@@ -700,6 +746,27 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       const g = mode.toGround(e.clientX, e.clientY, DECK_Y);
       return g ? toDeck(site(), g.x, g.z) : null;
     };
+    function fillAt(p: [number, number]) {
+      const art = finalArt(), canvas = deckTexture(art), ctx = canvas.getContext("2d")!;
+      const rgba = ctx.getImageData(0, 0, art.w, art.h).data;
+      const mask = new Uint8Array(art.w * art.h);
+      for (let i = 0; i < mask.length; i++) mask[i] = rgba[i * 4 + 3] ? 1 : 0;
+      const region = floodRegion(mask, art.w, art.h, p[0], p[1]);
+      if (!region) { mode.showTip("Close your shape first!", "かたちを とじてから ぬろう！", true); return; }
+      // Rows every 4 px drawn 5 px wide cover the region solidly in few strokes (the 200-stroke guard counts them);
+      // the round caps reach at most 2.5 px into the enclosing ink, never past it.
+      const rows: BridgeStroke[] = [];
+      for (let y = 2; y < art.h; y += 4) {
+        let x = 0;
+        while (x < art.w) {
+          while (x < art.w && !region[y * art.w + x]) x++;
+          const start = x;
+          while (x < art.w && region[y * art.w + x]) x++;
+          if (x > start) rows.push({ c: ink, w: 5, p: [start, y, x - 1, y] });
+        }
+      }
+      commitGesture(rows);
+    }
     let dragging = false;
     mode.canvas.addEventListener("pointerdown", (e) => {
       mode.canvas.setPointerCapture(e.pointerId);
@@ -712,6 +779,9 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       }
       const p = deckPoint(e);
       if (!p || current) return;
+      lastPoint = p;
+      if (filling) { fillAt(p); return; }
+      if (!erasing && shapes.down(e, host.g.save.settings.touchpadPen)) return;
       current = { c: erasing ? "erase" : ink, w: erasing ? 40 : PENS[size], p: [Math.round(p[0]), Math.round(p[1])] };
       dirty = true;
     });
@@ -723,27 +793,22 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         if (near && Math.abs(near.point.s - s) > 0.4) choose(near.point.s, false);
         return;
       }
-      if (!current) return;
       const p = deckPoint(e);
       if (!p) return;
+      lastPoint = p;
+      if (!erasing && !filling && shapes.move(e, host.g.save.settings.touchpadPen)) return;
+      if (!current) return;
       const n = current.p.length;
       if (Math.hypot(p[0] - current.p[n - 2], p[1] - current.p[n - 1]) > 3) { current.p.push(Math.round(p[0]), Math.round(p[1])); dirty = true; }
     });
-    const end = () => {
+    const end = (e: PointerEvent) => {
       if (phase === "choose") {
         if (dragging) void host.g.player.walkTo(site().community.x, site().community.z);
         dragging = false;
         return;
       }
-      if (current) {
-        strokes.push(current);
-        const saved = finalArt();
-        // Keep every accepted mark through the ordinary Art sanitizer, including fragments from an eraser.
-        if (saved.strokes.length > 200 || saved.strokes.some((st) => st.p.length > 4000)) {
-          strokes.pop();
-          mode.showTip("So many lines! Undo a little, then try again.", "せんが いっぱい！ すこし もどして みよう。", true);
-        }
-      }
+      if (!erasing && !filling && shapes.up(e, host.g.save.settings.touchpadPen)) return;
+      if (current) commitGesture([current]);
       current = null;
       dirty = true;
     };
@@ -764,7 +829,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     function finalArt(live = false): Art {
       const c = site();
       const w = Math.round(deckLength(c) * DECK_PX), hh = Math.round(DECK_WIDTH * DECK_PX);
-      return { w, h: hh, lw: PENS.thick, strokes: bridgeInk(live && current ? [...strokes, current] : strokes) };
+      return { w, h: hh, lw: PENS.thick, strokes: bridgeInk(live ? [...strokes, ...(current ? [current] : []), ...shapePreview] : strokes) };
     }
 
     function finish(result: { art: Art; params: BridgeParams } | null) {
@@ -782,9 +847,10 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       if (problem) { buildB.disabled = true; mode.showTip(problem.en, problem.ja, true); return; }
       showDraw();
     });
-    backB.addEventListener("click", () => { showChoose(); });
-    undoB.addEventListener("click", () => { strokes.pop(); dirty = true; });
-    clearB.addEventListener("click", () => { strokes.length = 0; dirty = true; });
+    const dropShape = () => { shapes.cancel(); shapePreview = []; };
+    backB.addEventListener("click", () => { dropShape(); shapeStrip.hidden = true; showChoose(); });
+    undoB.addEventListener("click", () => { dropShape(); const count = gestures.pop() ?? 0; if (count) strokes.splice(-count); markGestures(); dirty = true; });
+    clearB.addEventListener("click", () => { dropShape(); strokes.length = 0; gestures.length = 0; markGestures(); dirty = true; });
     doneB.addEventListener("click", () => {
       const art = finalArt();
       const issue = checkDeckArt(art, site(), shape);
