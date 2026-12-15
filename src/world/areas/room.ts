@@ -15,8 +15,14 @@ export const INDOOR_DOOR_FRAME = {
   openingFront: 2.4, lintelBottom: 2.46, top: 2.58
 } as const;
 
-export function addIndoorDoorWall(p: Parts, color: Col, trim: { color: Col; x: number; depth: number; height: number }) {
+export function indoorDoorFrame(zOffset = 0) {
   const f = INDOOR_DOOR_FRAME;
+  return { ...f, back: f.back + zOffset, front: f.front + zOffset,
+    openingBack: f.openingBack + zOffset, openingFront: f.openingFront + zOffset };
+}
+
+export function addIndoorDoorWall(p: Parts, color: Col, trim: { color: Col; x: number; depth: number; height: number }, zOffset = 0) {
+  const f = indoorDoorFrame(zOffset);
   // Full-height wall piers meet the jamb edges; the header starts above the lintel.
   p.box(0.2, 3.5, f.back + 3, color, { p: [f.x, 1.75, (f.back - 3) / 2] });
   p.box(0.2, 3.5, 3 - f.front, color, { p: [f.x, 1.75, (3 + f.front) / 2] });
@@ -25,8 +31,8 @@ export function addIndoorDoorWall(p: Parts, color: Col, trim: { color: Col; x: n
 }
 
 /** A real casing, proud of both wall faces and their interior skirting/wainscot. */
-export function addIndoorDoorFrame(p: Parts, color: Col) {
-  const f = INDOOR_DOOR_FRAME;
+export function addIndoorDoorFrame(p: Parts, color: Col, zOffset = 0) {
+  const f = indoorDoorFrame(zOffset);
   p.box(f.depth, f.lintelBottom, f.openingBack - f.back, color, { p: [f.x, f.lintelBottom / 2, (f.back + f.openingBack) / 2] });
   p.box(f.depth, f.lintelBottom, f.front - f.openingFront, color, { p: [f.x, f.lintelBottom / 2, (f.front + f.openingFront) / 2] });
   p.box(f.depth, f.top - f.lintelBottom, f.front - f.back, color, { p: [f.x, (f.top + f.lintelBottom) / 2, (f.front + f.back) / 2] });

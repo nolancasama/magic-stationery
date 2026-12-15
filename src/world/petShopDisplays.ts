@@ -38,8 +38,8 @@ export const PET_SHOP_WINDOW_LAYOUT = {
 
 /** Includes every shelf/sill, supply and decoration visible in the storefront. */
 export const PET_SHOP_DISPLAY_PROPS = [
-  { name: "west-shelf", shape: "box", size: [2.16, 0.05, 0.33], position: [-2.1, 0.58, 1.4], rotation: [0, 0, 0], color: "#b99871" },
-  { name: "east-shelf", shape: "box", size: [2.16, 0.05, 0.33], position: [2.1, 0.58, 1.4], rotation: [0, 0, 0], color: "#b99871" },
+  { name: "west-shelf", shape: "box", size: [2.12, 0.05, 0.33], position: [-2.1, 0.58, 1.4], rotation: [0, 0, 0], color: "#b99871" },
+  { name: "east-shelf", shape: "box", size: [2.12, 0.05, 0.33], position: [2.1, 0.58, 1.4], rotation: [0, 0, 0], color: "#b99871" },
   { name: "perch-post", shape: "cylinder", size: [0.045, 0.065, 0.95], segments: 8, position: [-2.1, 1.08, 1.4], rotation: [0, 0, 0], color: "#b68a5b" },
   { name: "perch-bar", shape: "box", size: [0.92, 0.06, 0.08], position: [-2.1, 1.54, 1.4], rotation: [0, 0, 0], color: "#b68a5b" },
   { name: "bowl", shape: "cylinder", size: [0.17, 0.13, 0.11], segments: 12, position: [-2.65, 0.67, 1.4], rotation: [0, 0, 0], color: "#e8b76c" },
@@ -71,10 +71,12 @@ export function buildPetShopDisplays(parts: Parts, placement: PetShopDisplayPlac
 }
 
 /** Identical four-rail frames on both sides; their boxes have visible inward faces. */
-export function buildPetShopWindowFrames(parts: Parts, placement: PetShopDisplayPlacement = {}): void {
+export function buildPetShopWindowFrames(parts: Parts, placement: PetShopDisplayPlacement = {}, fittedJoints = false): void {
   const w = PET_SHOP_WINDOW_LAYOUT;
   for (const wx of w.centers) {
-    for (const x of [wx - 1.1, wx + 1.1]) parts.box(0.08, 1.39, 0.1, w.trim, pose([x, w.centerY, w.frontZ + 0.015], [0, 0, 0], placement));
+    // Interior jambs end at the rails, avoiding doubled coplanar corner faces.
+    // Preserve the established town facade geometry by default.
+    for (const x of [wx - 1.1, wx + 1.1]) parts.box(0.08, fittedJoints ? 1.27 : 1.39, 0.1, w.trim, pose([x, w.centerY, w.frontZ + 0.015], [0, 0, 0], placement));
     for (const y of [w.bottom, w.top]) parts.box(2.28, 0.08, 0.14, w.trim, pose([wx, y, w.frontZ + 0.015], [0, 0, 0], placement));
   }
 }

@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { PET_IDS } from "../../game/pets.ts";
 import { NavMap } from "../nav.ts";
 import { PET_SHOP_DISPLAY_PROPS, PET_SHOP_WINDOW_LAYOUT, petShopDisplayPoint } from "../petShopDisplays.ts";
-import { doorInside } from "./room.ts";
-import { enclosurePetHeight, PetShopArea, petShopLayout } from "./petShop.ts";
+import { doorInside, indoorDoorFrame, INDOOR_DOOR_FRAME } from "./room.ts";
+import { enclosurePetHeight, PetShopArea, petShopLayout, petShopDisplayPlacement } from "./petShop.ts";
 
 describe("Pet Shop room shell", () => {
   const room = new PetShopArea();
@@ -68,7 +68,7 @@ describe("Pet Shop room shell", () => {
     const layout = petShopLayout;
     const nav = new NavMap(layout.bounds, layout.obstacles, 0.45);
     expect(room.nav.obstacles).toBe(layout.obstacles);
-    const spots = [layout.entrance, layout.counter, ...layout.windows, ...PET_IDS.map((id) => layout.cages[id].front)];
+    const spots = [layout.entrance, layout.counter, layout.counterSide, ...layout.windows, ...PET_IDS.map((id) => layout.cages[id].front)];
     for (const spot of spots) expect(nav.collides(spot.x, spot.z, 0.45), JSON.stringify(spot)).toBe(false);
     // Check each segment too: NavMap's unreachable fallback still returns the target.
     for (const from of spots) for (const to of spots) {
@@ -112,13 +112,23 @@ describe("Pet Shop room shell", () => {
     }
   });
 
-  it("uses the storefront's rigidly translated displays and two-sided panes without extra lights or calls", () => {
-    const placement = { z: 1.5 };
+  it("rigidly rotates the facade onto the east wall, with the entrance between both windows", () => {
+    const placement = petShopDisplayPlacement;
     for (const prop of PET_SHOP_DISPLAY_PROPS) {
       const point = petShopDisplayPoint(prop.position, placement);
-      expect(point).toEqual([prop.position[0], prop.position[1], prop.position[2] + 1.5]);
+      expect(point[0]).toBeCloseTo(prop.position[2] + 3.1);
+      expect(point[1]).toBe(prop.position[1]);
+      expect(point[2]).toBeCloseTo(room.door.z - prop.position[0]);
     }
-    expect(petShopLayout.windows.map((p) => p.x)).toEqual(PET_SHOP_WINDOW_LAYOUT.centers);
+    const zs = petShopLayout.windows.map((p) => p.z).sort((a, b) => a - b);
+    expect(zs[0]).toBeCloseTo(room.door.z - 2.1);
+    expect(zs[1]).toBeCloseTo(room.door.z + 2.1);
+    expect((zs[0] + zs[1]) / 2).toBeCloseTo(petShopLayout.entrance.z);
+    for (const z of zs) {
+      expect(z - 1.14).toBeGreaterThan(room.bounds.minZ);
+      expect(z + 1.14).toBeLessThan(room.bounds.maxZ);
+    }
+    expect(PET_SHOP_WINDOW_LAYOUT.centers).toEqual([-2.1, 2.1]);
     const panes = room.scene.getObjectByName("pet-shop-display-glass") as Mesh;
     expect(panes).toBeInstanceOf(Mesh);
     if (Array.isArray(panes.material)) throw new Error("panes must share one material");
@@ -129,8 +139,37 @@ describe("Pet Shop room shell", () => {
     expect(panes.material.depthWrite).toBe(false);
     expect(panes.material.forceSinglePass).toBe(true);
     panes.geometry.computeBoundingBox();
-    expect(panes.geometry.boundingBox!.min.z).toBeCloseTo(3.005);
-    expect(panes.geometry.boundingBox!.max.z).toBeCloseTo(3.005);
+    expect(panes.geometry.boundingBox!.min.x).toBeCloseTo(4.605);
+    expect(panes.geometry.boundingBox!.max.x).toBeCloseTo(4.605);
+  });
+
+  it("leaves a 1.2 metre entrance aisle free of every obstacle", () => {
+    const aisle = { minX: 1.8, maxX: room.door.x, minZ: room.door.z - 0.6, maxZ: room.door.z + 0.6 };
+    for (const r of petShopLayout.obstacles) {
+      expect(r.minX >= aisle.maxX || r.maxX <= aisle.minX || r.minZ >= aisle.maxZ || r.maxZ <= aisle.minZ).toBe(true);
+    }
+  });
+
+  it("offsets only this room's frame while preserving the shared doorway defaults", () => {
+    expect(indoorDoorFrame()).toEqual(INDOOR_DOOR_FRAME);
+    const f = indoorDoorFrame(room.door.z - 1.7);
+    expect((f.openingBack + f.openingFront) / 2).toBeCloseTo(room.door.z + 0.01);
+    expect(f.openingFront - f.openingBack).toBeCloseTo(1.38);
+  });
+
+  it("frames both windows and the entrance together in the overview", () => {
+    const camera = new PerspectiveCamera(38, 1366 / 768, 0.1, 200);
+    camera.position.copy(room.views.overview.pos);
+    camera.lookAt(room.views.overview.look);
+    camera.updateMatrixWorld(true);
+    const zs = petShopLayout.windows.map((p) => p.z);
+    for (const z of [room.door.z, ...zs.flatMap((z) => [z - 1.14, z + 1.14])]) {
+      for (const y of [0.55, 1.9]) {
+        const p = new Vector3(4.6, y, z).project(camera);
+        expect(Math.abs(p.x)).toBeLessThan(0.98);
+        expect(Math.abs(p.y)).toBeLessThan(0.98);
+      }
+    }
   });
 
   it("shows each living drawing beside the panel with no room wall or counter across its sight line", () => {

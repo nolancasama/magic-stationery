@@ -14,7 +14,7 @@ export function buildPetExitRoute(
     r !== plot.doorSweep && (r.minX !== own.minX || r.maxX !== own.maxX || r.minZ !== own.minZ || r.maxZ !== own.maxZ)
   ), 0.12, roomNav.ovals);
   const points: PetFloorPoint[] = [{ ...plot.inside }];
-  const stops = [plot.outside, { x: 0, z: 0.15 }, { x: 1.65, z: -0.65 }, { x: 2.4, z: 1.65 }, door];
+  const stops = [plot.outside, { x: 0, z: 0.15 }, { x: door.x - 1.85, z: door.z }, door];
   for (const target of stops) {
     const from = points[points.length - 1];
     for (const [x, z] of nav.route(from.x, from.z, target.x, target.z)) points.push({ x, z });

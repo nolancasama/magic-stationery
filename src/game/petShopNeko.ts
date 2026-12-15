@@ -32,7 +32,7 @@ export class PetShopNeko {
   enter() {
     const c = this.g.cast.neko, at = petShopLayout.counter;
     this.g.petShop.scene.add(c.root);
-    c.stop(); c.place(at.x, at.z, 0);
+    c.stop(); c.place(at.x, at.z, petShopLayout.ownerStation.facing);
     this.nav ??= new NavMap(petShopLayout.bounds, petShopLayout.obstacles, c.radius);
     const nav = this.nav;
     c.router = (ax, az, bx, bz) => nav.route(ax, az, bx, bz);
@@ -108,7 +108,7 @@ export class PetShopNeko {
           preferred = cages[state.target] ?? preferred;
         }
         // The counter-side point is on the shop floor, clear of the doorway and pet exit route.
-        const counterSide = { x: 1.1, z: -0.4 };
+        const counterSide = petShopLayout.counterSide;
         const target = chooseNekoWalk(this.nav!, c.position, c.radius,
           [preferred, ...cages, petShopLayout.counter, counterSide]);
         if (target) { this.target = target; void c.go(target.x, target.z); this.walkLeft = 5; }
