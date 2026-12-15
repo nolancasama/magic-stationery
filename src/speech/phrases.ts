@@ -78,7 +78,7 @@ type SeasonsPhraseId =
   | "iLikeStrawberries"
   | "iLikeBananas"
   | "summerMonths"
-  | "letsBuildAHouse"
+  | "letsMakeAHouse"
   | "iLikeDogs"
   | "iLikeCats"
   | "iLikeBirds"
@@ -340,7 +340,7 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     keys: [["make", "made", "build", "draw"], ["river", "rivers", "riva"]]
   },
   letsMakeALake: { id: "letsMakeALake", en: "Let's make a lake!", ja: "みずうみを つくろう！",
-    keys: [["make", "build", "draw"], ["lake", "lakes"]], distractors: ["letsMakeARiver", "letsBuildAHouse"] },
+    keys: [["make", "build", "draw"], ["lake", "lakes"]], distractors: ["letsMakeARiver", "letsMakeAHouse"] },
   itsALake: { id: "itsALake", en: "It's a lake.", ja: "みずうみです。",
     keys: [["lake", "lakes"]], distractors: ["itsSunny", "itsSummer"] },
   iLikePizza: { id: "iLikePizza", en: "I like pizza.", ja: "ピザが すきです。", keys: [LIKE, ["pizza", "pizzas"]] },
@@ -357,9 +357,9 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     id: "summerMonths", en: "June, July and August.", ja: "6がつ、7がつ、8がつです。",
     keys: [["june", "jun"], ["july", "jul"], ["august", "aug"]]
   },
-  letsBuildAHouse: {
-    id: "letsBuildAHouse", en: "Let's build a house!", ja: "いえを たてよう！",
-    keys: [["build", "built", "bild"], ["house", "houses", "home"]]
+  letsMakeAHouse: {
+    id: "letsMakeAHouse", en: "Let's make a house!", ja: "いえを つくろう！",
+    keys: [["make", "made", "build", "built"], ["house", "houses", "home"]]
   },
   wantFourSeasonsTown: {
     id: "wantFourSeasonsTown", en: "I want to go to Four Seasons Town.", ja: "しきの まちに いきたいです。",

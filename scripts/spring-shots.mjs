@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (["complete", "minigame", "picnic", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
+if (["complete", "minigame", "picnic", "handover", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -87,6 +87,8 @@ if (["complete", "minigame", "picnic", "finale", "bridgefall", "crossing", "arch
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
     : preset === "picnic"
     ? { stage: "picnic", done: false, data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, handoverThanks: true, foodLabel: "apple" } }
+    : preset === "handover"
+    ? { stage: "strawberries", done: false, data: { growth: 1, irrigated: true } }
     : preset === "finale"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, foodLabel: "apple", best: 120, lastScore: 120 } }
     : { stage: "complete", done: true, data: { growth: 1, picked: 0.5, foodLabel: "apple" } };
@@ -107,6 +109,17 @@ if (preset === "bridgefall") {
   expansion.stories.spring = { stage: "bridge", done: false };
   for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
   expansion.houses = expansion.houses.map(() => null);
+}
+if (preset === "handover" && options.bridge === "v3") {
+  // A drawn (v3) bridge the child has already crossed: what every save since 2026-12-14 has at this stage.
+  const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
+  expansion.geography.bridge = { v: 3, s: site.s, verified: true };
+  const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
+  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
+  const strokes = [];
+  for (let a = 0.9; a < L - 0.6; a += 0.3) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
+  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [L - 0.5, c]]));
+  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
 }
 if (preset === "crossing" || preset === "arch") {
   // 2026-12-13 fs8: an untested v3 bridge with no gaps (planks 0.3 m apart, 0.22 m wide), so the test crossing
@@ -166,6 +179,7 @@ try {
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else if (preset === "finale") await playFinale(page, renderer, errors);
   else if (preset === "picnic") await playPicnic(page, renderer, errors);
+  else if (preset === "handover") await playHandover(page, renderer, errors);
   else if (preset === "bridgefall") await playBridgeFall(page, renderer, errors);
   else if (preset === "crossing") await playCrossing(page, renderer, errors);
   else if (preset === "arch") await playArch(page, renderer, errors);
@@ -597,6 +611,53 @@ async function playPicnic(page, renderer, errors) {
   }
   await writeFile(join(out, "report-picnic.json"), JSON.stringify({ renderer, errors, log }, null, 1));
   console.log("picnic frames", frame, "beats", [...beats].length, "renderer", renderer, "errors", errors.length, "complete", beats.has("complete"));
+}
+
+/**
+ * preset=handover [count=1..5] (2026-12-15 stabilization §6): tap Haru, answer the count, watch the harvest and the
+ * handover, say "Thank you.", then keep sampling for 25 s after the stage turns "hungry": Emi's star, the objective,
+ * her pin and reachability. Writes report-handover.json and a frame every 0.5 s.
+ */
+async function playHandover(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `handover-${name}.png`) });
+  const words = ["One, please.", "Two, please.", "Three, please.", "Four, please.", "Five, please."];
+  const count = Number(options.count ?? 3);
+  const star = await page.evaluate(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.star);
+  if (!star) throw new Error("spring marker star not in view");
+  await page.mouse.click(star.x, star.y);
+  const start = Date.now();
+  let frame = 0, last = 0, hungryAt = null;
+  const log = [];
+  while (Date.now() - start < 120000) {
+    const now = Date.now();
+    const s = await page.evaluate(() => {
+      const st = window.__ms.state().seasons;
+      const spring = st.stories.find((x) => x.id === "spring");
+      const emi = st.spring?.residents?.["house-lot-1"];
+      return { stage: spring?.stage, marker: spring?.marker, star: !!spring?.star, activity: st.activity,
+        canWalk: window.__ms.game.seasons.canWalk, objective: document.querySelector("[data-test=objective]:not(.hidden) .en")?.textContent ?? null,
+        ask: !!document.querySelector(".ask:not(.hidden)"),
+        next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
+        line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null,
+        data: st.spring?.data, emi, player: [+window.__ms.game.player.position.x.toFixed(2), +window.__ms.game.player.position.z.toFixed(2)] };
+    });
+    if (now - last > 500) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (s.ask) {
+      const say = s.data?.harvestCount ? "Thank you." : words[count - 1];
+      log.push({ t: (now - start) / 1000, say });
+      await page.evaluate((text) => window.__ms.say(text), say); await page.waitForTimeout(400); continue;
+    }
+    if (s.next) { await page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)").click(); continue; }
+    if (s.stage === "hungry" && hungryAt === null) hungryAt = now;
+    if (hungryAt !== null && (s.star && s.canWalk && s.objective || now - hungryAt > 25000)) {
+      await shot("end"); log.push({ t: (now - start) / 1000, end: true, ...s }); break;
+    }
+    await page.waitForTimeout(100);
+  }
+  const final = log[log.length - 1];
+  await writeFile(join(out, `report-handover-${count}.json`), JSON.stringify({ renderer, errors, count, log }, null, 1));
+  console.log("handover", count, "stage", final?.stage, "star", final?.star, "objective", final?.objective, "canWalk", final?.canWalk,
+    "emi", JSON.stringify(final?.emi), "errors", errors.length);
 }
 
 /**

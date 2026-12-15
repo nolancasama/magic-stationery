@@ -278,7 +278,14 @@ export class SeasonsExpansion {
     this.viewButton.disabled = on;
     this.weatherButton.disabled = on || !this.availableWeather().length;
     this.g.setSeasonsBusy(on);
-    if (on) { this.sparkle.hideAll(); this.requests.hideAll(); }
+    if (on) {
+      this.sparkle.hideAll();
+      this.requests.hideAll();
+      // Exploration objectives ("Talk to Haru!") never stay up over a drawing, a cinematic or a game; the frame
+      // loop restores the current one when the activity ends (the cache is reset below).
+      this.objectiveText = undefined;
+      this.g.objective(null);
+    }
     else {
       this.prompt = null;
       this.talkView = null;
@@ -881,10 +888,11 @@ export class SeasonsExpansion {
       const d = request.character.position.distanceToSquared(p);
       if (d < distance) { nearest = request; distance = d; }
     }
-    const en = nearest ? nearest.request?.en ?? `Talk to ${nearest.name}!` : null;
+    const hint = nearest ? null : this.stories?.hint() ?? null;
+    const en = nearest ? nearest.request?.en ?? `Talk to ${nearest.name}!` : hint?.en ?? null;
     if (en === this.objectiveText) return;
     this.objectiveText = en;
-    this.g.objective(en, nearest?.request?.ja ?? (nearest ? `${nearest.name}と はなそう！` : ""));
+    this.g.objective(en, nearest ? nearest.request?.ja ?? `${nearest.name}と はなそう！` : hint?.ja ?? "");
   }
 
   private follow(): View {

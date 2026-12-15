@@ -832,7 +832,7 @@ test("legacy houses are offered for reuse and the old ridge, tree and weather ar
   await clickSpringRequest(page, "houses", "house-lot-1");
   await nextLine(page, "I want a house.");
   await nextLine(page, "I want to live here.");
-  await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+  await answerQuestion(page, "Can you make a house?", "Let's make a house!");
   const reuse = page.locator("[data-test=spring-house-reuse]");
   await expect(reuse, ready("the old house drawing is offered").message).toBeVisible({ timeout: READY_TIMEOUT });
   await reuse.click();
@@ -901,7 +901,7 @@ test.describe("spring residential lots", () => {
     await expect.poll(async () => (await state(page)).seasons?.activity, ready("tapping the sale sign starts the approach")).toBe("house-lot-1");
     await nextLine(page, "I want a house.");
     await nextLine(page, "I want to live here.");
-    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    await answerQuestion(page, "Can you make a house?", "Let's make a house!");
 
     const floors = page.locator("[data-test=seasons-house-floors-3]");
     await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -1159,7 +1159,7 @@ test("building the second house with the player on its plot resumes spring explo
     }
     await nextLine(page, "I want a house.");
     await nextLine(page, "I want to live here.");
-    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    await answerQuestion(page, "Can you make a house?", "Let's make a house!");
     const floors = page.locator("[data-test=seasons-house-floors-1]");
     await expect(floors).toBeVisible({ timeout: READY_TIMEOUT });
     await floors.click();
@@ -1238,7 +1238,7 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
     await clickSpringRequest(page, "houses", marker);
     await nextLine(page, "I want a house.");
     await nextLine(page, "I want to live here.");
-    await answerQuestion(page, "Can you make a house?", "Let's build a house!");
+    await answerQuestion(page, "Can you make a house?", "Let's make a house!");
     const floors = page.locator("[data-test=seasons-house-floors-1]");
     await expect(floors, ready("the floor choice is ready").message).toBeVisible({ timeout: READY_TIMEOUT });
     await floors.click();

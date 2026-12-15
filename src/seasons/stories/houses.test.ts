@@ -36,7 +36,7 @@ function fixture() {
   const save = seasonsDefaults(4); save.stories.spring = { stage: "houses", done: false };
   const model = buildHouse({ walls: parts.walls!, roof: parts.roof!, door: parts.door!, windows: parts.windows!, floors: 1 });
   const ctx = { g: { player }, season: "spring", weather: "sun", save, progress: save.stories.spring,
-    busy: true, resident: () => resident, say: async () => {}, ask: async () => "letsBuildAHouse",
+    busy: true, resident: () => resident, say: async () => {}, ask: async () => "letsMakeAHouse",
     complete: vi.fn(), town: { scene, lots, weather: { snowCoverage: 0 },
       syncDrawings: (_save: unknown, preview: { index: number; model: typeof model }) => {
         lots.sync(save.houses, preview); houseStories[0].sync!(ctx);

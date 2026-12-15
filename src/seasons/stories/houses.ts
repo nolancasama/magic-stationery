@@ -213,7 +213,7 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
         await ctx.say(speaker, "I want a house.", "いえが ほしいな。");
         await ctx.say(speaker, "I want to live here.", "ここに すみたいな。");
         await ctx.say(speaker, "Can you make a house?", "いえを つくって くれる？");
-        await ctx.ask({ kind: "command", options: ["letsBuildAHouse"], briefRetry: true,
+        await ctx.ask({ kind: "command", options: ["letsMakeAHouse"], briefRetry: true,
           question: { who: speaker, en: "Can you make a house?", ja: "いえを つくって くれる？" } });
         const legacy = ctx.save.legacyHouses?.[index];
         if (legacy) {

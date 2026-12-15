@@ -17,6 +17,10 @@ import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, walkTo } 
 export const FARMER = "spring-farmer";
 /** Longest the residents' walk to the river after the second house may take before it is finished for them (s). */
 export const GATHER_LIMIT = 18;
+/** Failed gather retries before a resident is placed at their riverbank place even while on screen. */
+export const GATHER_PLACE_AFTER = 5;
+/** Failed pin recoveries (about one a second) before the required resident is placed somewhere the child can reach. */
+export const PIN_PLACE_AFTER = 3;
 export const [EMI, REN] = HOUSE_STORY_IDS;
 export const ARRIVING_RESIDENTS = [EMI, REN] as const;
 const lives = new WeakMap<SpringWorld, SpringLife>();
@@ -52,6 +56,7 @@ export class SpringLife {
   private pinned: string | null = null;
   private pinReady = false;
   private pinRetry = 0;
+  private pinFailures = 0;
   private recoveringPin = false;
   private gatherStates = ARRIVING_RESIDENTS.map(() => ({ state: "walking" as "walking" | "arrived" | "retrying", failures: 0, timer: 1.5, active: false }));
   private gatherActive = false;
@@ -176,6 +181,7 @@ export class SpringLife {
     this.pinned = id;
     this.pinReady = !!id && this.reachable(id);
     this.pinRetry = 0;
+    this.pinFailures = 0;
     if (id) this.ctx.resident(id).holdPosition = true;
   }
 
@@ -282,6 +288,12 @@ export class SpringLife {
       if (timedOut) console.warn("spring:gather-short", { id, position: { x: person.position.x, z: person.position.z },
         seat: { x: seat.x, z: seat.z }, step: `${currentStep}:timeout`, routeReaches: routeReaches(ctx.town.nav, person.position, seat, person.radius) });
       if (state.failures >= 3 && this.offscreen(person.position) && this.offscreen(seat) && free(seat)) moveTo(person, seat);
+      // 2026-12-15 stabilization §5: the sakura quest never waits on the child looking away. After a fifth failed
+      // attempt (well over a minute of trying) the resident is placed at their riverbank place even in view.
+      else if (state.failures >= GATHER_PLACE_AFTER) {
+        console.warn("spring:gather-placed", { id, position: { x: person.position.x, z: person.position.z }, seat: { x: seat.x, z: seat.z } });
+        moveTo(person, seat);
+      }
     }
     state.state = this.castReady([id]) ? "arrived" : "retrying";
     state.timer = 1.5;
@@ -337,7 +349,23 @@ export class SpringLife {
       : index >= 0 ? spots.riverbank[index] : atLeast(this.stage!, "arrivals") ? spots.farmField : spots.farmerStart;
     const target = "look" in wanted ? wanted as Seat : { x: wanted.x, z: wanted.z, look: person.position };
     await this.reach(person, target);
-    if (this.pinned === id) this.pinReady = this.reachable(id);
+    if (this.pinned !== id) return;
+    this.pinReady = this.reachable(id);
+    if (this.pinReady) { this.pinFailures = 0; return; }
+    // 2026-12-15 stabilization §6: a required resident the child cannot reach is never a silent dead end, and the
+    // fix never waits for the camera to look away: after a few failed walks they are placed at the nearest point
+    // near their story place that the child can walk to (logged, so a report says why).
+    if (++this.pinFailures < PIN_PLACE_AFTER) return;
+    const spot = reachableSpot(ctx.town.nav, target, ctx.g.player.position, person.radius);
+    console.warn("spring:pin-placed", { id, stage: this.stage, position: { x: person.position.x, z: person.position.z },
+      target: { x: target.x, z: target.z }, spot, visible: person.root.visible });
+    if (spot) {
+      person.stop();
+      person.standUp();
+      moveTo(person, { ...target, x: spot.x, z: spot.z });
+    }
+    this.pinFailures = 0;
+    this.pinReady = this.reachable(id);
   }
 
   cover(open: boolean) {

@@ -144,6 +144,17 @@ export class StoryEngine {
     return markers;
   }
 
+  /** The first available story's interim objective (only used when no story has a marker). */
+  hint(): { en: string; ja: string } | null {
+    for (const story of this.stories) {
+      const ctx = this.contexts.get(story.id)!;
+      if (!story.available(ctx)) continue;
+      const hint = story.hint?.(ctx);
+      if (hint) return hint;
+    }
+    return null;
+  }
+
   async run(residentId: string, storyId?: string) {
     const resident = this.residents.get(residentId);
     if (!resident?.active || this.interacting) return;

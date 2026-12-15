@@ -89,6 +89,8 @@ export interface Story {
   residentActive?(ctx: StoryContext, residentId: string): boolean;
   marker(ctx: StoryContext): string | null;
   request?(ctx: StoryContext): { en: string; ja: string };
+  /** An objective while no resident has a star yet (someone is still on the way); null when there is none. */
+  hint?(ctx: StoryContext): { en: string; ja: string } | null;
   run(ctx: StoryContext, residentId: string): Promise<void>;
   update?(ctx: StoryContext, dt: number): void;
   sync?(ctx: StoryContext): void;

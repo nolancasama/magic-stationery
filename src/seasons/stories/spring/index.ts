@@ -232,7 +232,21 @@ async function haruCrosses(ctx: StoryContext, camera: SceneCamera) {
   person.speed = 2.2;
   let arrived = false;
   try {
-    if (route && route.length > 1) {
+    const onFarmBank = (() => {
+      if (!route || route.length < 2) return false;
+      const a = route[0], b = route[route.length - 1], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1;
+      return ((person.position.x - a.x) * dx + (person.position.z - a.z) * dz) / l2 > 0.5;
+    })();
+    if (route && route.length > 1 && onFarmBank && person.root.visible) {
+      // 2026-12-15 stabilization: after the child's test crossing Haru already waits on the farm bank (the test
+      // places him there). He walks on to his field from where he stands; no teleport back for a second crossing.
+      camera.set(world.views.farm, true);
+      person.stop();
+      person.standUp();
+      person.faceTo(field.x, field.z);
+      await wait(0.4); // timed-mechanic: the cut reads before he sets off
+      arrived = await walkWithin(person, field, 9);
+    } else if (route && route.length > 1) {
       const first = route[0], last = route[route.length - 1], beforeLast = route[route.length - 2];
       const ux = first.x - route[1].x, uz = first.z - route[1].z, ul = Math.hypot(ux, uz) || 1;
       const back = { x: first.x + ux / ul * 1.4, z: first.z + uz / ul * 1.4 };
@@ -720,6 +734,13 @@ export const spring: Story = {
     if (current === FARMER) return { en: "Talk to Haru!", ja: "ハルと はなそう！" };
     if (current === REN) return { en: "Talk to Ren!", ja: "レンと はなそう！" };
     return { en: "Talk to Emi!", ja: "エミと はなそう！" };
+  },
+  hint(ctx) {
+    // 2026-12-15 stabilization §5/§6: never a silent wait. Shown only while nobody has a star.
+    if (springStage(ctx.progress) === "sakura") return { en: "Meet Emi and Ren by the river!", ja: "かわの そばで エミと レンに あおう！" };
+    const id = requiredResident(ctx);
+    const name = id === FARMER ? ["Haru", "ハル"] : id === EMI ? ["Emi", "エミ"] : id === REN ? ["Ren", "レン"] : null;
+    return name ? { en: `Find ${name[0]}!`, ja: `${name[1]}を さがそう！` } : null;
   },
   sync(ctx) {
     let life = runtimes.get(ctx);
