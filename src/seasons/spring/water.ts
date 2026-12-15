@@ -4,9 +4,11 @@ import { applySnowCover } from "../gen/snowCover.ts";
 import type { SceneAssets } from "../scenery.ts";
 import { RIVER_SOURCE_Z } from "../layout.ts";
 import { BANK, WATER_Y, type RiverShape } from "./river.ts";
+import { FRONT_ACROSS, FRONT_ROWS, FRONT_UNDERLAP, FRONT_WAKE, FRONT_WALL_OVERLAP, RIVER_FRONT_GLSL, WATER_SPILL,
+  riverFrontIndices, riverFrontProfile, writeRiverFront, writeRiverFrontNormals } from "./waterFront.ts";
 
 /** Water reaches this far past the half-width so it meets the carved bank everywhere (see RiverShape.carve). */
-const SPILL = 0.62;
+const SPILL = WATER_SPILL;
 const ACROSS = 6;
 /** Spray droplets at the creation front. */
 const SPRAY = 90;
@@ -16,22 +18,29 @@ const SPRAY = 90;
  * Flow streaks and ripples scroll downstream, the shallows lighten toward the banks with a broken foam line,
  * glints sparkle. `fill` (metres from the source) cuts the ribbon for the creation cinematic, with a frothy front.
  */
-export function riverMaterial(time: { value: number }, fill: { value: number }, rush: { value: number } = { value: 0 }) {
+export function riverMaterial(time: { value: number }, fill: { value: number }, rush: { value: number } = { value: 0 },
+  frontActive: { value: number } = { value: 0 }, frontTime: { value: number } = time) {
   const material = new THREE.MeshLambertMaterial({ color: "#3f8c98" });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRiverTime = time;
     shader.uniforms.uRiverFill = fill;
     shader.uniforms.uRiverRush = rush;
+    shader.uniforms.uRiverFrontActive = frontActive;
+    shader.uniforms.uRiverFrontTime = frontTime;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute float aBend;\nvarying vec2 vRiver;\nvarying float vBend;")
-      .replace("#include <uv_vertex>", "#include <uv_vertex>\nvRiver = uv;\nvBend = aBend;");
+      .replace("#include <common>", "#include <common>\nattribute float aBend;\nattribute float aHalfWidth;\nvarying vec2 vRiver;\nvarying float vBend;\nvarying float vHalfWidth;")
+      .replace("#include <uv_vertex>", "#include <uv_vertex>\nvRiver = uv;\nvBend = aBend;\nvHalfWidth = aHalfWidth;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
         uniform float uRiverTime;
         uniform float uRiverFill;
         uniform float uRiverRush;
+        uniform float uRiverFrontActive;
+        uniform float uRiverFrontTime;
         varying vec2 vRiver;
         varying float vBend;
+        varying float vHalfWidth;
+        ${RIVER_FRONT_GLSL}
         float rHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float rNoise(vec2 p) {
           vec2 c = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -61,10 +70,14 @@ export function riverMaterial(time: { value: number }, fill: { value: number }, 
         float white = streaks * (rush * 0.55 + bend * 0.12) + bankFroth * (rush * 0.5 + bend * 0.22);
         water = mix(water, vec3(0.92, 0.97, 0.96), clamp(white, 0.0, 0.85));
         // Creation: water only up to a ragged front that churns into a long band of froth and bubbles.
-        float jag = (rNoise(vec2(vRiver.y * 4.0, t * 3.0)) - 0.5) * 0.9
-          + (rNoise(vec2(vRiver.y * 9.0 + t * 5.0, t * 7.0)) - 0.5) * 0.7 * rush;
+        float frontWidth = (vHalfWidth + ${FRONT_WALL_OVERLAP}) / (vHalfWidth + ${WATER_SPILL});
+        float frontV = uRiverFrontActive > 0.5 ? clamp(vRiver.y / frontWidth, -1.0, 1.0) : vRiver.y;
+        float jag = riverFrontOffset(frontV, uRiverFrontTime);
         float front = uRiverFill - vRiver.x + jag;
-        if (front < 0.0) discard;
+        // While filling, the mesh replaces the last metres, including real troughs below WATER_Y. A short
+        // hidden underlap at its calm tail seals the join without coplanar triangles or a flat ribbon in troughs.
+        float cutback = uRiverFrontActive * ${FRONT_WAKE - FRONT_UNDERLAP};
+        if (front < cutback) discard;
         float froth = 1.0 - smoothstep(0.0, 1.6 + rush * 2.6, front);
         float bubbles = smoothstep(0.4, 0.7, rNoise(vec2(vRiver.x * 3.2 - t * 5.0, vRiver.y * 6.0)));
         water = mix(water, vec3(0.95, 0.98, 0.97), froth * mix(1.0, 0.55 + 0.45 * bubbles, smoothstep(0.2, 0.9, 1.0 - froth)));
@@ -149,7 +162,7 @@ export function riverBends(shape: RiverShape) {
 }
 
 function ribbon(shape: RiverShape) {
-  const positions: number[] = [], uvs: number[] = [], bends: number[] = [], indices: number[] = [];
+  const positions: number[] = [], uvs: number[] = [], bends: number[] = [], widths: number[] = [], indices: number[] = [];
   const pts = shape.points, bend = riverBends(shape);
   pts.forEach((p, i) => {
     const reach = p.width / 2 + SPILL;
@@ -158,6 +171,7 @@ function ribbon(shape: RiverShape) {
       positions.push(p.x + p.nx * reach * v, WATER_Y, p.z + p.nz * reach * v);
       uvs.push(p.s, v);
       bends.push(bend[i]);
+      widths.push(p.width / 2);
     }
   });
   const row = ACROSS + 1;
@@ -170,6 +184,7 @@ function ribbon(shape: RiverShape) {
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(new Float32Array(positions.length).map((_, i) => i % 3 === 1 ? 1 : 0), 3));
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setAttribute("aBend", new THREE.Float32BufferAttribute(bends, 1));
+  geometry.setAttribute("aHalfWidth", new THREE.Float32BufferAttribute(widths, 1));
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
@@ -196,11 +211,18 @@ export class RiverView {
   private readonly headStones: number;
   private readonly splash: THREE.Points;
   private readonly drops: { x: number; y: number; z: number; vx: number; vy: number; vz: number }[] = [];
+  private readonly frontActive = { value: 0 };
+  private readonly frontTime = { value: 0 };
+  private disposed = false;
+  private rolling: {
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+    profile: Float32Array; positions: Float32Array; colours: Float32Array; normals: Float32Array; indices: Uint16Array;
+  } | null = null;
   private shown = -1;
 
   constructor(readonly shape: RiverShape, assets: SceneAssets, time: { value: number }, avoid: (x: number, z: number) => boolean) {
     this.group.name = "seasons-river";
-    const water = new THREE.Mesh(assets.own(ribbon(shape)), assets.own(riverMaterial(time, this.fill, this.rush)));
+    const water = new THREE.Mesh(assets.own(ribbon(shape)), assets.own(riverMaterial(time, this.fill, this.rush, this.frontActive, this.frontTime)));
     water.name = "seasons-river-water";
     water.renderOrder = -1;
     this.group.add(water);
@@ -282,6 +304,59 @@ export class RiverView {
     for (let i = 0; i < SPRAY; i++) this.drops.push({ x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0 });
     this.group.add(this.splash);
     this.reveal(1);
+  }
+
+  /** Temporary resources belong to the fill, not SceneAssets; restored rivers never allocate them. */
+  beginFront(time: number) {
+    if (this.disposed) return;
+    this.endFront();
+    const count = FRONT_ROWS * (FRONT_ACROSS + 1) * 3;
+    const positions = new Float32Array(count), colours = new Float32Array(count), normals = new Float32Array(count);
+    const indices = riverFrontIndices(), profile = riverFrontProfile();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colours, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("normal", new THREE.BufferAttribute(normals, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    const material = new THREE.MeshLambertMaterial({
+      vertexColors: true, side: THREE.DoubleSide, emissive: "#123139", emissiveIntensity: 0.12,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = "seasons-river-rolling-front";
+    mesh.frustumCulled = false;
+    this.rolling = { mesh, positions, colours, normals, indices, profile };
+    this.group.add(mesh);
+    this.frontActive.value = 1;
+    this.updateFront(time, 1);
+  }
+
+  /** Reads the same fill uniform as the ribbon. Updates only existing buffers; never resurrects a cleared front. */
+  updateFront(time: number, strength: number) {
+    const front = this.rolling;
+    if (!front) return;
+    // Pin the shader's edge phase to this update, even if the world's flow clock ticks later in the frame.
+    this.frontTime.value = time;
+    writeRiverFront(this.shape, this.fill.value, time, strength, front.profile, front.positions, front.colours);
+    writeRiverFrontNormals(front.positions, front.indices, front.normals);
+    front.mesh.geometry.getAttribute("position").needsUpdate = true;
+    front.mesh.geometry.getAttribute("color").needsUpdate = true;
+    front.mesh.geometry.getAttribute("normal").needsUpdate = true;
+  }
+
+  endFront() {
+    this.frontActive.value = 0;
+    if (!this.rolling) return;
+    this.rolling.mesh.removeFromParent();
+    this.rolling.mesh.geometry.dispose();
+    this.rolling.mesh.material.dispose();
+    this.rolling = null;
+  }
+
+  /** SceneAssets owns the persistent scenery; only the temporary front needs immediate teardown here. */
+  dispose() {
+    this.disposed = true;
+    this.endFront();
   }
 
   /**
