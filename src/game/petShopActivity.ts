@@ -256,7 +256,7 @@ export class PetShopActivity {
           }
         }
       } else if (this.ready) {
-        const at = petShopLayout.plots[id].outside;
+        const at = petShopLayout.cages[id].front;
         const d = Math.hypot(this.g.player.position.x - at.x, this.g.player.position.z - at.z);
         if (d < distance) { nearest = id; distance = d; }
       }
@@ -269,7 +269,7 @@ export class PetShopActivity {
     this.g.petShop.setDoor(this.roomDoor);
     this.prompt = nearest;
     if (nearest) {
-      const at = petShopLayout.plots[nearest].outside;
+      const at = petShopLayout.cages[nearest].door;
       this.projected.set(at.x, 1.2, at.z).project(this.g.engine.camera);
       this.screen.x = (this.projected.x + 1) * 0.5 * window.innerWidth;
       this.screen.y = (1 - this.projected.y) * 0.5 * window.innerHeight;
