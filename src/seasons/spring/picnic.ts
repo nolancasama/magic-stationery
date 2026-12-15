@@ -2,24 +2,31 @@ import * as THREE from "three";
 import { itemPicture } from "../minigame/pictures.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { PicnicItem } from "./api.ts";
+import { BANK, type RiverShape } from "./river.ts";
+import { FARM, LAND, LOTS_V2, MAIN_ROAD } from "../layout.ts";
+import { DECOR_PATH_RESERVE } from "./land.ts";
 
-interface Blanket { x: number; z: number; angle: number }
+export interface Blanket { x: number; z: number; angle: number }
 
 /** Cloth surface over the level lawn and fallen petals; also the ground-sitting support height. */
 export const PICNIC_BLANKET_TOP_Y = 0.026;
-/** One blanket for four (2026-12-15 §12): each side 25 % longer than the old pair's 2.0 × 1.7 m. */
-export const PICNIC_BLANKET = { w: 2.5, d: 2.125 } as const;
+/** One shared blanket, each side 50% longer; props and arm reach retain their natural size. */
+export const PICNIC_BLANKET = { w: 3.75, d: 3.1875 } as const;
+export const PICNIC_CHECKS = 6;
+export const PICNIC_UNFOLD_EDGE = PICNIC_BLANKET.w / 2;
 /** Blanket-local seats (x along the bank, z away from the water): Emi, Ren, Haru, then the player. */
-export const PICNIC_SEATS: readonly (readonly [number, number])[] = [[1.05, 0.05], [-1.05, -0.05], [0.1, -0.86], [0, 0.86]];
-/**
- * Blanket-local dish places, clear of every seated person's legs (they reach ~0.45 m in from each seat): the
- * strawberries and the child's drawn food nearest the player, the rest between the others.
- */
+export const PICNIC_SEATS: readonly (readonly [number, number])[] = [[1.4, 0.9], [-1.4, -0.9], [1.4, -0.9], [-1.4, 0.9]];
+/** Hip to dish: forward beside the feet, rather than beyond them. */
+function dishBeside(index: number, side: number): readonly [number, number] {
+  const [x, z] = PICNIC_SEATS[index], l = Math.hypot(x, z);
+  return [x - x / l * 0.48 + z / l * side * 0.37, z - z / l * 0.48 - x / l * side * 0.37];
+}
+/** Six natural-size dishes beside the legs: strawberries and the child's food nearest the player. */
 export const PICNIC_SLOTS: readonly (readonly [number, number])[] = [
-  [-0.45, 0.36], [0.45, 0.36], [0, 0], [0.48, -0.42], [-0.48, -0.42], [0.92, -0.74]
+  dishBeside(3, 1), dishBeside(3, -1), dishBeside(0, -1), dishBeside(0, 1), dishBeside(1, -1), dishBeside(2, 1)
 ];
-/** Where the strawberry basket stands on the blanket (local), in the corner beside the player. */
-export const PICNIC_BASKET: readonly [number, number] = [-0.92, 0.74];
+/** The basket occupies the open centre, clear of the dishes and all four pairs of feet. */
+export const PICNIC_BASKET: readonly [number, number] = [0, 0];
 
 /** Blanket-local to world, for a blanket turned by `angle` about the vertical. */
 export function onBlanket(b: { x: number; z: number; angle: number }, [x, z]: readonly [number, number]) {
@@ -27,9 +34,86 @@ export function onBlanket(b: { x: number; z: number; angle: number }, [x, z]: re
   return { x: b.x + x * c + z * s, z: b.z - x * s + z * c };
 }
 
+export function picnicLayout(blanket: Blanket) {
+  const at = (p: readonly [number, number]) => onBlanket(blanket, p);
+  return { blanket, seats: PICNIC_SEATS.map((p) => ({ ...at(p), look: at([0, 0]) })),
+    slots: PICNIC_SLOTS.map(at), basket: at(PICNIC_BASKET), unfoldEdge: at([PICNIC_UNFOLD_EDGE, 0]),
+    cameras: { wide: at([0, -7]), conversation: at([0, -6]) } };
+}
+
+export function blanketLocal(b: Blanket, x: number, z: number) {
+  const dx = x - b.x, dz = z - b.z, c = Math.cos(b.angle), s = Math.sin(b.angle);
+  return { x: dx * c - dz * s, z: dx * s + dz * c };
+}
+/** Exact distance from a segment to the filled, rotated cloth (including edge/edge minima). */
+export function blanketSegmentDistance(b: Blanket, a: { x: number; z: number }, end = a) {
+  const p = blanketLocal(b, a.x, a.z), q = blanketLocal(b, end.x, end.z);
+  const w = PICNIC_BLANKET.w / 2, d = PICNIC_BLANKET.d / 2;
+  let lo = 0, hi = 1;
+  for (const [v, dv, half] of [[p.x, q.x - p.x, w], [p.z, q.z - p.z, d]]) {
+    if (Math.abs(dv) < 1e-10) { if (Math.abs(v) > half) { lo = 2; break; } }
+    else { const t0 = (-half - v) / dv, t1 = (half - v) / dv; lo = Math.max(lo, Math.min(t0, t1)); hi = Math.min(hi, Math.max(t0, t1)); }
+  }
+  if (lo <= hi) return 0;
+  const pointRect = (v: typeof p) => Math.hypot(Math.max(0, Math.abs(v.x) - w), Math.max(0, Math.abs(v.z) - d));
+  let distance = Math.min(pointRect(p), pointRect(q));
+  const dx = q.x - p.x, dz = q.z - p.z;
+  for (const x of [-w, w]) for (const z of [-d, d]) {
+    const t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / (dx * dx + dz * dz || 1)));
+    distance = Math.min(distance, Math.hypot(x - p.x - dx * t, z - p.z - dz * t));
+  }
+  return distance;
+}
+
+/** Conservative envelope of every river segment at its widest end, including bank slopes. */
+export function picnicRiverClearance(shape: RiverShape, b: Blanket) {
+  let clear = Infinity;
+  for (let i = 0; i + 1 < shape.points.length; i++) {
+    const a = shape.points[i], end = shape.points[i + 1];
+    clear = Math.min(clear, blanketSegmentDistance(b, a, end) - Math.max(a.width, end.width) / 2 - BANK);
+  }
+  return clear;
+}
+
+/** Recomputed from river geometry on load; no blanket coordinates are stored in the save. */
+export function placePicnic(shape: RiverShape, obstacles: readonly { x: number; z: number; radius: number }[] = []) {
+  const rejected = { boundary: 0, lots: 0, scenery: 0, rects: 0, paths: 0, bank: 0, best: -Infinity };
+  let fallback: Blanket | null = null;
+  // The worn bank walk generated by pathNetwork.ts follows the child's bank, not the fixed path reserve.
+  const bankWalk = shape.bank(-22.4, -3.6, 1.55, 1.2);
+  const paths = [...DECOR_PATH_RESERVE, { points: bankWalk.map((p) => [p.x, p.z] as const), width: 0.7 }];
+  // On a strong bend an inland normal can shift z by several metres. Search the source stations beyond
+  // the lawn, then constrain the final footprint, rather than prematurely clipping the centre-line z.
+  const stations = shape.bank(-30, -12, 0, 0.35).sort((a, b) => Math.abs(a.z + 18.65) - Math.abs(b.z + 18.65));
+  for (const back of [3.3, 3.8, 4.3, 4.8, 5.3, 5.8, 6.3, 6.8, 7.3, 7.8]) for (const p of stations) for (const along of [0, -0.5, 0.5, -1, 1, -1.5, 1.5]) {
+    // Offset curves can jump across a narrow dry pocket at a bend. Also search along the tangent,
+    // so a valid clearing between a path and the bank is not missed between source normals.
+    const b = { x: p.x + p.nx * back + p.nz * along, z: p.z + p.nz * back - p.nx * along, angle: Math.atan2(p.nx, p.nz) };
+    const corners = [-1, 1].flatMap((x) => [-1, 1].map((z) => onBlanket(b, [x * PICNIC_BLANKET.w / 2, z * PICNIC_BLANKET.d / 2])));
+    if (corners.some((v) => v.x < LAND.minX + 0.4 || v.x > LAND.maxX - 0.4 || v.z < LAND.minZ + 0.4 || v.z > FARM.minZ - 0.3)) { rejected.boundary++; continue; }
+    // Bounding circles for lots are deliberately conservative, including door approaches.
+    if (LOTS_V2.some((lot) => blanketSegmentDistance(b, lot) < Math.hypot(lot.w, lot.d) / 2 + 0.45)) { rejected.lots++; continue; }
+    if (obstacles.some((o) => blanketSegmentDistance(b, o) < o.radius + 0.35)) { rejected.scenery++; continue; }
+    const rects = [FARM, MAIN_ROAD];
+    if (rects.some((r) => {
+      if (corners.some((v) => v.x >= r.minX - 0.3 && v.x <= r.maxX + 0.3 && v.z >= r.minZ - 0.3 && v.z <= r.maxZ + 0.3)) return true;
+      const points = [{ x: r.minX, z: r.minZ }, { x: r.maxX, z: r.minZ }, { x: r.maxX, z: r.maxZ }, { x: r.minX, z: r.maxZ }];
+      return points.some((v, i) => blanketSegmentDistance(b, v, points[(i + 1) % 4]) < 0.3);
+    })) { rejected.rects++; continue; }
+    if (paths.some(({ points, width }) => points.some(([x, z], i) => i > 0 && blanketSegmentDistance(b, { x, z }, { x: points[i - 1][0], z: points[i - 1][1] }) < width / 2 + 0.3))) { rejected.paths++; continue; }
+    const clear = picnicRiverClearance(shape, b);
+    if (clear >= 1.5) return picnicLayout(b);
+    rejected.bank++;
+    if (clear > rejected.best) { rejected.best = clear; fallback = b; }
+  }
+  // Never break the town over an unusual painted river: keep the driest otherwise-valid clearing.
+  console.warn("picnic:clearance-fallback", JSON.stringify(rejected));
+  return picnicLayout(fallback ?? { x: -0.5, z: -16, angle: 0 });
+}
+
 /**
  * The picnic setup (2026-12-15 §2): `unfold` 0 hides the cloth, 0–0.15 shakes the carried bundle out to a quarter,
- * 0.15–0.55 opens the first fold away from Ren's side (−x), 0.55–1 the second (both ways along z). `dishes` shows
+ * 0.15–0.55 opens the first fold away from Ren's side (+x), 0.55–1 the second (both ways along z). `dishes` shows
  * the first N dishes; `drop` (0 high, 1 resting) lowers the last one shown. Null = laid out in full.
  */
 export interface PicnicSetup { unfold: number; dishes: number; drop?: number }
@@ -57,11 +141,11 @@ export class Picnic {
   constructor(blankets: readonly Blanket[], assets: SceneAssets) {
     this.root.name = "seasons-picnic";
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 64;
+    canvas.width = canvas.height = PICNIC_CHECKS * 16;
     const g = canvas.getContext("2d")!;
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    for (let y = 0; y < PICNIC_CHECKS; y++) for (let x = 0; x < PICNIC_CHECKS; x++) {
       g.fillStyle = (x + y) % 2 ? "#f6e3d3" : "#d9707f";
-      g.fillRect(x * 8, y * 8, 8, 8);
+      g.fillRect(x * 16, y * 16, 16, 16);
     }
     const map = assets.own(new THREE.CanvasTexture(canvas));
     map.colorSpace = THREE.SRGBColorSpace;
@@ -70,8 +154,6 @@ export class Picnic {
       map, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
     }));
     const sheet = assets.own(new THREE.PlaneGeometry(PICNIC_BLANKET.w, PICNIC_BLANKET.d).rotateX(-Math.PI / 2));
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.repeat.set(1.25, 1.25);
     for (const b of blankets) {
       const mesh = new THREE.Mesh(sheet, cloth);
       mesh.name = "seasons-picnic-blanket";
@@ -118,8 +200,8 @@ export class Picnic {
       const b = this.blankets[i];
       mesh.visible = !setup || setup.unfold > 0;
       mesh.scale.set(scale.x, 1, scale.z);
-      // Anchored at Ren's edge (local −x); the second fold opens both ways about the middle.
-      const at = onBlanket(b, [-PICNIC_BLANKET.w / 2 * (1 - scale.x), 0]);
+      // Anchored at Ren's right edge (local +x); the second fold opens both ways about the middle.
+      const at = onBlanket(b, [PICNIC_UNFOLD_EDGE * (1 - scale.x), 0]);
       mesh.position.set(at.x, PICNIC_BLANKET_TOP_Y, at.z);
     });
     const shown = setup ? setup.dishes : Infinity;
@@ -149,7 +231,7 @@ export class Picnic {
       // The strawberries and the newly drawn food (items 0 and 1) are within reach of the player's place.
       const blanket = this.blankets[Math.floor(i / perBlanket)];
       if (!blanket) return;
-      const { x, z } = onBlanket(blanket, PICNIC_SLOTS[i % perBlanket]);
+      const { x, z } = picnicLayout(blanket).slots[i % perBlanket];
       const canvas = itemPicture({ art: item.art, label: item.label, edible: true, kind: item.label });
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;

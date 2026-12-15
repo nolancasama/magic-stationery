@@ -8,7 +8,7 @@ import { seasonalSakuraArt, separateSakura } from "../tree.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { Seat, XZ } from "./api.ts";
 import { BANK, type RiverShape } from "./river.ts";
-import { PICNIC_SEATS } from "./picnic.ts";
+import { blanketLocal, PICNIC_BLANKET, placePicnic } from "./picnic.ts";
 import { CROSSING_CLEAR, decorTrunkClearance, GROVE_CANOPY_RADIUS, PLANTS } from "./vegetation.ts";
 export { CROSSING_CLEAR, GROVE_CANOPY_RADIUS } from "./vegetation.ts";
 
@@ -19,8 +19,20 @@ const NORTH = -21.6, SOUTH = -13.4;
 export const groveTreeSpacing = (a: { scale: number }, b: { scale: number }) =>
   0.72 * GROVE_CANOPY_RADIUS * (a.scale + b.scale);
 
-/** Bank-relative clearing: includes the river-facing camera approach and both picnic blankets. */
+const picnicSites = new WeakMap<RiverShape, ReturnType<typeof placePicnic>>();
+function picnicSite(shape: RiverShape) {
+  let site = picnicSites.get(shape);
+  if (!site) {
+    site = placePicnic(shape, PLANTS.map((p) => ({ ...p, radius: decorTrunkClearance(p) })));
+    picnicSites.set(shape, site);
+  }
+  return site;
+}
+/** Reserve the actual rotated cloth, gestures and river-facing camera corridor before planting. */
 export function inGroveLawn(shape: RiverShape, x: number, z: number, margin = 0) {
+  const local = blanketLocal(picnicSite(shape).blanket, x, z);
+  if (Math.abs(local.x) <= PICNIC_BLANKET.w / 2 + 1.25 + margin &&
+      local.z >= -7.5 - margin && local.z <= PICNIC_BLANKET.d / 2 + 1 + margin) return true;
   if (z < -21.4 - margin || z > FARM.minZ + margin) return false;
   const near = shape.nearest(x, z, 12);
   if (!near) return false;
@@ -78,8 +90,9 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
     const p = valid.find((p) => clearDecorTrunks(p.x, p.z, scale)) ?? valid[0];
     if (p) add(p.x, p.z, scale, main);
   };
-  // One blanket for everyone (2026-12-15 §12): 25 % larger than each of the two it replaces, between their places.
-  const blankets = [bankAt(-18.65, 2.6)];
+  // Choose the full shared clearing before any tree: geometry, seats and cameras all use this same layout.
+  const layout = picnicSite(shape);
+  const blankets = [layout.blanket];
   // West framers sit beyond the lawn's full canopy margin; a moved saved lot can nudge the northern one
   // uphill. The third tree frames from the north, never between the blankets and the water.
   for (const [targetZ, back, scale] of [[-17, 6.4, 1], [-21.2, 6.4, 1.03], [-24.2, 2.3, 1.08]]) {
@@ -103,20 +116,12 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
     x: p.x + p.nx * back + p.nz * side, z: p.z + p.nz * back - p.nx * side,
     look: { x: p.x - p.nx * 6, z: p.z - p.nz * 6 }
   });
-  const picnic: Seat[] = [];
-  for (const b of blankets) {
-    const centre = { x: b.x, z: b.z };
-    // Emi, Ren and Haru, then the player's place: one at each side of the blanket, the dishes between their feet.
-    for (const [dx, dz] of PICNIC_SEATS) {
-      const angle = Math.atan2(b.nx, b.nz), c = Math.cos(angle), s = Math.sin(angle);
-      picnic.push({ x: centre.x + dx * c + dz * s, z: centre.z - dx * s + dz * c, look: centre });
-    }
-  }
+  const picnic = layout.seats;
   const front = shape.bank(NORTH + 0.6, SOUTH, 0.75, 0.5);
   const inner = shape.bank(NORTH + 1.4, SOUTH - 1.4, 4.0, 0.5);
   return {
     trees,
-    blankets: blankets.map((b) => ({ x: b.x, z: b.z, angle: Math.atan2(b.nx, b.nz) })),
+    blankets,
     picnic,
     riverbank: [0.3, 0.5, 0.7].map((f) => front[Math.round(f * (front.length - 1))]).filter(Boolean).map((p) => seat(p, 0)),
     shelter: [0.2, 0.5, 0.8].map((f) => inner[Math.round(f * (inner.length - 1))]).filter(Boolean).map((p) => seat(p, 0.3))
