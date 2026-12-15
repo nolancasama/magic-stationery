@@ -15,6 +15,13 @@ export interface At {
   s?: number | V3;
 }
 
+/** Optional construction-time geometry audit; unused during normal rendering. */
+export interface PartBox {
+  size: V3;
+  at?: At;
+  radius: number;
+}
+
 const tmpM = new THREE.Matrix4();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler();
@@ -27,6 +34,7 @@ export function matrixOf(at: At): THREE.Matrix4 {
 }
 
 export class Parts {
+  static recordBox?: (parts: Parts, box: PartBox) => void;
   private list: THREE.BufferGeometry[] = [];
 
   add(geo: THREE.BufferGeometry, color: Col, at?: At): this {
@@ -50,10 +58,12 @@ export class Parts {
   }
 
   box(w: number, h: number, d: number, color: Col, at?: At): this {
+    if (Parts.recordBox) Parts.recordBox(this, { size: [w, h, d], at, radius: 0 });
     return this.add(new THREE.BoxGeometry(w, h, d), color, at);
   }
 
   rbox(w: number, h: number, d: number, radius: number, color: Col, at?: At, seg = 2): this {
+    if (Parts.recordBox) Parts.recordBox(this, { size: [w, h, d], at, radius });
     return this.add(new RoundedBoxGeometry(w, h, d, seg, Math.min(radius, w / 2, h / 2, d / 2) * 0.999), color, at);
   }
 

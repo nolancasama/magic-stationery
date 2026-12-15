@@ -15,8 +15,7 @@ describe("Pet Shop floor releases", () => {
       expect(points).toContainEqual(petShopLayout.plots[id].outside);
       expect(points[points.length - 1]).toEqual({ x: area.door.x, z: area.door.z });
       expect(points).toContainEqual({ x: 0, z: 0.15 });
-      expect(points).toContainEqual({ x: 1.65, z: -0.65 });
-      expect(points).toContainEqual({ x: 2.4, z: 1.65 });
+      expect(points).toContainEqual({ x: area.door.x - 1.85, z: area.door.z });
       for (let i = 0; i < points.length; i++) {
         const p = points[i];
         expect(nav.collides(p.x, p.z, nav.agentRadius), `${id} waypoint ${i}`).toBe(false);
@@ -29,7 +28,7 @@ describe("Pet Shop floor releases", () => {
     const pets = petsDefaults();
     pets.dog.art = art;
     const pending = new Set<typeof PET_IDS[number]>();
-    const door = { x: 4.25, z: 1.7 };
+    const door = petShopLayout.entrance;
     for (const position of [{ x: -3.3, z: -2.2 }, { x: -3.3, z: -1 }, { x: 2.4, z: 1.65 }, door]) {
       if (petReachedDoor(position, door)) finishPetRelease(pets, "dog", pending);
       expect(pets.dog.released).toBe(position === door);
