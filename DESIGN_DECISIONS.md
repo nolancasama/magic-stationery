@@ -2948,3 +2948,27 @@ and does all browser acceptance.
   where a draw spec opts in (the house designer); freehand stays the default; Fill and Eraser both shown there.
   Touchpad "click pen" mode: click to anchor, click to commit. Each shape is one Undo.
 - **§8–9** accepted as written; Tier 1 runs because `drawPanel.ts` is shared UI.
+
+## 2026-12-15 — Plan review: shared shape drawing toolkit for houses and bridges
+
+User plan (10 sections), extending §6 of the plan above. Accepted with these decisions (frozen before routing):
+
+- **One toolkit, opt-in per activity.** The shape geometry (`src/draw/shapes.ts`) plus one shared UI/gesture piece
+  (toolbar buttons, Filled toggle, anchor → live preview → commit, touchpad click-click) used by both the drawing
+  panel (house design and redesign) and the bridge's landscape drawing mode. Activities enable it by a flag; animals,
+  trees, strawberries and every other drawing stay unchanged.
+- **Tools.** Pen (default), Line, Rectangle, Rounded rectangle (new), Square, Triangle, Circle, Filled toggle, Fill,
+  Eraser. *Modified:* "Wide brush" is not a new tool: both activities already have pen widths (the panel's widest
+  dot; the bridge's "Paint"), which stay as they are and also set the width shapes are drawn with.
+- **Representation.** Unchanged from §6: shapes are ordinary strokes in each activity's own format (house `Drawing`,
+  bridge `BridgeStroke` in deck pixels), filled = outline plus inset scanlines, one Undo per shape (the bridge's
+  Undo moves from "one stroke" to "one gesture"). No save-schema change.
+- **Bridge physics are untouched.** Support is read from the rendered ink, so shapes behave exactly like freehand:
+  outlines support only their lines, separate planks keep real gaps, nothing extends to the banks, erasing still
+  cuts. Shapes are clipped by the deck frame like freehand ink. The higher arch (above) applies automatically.
+- **Bridge Fill — added with a guard.** A tap floods the enclosed region of the current ink inside the deck frame
+  and commits it as scanline strokes (in draw order). A region that reaches the frame edge is not enclosed: nothing
+  is filled and a tip says "Close your shape first! / かたちを とじてから ぬろう！", so one stray tap cannot pave
+  the whole frame.
+- **Bridge toolbar.** The landscape bar is already a full row; the shape tools go in a compact vertical strip at
+  the right edge, clear of the framed deck, at 1366×768.
