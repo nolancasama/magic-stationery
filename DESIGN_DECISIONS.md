@@ -2975,3 +2975,7 @@ User plan (10 sections), extending §6 of the plan above. Accepted with these de
   the whole frame.
 - **Bridge toolbar.** The landscape bar is already a full row; the shape tools go in a compact vertical strip at
   the right edge, clear of the framed deck, at 1366×768.
+
+Implementation: the house panel and bridge share the opt-in shape controls and gesture handling. Bridge shapes and
+enclosed fills are committed as ordinary deck-pixel strokes, with gesture boundaries kept only while editing for Undo;
+existing saved art and bridge support remain unchanged.

@@ -286,7 +286,7 @@ async function designYukata(page: Page) {
 }
 
 /**
- * Keep the offered crossing and paint overlapping ink lanes across it. No enclosed fill is assumed.
+ * Keep the offered crossing and draw a solid deck, undo the whole gesture, then redraw it.
  */
 async function drawBridge(page: Page) {
   await expect(bridgeMode(page), ready("the bridge landscape mode is open").message).toBeVisible({ timeout: READY_TIMEOUT });
@@ -304,10 +304,16 @@ async function drawBridge(page: Page) {
     return [site.community.x - site.across.x * a - site.across.z * c, site.community.z - site.across.z * a + site.across.x * c] as const;
   };
   const len = site.span + 1.6;
-  await page.locator("[data-test=landscape-pen-paint]").click();
-  for (const side of [1.15, 1.55, 1.95, 2.35]) {
-    await drag(page, [deck(0.5, side), deck(len - 0.5, side)], 12, 0.14); // DECK_Y: the actual ink plane
-  }
+  const canvas = bridgeMode(page).locator("[data-test=landscape-canvas]");
+  await page.locator("[data-test=shape-rectangle]").click();
+  await page.locator("[data-test=shape-filled]").click();
+  const drawDeck = () => drag(page, [deck(0.1, 0.65), deck(len - 0.1, 2.75)], 12, 0.14); // DECK_Y: the actual ink plane
+  await drawDeck();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
+  await page.locator("[data-test=landscape-undo]").click();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "0");
+  await drawDeck();
+  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
   await page.locator("[data-test=landscape-done]").click();
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
 }

@@ -1,7 +1,7 @@
 import type { DrawnStroke } from "./drawing.ts";
 import type { Point } from "../recognition/strokes.ts";
 
-export type ShapeKind = "line" | "rectangle" | "square" | "triangle" | "circle";
+export type ShapeKind = "line" | "rectangle" | "roundedRectangle" | "square" | "triangle" | "circle";
 
 /** Generate ordinary strokes, including inset scanlines for a solid shape. */
 export function shapeStrokes(kind: ShapeKind, a: Point, b: Point, options: { filled: boolean; width: number; color: string }): DrawnStroke[] {
@@ -16,6 +16,20 @@ export function shapeStrokes(kind: ShapeKind, a: Point, b: Point, options: { fil
   let points: Point[];
   if (kind === "line") points = [a, b];
   else if (kind === "triangle") points = [[(left + right) / 2, top], [right, bottom], [left, bottom], [(left + right) / 2, top]];
+  else if (kind === "roundedRectangle") {
+    const radius = Math.min(right - left, bottom - top) * 0.18;
+    points = [];
+    for (const [cx, cy, start] of [
+      [right - radius, top + radius, -Math.PI / 2], [right - radius, bottom - radius, 0],
+      [left + radius, bottom - radius, Math.PI / 2], [left + radius, top + radius, Math.PI]
+    ]) {
+      for (let i = 0; i <= 6; i++) {
+        const angle = start + i * Math.PI / 12;
+        points.push([cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]);
+      }
+    }
+    points.push(points[0]);
+  }
   else if (kind === "circle") points = Array.from({ length: 41 }, (_, i) => {
     const t = i * Math.PI * 2 / 40;
     return [(left + right) / 2 + (right - left) / 2 * Math.cos(t), (top + bottom) / 2 + (bottom - top) / 2 * Math.sin(t)] as Point;

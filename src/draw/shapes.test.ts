@@ -15,6 +15,21 @@ describe("shape strokes", () => {
   it("puts the triangle apex above its base", () => {
     expect(shapeStrokes("triangle", [100, 100], [0, 0], options)[0].points).toEqual([[50, 0], [100, 100], [0, 100], [50, 0]]);
   });
+  it("rounds rectangle corners and fills the interior with ordered strokes", () => {
+    const outline = shapeStrokes("roundedRectangle", [100, 50], [0, 0], options)[0].points;
+    expect(outline).toHaveLength(29);
+    expect(outline[0]).toEqual(outline[outline.length - 1]);
+    expect(outline[0][0]).toBeCloseTo(91);
+    expect(outline[0][1]).toBeCloseTo(0);
+    for (const [x, y] of outline) {
+      expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(100);
+      expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(50);
+    }
+    const filled = shapeStrokes("roundedRectangle", [0, 0], [100, 50], { ...options, filled: true });
+    expect(filled[0].points).toEqual(outline);
+    expect(filled.length).toBeGreaterThan(2);
+    expect(filled.slice(1).every(s => s.points.length === 2 && s.color === options.color && s.width === options.width)).toBe(true);
+  });
   it("covers the interior with inset scanlines", () => {
     const strokes = shapeStrokes("rectangle", [0, 0], [100, 100], { ...options, filled: true });
     expect(strokes.length).toBeGreaterThan(20);

@@ -14,7 +14,7 @@ import { tts } from "../speech/tts.ts";
 import { PEN_VOICE } from "../game/cast.ts";
 import { eraseArt } from "../game/bike/erase.ts";
 import { artToDrawing } from "../draw/art.ts";
-import { shapeStrokes, type ShapeKind } from "../draw/shapes.ts";
+import { ShapeTools, type ShapeTool } from "./shapeTools.ts";
 import { h } from "./dom.ts";
 import { DrawBubbleVisibility } from "./drawBubble.ts";
 import { audioKey, audioReplayGuard, guardAudioButton } from "../speech/audioGuard.ts";
@@ -151,10 +151,7 @@ export class DrawPanel {
   private eraseSaved = false;
   private fillMode = false;
   private fillBtn!: HTMLButtonElement;
-  private shapeBar: HTMLDivElement;
-  private shapeTool: ShapeKind | "pen" = "pen";
-  private shapeFilled = false;
-  private shapeAnchor: Point | null = null;
+  private shapes: ShapeTools;
   /** Hidden in free drawing: there is no target picture to hint at. */
   private hintBtn!: HTMLButtonElement;
   private current: DrawnStroke | null = null;
@@ -225,19 +222,15 @@ export class DrawPanel {
     this.finishBtn = tool("✨", "Finish", "できた！", "draw-finish", () => this.finish(), "finish");
     this.assistBtn = tool("✏️", "Finish with Help", "おてつだいで かんせい", "draw-assist", () => this.finish("assist"), "assist hidden");
     this.padBtn = tool("🖱️", "Click pen", "クリックで かく", "draw-pad", () => this.setTouchpad(!this.padMode, true), "toggle");
-    this.shapeBar = h("div", { class: "shape-bar" });
-    for (const [kind, icon, en, ja] of [["pen", "✎", "Pen", "ペン"], ["line", "╱", "Line", "せん"], ["rectangle", "▭", "Rectangle", "ながしかく"], ["square", "□", "Square", "ましかく"], ["triangle", "△", "Triangle", "さんかく"], ["circle", "○", "Circle", "まる"]] as const) {
-      const button = h("button", { type: "button", "data-test": `shape-${kind}`, title: `${en} ${ja}` }, h("b", {}, icon), h("span", {}, en, h("small", {}, ja)));
-      button.addEventListener("click", () => { audio.click(); this.selectShape(kind); });
-      this.shapeBar.appendChild(button);
-    }
-    const filled = h("button", { type: "button", "data-test": "shape-filled", title: "Outline / Filled" }, h("b", {}, "◐"), h("span", {}, "Filled", h("small", {}, "ぬりつぶし")));
-    filled.addEventListener("click", () => { audio.click(); this.shapeFilled = !this.shapeFilled; filled.classList.toggle("on", this.shapeFilled); filled.setAttribute("aria-pressed", String(this.shapeFilled)); });
-    this.shapeBar.appendChild(filled);
+    this.shapes = new ShapeTools({
+      point: (e) => this.pos(e), style: () => ({ width: this.width, color: this.color.hex }),
+      click: () => audio.click(), onSelect: () => this.shapeSelected(),
+      preview: (strokes) => this.previewShape(strokes), commit: (strokes) => this.commitShape(strokes),
+    });
     const side = h(
       "div",
       { class: "draw-side" },
-      this.shapeBar,
+      this.shapes.element,
       h("div", { class: "tool-row" }, tool("↶", "Undo", "もどす", "draw-undo", () => this.undo()), tool("🗑️", "Clear", "けす", "draw-clear", () => this.clear())),
       h("div", { class: "tool-row" }, (this.hintBtn = tool("💡", "Hint", "ヒント", "draw-hint", () => this.hint())), (this.fillBtn = tool("🎨", "Fill", "ぬる", "draw-fill", () => this.setFillMode(!this.fillMode), "toggle"))),
       this.padBtn,
@@ -333,10 +326,8 @@ export class DrawPanel {
     this.eraserBtn.style.display = spec.free?.eraser ? "" : "none";
     this.fillBtn.style.display = spec.free?.eraser && !spec.free?.shapes ? "none" : "";
     this.panel.classList.toggle("has-shapes", !!spec.free?.shapes);
-    this.shapeBar.style.display = spec.free?.shapes ? "" : "none";
-    this.shapeFilled = false;
-    this.shapeBar.querySelector('[data-test="shape-filled"]')?.classList.remove("on");
-    this.selectShape("pen");
+    this.shapes.element.style.display = spec.free?.shapes ? "" : "none";
+    this.shapes.reset();
     this.setFillMode(false);
     this.current = null;
     this.penDown = false;
@@ -528,9 +519,10 @@ export class DrawPanel {
       }
       this.pointerId = e.pointerId;
       const p = this.pos(e);
-      if (this.spec?.free?.shapes && this.shapeTool !== "pen" && !this.erasing && !this.fillMode) {
-        if (this.padMode && this.shapeAnchor) { this.commitShape(p); this.penDown = false; }
-        else { this.shapeAnchor = p; this.penDown = true; if (!this.padMode) this.ink.setPointerCapture(e.pointerId); }
+      if (this.spec?.free?.shapes && this.shapes.active && !this.erasing && !this.fillMode) {
+        this.shapes.down(e, this.padMode);
+        this.penDown = this.shapes.anchored;
+        if (!this.padMode) this.ink.setPointerCapture(e.pointerId);
         this.updatePadHint();
         return;
       }
@@ -550,7 +542,7 @@ export class DrawPanel {
       start(p);
     });
     this.ink.addEventListener("pointermove", (e) => {
-      if (this.shapeAnchor && (this.padMode || e.pointerId === this.pointerId)) { this.previewShape(this.pos(e)); return; }
+      if (this.shapes.move(e, this.padMode)) return;
       const proximityTime = performance.now();
       if (proximityTime - this.lastProximityCheck >= 80) {
         this.lastProximityCheck = proximityTime;
@@ -576,7 +568,7 @@ export class DrawPanel {
       this.scheduleGuess(500, false);
     });
     const up = (e: PointerEvent) => {
-      if (this.shapeAnchor && !this.padMode && e.pointerId === this.pointerId) { if (e.type === "pointerup") this.commitShape(this.pos(e)); else { this.shapeAnchor = null; this.redraw(); } this.penDown = false; return; }
+      if (this.shapes.up(e, this.padMode)) { this.penDown = false; return; }
       if (!this.padMode && e.pointerId === this.pointerId) end();
     };
     this.ink.addEventListener("pointerup", up);
@@ -584,7 +576,7 @@ export class DrawPanel {
   }
 
   private setTouchpad(on: boolean, user: boolean) {
-    this.shapeAnchor = null;
+    this.shapes.cancel();
     this.padMode = on;
     if (!on && this.penDown) {
       this.penDown = false;
@@ -809,9 +801,9 @@ export class DrawPanel {
     this.scheduleGuess(100, false);
   }
 
-  private selectShape(kind: ShapeKind | "pen") {
-    this.shapeTool = kind;
-    this.shapeAnchor = null;
+  private selectShape(kind: ShapeTool) { this.shapes.select(kind); }
+
+  private shapeSelected() {
     this.penDown = false;
     this.current = null;
     this.eraseLast = null;
@@ -825,30 +817,23 @@ export class DrawPanel {
   }
 
   private updateShapeButtons() {
-    this.shapeBar.querySelectorAll<HTMLButtonElement>("[data-test^='shape-']:not([data-test='shape-filled'])").forEach((b) => {
-      const on = b.dataset.test === `shape-${this.shapeTool}` && !this.erasing && !this.fillMode;
-      b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
-    });
+    this.shapes.updateButtons(!this.erasing && !this.fillMode);
   }
 
-  private previewShape(p: Point) {
-    if (!this.shapeAnchor || this.shapeTool === "pen") return;
+  private previewShape(strokes: DrawnStroke[]) {
     this.redraw();
-    const strokes = shapeStrokes(this.shapeTool, this.shapeAnchor, p, { filled: false, width: this.width, color: this.color.hex });
     const g = this.ctx(); g.save(); g.globalAlpha = 0.65; g.setLineDash([8, 5]);
     for (const s of strokes) { g.strokeStyle = s.color; g.lineWidth = s.width ?? LINE; g.beginPath(); s.points.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
     g.restore();
   }
 
-  private commitShape(p: Point) {
-    if (!this.shapeAnchor || this.shapeTool === "pen") return;
-    const strokes = shapeStrokes(this.shapeTool, this.shapeAnchor, p, { filled: this.shapeFilled, width: this.width, color: this.color.hex });
+  private commitShape(strokes: DrawnStroke[]) {
     if (strokes.length) { this.actions.push({ strokes: this.strokes.slice(), fills: this.fills.slice() }); this.strokes.push(...strokes); }
-    this.shapeAnchor = null; this.bubbleVisibility.strokeEnd(); this.redraw();
+    this.bubbleVisibility.strokeEnd(); this.redraw();
   }
 
   private clear() {
-    this.shapeAnchor = null;
+    this.shapes.cancel();
     this.strokes = this.strokes.slice(0, this.locked.strokes);
     this.fills = this.fills.slice(0, this.locked.fills);
     this.actions = [];
