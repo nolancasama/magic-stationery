@@ -2899,3 +2899,52 @@ corrected §1–2 and did all browser acceptance.
   value. *Corrected:* the plan asked to size the drawing frame by span — it already was (`deckLength`). A last-resort
   `fallbackCrossing` relaxes only width or bend and logs `bridge:fallback`; a sweep of 108 fitted rivers found a valid
   crossing in every case.
+
+## 2026-12-15 — Plan review: picnic cinematic, resident navigation, arched bridge, grove spacing and house shape tools
+
+User plan (9 sections). Claude checked each claim against the source before routing. Split: story slices S1 (§1) and
+S2 (§2–3, §7 story parts) in one worktree in sequence; grove G (§5) and shape tools T (§6) in parallel worktrees
+through the router; Claude builds the bridge arch (§4) directly (a profile + constants change judged from frames)
+and does all browser acceptance.
+
+- **§1 Ren missing at the river — accepted; cause to be proven by S1.** Source facts: `SpringLife.gather()` stops
+  each walker after `GATHER_LIMIT` and, when the walker is on screen, simply leaves them where they stopped
+  (`holdPosition`); `advance(ctx, "gather")` runs at once; the sakura marker checks only Emi (`requiredResident` →
+  EMI, `ready(EMI)`); the sakura `ctx.cinematic` never checks Ren. So any stuck Ren (house exit, door sector, the
+  parked car/bicycle added 2026-12-15, a path through a lot) still speaks. S1 must reproduce the stuck walk and name
+  the blocker with evidence. *Frozen rule:* a group scene names its cast; before it starts every cast member must be
+  visible and within 0.8 m of their place (`castReady`). Missing walkers retry (another reachable spot, then a fresh
+  route from where they stand) on the normal stroll update, never per frame; the star waits meanwhile. Unseen
+  placement stays the last resort, and the scene's own opening cut counts as unseen (the same frame as the cut,
+  as `arriveForPicnic` already does). The player and camera stay free after the second house.
+- **§2 Picnic arrival cinematic — accepted, one continuity change.** The lawn is empty until the setup: blanket,
+  dishes and basket are shown only once a new checkpoint `picnicLaid` is set (or the stage is past `picnic`).
+  *Modified:* the plan has Haru carry the strawberries, but Haru handed the basket to the child at the farm ("Here
+  you are!") and the child holds it from then on. Shot 1 is therefore the child and Haru arriving together, the
+  child carrying the basket and Haru beside them; in shot 4 the child (not Haru) sets it on the blanket. Everything
+  else as written: Ren with a folded blanket (a small folded slab in the blanket's pattern, held in both hands),
+  Emi with the child's food drawing on a plate, Ren kneels (ground seat + reaching arms) and unfolds it in two
+  folds into the existing full blanket, dishes go down from hands with a short reach, nobody teleports inside a
+  shot, then everyone sits with the existing ground-sit easing and a wide shot under the blossoms. 12–18 s. No new
+  "Let's have a picnic!". Reload before `picnicLaid` replays the setup; after it, everyone is seated.
+- **§3 Picnic complete — accepted.** After the eating game (any score), back on the blanket: staggered laughter,
+  claps/cheers seated, a short jingle, one sparkle burst, a card "Picnic Complete! / ピクニック かんせい！" that fades
+  by itself, then the finale continues. Cause of the stand-up/teleport: `minigame()` calls `player.standUp()` before
+  the overlay game and re-seats after; the player now stays seated. *Modified:* the finale's pre-rain orbit no
+  longer sends a resident off to play (`picnicLife(..., play)` false there) so everyone stays on the blanket from the
+  celebration into the rain. No umbrellas (already removed in the finale; the umbrella code stays only for strolls).
+- **§4 Bridge arch — accepted, profile modified.** `deckArchRise` was min(0.35, 0.12·span). A sine over the span at
+  30–40 % of span gives ~45° entrances. *Modified:* the arch runs over the whole deck length (span plus both
+  overruns, which rest on the banks) with eased ends, rise ≈ 30 % of span (capped), tuned from side frames. Height,
+  slab, edges and rails already read one function, so geometry, walking height and rails stay in step; v3 saves
+  get the new arch automatically (rise is derived, not saved); v1 bridges keep their saved rise.
+- **§5 Grove vs. scenery trees — accepted, simplified.** `grovePlan` ignores `seasonDecor` PLANTS. One pure
+  occupancy function decides both: sakura first (they win), then each decor plant whose canopy/trunk overlaps a
+  sakura canopy is nudged outward (deterministic small search) or dropped. Decor is hidden per instance; the
+  swap happens under the planting cut. Deterministic from the saved geography; no per-frame checks.
+- **§6 House shape tools — accepted, representation frozen.** Shapes become ordinary strokes (closed polylines) in
+  the existing `Drawing`/`Art` format, so saves and the house pipeline are unchanged. A filled shape is its outline
+  plus solid scanline strokes inside, in drawing order (paint-bucket fills do not keep draw order). Tools appear only
+  where a draw spec opts in (the house designer); freehand stays the default; Fill and Eraser both shown there.
+  Touchpad "click pen" mode: click to anchor, click to commit. Each shape is one Undo.
+- **§8–9** accepted as written; Tier 1 runs because `drawPanel.ts` is shared UI.
