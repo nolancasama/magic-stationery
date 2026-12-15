@@ -19,7 +19,7 @@ import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { FARM_PATHS, JUNCTION, type Path } from "./land.ts";
 import { planPaths } from "./pathNetwork.ts";
-import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y } from "./picnic.ts";
+import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y, type PicnicSetup } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
 import { BridgeDeck, DECK_Y } from "./deck.ts";
@@ -65,6 +65,7 @@ export class SpringScenery implements SpringWorld {
   private readonly farm: Farm;
   private picnic: Picnic | null = null;
   private picnicItems: PicnicItem[] | null = null;
+  private picnicSetup: PicnicSetup | null = null;
   private riverArt: Art | null = null;
   private bridgeArt: Art | null = null;
   private bridgeParams: BridgeParams | null = null;
@@ -459,6 +460,7 @@ export class SpringScenery implements SpringWorld {
       this.picnic = new Picnic(this.grove.plan.blankets, this.host.assets);
       this.host.root.add(this.picnic.root);
       this.picnic.set(this.picnicItems);
+      this.picnic.setSetup(this.picnicSetup);
       // 2026-12-15 second pass: no benches (a natural hanami meadow), so planting adds nothing solid to the nav map.
     }
     this.groveArt = art;
@@ -538,6 +540,38 @@ export class SpringScenery implements SpringWorld {
   setPicnic(items: PicnicItem[] | null) {
     this.picnicItems = items;
     this.picnic?.set(items);
+  }
+
+  setPicnicSetup(setup: PicnicSetup | null) {
+    this.picnicSetup = setup;
+    this.picnic?.setSetup(setup);
+  }
+
+  picnicProp(kind: "blanket" | number): THREE.Object3D | null {
+    if (!this.picnic) return null;
+    return kind === "blanket" ? this.picnic.foldedBlanket() : this.picnic.dishProp(kind);
+  }
+
+  async lowerOntoBlanket(what: THREE.Object3D | "basket", local: readonly [number, number], seconds: number) {
+    const obj = what === "basket" ? this.basketView?.group : what;
+    if (!obj?.parent) return;
+    const b = this.spots().picnicBlanket;
+    const to = onBlanket(b, local);
+    // Keep the world pose it has in the hand, then glide down to the cloth (the basket ends at its picnic size).
+    this.host.root.attach(obj);
+    const from = obj.position.clone();
+    const turn = obj.quaternion.clone();
+    const size = obj.scale.clone();
+    const endSize = what === "basket" ? new THREE.Vector3().setScalar(1.1) : new THREE.Vector3(1, 1, 1);
+    const flat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, b.angle, 0));
+    const end = new THREE.Vector3(to.x, PICNIC_BLANKET_TOP_Y + (what === "basket" ? 0 : 0.0125), to.z);
+    await animate(seconds, (t) => {
+      const k = t * t * (3 - 2 * t);
+      obj.position.lerpVectors(from, end, k);
+      obj.position.y += Math.sin(Math.PI * k) * 0.06;
+      obj.quaternion.slerpQuaternions(turn, flat, k);
+      obj.scale.lerpVectors(size, endSize, k);
+    });
   }
 
   setSigns(visible: boolean) {
@@ -660,6 +694,7 @@ export class SpringScenery implements SpringWorld {
       arrivals: [seat(JUNCTION[0] + 0.6, JUNCTION[1] - 0.4, 5, -10), seat(JUNCTION[0] - 0.6, JUNCTION[1] - 0.9, 5, -10), seat(JUNCTION[0] + 1.6, JUNCTION[1] - 1.2, 5, -10)],
       riverbank: plan.riverbank,
       picnic: plan.picnic,
+      picnicBlanket: plan.blankets[0] ?? { x: -0.5, z: -16, angle: 0 },
       shelter: plan.shelter,
       groveTrees: plan.trees,
       // Play spots around the one blanket, clear of the cloth and the seated feet (§12).
@@ -772,7 +807,7 @@ export class SpringScenery implements SpringWorld {
   state() {
     return {
       river: this.riverBuilt, bridge: this.bridgeBuilt, grove: this.groveBuilt, signs: this.signs,
-      rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0,
+      rise: this.bridge?.rise ?? null, farm: this.farm.state(), picnic: this.picnicItems?.length ?? 0, picnicSetup: this.picnicSetup ? { ...this.picnicSetup } : null,
       irrigation: this.irrigation, basket: this.basket,
       bridgeSite: this.shape ? this.site() : null,
       bridgeTest: { ...this.testState }, bridgeVerified: !!this.bridge && (this.bridgeParams?.v !== 3 || this.bridgeParams.verified),

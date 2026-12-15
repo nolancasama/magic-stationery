@@ -1,3 +1,5 @@
+import { Vector3 } from "three";
+import { audio } from "../../../audio/audio.ts";
 import { h } from "../../../ui/dom.ts";
 import type { View } from "../../../world/areas/room.ts";
 import type { Pose } from "../../../world/characters.ts";
@@ -79,6 +81,42 @@ function cameraPath(camera: SceneCamera, path: (t: number) => View, seconds: num
     view.pos.lerpVectors(samples[left].pos, samples[right].pos, index - left);
     view.look.lerpVectors(samples[left].look, samples[right].look, index - left);
     camera.set(view, true);
+  });
+}
+
+/** Laughter pitch per picnic person (Emi, Ren, Haru, the child): adults lower, children higher. */
+export const PICNIC_LAUGH = [1.05, 1.15, 0.72, 1.2] as const;
+/** How long the "Picnic Complete!" beat lasts, card fade-out included (s). */
+export const PICNIC_COMPLETE_SECONDS = 4.6;
+
+/**
+ * After the eating game (2026-12-15 §3), any score: everyone still seated on the blanket laughs in turn and claps
+ * or cheers, a short jingle and one sparkle burst, and a card that fades by itself. Nobody stands up.
+ */
+export async function picnicComplete(ctx: StoryContext, life: SpringLife) {
+  await ctx.scene(async (camera) => {
+    life.sitForPicnic();
+    camera.set(ctx.town.spring.finaleViews().orbit(0), true);
+    camera.clean(true);
+    const card = scenicCard("seasons-picnic-complete", bilingual("Picnic Complete!", "ピクニック かんせい！"));
+    card.style.fontSize = "1.35em";
+    ctx.g.ui.append(card);
+    try {
+      audio.fanfare();
+      const b = ctx.town.spring.spots().picnicBlanket;
+      ctx.g.effects.burst(new Vector3(b.x, 1.1, b.z), 46, { speed: 1.6, up: 1.4 });
+      const showing = fade(card, true);
+      life.picnicPeople.forEach((person, index) => {
+        void wait(0.25 + index * 0.32).then(() => {
+          audio.giggle(PICNIC_LAUGH[index] ?? 1);
+          person.emote("laugh", 1.1);
+          return wait(1.15);
+        }).then(() => person.emote(index % 2 ? "cheer" : "wave", 1.1));
+      });
+      await showing;
+      await wait(3.1);
+      await fade(card, false);
+    } finally { card.remove(); }
   });
 }
 
@@ -371,7 +409,7 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
     if (!ctx.progress.data?.summerAccepted) {
       if (!ctx.progress.data?.sunshine) {
         camera.set(views.orbit(0));
-        const stop = ui.picnicLife(ctx, life, true);
+        const stop = ui.picnicLife(ctx, life, false); // §3: nobody leaves the blanket before the rain
         try {
           await wait(3);
           await cameraPath(camera, views.orbit, 7);

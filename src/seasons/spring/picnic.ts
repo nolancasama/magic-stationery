@@ -27,11 +27,32 @@ export function onBlanket(b: { x: number; z: number; angle: number }, [x, z]: re
   return { x: b.x + x * c + z * s, z: b.z - x * s + z * c };
 }
 
+/**
+ * The picnic setup (2026-12-15 §2): `unfold` 0 hides the cloth, 0–0.15 shakes the carried bundle out to a quarter,
+ * 0.15–0.55 opens the first fold away from Ren's side (−x), 0.55–1 the second (both ways along z). `dishes` shows
+ * the first N dishes; `drop` (0 high, 1 resting) lowers the last one shown. Null = laid out in full.
+ */
+export interface PicnicSetup { unfold: number; dishes: number; drop?: number }
+
+/** Blanket scale (x, z) for an unfold fraction; pure so the two folds can be tested. */
+export function unfoldScale(unfold: number): { x: number; z: number } {
+  const t = THREE.MathUtils.clamp(unfold, 0, 1);
+  if (t < 0.15) { const k = 0.25 + 0.75 * (t / 0.15); return { x: 0.5 * k, z: 0.5 * k }; }
+  if (t < 0.55) return { x: 0.5 + 0.5 * ease((t - 0.15) / 0.4), z: 0.5 };
+  return { x: 1, z: 0.5 + 0.5 * ease((t - 0.55) / 0.45) };
+}
+const ease = (t: number) => t * t * (3 - 2 * t);
+const DROP_HEIGHT = 0.28;
+
 /** One checked blanket under the trees; the child's dishes on plates, upright so the drawings read. */
 export class Picnic {
   readonly root = new THREE.Group();
   private readonly dishes = new THREE.Group();
   private readonly owned: { dispose(): void }[] = [];
+  private readonly cloth: THREE.Material;
+  private readonly sheets: THREE.Mesh[] = [];
+  private setup: PicnicSetup | null = null;
+  private bundle?: THREE.BoxGeometry;
 
   constructor(blankets: readonly Blanket[], assets: SceneAssets) {
     this.root.name = "seasons-picnic";
@@ -57,12 +78,62 @@ export class Picnic {
       mesh.position.set(b.x, PICNIC_BLANKET_TOP_Y, b.z);
       mesh.rotation.y = b.angle;
       this.root.add(mesh);
+      this.sheets.push(mesh);
     }
+    this.cloth = cloth;
     this.blankets = blankets;
     this.root.add(this.dishes);
     this.root.visible = false;
   }
   private readonly blankets: readonly Blanket[];
+
+  /** The blanket folded small, in its own pattern, for carrying in both hands (origin at its centre). */
+  foldedBlanket(): THREE.Object3D {
+    this.bundle ??= new THREE.BoxGeometry(0.42, 0.3, 0.08);
+    const mesh = new THREE.Mesh(this.bundle, this.cloth);
+    mesh.name = "seasons-picnic-folded-blanket";
+    return mesh;
+  }
+
+  /** A carried copy of dish `index` (shares the dish's geometry and paint), or null. */
+  dishProp(index: number): THREE.Object3D | null {
+    const dish = this.dishes.children[index];
+    if (!dish) return null;
+    const copy = dish.clone();
+    copy.name = `${dish.name}-carried`;
+    copy.visible = true;
+    copy.position.set(0, 0, 0);
+    return copy;
+  }
+
+  setSetup(setup: PicnicSetup | null) {
+    this.setup = setup;
+    this.layout();
+  }
+
+  private layout() {
+    const setup = this.setup;
+    const scale = setup ? unfoldScale(setup.unfold) : { x: 1, z: 1 };
+    this.sheets.forEach((mesh, i) => {
+      const b = this.blankets[i];
+      mesh.visible = !setup || setup.unfold > 0;
+      mesh.scale.set(scale.x, 1, scale.z);
+      // Anchored at Ren's edge (local −x); the second fold opens both ways about the middle.
+      const at = onBlanket(b, [-PICNIC_BLANKET.w / 2 * (1 - scale.x), 0]);
+      mesh.position.set(at.x, PICNIC_BLANKET_TOP_Y, at.z);
+    });
+    const shown = setup ? setup.dishes : Infinity;
+    this.dishes.children.forEach((dish, i) => {
+      dish.visible = i < shown;
+      const rest = PICNIC_BLANKET_TOP_Y + 0.025 / 2;
+      const drop = setup && i === shown - 1 && setup.drop !== undefined ? DROP_HEIGHT * (1 - THREE.MathUtils.clamp(setup.drop, 0, 1)) : 0;
+      dish.position.y = rest + drop;
+    });
+  }
+
+  /** Dishes shown when fully laid (for tests). */
+  get dishCount() { return this.dishes.children.length; }
+  get laidOut() { return !this.setup; }
 
   set(items: PicnicItem[] | null) {
     for (const o of this.owned.splice(0)) o.dispose();
@@ -96,7 +167,11 @@ export class Picnic {
       dish.add(art);
       this.dishes.add(dish);
     });
+    this.layout();
   }
 
-  dispose() { for (const o of this.owned.splice(0)) o.dispose(); }
+  dispose() {
+    for (const o of this.owned.splice(0)) o.dispose();
+    this.bundle?.dispose();
+  }
 }

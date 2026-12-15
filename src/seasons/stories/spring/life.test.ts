@@ -4,7 +4,7 @@ import { NavMap } from "../../../world/nav.ts";
 import { seasonsDefaults } from "../../save.ts";
 import type { ResidentPhase } from "../../lots.ts";
 import { houseStories, leaveHouseForSpring } from "../houses.ts";
-import type { StoryContext } from "../types.ts";
+import type { StoryContext, StoryProgress } from "../types.ts";
 import { EMI, REN, SpringLife } from "./life.ts";
 import { reachableSpot, routeReaches } from "./world.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
@@ -24,7 +24,7 @@ function character() {
 
 function fixture(stage: string) {
   const save = seasonsDefaults(4);
-  const progress = save.stories.spring = { stage, done: false };
+  const progress: StoryProgress = save.stories.spring = { stage, done: false };
   const emi = character(), ren = character(), farmer = character(), player = character();
   const home = { inside: { x: 1, z: 1 }, front: { x: 1, z: 2 }, idle: { x: 2, z: 2 }, rise: 1, door: 1, residentDoor: false };
   const lot = { storyId: EMI, home, phase: "outside" as ResidentPhase, entries: 0, exits: 0 };
@@ -39,7 +39,7 @@ function fixture(stage: string) {
       trackResidents: vi.fn(), waitingSpot: () => home.front,
       beginPassage: () => home.door === 1, endPassage: vi.fn() }, spring: {
       spots: () => ({ riverbank, picnic, farmerStart: seat(3, -2), farmField: seat(-3, 2) }),
-      views: { postcard: {} }, setPicnic: vi.fn(),
+      views: { postcard: {} }, setPicnic: vi.fn(), setPicnicSetup: vi.fn(),
       setSigns: vi.fn(), setStrawberries: vi.fn(), setIrrigation: vi.fn(), setBasket: vi.fn()
     } }
   } as unknown as StoryContext;
@@ -83,6 +83,27 @@ describe("compulsory spring residents", () => {
     life.sync(null);
     expect(player.standUp).toHaveBeenCalled();
     expect(player.sitAt).not.toHaveBeenCalled();
+  });
+  it("keeps the lawn empty at picnic until the setup checkpoint, then lays it out and seats the group (§2)", () => {
+    const empty = fixture("picnic");
+    const before = new SpringLife(empty.ctx);
+    before.sync(null);
+    expect(empty.ctx.town.spring.setPicnicSetup).toHaveBeenLastCalledWith({ unfold: 0, dishes: 0 });
+    expect(before.picnicLaid()).toBe(false);
+    expect(empty.emi.sitAt).not.toHaveBeenCalled();
+
+    const laid = fixture("picnic");
+    laid.progress.data = { picnicLaid: true };
+    const after = new SpringLife(laid.ctx);
+    after.sync(null);
+    expect(laid.ctx.town.spring.setPicnicSetup).toHaveBeenLastCalledWith(null);
+    expect(after.picnicLaid()).toBe(true);
+    expect(laid.emi.sitAt).toHaveBeenCalledWith(laid.picnic[0].x, laid.picnic[0].z,
+      laid.picnic[0].look.x, laid.picnic[0].look.z, PICNIC_BLANKET_TOP_Y, "ground");
+
+    const later = fixture("minigame");
+    new SpringLife(later.ctx).sync(null);
+    expect(later.ctx.town.spring.setPicnicSetup).toHaveBeenLastCalledWith(null);
   });
   it("reproduces the indoor Emi state and uses the house door before handing her to the story", async () => {
     const { ctx, lot, home, progress, emi } = fixture("houses");

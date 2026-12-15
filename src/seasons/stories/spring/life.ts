@@ -92,6 +92,7 @@ export class SpringLife {
     if (picnic !== (this.picnicCount > 0)) {
       const items = picnic ? foodForSpring(ctx.save, ctx.g.storage ?? undefined).picnic : null;
       world.setPicnic(items);
+      world.setPicnicSetup(this.picnicLaid(stage) ? null : { unfold: 0, dishes: 0 });
       this.picnicCount = items?.length ?? 0;
     }
     if (changed) {
@@ -100,7 +101,7 @@ export class SpringLife {
         art ? fraction(ctx.progress.data?.picked) : 0);
       world.setIrrigation(art && (ctx.progress.data?.irrigated || fraction(ctx.progress.data?.growth) === 1) ? 1 : 0);
       const count = art ? savedStrawberryCount(ctx.progress.data?.harvestCount) : 0;
-      this.setBasket(picnic ? "picnic" : ctx.progress.data?.handedOver ? "player" : null, count, art);
+      this.setBasket(picnic && this.picnicLaid(stage) ? "picnic" : ctx.progress.data?.handedOver ? "player" : null, count, art);
     }
 
     if (!inSpring && changed) {
@@ -133,8 +134,13 @@ export class SpringLife {
     this.strawberries = { art: !!art, growth, picked };
   }
 
+  /** The blanket is out (§2): set by the arrival cinematic, or implied by any later stage. */
+  picnicLaid(stage = springStage(this.ctx.progress)) {
+    return atLeast(stage, "minigame") || (stage === "picnic" && !!this.ctx.progress.data?.picnicLaid);
+  }
+
   state() {
-    return { signs: this.hasSigns, picnic: this.picnicCount, strawberries: { ...this.strawberries }, basket: { ...this.basket } };
+    return { signs: this.hasSigns, picnic: this.picnicCount, picnicLaid: this.picnicLaid(), strawberries: { ...this.strawberries }, basket: { ...this.basket } };
   }
 
   setBasket(holder: "farmer" | "player" | "picnic" | null, count: number, art: Art | null) {
@@ -155,7 +161,7 @@ export class SpringLife {
       const p = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius) ?? seat;
       moveTo(person, { ...seat, x: p.x, z: p.z });
     });
-    if (atLeast(stage, "picnic")) {
+    if (atLeast(stage, "picnic") && this.picnicLaid(stage)) {
       const people = stage === "complete" ? this.residents : this.people;
       people.forEach((person, index) => this.sitOnBlanket(person, spots.picnic[index]));
     }

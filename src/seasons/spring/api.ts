@@ -8,6 +8,8 @@
 import type { Art } from "../../draw/art.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
+import type { Object3D } from "three";
+import type { PicnicSetup } from "./picnic.ts";
 
 export interface XZ { x: number; z: number }
 /** A place to stand or sit, facing `look`. */
@@ -43,6 +45,8 @@ export interface SpringSpots {
   riverbank: Seat[];
   /** Picnic sitting places around the blankets (valid once the grove exists). */
   picnic: Seat[];
+  /** The picnic blanket's centre and turn (blanket-local x along the bank, z away from the water). */
+  picnicBlanket: { x: number; z: number; angle: number };
   /** Shelter from rain under the grove's thickest trees. */
   shelter: Seat[];
   /** The sakura grove's trees (canopy scale 1 ≈ GROVE_CANOPY_RADIUS), for keeping cameras out of the crowns. */
@@ -167,6 +171,12 @@ export interface SpringWorld {
   setBasket(holder: Character | "picnic" | null, count: number, art: Art | null): void;
   /** Blankets and dishes in the hanami meadow; null clears. Up to 8 items are shown. */
   setPicnic(items: PicnicItem[] | null): void;
+  /** The picnic being laid out (2026-12-15 §2): unfold, dishes shown, last dish lowering; null = laid in full. */
+  setPicnicSetup(setup: PicnicSetup | null): void;
+  /** Props for the setup: the folded blanket, or a carried copy of dish `index` (null before the picnic exists). */
+  picnicProp(kind: "blanket" | number): Object3D | null;
+  /** Moves a carried object from wherever it is to a blanket-local spot on the cloth over `seconds`. */
+  lowerOntoBlanket(obj: Object3D | "basket", local: readonly [number, number], seconds: number): Promise<void>;
   /** The finale camera path around the picnic (valid once the grove exists). */
   finaleViews(): FinaleViews;
   /** Land-for-sale signs on the empty house lots. */

@@ -12,7 +12,8 @@ import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { View } from "../../../world/areas/room.ts";
 import type { SceneCamera, Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
-import { springFinale } from "./finale.ts";
+import { picnicComplete, springFinale } from "./finale.ts";
+import { layPicnic } from "./picnicSetup.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { springChat } from "./chat.ts";
 import { checkpoint, nextSpringStage, springChatStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
@@ -614,6 +615,8 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
 
 export async function picnic(ctx: StoryContext, life: SpringLife) {
   await ctx.scene(async (camera) => {
+    // §2: the blanket is brought and laid out once; a reload before `picnicLaid` replays it from the empty lawn.
+    if (!life.picnicLaid()) await layPicnic(ctx, life, camera);
     await life.arriveForPicnic(camera);
     life.sitForPicnic();
     // The picnic was proposed once, by the sakura (Ren); it is not proposed again here (2026-12-15 second pass).
@@ -630,11 +633,12 @@ export async function picnic(ctx: StoryContext, life: SpringLife) {
   advance(ctx, "picnic");
 }
 
-async function minigame(ctx: StoryContext) {
+async function minigame(ctx: StoryContext, life: SpringLife) {
   await ctx.say(ren, "Let's play a game!", "ゲームを しよう！");
-  ctx.g.player.standUp();
+  // §3: the child stays seated on the blanket under the game overlay (was a stand-up and a re-seat).
   const score = await playEatingGame(ctx);
   ctx.setStage("finale", { ...ctx.progress.data, ...score, minigameCompleted: true });
+  await picnicComplete(ctx, life);
 }
 
 const picnicRuns = new WeakMap<StoryContext, Promise<void>>();
@@ -652,7 +656,7 @@ export function picnicSequence(ctx: StoryContext, life: SpringLife): Promise<voi
     }
     if (springStage(ctx.progress) === "picnic") await picnic(ctx, life);
     if (springStage(ctx.progress) === "minigame") {
-      await minigame(ctx);
+      await minigame(ctx, life);
       life.sitForPicnic();
     }
   })().finally(() => picnicRuns.delete(ctx));

@@ -215,6 +215,18 @@ class AudioEngine {
     }
   }
 
+  /** A short synthetic giggle: four falling "ha"s; `pitch` 1 is a child's voice, lower for adults. */
+  giggle(pitch = 1) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 4; i++) {
+      const f = (560 - i * 40) * pitch;
+      this.tone(f, 0.08, { type: "triangle", gain: 0.05, at: t + i * 0.12, glide: f * 0.85, attack: 0.01 });
+      this.tone(f * 1.5, 0.06, { type: "sine", gain: 0.02, at: t + i * 0.12 + 0.01 });
+    }
+  }
+
   whoosh(dur = 0.6) {
     this.noise(dur, { freq: 400, sweep: 3500, q: 1.2, gain: 0.18, attack: dur * 0.5 });
   }
