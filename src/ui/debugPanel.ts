@@ -13,6 +13,8 @@ import { animSpeed, setAnimSpeed } from "../world/tween.ts";
 import { getSpeechAttempts, summarizeSpeechAttempts } from "./ask.ts";
 import { isMonth, MONTHS, monthName, monthsInSeasons, SEASONS, seasonName } from "../seasons/calendar.ts";
 import { SUMMER_STAGES } from "../seasons/stories/summer/progress.ts";
+import { CHECKPOINTS } from "../seasons/debugCheckpoints.ts";
+import { CHECKPOINT_ENTRY_KEY, jumpToCheckpoint, keepCheckpointSave, restoreCheckpointSave, sandboxActive } from "../seasons/debugSandbox.ts";
 
 const UNLOCK_KEY = "ms.debug.unlock";
 const NAMES: Record<PlaceId, string> = { store: "Shop", school: "Classroom", zoo: "Zoo", market: "Supermarket", gym: "Gym", toys: "Toy Store", graphics: "Graphics", books: "Bookstore", pets: "Pet Shop" };
@@ -27,6 +29,7 @@ export function loadDebugUnlock() {
 }
 
 export function installDebugPanel(game: Game) {
+  if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
   const css = document.createElement("style");
   css.textContent = `
     .dbg { position: fixed; left: 12px; bottom: 12px; z-index: 9999; width: 290px; max-height: 80vh; overflow: auto;
@@ -103,6 +106,44 @@ export function installDebugPanel(game: Game) {
   seasonsToggle.dataset.test = "seasons-toggle";
   seasonsToggle.setAttribute("aria-pressed", String(!!seasons));
   panel.append(seasonsToggle);
+  const checkpoint = document.createElement("select");
+  checkpoint.dataset.test = "debug-checkpoint";
+  checkpoint.setAttribute("aria-label", "Seasonal checkpoint");
+  for (const season of ["spring", "summer"] as const) {
+    const group = document.createElement("optgroup");
+    group.label = season === "spring" ? "Spring" : "Summer";
+    for (const entry of CHECKPOINTS.filter((entry) => entry.season === season)) group.append(new Option(entry.label, entry.id));
+    checkpoint.append(group);
+  }
+  const sandboxNotice = document.createElement("p");
+  sandboxNotice.dataset.test = "debug-checkpoint-status";
+  const reportCheckpointError = (action: () => void) => {
+    try { action(); }
+    catch (error) { game.hud.say(`Debug checkpoint: ${error instanceof Error ? error.message : String(error)}`); }
+  };
+  const checkpointGo = button("Go", () => reportCheckpointError(() => jumpToCheckpoint(checkpoint.value)));
+  checkpointGo.dataset.test = "debug-checkpoint-go";
+  const restore = button("Restore my save", () => reportCheckpointError(() => {
+    restoreCheckpointSave(window.localStorage);
+    window.sessionStorage.removeItem(CHECKPOINT_ENTRY_KEY);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("scene");
+    url.searchParams.delete("go");
+    window.location.href = url.toString();
+  }));
+  restore.dataset.test = "debug-checkpoint-restore";
+  const keep = button("Keep this save", () => reportCheckpointError(() => {
+    if (keepCheckpointSave(window.localStorage, (message) => window.confirm(message))) refreshSandbox();
+  }));
+  keep.dataset.test = "debug-checkpoint-keep";
+  const refreshSandbox = () => {
+    const active = sandboxActive(window.localStorage);
+    sandboxNotice.textContent = active ? "SANDBOX SAVE ACTIVE — your original save is backed up." : "Checkpoints use a sandbox save. Your original save will be backed up.";
+    sandboxNotice.style.color = active ? "#ffdc72" : "";
+    restore.disabled = keep.disabled = !active;
+  };
+  refreshSandbox();
+  panel.append(sandboxNotice, checkpoint, checkpointGo, restore, keep);
   const seasonsInfo = document.createElement("pre");
   if (seasons) {
     const month = document.createElement("select");

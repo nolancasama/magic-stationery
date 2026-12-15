@@ -12,6 +12,21 @@ For each significant decision, record:
 
 Only record decisions that may be useful to understand later.
 
+## 2026-12-15 — Debug seasonal checkpoints use sandbox saves and normal reloads
+
+- **What:** the debug panel groups ordered spring and summer checkpoints, including resumable cinematic
+  boundaries. A jump backs up both live saves once, builds a sandbox with the selected stage and prerequisites,
+  and reloads directly into Four Seasons Town. Restore recovers both originals (including absent saves); Keep
+  discards backups only after an explicit replacement warning and confirmation. The panel identifies sandbox mode.
+- **Why:** testers can reproduce a story beat with normal navigation, collision, residents and scenery built by
+  the normal load path. Shared fixtures in `src/seasons/testArt.ts` also serve the spring evidence script. Relevant
+  existing art is reused; future completion is omitted from an earlier checkpoint's sandbox and remains backed up.
+  Beats without a saved boundary use the closest earlier resume point and say so in their labels.
+- **Rejected:** in-place stage mutation leaves stale world/runtime state; a separate replay engine duplicates
+  story logic and risks different behavior or duplicate permanent objects. Neither is needed for checkpoint replay.
+- **Scope:** debug only (`?debug=1`); ordinary play and story behavior are unchanged. Autumn and winter can add
+  ordered groups to the same table later. Browser acceptance is delegated to the controller for this change.
+
 Git is the source of truth for detailed code-change history.
 
 > If a future developer or AI could reasonably ask, "Why is it designed this way?", record the answer here.

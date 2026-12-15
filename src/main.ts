@@ -28,6 +28,8 @@ import { titleScreen, unlockCard } from "./ui/screens.ts";
 import type { PlaceId } from "./world/areas/town.ts";
 import { setAnimSpeed, wait } from "./world/tween.ts";
 import type { Drawing } from "./draw/drawing.ts";
+import { CHECKPOINTS } from "./seasons/debugCheckpoints.ts";
+import { jumpToCheckpoint, takeCheckpointEntry } from "./seasons/debugSandbox.ts";
 
 const params = new URLSearchParams(window.location.search);
 const E2E = params.has("e2e");
@@ -52,7 +54,8 @@ async function boot() {
     const { SeasonsExpansion } = await import("./seasons/seasons.ts");
     game.seasons = new SeasonsExpansion(game);
   }
-  const seasonsPreview = scene === "seasons" && game.seasons;
+  const checkpointEntry = DEBUG && takeCheckpointEntry();
+  const seasonsPreview = (scene === "seasons" || checkpointEntry) && game.seasons;
   if (DEBUG) installDebugPanel(game);
   if (E2E) {
     tts.setMuted(true);
@@ -85,7 +88,7 @@ async function boot() {
     });
   const modelReady = Promise.all([sketchReady, glyphReady]);
 
-  if (E2E) exposeHooks(game);
+  if (E2E || params.get("debug") === "1") exposeHooks(game);
 
   // Debug views for screenshot passes: ?scene=store|school|zoo|market|gym[&fill=1][&view=counter]
   if (scene === "store" || scene === "school" || scene === "zoo" || scene === "market" || scene === "gym" || scene === "toys" || scene === "graphics") {
@@ -211,10 +214,14 @@ async function announceRestored(game: Game, picked: PlaceId) {
   }
 }
 
-/** Test hooks (only with ?e2e=1): drive the real UI quickly and read state. */
+/** Test hooks (?e2e=1 or ?debug=1); checkpoint actions require debug=1. */
 function exposeHooks(game: Game) {
   const api = {
     game,
+    ...(params.get("debug") === "1" ? {
+      listCheckpoints: () => CHECKPOINTS.map(({ id, season, label, stage, data, month, weather }) => ({ id, season, label, stage, data, month, weather })),
+      jumpToCheckpoint
+    } : {}),
     speechAttempts: () => game.asker.speechAttempts(),
     /** Tests: e2e starts with the voice muted (no speechSynthesis calls); a replay test turns it on. */
     ttsMuted: (on: boolean) => tts.setMuted(on),

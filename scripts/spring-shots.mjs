@@ -19,70 +19,29 @@ let fx;
 try {
   fx = Object.assign({}, ...await Promise.all([
     "/src/game/debug.ts", "/src/game/save.ts", "/src/seasons/save.ts", "/src/draw/art.ts", "/src/seasons/testArt.ts",
-    "/src/seasons/spring/river.ts", "/src/seasons/layout.ts", "/src/recognition/examples.ts"
+    "/src/seasons/spring/river.ts", "/src/seasons/layout.ts"
   ].map((path) => loader.ssrLoadModule(path))));
 } finally { await loader.close(); }
 
-const drawing = (strokes) => ({ strokes: strokes.map(([color, points]) => ({ color, points })) });
 const save = fx.presetSave("done", { ...fx.defaults().settings, mic: false, music: false, sfx: false, japanese: true });
 const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
 if (["complete", "minigame", "picnic", "handover", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
-  // A child's meander: down from the hills with two bends, then off to the side.
-  const pts = [];
-  for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
-  const meander = [];
-  for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < 12; k++) {
-    const t = k / 12, x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, z = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t;
-    meander.push({ x: x - Math.sin(z * 0.35) * 1.6 * (z < -3 ? 1 : 0), z });
-  }
-  // 2026-12-13: a painted (v2) river with one wide reach, and a top-down bridge at the default crossing.
-  const fit = fx.fitRiverV2(meander.map((p) => ({ ...p, r: p.z > -15 && p.z < -11 ? 1.7 : 1.2 })));
-  if (!fit.ok) throw new Error("fixture river did not fit");
-  expansion.geography.river = fit.params;
-  const site = new fx.RiverShape(fit.params).bridgeSite();
+  const river = fx.springRiverFixture();
+  expansion.geography.river = river.params;
+  const site = new fx.RiverShape(river.params).bridgeSite();
   expansion.geography.bridge = { v: 2, s: site.s };
-  expansion.creations["spring-river"] = fx.artFromDrawing(drawing([["#1f5f9e", meander.map(({ x, z }) => [x * 10 + 300, z * 10 + 300])]]));
-  const arch = [], deck = [], rail = [];
-  for (let x = 10; x <= 246; x += 6) arch.push([x, 200 - 110 * Math.sin(Math.PI * (x - 10) / 236)]);
-  for (let x = 4; x <= 252; x += 8) { deck.push([x, 92 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); rail.push([x, 52 - 30 * Math.sin(Math.PI * (x - 4) / 248)]); }
-  const posts = [];
-  for (let x = 20; x <= 240; x += 36) { const y = 92 - 30 * Math.sin(Math.PI * (x - 4) / 248); posts.push(["#8a2f22", [[x, y], [x, y - 40]]]); }
-  {
-    const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
-    const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
-    const strokes = [stroke("#b5793f", 16, [[0.5, 1.0], [L - 0.5, 0.9], [L - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]])];
-    for (let a = 0.9; a < L - 0.6; a += 0.38) strokes.push(stroke("#7a4a2b", 6, [[a, 1.05], [a + 0.05, 2.35]]));
-    strokes.push(stroke("#c0392b", 16, [[0.6, 0.95], [L * 0.5, 0.75], [L - 0.5, 0.95]]), stroke("#c0392b", 16, [[0.6, 2.45], [L * 0.5, 2.65], [L - 0.5, 2.45]]));
-    expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
-  }
-  // A typical child's sakura: a closed pink cloud crown filled pale pink, blossom dots, a brown trunk
-  // under it with two branches showing (testArt's treeDrawing opens its trunk into the crown, so the
-  // trunk fill floods the crown brown: faithful, but not the representative case).
-  const crown = [];
-  for (let i = 0; i <= 72; i++) {
-    const a = (i / 72) * Math.PI * 2, r = 70 + 13 * Math.abs(Math.sin(a * 4.5));
-    crown.push([128 + Math.cos(a) * r * 1.12, 96 + Math.sin(a) * r * 0.82]);
-  }
-  const trunk = [[112, 250], [118, 168], [104, 148], [110, 144], [124, 160], [128, 146], [136, 146], [138, 162], [154, 142], [160, 148], [142, 172], [148, 250], [112, 250]];
-  const dots = [[84, 80], [118, 60], [160, 72], [190, 104], [70, 118], [104, 104], [146, 112], [176, 136], [96, 140]]
-    .map(([x, y]) => ["#d81b60", [[x, y], [x + 4, y + 4], [x - 3, y + 5], [x, y]]]);
-  expansion.creations["spring-sakura"] = fx.artFromDrawing({
-    ...drawing([["#ec407a", crown], ["#6d4c41", trunk], ...dots]),
-    fills: [{ color: "#f8bbd0", x: 128, y: 96 }, { color: "#8d6e63", x: 130, y: 210 }]
-  });
-  const berry = fx.exampleFor?.("strawberry");
-  expansion.creations["spring-strawberry"] = fx.artFromDrawing(berry ?? drawing([["#e53935", [[50, 20], [90, 20], [70, 80], [50, 20]]], ["#43a047", [[55, 18], [70, 8], [85, 18]]]]));
-  const apple = fx.exampleFor?.("apple");
-  if (apple) expansion.creations["spring-food"] = fx.artFromDrawing(apple);
-  const pageArt = (d) => ({ w: 255, h: 255, lw: 9, strokes: d.strokes.map((s) => ({ c: s.color, p: s.points.flat() })) });
-  const house = { parts: Object.fromEntries(Object.entries(fx.houseLayers()).map(([k, d]) => [k, pageArt(d)])), params: {} };
+  expansion.creations["spring-river"] = river.art;
+  expansion.creations["spring-bridge"] = fx.springBridgeArt(river.params, "deck");
+  expansion.creations["spring-sakura"] = fx.artFromDrawing(fx.sakuraDrawing());
+  expansion.creations["spring-strawberry"] = fx.artFromDrawing(fx.springStrawberryDrawing());
+  expansion.creations["spring-food"] = fx.artFromDrawing(fx.springFoodDrawing());
   // floors=1,3 (2026-12-14): storeys of lots 0 and 1, to judge tall houses against the grove.
   const floors = (options.floors ?? "1,1").split(",").map(Number);
-  expansion.houses[0] = { ...house, floors: floors[0] || 1 };
-  expansion.houses[1] = { ...house, floors: floors[1] || floors[0] || 1 };
+  expansion.houses[0] = fx.houseFixture(floors[0] || 1);
+  expansion.houses[1] = fx.houseFixture(floors[1] || floors[0] || 1);
   expansion.stories.spring = preset === "minigame"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
     : preset === "picnic"
@@ -100,12 +59,7 @@ if (preset === "bridgefall") {
   // test crossing falls through, floats downstream, recovers and reopens the drawing.
   const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
   expansion.geography.bridge = { v: 3, s: site.s, verified: false };
-  const L = site.span + 1.6, P = 64, mid = L / 2, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
-  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
-  const strokes = [];
-  for (let a = 0.9; a < L - 0.6; a += 0.3) if (Math.abs(a - mid) > 0.55) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
-  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [mid - 0.55, c]]), stroke("#c0392b", 16, [[mid + 0.55, c], [L - 0.5, c]]));
-  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  expansion.creations["spring-bridge"] = fx.springBridgeArt(expansion.geography.river, "gap");
   expansion.stories.spring = { stage: "bridge", done: false };
   for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
   expansion.houses = expansion.houses.map(() => null);
@@ -114,24 +68,14 @@ if (preset === "handover" && options.bridge === "v3") {
   // A drawn (v3) bridge the child has already crossed: what every save since 2026-12-14 has at this stage.
   const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
   expansion.geography.bridge = { v: 3, s: site.s, verified: true };
-  const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
-  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
-  const strokes = [];
-  for (let a = 0.9; a < L - 0.6; a += 0.3) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
-  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [L - 0.5, c]]));
-  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  expansion.creations["spring-bridge"] = fx.springBridgeArt(expansion.geography.river);
 }
 if (preset === "crossing" || preset === "arch") {
   // 2026-12-13 fs8: an untested v3 bridge with no gaps (planks 0.3 m apart, 0.22 m wide), so the test crossing
   // succeeds, Haru crosses, and the residents arrive: the sequence that used to replay its bus.
   const site = new fx.RiverShape(expansion.geography.river).bridgeSite();
   expansion.geography.bridge = { v: 3, s: site.s, verified: false };
-  const L = site.span + 1.6, P = 64, at = (a, c) => [Math.round(a * P), Math.round(c * P)];
-  const stroke = (c, w, pts) => ({ c, w, p: pts.flatMap(([a, b]) => at(a, b)) });
-  const strokes = [];
-  for (let a = 0.9; a < L - 0.6; a += 0.3) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
-  for (const c of [0.95, 2.45]) strokes.push(stroke("#c0392b", 16, [[0.6, c], [L - 0.5, c]]));
-  expansion.creations["spring-bridge"] = { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+  expansion.creations["spring-bridge"] = fx.springBridgeArt(expansion.geography.river);
   expansion.stories.spring = { stage: "bridge", done: false };
   for (const id of ["house-lot-1", "house-lot-2"]) delete expansion.stories[id];
   expansion.houses = expansion.houses.map(() => null);

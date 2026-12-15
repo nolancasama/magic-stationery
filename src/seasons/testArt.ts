@@ -3,13 +3,102 @@
  * testArt.test.ts). Canvas units 0-255; colours are pen colours from the draw panel.
  */
 import type { Drawing } from "../draw/drawing.ts";
-import { artFromDrawing } from "../draw/art.ts";
-import type { SeasonsSave } from "./save.ts";
+import { artFromDrawing, type Art } from "../draw/art.ts";
+import type { HouseDesign, SeasonsSave } from "./save.ts";
+import { exampleFor } from "../recognition/examples.ts";
+import { RIVER_SPINE } from "./layout.ts";
+import { fitRiverV2, RiverShape } from "./spring/river.ts";
+import type { RiverParams } from "./spring/api.ts";
 import { atLeastSummer, fireworkKey, type SummerStage } from "./stories/summer/progress.ts";
 import { YUKATA_TEMPLATE } from "./summer/api.ts";
 import { defaultLakeParams } from "./summer/lake.ts";
 
 type Pt = [number, number];
+
+/** Shared spring evidence/checkpoint fixtures. The river follows the real designer spine. */
+export function springRiverFixture(): { params: RiverParams; art: Art } {
+  const meander: { x: number; z: number }[] = [];
+  for (let i = 0; i < RIVER_SPINE.length - 1; i++) for (let k = 0; k < 12; k++) {
+    const t = k / 12;
+    const x = RIVER_SPINE[i][0] + (RIVER_SPINE[i + 1][0] - RIVER_SPINE[i][0]) * t;
+    const z = RIVER_SPINE[i][1] + (RIVER_SPINE[i + 1][1] - RIVER_SPINE[i][1]) * t;
+    meander.push({ x: x - Math.sin(z * 0.35) * 1.6 * (z < -3 ? 1 : 0), z });
+  }
+  const fit = fitRiverV2(meander.map((p) => ({ ...p, r: p.z > -15 && p.z < -11 ? 1.7 : 1.2 })));
+  if (!fit.ok) throw new Error("fixture river did not fit");
+  return { params: fit.params, art: artFromDrawing({ strokes: [{ color: "#1f5f9e", points: meander.map(({ x, z }): Pt => [x * 10 + 300, z * 10 + 300]) }] }) };
+}
+
+/** Top-down bridge sized for this river's offered crossing; gap is the fall-test fixture. */
+export function springBridgeArt(river: RiverParams, style: "planks" | "deck" | "gap" = "planks"): Art {
+  const L = new RiverShape(river).bridgeSite().span + 1.6, P = 64, mid = L / 2;
+  const stroke = (c: string, w: number, points: Pt[]) => ({ c, w, p: points.flatMap(([a, b]) => [Math.round(a * P), Math.round(b * P)]) });
+  const strokes: Art["strokes"] = [];
+  if (style === "deck") {
+    strokes.push(stroke("#b5793f", 16, [[0.5, 1.0], [L - 0.5, 0.9], [L - 0.4, 2.5], [0.6, 2.4], [0.5, 1.0]]));
+    for (let a = 0.9; a < L - 0.6; a += 0.38) strokes.push(stroke("#7a4a2b", 6, [[a, 1.05], [a + 0.05, 2.35]]));
+    strokes.push(stroke("#c0392b", 16, [[0.6, 0.95], [L * 0.5, 0.75], [L - 0.5, 0.95]]), stroke("#c0392b", 16, [[0.6, 2.45], [L * 0.5, 2.65], [L - 0.5, 2.45]]));
+  } else {
+    for (let a = 0.9; a < L - 0.6; a += 0.3) if (style !== "gap" || Math.abs(a - mid) > 0.55) strokes.push(stroke("#7a4a2b", 14, [[a, 1.0], [a, 2.4]]));
+    for (const c of [0.95, 2.45]) {
+      if (style === "gap") strokes.push(stroke("#c0392b", 16, [[0.6, c], [mid - 0.55, c]]), stroke("#c0392b", 16, [[mid + 0.55, c], [L - 0.5, c]]));
+      else strokes.push(stroke("#c0392b", 16, [[0.6, c], [L - 0.5, c]]));
+    }
+  }
+  return { w: Math.round(L * P), h: Math.round(3.4 * P), lw: 16, strokes };
+}
+
+/** Closed pink cloud crown, blossom dots and a separate brown trunk. */
+export function sakuraDrawing(): Drawing {
+  const crown: Pt[] = [];
+  for (let i = 0; i <= 72; i++) {
+    const a = i / 72 * Math.PI * 2, r = 70 + 13 * Math.abs(Math.sin(a * 4.5));
+    crown.push([128 + Math.cos(a) * r * 1.12, 96 + Math.sin(a) * r * 0.82]);
+  }
+  const trunk: Pt[] = [[112, 250], [118, 168], [104, 148], [110, 144], [124, 160], [128, 146], [136, 146], [138, 162], [154, 142], [160, 148], [142, 172], [148, 250], [112, 250]];
+  return { strokes: [
+    { color: "#ec407a", points: crown }, { color: "#6d4c41", points: trunk },
+    ...[[84, 80], [118, 60], [160, 72], [190, 104], [70, 118], [104, 104], [146, 112], [176, 136], [96, 140]]
+      .map(([x, y]) => ({ color: "#d81b60", points: [[x, y], [x + 4, y + 4], [x - 3, y + 5], [x, y]] as Pt[] }))
+  ], fills: [{ color: "#f8bbd0", x: 128, y: 96 }, { color: "#8d6e63", x: 130, y: 210 }] };
+}
+
+export function springStrawberryDrawing(): Drawing {
+  return exampleFor("strawberry") ?? strawberryDrawing();
+}
+
+export function springFoodDrawing(): Drawing {
+  const apple = exampleFor("apple");
+  if (!apple) throw new Error("fixture apple is missing");
+  return apple;
+}
+
+export function houseFixture(floors: 1 | 2 | 3 = 1): HouseDesign {
+  return { floors, params: {}, parts: Object.fromEntries(Object.entries(houseLayers()).map(([key, drawing]) => [key, {
+    w: 255, h: 255, lw: 9, strokes: drawing.strokes.map((s) => ({ c: s.color, p: s.points.flat() }))
+  }])) };
+}
+
+/** Complete prerequisite scenery without replacing any existing child's artwork. */
+export function seedSpringComplete(save: SeasonsSave) {
+  const river = springRiverFixture();
+  save.geography.river ??= river.params;
+  save.creations["spring-river"] ??= river.art;
+  const site = new RiverShape(save.geography.river).bridgeSite();
+  save.geography.bridge ??= { v: 3, s: site.s, verified: true };
+  save.creations["spring-bridge"] ??= springBridgeArt(save.geography.river);
+  save.creations["spring-sakura"] ??= artFromDrawing(sakuraDrawing());
+  save.creations["spring-strawberry"] ??= artFromDrawing(springStrawberryDrawing());
+  save.creations["spring-food"] ??= artFromDrawing(springFoodDrawing());
+  for (let lot = 0; lot < 2; lot++) {
+    save.houses[lot] ??= houseFixture();
+    save.stories[`house-lot-${lot + 1}`] = { ...save.stories[`house-lot-${lot + 1}`], stage: "complete", done: true };
+  }
+  save.weatherDrawings.sun ??= artFromDrawing(sunDrawing());
+  save.weatherDrawings.rain ??= artFromDrawing(rainDrawing());
+  save.stories.spring = { ...save.stories.spring, stage: "complete", done: true,
+    data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, handoverThanks: true, foodLabel: "apple", ...save.stories.spring?.data } };
+}
 
 function circle(cx: number, cy: number, r: number, n = 28): Pt[] {
   return Array.from({ length: n + 1 }, (_, i) => {
@@ -38,9 +127,7 @@ export function swimmingRingDrawing(): Drawing {
 
 /** Populate only missing creations from before the selected activity. */
 export function seedSummerStage(save: SeasonsSave, stage: SummerStage) {
-  if (save.stories.spring?.stage !== "complete") {
-    save.stories.spring = { ...save.stories.spring, stage: "complete", done: true };
-  }
+  seedSpringComplete(save);
   save.calendarUnlocked = true;
   const data = { ...save.stories.summer?.data };
   const art = save.creations;
