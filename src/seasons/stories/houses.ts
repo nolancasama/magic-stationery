@@ -26,6 +26,9 @@ interface HomeLife {
   idle: number;
   finish?: () => void;
   storyExit?: () => void;
+  detour?: { x: number; z: number };
+  failures?: number;
+  waitClose?: boolean;
 }
 
 const lives = new WeakMap<Character, HomeLife>();
@@ -35,26 +38,31 @@ const lives = new WeakMap<Character, HomeLife>();
  * seconds (a door someone stands in) the resident is released where they are, and the story's next camera cut
  * places them (2026-12-13: nothing in a story may wait on a walk for ever).
  */
-export function leaveHouseForSpring(ctx: StoryContext, index: number, limit = 8): Promise<void> {
+export async function leaveHouseForSpring(ctx: StoryContext, index: number, limit = 8): Promise<void> {
   const lot = ctx.town.lots.slots[index];
   const person = ctx.resident(lot.storyId);
   const life = lives.get(person);
-  if (!lot.home || !life || lot.phase === "outside") return Promise.resolve();
+  if (!lot.home || !life) return;
   if (lot.phase === "approaching" || lot.phase === "at-door" || lot.phase === "move-in") {
     person.stop();
     lot.phase = "outside";
     finishOutside(lot, person, life, false);
-    return Promise.resolve();
   }
-  const exited = new Promise<void>((resolve) => {
-    life.storyExit = resolve;
-  });
-  // timed-mechanic: an exit is about 2 s of door and steps.
-  return Promise.race([exited, wait(limit)]).then(() => {
-    if (lot.phase === "outside" || !lot.home) return;
-    person.stop();
-    finishOutside(lot, person, life, false);
-  });
+  if (lot.phase !== "outside") {
+    const exited = new Promise<void>((resolve) => { life.storyExit = resolve; });
+    // timed-mechanic: an exit is about 2 s of door and steps.
+    await Promise.race([exited, wait(limit)]);
+    // The exit may have finished while we waited (the narrowing above does not survive the await).
+    const phase = lot.phase as HouseLot["phase"];
+    if (phase !== "outside" && lot.home) { person.stop(); finishOutside(lot, person, life, false); }
+  }
+  // Step round any open door leaf before the walk to the river (2026-12-15: an open leaf stopped Ren there).
+  const target = ctx.town.spring?.spots().riverbank[index];
+  if (!target) return;
+  for (const other of ctx.town.lots.slots) {
+    const point = ctx.town.lots.doorDetour?.(other, person, person.position, target);
+    if (point) await Promise.race([person.go(point.x, point.z), wait(limit)]);
+  }
 }
 
 export function nextHouse(ctx: StoryContext) {
@@ -87,7 +95,14 @@ function finishOutside(lot: HouseLot, character: Character, life: HomeLife, idle
   life.finish = undefined;
   life.storyExit?.();
   life.storyExit = undefined;
-  if (idle) void character.go(home.idle.x, home.idle.z);
+  if (idle) {
+    const point = life.detour;
+    life.detour = undefined;
+    void (async () => {
+      if (point) { await character.go(point.x, point.z); if (!reached(character, point)) return; }
+      await character.go(home.idle.x, home.idle.z);
+    })();
+  }
 }
 
 /** Seconds of game time a move-in may hold the build's input lock. */
@@ -249,17 +264,35 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
         case "move-in":
         case "outside":
           if (character.moving || home.rise < 1 || (ctx.busy && !life.moveIn)) break;
+          if (life.waitClose) {
+            if (home.door > 0 || home.nearDoor) break;
+            life.waitClose = false; life.failures = 0;
+          }
           life.idle += dt;
           if (!life.moveIn && !wet && life.idle < (ctx.season === "summer" ? 36 : 19)) break;
           lot.phase = "approaching";
           {
             const wait = ctx.town.lots.waitingSpot(lot, character);
-            void character.go(wait.x, wait.z);
+            life.detour = ctx.town.lots.doorDetour?.(lot, character, character.position, wait) ?? undefined;
+            const target = life.detour ?? wait;
+            void character.go(target.x, target.z);
           }
           break;
         case "approaching":
           if (character.moving) break;
-          if (!reached(character, ctx.town.lots.waitingSpot(lot, character))) { finishOutside(lot, character, life, !storyOwns); break; }
+          if (life.detour && reached(character, life.detour)) {
+            life.detour = undefined;
+            const wait = ctx.town.lots.waitingSpot(lot, character);
+            void character.go(wait.x, wait.z);
+            break;
+          }
+          if (!reached(character, ctx.town.lots.waitingSpot(lot, character))) {
+            life.detour = undefined;
+            life.failures = (life.failures ?? 0) + 1;
+            life.waitClose = life.failures >= 2;
+            finishOutside(lot, character, life, false); break;
+          }
+          life.failures = 0;
           character.faceTo(home.inside.x, home.inside.z);
           home.residentDoor = true;
           lot.phase = "at-door";
@@ -303,6 +336,7 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
             void character.walkTo(wait.x, wait.z);
           } else {
             if (reached(character, ctx.town.lots.waitingSpot(lot, character))) lot.exits++;
+            life.detour = ctx.town.lots.doorDetour?.(lot, character, character.position, home.idle) ?? undefined;
             finishOutside(lot, character, life, !storyOwns);
           }
           break;

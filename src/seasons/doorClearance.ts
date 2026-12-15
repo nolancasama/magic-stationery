@@ -78,3 +78,35 @@ export function circleTouchesDoor(d: DoorClearance, c: DoorCircle, amount: numbe
   return circleTouchesSegment(c, d.hingeX, d.hingeZ,
     d.hingeX + Math.cos(angle) * d.width, d.hingeZ + Math.sin(angle) * d.width, d.thickness / 2);
 }
+
+/** A swept walker against a stationary leaf, including its thickness. */
+export function segmentTouchesDoor(d: DoorClearance, start: DoorCircle, end: { x: number; z: number }, amount: number) {
+  if (d.mechanism !== "hinge") return false;
+  const angle = d.closedAngle + (d.openAngle - d.closedAngle) * amount;
+  const tip = { x: d.hingeX + Math.cos(angle) * d.width, z: d.hingeZ + Math.sin(angle) * d.width };
+  const cross = (ax: number, az: number, bx: number, bz: number) => ax * bz - az * bx;
+  const dx = end.x - start.x, dz = end.z - start.z, lx = tip.x - d.hingeX, lz = tip.z - d.hingeZ;
+  const denom = cross(dx, dz, lx, lz);
+  if (Math.abs(denom) > 1e-9) {
+    const x = d.hingeX - start.x, z = d.hingeZ - start.z;
+    const t = cross(x, z, lx, lz) / denom, u = cross(x, z, dx, dz) / denom;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
+  }
+  const padding = d.thickness / 2;
+  return circleTouchesSegment(start, d.hingeX, d.hingeZ, tip.x, tip.z, padding) ||
+    circleTouchesSegment({ ...end, radius: start.radius }, d.hingeX, d.hingeZ, tip.x, tip.z, padding) ||
+    circleTouchesSegment({ x: d.hingeX, z: d.hingeZ, radius: start.radius }, start.x, start.z, end.x, end.z, padding) ||
+    circleTouchesSegment({ ...tip, radius: start.radius }, start.x, start.z, end.x, end.z, padding);
+}
+
+/** Detour on the starting side, beyond even the fully opened leaf. */
+export function doorDetour(d: DoorClearance, start: DoorCircle, end: { x: number; z: number }, amount: number) {
+  if (amount <= 0 || d.mechanism !== "hinge" ||
+    ![amount, 1].some((a) => segmentTouchesDoor(d, start, end, a))) return null;
+  for (const x of [start.x, end.x]) {
+    const point = { x, z: d.front + d.width + start.radius + 0.35 };
+    if ([amount, 1].every((a) => !segmentTouchesDoor(d, start, point, a) &&
+      !segmentTouchesDoor(d, { ...point, radius: start.radius }, end, a))) return point;
+  }
+  return null;
+}
