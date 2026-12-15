@@ -14,6 +14,7 @@ import { HouseDesigner } from "./ui/houseDesigner.ts";
 import type { Character, Collide } from "../world/characters.ts";
 import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorOccupied, easedDoorAmount, stepDoor, type DoorCircle } from "./doorClearance.ts";
 import { buildVehicle, LOT_VEHICLES, placeVehicle, type VehiclePlacement } from "./vehicles.ts";
+import { FARM_PATHS, type Path } from "./spring/land.ts";
 
 export type ResidentPhase = "waiting" | "move-in" | "approaching" | "at-door" | "entering" | "inside" | "exiting" | "outside";
 
@@ -117,6 +118,7 @@ export class HouseLots {
   private readonly garden: THREE.InstancedMesh;
   private season: Season = "spring";
   private snow = 0;
+  private paths: readonly Path[] = FARM_PATHS;
   /** Land-for-sale signs appear only when the story reaches the houses (2026-12-12). */
   private signsVisible = false;
   private people: () => Character[];
@@ -154,7 +156,10 @@ export class HouseLots {
     for (const lot of this.slots) lot.sign.visible = visible && !lot.home;
   }
 
-  wallCapsules(): Capsule[] { return this.slots.flatMap((lot) => lot.walls); }
+  wallCapsules(ignoreVehicles = false): Capsule[] {
+    return this.slots.flatMap((lot) => ignoreVehicles
+      ? lot.walls.filter((wall) => wall !== lot.home?.vehicle?.placement.capsule) : lot.walls);
+  }
 
   /** Story contexts resolve every resident in this scene, including visitors to another house. */
   trackResidents(resolve: () => Character[]) { this.people = () => [this.g.player, ...resolve()]; }
@@ -277,7 +282,7 @@ export class HouseLots {
       if (spec) {
         const others = this.slots.filter((other) => other !== lot)
           .flatMap((other) => [...other.walls, ...(other.home?.vehicle ? [other.home.vehicle.placement.capsule] : [])]);
-        const placement = placeVehicle(spec.kind, lot.index, w, d, others);
+        const placement = placeVehicle(spec.kind, lot.index, w, d, others, this.paths);
         vehicle = { ...buildVehicle(spec.kind, spec.colour), placement, shown: grow ? 0 : 1 };
         vehicle.group.position.set(placement.x, 0, placement.z);
         vehicle.group.rotation.y = placement.heading;
@@ -291,6 +296,26 @@ export class HouseLots {
       lot.sign.visible = false;
     }
     if (changed) this.refreshGarden();
+  }
+
+  /** Geography changes can move a route past an existing parking place. */
+  setPaths(paths: readonly Path[]) {
+    this.paths = paths;
+    let changed = false;
+    for (const lot of this.slots) {
+      const home = lot.home, vehicle = home?.vehicle;
+      if (!home || !vehicle) continue;
+      const others = this.slots.filter((other) => other !== lot).flatMap((other) => other.walls);
+      const placement = placeVehicle(vehicle.placement.kind, lot.index, home.model.size.w, home.model.size.d, others, paths);
+      if (placement.x === vehicle.placement.x && placement.z === vehicle.placement.z) continue;
+      lot.walls = lot.walls.filter((wall) => wall !== vehicle.placement.capsule);
+      vehicle.placement = placement;
+      vehicle.group.position.set(placement.x, 0, placement.z);
+      vehicle.group.rotation.y = placement.heading;
+      lot.walls.push(placement.capsule);
+      changed = true;
+    }
+    return changed;
   }
 
   setSeason(season: Season, snow: number) {

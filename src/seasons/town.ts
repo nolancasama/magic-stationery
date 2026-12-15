@@ -78,6 +78,7 @@ export class SeasonsTown {
   private season: Season = "spring";
   private generatorSnow = 0;
   private festivalDecor: string | null = null;
+  private groundDecor?: ReturnType<typeof addGroundDecor>;
 
   private readonly people: THREE.Vector3[] = [];
   private readonly onDeck = new Set<Character>();
@@ -103,6 +104,9 @@ export class SeasonsTown {
       root: this.root, assets: this.assets, ground: this.ground, carve: this.carve,
       windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav(),
       nav: () => this.nav,
+      pathNav: () => this.makeNav(true),
+      extraPaths: () => this.summer?.currentPaths ?? [],
+      pathsChanged: () => this.pathsChanged(),
       holdCamera: (view, snap) => {
         this.cameraHold = view;
         if (view) g.focus(view, snap);
@@ -110,13 +114,16 @@ export class SeasonsTown {
     });
     this.summer = new SummerScenery(g, {
       root: this.root, assets: this.assets, ground: this.ground, weather: this.weather, rebuildNav: () => this.rebuildNav(),
+      springPaths: () => this.spring.paintedPaths,
+      pathsChanged: () => this.pathsChanged(false),
       holdCamera: (view, snap) => {
         this.cameraHold = view;
         if (view) g.focus(view, snap);
       }
     });
     this.nav = this.makeNav();
-    addGroundDecor(this.root, this.assets);
+    this.groundDecor = addGroundDecor(this.root, this.assets);
+    this.pathsChanged();
     this.shadows = new ContactShadows(this.root, this.assets);
     this.setHills = addDistantHills(this.root, this.assets);
     this.buildStreets();
@@ -251,21 +258,32 @@ export class SeasonsTown {
       this.weather.setMountainSnowArea(null);
     }
     this.lots.sync(save.houses, preview);
-    this.spring.sync(save, this.season);
+    this.spring.sync(save, this.season, !!preview);
     this.summer.sync(save, this.season);
     this.rebuildNav();
     this.weather.setSeasonalTrees([]);
   }
 
   /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
-  private makeNav() {
+  private makeNav(forPaths = false) {
     const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
     // The summer scenery exists only after the spring scenery's first nav build (constructor order).
-    const spring = this.spring.navExtras(), summer = this.summer?.navExtras().capsules ?? [];
-    return new NavMap(L.BOUNDS, [...fixed, ...this.lots.obstacles()], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
+    // Spring branches terminate on their own banks and at the farm gate. Their reconstruction must not
+    // depend on whether later summer scenery or temporary sale signs have been restored yet.
+    const spring = this.spring.navExtras(forPaths), summer = forPaths ? [] : this.summer?.navExtras().capsules ?? [];
+    return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : this.lots.obstacles())], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
   }
 
   rebuildNav() { this.nav = this.makeNav(); }
+
+  private pathsChanged(repaintSummer = true) {
+    // Construction callbacks may arrive before SummerScenery or ground decor exists.
+    const paths = [...this.spring?.currentPaths ?? [], ...this.summer?.currentPaths ?? []];
+    this.groundDecor?.setPaths(paths);
+    this.weather.setPaths(paths);
+    if (this.lots.setPaths(paths) && this.spring) this.rebuildNav();
+    if (repaintSummer && this.summer?.currentPaths.length) this.summer.repaintSpringPaths();
+  }
 
   mountainView() { return L.MOUNTAIN_VIEW; }
 

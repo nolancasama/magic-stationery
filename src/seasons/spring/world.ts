@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Art } from "../../draw/art.ts";
 import type { Game } from "../../game/game.ts";
-import { NavMap, type Capsule, type NavExtras } from "../../world/nav.ts";
+import { NavMap, type Capsule, type NavExtras, type Rect } from "../../world/nav.ts";
 import { audio } from "../../audio/audio.ts";
 import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
@@ -17,7 +17,8 @@ import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, RiverShots, Se
 import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
-import { JUNCTION, PATHS, type Path } from "./land.ts";
+import { FARM_PATHS, JUNCTION, type Path } from "./land.ts";
+import { planPaths } from "./pathNetwork.ts";
 import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
@@ -44,6 +45,10 @@ export interface SpringHost {
   rebuildNav(): void;
   /** The current navigation (for checking bridge crossings). */
   nav(): NavMap;
+  /** Permanent geography only; parked vehicles move out of the resulting paths. */
+  pathNav(): NavMap;
+  extraPaths(): readonly Path[];
+  pathsChanged(paths: readonly Path[]): void;
   /** Hold the camera on a view during a landscape activity; null returns it to the story's camera. */
   holdCamera(view: View | null, snap?: boolean): void;
 }
@@ -73,7 +78,9 @@ export class SpringScenery implements SpringWorld {
   private groveArt: Art | null = null;
   private season: Season = "spring";
   private signs = false;
-  private paths: Path[] = [...PATHS];
+  private paths: Path[] = [...FARM_PATHS];
+  private restoringPaths = false;
+  private pathFade: { elapsed: number; step: number; old: readonly Path[]; box: Rect } | null = null;
   private readonly flowTime = { value: 0 };
   private strawberries = { art: null as Art | null, growth: 0, picked: 0 };
   private irrigation = 0;
@@ -116,8 +123,7 @@ export class SpringScenery implements SpringWorld {
     this.host.root.add(this.river.group);
     this.farm.setRiver(shape);
     // A walk along the west bank: from the bend up through the meadow.
-    const walk = shape.bank(-22.4, -3.6, 1.55, 1.2).map((p) => [p.x, p.z] as const);
-    if (walk.length > 1) this.addPath({ points: walk, width: 0.7 });
+    this.refreshPaths(animate_);
     this.host.rebuildNav();
     if (!animate_) { this.host.carve.value = 1; return; }
     const view = this.river;
@@ -207,35 +213,16 @@ export class SpringScenery implements SpringWorld {
         return !!near && near.distance < near.point.width / 2;
       });
       this.bridge = new BridgeDeck(art, site, this.host.assets, this.support);
-      const nav = this.host.nav();
-      const toTown = nav.route(site.community.x, site.community.z, JUNCTION[0], JUNCTION[1]);
-      const toFarm = nav.route(site.farm.x, site.farm.z, L.FARM.minX + 0.6, L.FARM.maxZ - 0.5);
-      const approach = (points: readonly (readonly [number, number])[], width: number) => {
-        this.addPath({ points, width });
-        // Widen only the final three metres at the landing, following the existing path exactly.
-        const bank: (readonly [number, number])[] = [points[0]];
-        let left = 3;
-        for (let i = 1; i < points.length && left > 0; i++) {
-          const a = points[i - 1], b = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          const t = length ? Math.min(1, left / length) : 1;
-          bank.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-          left -= length;
-        }
-        this.addPath({ points: bank, width: 1.3 });
-      };
-      if (toTown.length) approach([[site.community.x, site.community.z], ...toTown], 0.85);
-      if (toFarm.length) approach([[site.farm.x, site.farm.z], ...toFarm], 0.8);
     } else {
       // v1 saves: side-view art at the fixed site, as built on 2026-12-12.
       site = shape.bridgeSite();
       this.bridge = new BridgeView(art, site, this.host.assets, params?.v === 1 ? params.rise : undefined);
-      this.addPath({ points: [[0.4, -12], [(0.4 + site.community.x) / 2, (site.community.z - 12) / 2], [site.community.x, site.community.z]], width: 0.85 });
-      this.addPath({ points: [[site.farm.x, site.farm.z], [L.FARM.minX + 0.6, L.FARM.maxZ - 0.5]], width: 0.8 });
     }
     this.bridgeArt = art;
     this.host.root.add(this.bridge.group);
     this.river?.clearAround(site.centre, site.span / 2 + 0.9);
     this.host.rebuildNav();
+    this.refreshPaths(animate_);
     if (animate_) {
       this.bridge.setProgress(0);
       const bridge = this.bridge;
@@ -557,18 +544,27 @@ export class SpringScenery implements SpringWorld {
 
   // ───────────── restore, season, nav ─────────────
   /** Rebuild permanent landforms from the save (load, reload, month change). Never animates. */
-  sync(save: SeasonsSave, season: Season) {
+  sync(save: SeasonsSave, season: Season, animatePaths = false) {
+    this.restoringPaths = true;
     this.season = season;
     const river = save.creations["spring-river"], params = save.geography.river;
-    if (river && params && (river !== this.riverArt || !this.shape)) void this.buildRiver(river, params, false);
+    const riverChanged = !!river && !!params && (river !== this.riverArt || !this.shape || JSON.stringify(params) !== JSON.stringify(this.shape.params));
+    if (river && params && riverChanged) void this.buildRiver(river, params, false);
+    else if ((!river || !params) && this.shape) this.clearRiver();
     const bridge = save.creations["spring-bridge"];
-    if (bridge && this.shape && bridge !== this.bridgeArt) void this.buildBridge(bridge, save.geography.bridge ?? null, false);
+    if (bridge && this.shape && (riverChanged || bridge !== this.bridgeArt || (save.geography.bridge ?? null) !== this.bridgeParams)) void this.buildBridge(bridge, save.geography.bridge ?? null, false);
+    else if ((!bridge || !this.shape) && this.bridge) {
+      this.bridge.group.removeFromParent();
+      this.bridge = null; this.bridgeArt = null; this.bridgeParams = null; this.support = null;
+    }
     const sakura = save.creations["spring-sakura"];
     if (sakura) void this.plantGrove(sakura, false);
     else if (this.grove) this.grove.setArt(this.groveArt!, season);
     this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
     if (season !== "spring") this.picnic?.set(null);
     else this.picnic?.set(this.picnicItems);
+    this.restoringPaths = false;
+    this.refreshPaths(animatePaths);
   }
 
   /** Time-lapse look between seasons (the grove's colours, the petals); t = 1 is fully `to`. */
@@ -582,7 +578,7 @@ export class SpringScenery implements SpringWorld {
     this.farm.setStrawberries(season === "spring" ? this.strawberries.art : null, this.strawberries.growth, this.strawberries.picked);
   }
 
-  navExtras(): NavExtras {
+  navExtras(ignoreVehicles = false): NavExtras {
     const capsules = this.shape?.capsules() ?? [];
     const openings: Capsule[] = [];
     if (this.bridge && !this.support) {
@@ -597,24 +593,55 @@ export class SpringScenery implements SpringWorld {
         openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.12 });
       }
     }
-    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings,
+    return { capsules: [...capsules, ...this.host.lots.wallCapsules(ignoreVehicles)], openings,
       ...(verified ? {
         // Open all supported ink connected to the crossing; holes and isolated ink remain closed.
         openingAt: (x: number, z: number) => this.support!.reachableAt(x, z),
-        crossingRoute: (ax: number, az: number, bx: number, bz: number) => this.crossingRoute(this.host.nav(), ax, az, bx, bz)
+        ...(!ignoreVehicles ? { crossingRoute: (ax: number, az: number, bx: number, bz: number) => this.crossingRoute(this.host.nav(), ax, az, bx, bz) } : {})
       } : {}) };
   }
 
   /** Walkers stand on the bridge deck; elsewhere the walkable land is level. */
   heightAt(x: number, z: number) { return this.bridge?.heightAt(x, z) ?? 0; }
 
-  private addPath(path: Path) {
-    this.paths.push(path);
-    const xs = path.points.map((p) => p[0]), zs = path.points.map((p) => p[1]);
-    repaintPaths(this.host.ground.geometry, this.paths, {
-      minX: Math.min(...xs) - 1.5, maxX: Math.max(...xs) + 1.5, minZ: Math.min(...zs) - 1.5, maxZ: Math.max(...zs) + 1.5
+  /** Derived geometry, never persisted. Consumers use the destination network immediately. */
+  get currentPaths(): readonly Path[] { return this.paths; }
+
+  refreshPaths(fade = false) {
+    if (this.restoringPaths) return;
+    this.host.rebuildNav();
+    const nav = this.host.pathNav();
+    const next = planPaths({ river: this.shape, bridge: this.bridge?.site,
+      houses: this.host.lots.slots.filter((lot) => lot.home).map((lot) => lot.index) }, {
+      route: (ax, az, bx, bz) => nav.route(ax, az, bx, bz).map(([x, z]) => ({ x, z })),
+      collides: (x, z, r) => nav.collides(x, z, r)
     });
+    if (JSON.stringify(next) === JSON.stringify(this.paths)) {
+      if (!fade && this.pathFade) {
+        repaintPaths(this.host.ground.geometry, [...this.paths, ...this.host.extraPaths()], this.pathFade.box);
+        this.pathFade = null;
+      }
+      return;
+    }
+    const old = this.paths;
+    const points = [...old, ...next].flatMap((path) => path.points);
+    const margin = Math.max(...old.map((p) => p.width), ...next.map((p) => p.width), 1) + 0.5;
+    const box = { minX: Math.min(...points.map((p) => p[0])) - margin, maxX: Math.max(...points.map((p) => p[0])) + margin,
+      minZ: Math.min(...points.map((p) => p[1])) - margin, maxZ: Math.max(...points.map((p) => p[1])) + margin };
+    this.paths = next;
+    this.pathFade = fade ? { elapsed: 0, step: 0, old, box } : null;
+    repaintPaths(this.host.ground.geometry, [...this.paintPaths(), ...this.host.extraPaths()], box);
+    this.host.pathsChanged(this.paths);
   }
+
+  private paintPaths(): readonly Path[] {
+    const fade = this.pathFade;
+    if (!fade) return this.paths;
+    const old = new Set(fade.old.map((p) => JSON.stringify(p)));
+    return this.paths.map((p) => old.has(JSON.stringify(p)) ? p : { ...p, strength: fade.step / 7 });
+  }
+
+  get paintedPaths(): readonly Path[] { return this.paintPaths(); }
 
   // ───────────── spots and views ─────────────
   spots(): SpringSpots {
@@ -705,6 +732,16 @@ export class SpringScenery implements SpringWorld {
   }
 
   update(dt: number, wind: number) {
+    const fade = this.pathFade;
+    if (fade) {
+      fade.elapsed += dt;
+      const step = Math.min(7, Math.floor(fade.elapsed / 1.5 * 7));
+      if (step > fade.step) {
+        fade.step = step;
+        if (step === 7) this.pathFade = null;
+        repaintPaths(this.host.ground.geometry, [...this.paintPaths(), ...this.host.extraPaths()], fade.box);
+      }
+    }
     this.flowTime.value += dt;
     this.grove?.update(dt, wind);
     this.basketView?.face(this.g.engine.camera);
@@ -734,7 +771,9 @@ export class SpringScenery implements SpringWorld {
       irrigation: this.irrigation, basket: this.basket,
       bridgeSite: this.shape ? this.site() : null,
       bridgeTest: { ...this.testState }, bridgeVerified: !!this.bridge && (this.bridgeParams?.v !== 3 || this.bridgeParams.verified),
-      bridgeRoute: this.support?.route() ?? null
+      bridgeRoute: this.support?.route() ?? null,
+      paths: this.paths.map((p) => ({ ...p, points: p.points.map(([x, z]) => [x, z]) })),
+      pathFade: { active: !!this.pathFade, step: this.pathFade?.step ?? 7 }
     };
   }
 

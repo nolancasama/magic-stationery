@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LAND, LOTS_V2 } from "./layout.ts";
-import { pathWear, riverZone } from "./spring/land.ts";
+import { FARM_PATHS, pathWear, riverZone, type Path } from "./spring/land.ts";
 import type { Capsule } from "../world/nav.ts";
 
 /**
@@ -75,7 +75,7 @@ function capsuleDistance(x: number, z: number, q: Capsule) {
  * side. A side is refused when any part of the vehicle would sit on a worn path, in the river's possible corridor,
  * outside the level land, or within a walking gap (0.9 m) of another house's walls or vehicle.
  */
-export function placeVehicle(kind: VehicleKind, lotIndex: number, w: number, d: number, others: readonly Capsule[]): VehiclePlacement {
+export function placeVehicle(kind: VehicleKind, lotIndex: number, w: number, d: number, others: readonly Capsule[], paths: readonly Path[] = FARM_PATHS): VehiclePlacement {
   const lot = LOTS_V2[lotIndex];
   const nearest = LOTS_V2.filter((_, i) => i !== lotIndex)
     .reduce((best, other) => Math.hypot(other.x - lot.x, other.z - lot.z) < Math.hypot(best.x - lot.x, best.z - lot.z) ? other : best);
@@ -85,7 +85,7 @@ export function placeVehicle(kind: VehicleKind, lotIndex: number, w: number, d: 
   const candidates = [placementAt(kind, lotIndex, w, d, away), placementAt(kind, lotIndex, w, d, away === 1 ? -1 : 1)];
   const clear = (p: VehiclePlacement) => footprint(p).every(({ x, z }) =>
     x > LAND.minX + 0.6 && x < LAND.maxX - 0.6 && z > LAND.minZ + 0.6 && z < LAND.maxZ - 0.6
-    && pathWear(x, z) < 0.05 && !riverZone(x, z, 0.3)
+    && pathWear(x, z, paths) < 0.05 && !riverZone(x, z, 0.3)
     && others.every((q) => capsuleDistance(x, z, q) > 0.9));
   return candidates.find(clear) ?? candidates[0];
 }

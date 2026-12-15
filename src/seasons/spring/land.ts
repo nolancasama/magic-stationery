@@ -5,7 +5,7 @@
 import { FARM, FESTIVAL_ZONE, HANAMI_MEADOW, LAKE_ZONE, LAND, LOTS_V2, MAIN_ROAD, PAVEMENT, RESERVES, RIVER_CORRIDOR, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
 import type { Rect } from "../../world/nav.ts";
 
-export type Path = { points: readonly (readonly [number, number])[]; width: number };
+export type Path = { points: readonly (readonly [number, number])[]; width: number; strength?: number };
 
 /** All possible river-following picnic lawns, including room for children and close camera moves. */
 export const PICNIC_LAWN_RESERVE: Rect = { minX: -7.8, maxX: 7.8, minZ: -23, maxZ: -15.7 };
@@ -25,8 +25,8 @@ const front = (i: number) => { const p = lotFront(i, 1.4); return [p.x, p.z] as 
 /** Junction just north of the road crossing in front of the bus stop. */
 export const JUNCTION = [-3.2, 0.6] as const;
 
-/** Worn earth paths. Kept clear of the river corridor except where they meet the bridge site. */
-export const PATHS: readonly Path[] = [
+/** Possible future routes reserved only for initial decor placement; never painted. */
+export const DECOR_PATH_RESERVE: readonly Path[] = [
   { points: [[-4.3, MAIN_ROAD.minZ + 0.1], [-3.7, 2.2], JUNCTION], width: 1.05 },
   { points: [JUNCTION, [-0.6, -1.4], [0.5, -3.3], [0.6, -6.4], [0.3, -9.6], [0.4, -12]], width: 0.9 },
   { points: [JUNCTION, [-6.8, 0.3], [-10.6, -0.6], front(1)], width: 0.85 },
@@ -38,6 +38,9 @@ export const PATHS: readonly Path[] = [
   { points: [[FARM.minX + 0.6, FARM.maxZ - 0.5], [FARM.maxX - 0.4, FARM.maxZ - 0.5]], width: 0.7 }
 ];
 
+/** The farm exists from arrival, including its two field lanes. */
+export const FARM_PATHS: readonly Path[] = DECOR_PATH_RESERVE.slice(-2);
+
 function segmentDistance(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
   const dx = bx - ax, dz = bz - az;
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
@@ -45,15 +48,15 @@ function segmentDistance(x: number, z: number, ax: number, az: number, bx: numbe
 }
 
 /** 0 off the path, 1 in its middle (soft worn edge). */
-export function pathWear(x: number, z: number, paths: readonly Path[] = PATHS) {
+export function pathWear(x: number, z: number, paths: readonly Path[] = FARM_PATHS) {
   let wear = 0;
-  for (const { points, width } of paths) {
+  for (const { points, width, strength = 1 } of paths) {
     for (let i = 0; i + 1 < points.length; i++) {
       const [ax, az] = points[i], [bx, bz] = points[i + 1];
       if (x < Math.min(ax, bx) - 2 || x > Math.max(ax, bx) + 2 || z < Math.min(az, bz) - 2 || z > Math.max(az, bz) + 2) continue;
       const d = segmentDistance(x, z, ax, az, bx, bz);
       const t = Math.max(0, Math.min(1, (d - width * 0.3) / (width * 0.5)));
-      wear = Math.max(wear, 1 - t * t * (3 - 2 * t));
+      wear = Math.max(wear, (1 - t * t * (3 - 2 * t)) * Math.max(0, Math.min(1, strength)));
     }
   }
   return wear;
@@ -82,7 +85,7 @@ export function freeGround(x: number, z: number, margin = 0.3) {
   if (inRect(x, z, RESERVES.valley, margin)) return false;
   if (picnicLawn(x, z, margin)) return false;
   if (riverZone(x, z, margin)) return false;
-  if (pathWear(x, z) > 0.05) return false;
+  if (pathWear(x, z, DECOR_PATH_RESERVE) > 0.05) return false;
   for (const lot of LOTS_V2) if (Math.hypot(x - lot.x, z - lot.z) < Math.hypot(lot.w, lot.d) / 2 + 0.8 + margin) return false;
   const m = HANAMI_MEADOW;
   if (x > m.minX + 1 && x < m.maxX && z > m.minZ + 1 && z < m.maxZ - 1) return false;
