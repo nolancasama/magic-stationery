@@ -952,20 +952,7 @@ test.describe("spring residential lots", () => {
     await expect.poll(async () => {
       const { door, resident } = await lot();
       return door > 0 && (resident.phase === "at-door" || resident.phase === "entering");
-    }, { ...ready("the resident reaches the opening door"), intervals: [50] }).toBe(true).catch(async (e) => {
-      // PROBE (temporary): where everyone is when the resident never reaches the door.
-      console.log("PROBE", JSON.stringify(await lot()), JSON.stringify(await page.evaluate(() => {
-        const g = (window as unknown as TestWindow).__ms.game as any, r = g.seasons.stories.resident("house-lot-1");
-        const slot = g.seasons.town.lots.slots[0];
-        const lots = g.seasons.town.lots, nav = g.seasons.town.nav, w = lots.waitingSpot(slot, r);
-        const d = slot.home.model.door.clearanceGeometry;
-        const route = nav.route(r.position.x, r.position.z, w.x, w.z);
-        return { player: g.player.position, resident: r.position, radius: r.radius, moving: r.moving, approach: slot.approach, wait: w,
-          waitCollides: nav.collides(w.x, w.z, r.radius), residentCollides: nav.collides(r.position.x, r.position.z, r.radius),
-          route, clearance: d, houseAt: slot.home.model.group.position, heading: slot.home.model.group.rotation.y };
-      })));
-      throw e;
-    });
+    }, { ...ready("the resident reaches the opening door"), intervals: [50] }).toBe(true);
     await shot(page, "house-resident-at-door");
     await expect.poll(async () => (await lot()).resident, ready("the resident completes both door crossings"))
       .toMatchObject({ entries: 1, exits: 1, phase: "outside" });
