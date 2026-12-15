@@ -2921,6 +2921,9 @@ and does all browser acceptance.
   Browser evidence established a door-leaf blocker: the child holds a house door open, its solid leaf crosses a
   resident's straight route, and navigation does not include that leaf. Resident door walks now check the leaf and
   detour beyond its tip; repeated failed approaches wait for the door to close before retrying.
+  Implementation: gathering tracks each resident and retries short walks on a timed update, with unseen placement
+  only after three failures; `spring:gather-short` records the failed step and route state for browser diagnosis.
+  The sakura marker waits for both residents, and the opening cut places anyone missing before dialogue.
 - **§2 Picnic arrival cinematic — accepted, one continuity change.** The lawn is empty until the setup: blanket,
   dishes and basket are shown only once a new checkpoint `picnicLaid` is set (or the stage is past `picnic`).
   *Modified:* the plan has Haru carry the strawberries, but Haru handed the basket to the child at the farm ("Here

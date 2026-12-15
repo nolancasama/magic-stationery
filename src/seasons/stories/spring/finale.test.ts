@@ -55,6 +55,7 @@ function fixture(answer: boolean, resume = false) {
   } as unknown as StoryContext;
   const life = {
     sitForPicnic: vi.fn(),
+    picnicLaid: () => true,
     arriveForPicnic: vi.fn(async () => {}),
     releasePlayer: vi.fn(),
     people: [resident],

@@ -5,9 +5,13 @@ import { hungryFood } from "./food.ts";
 import { picnicSequence, spring } from "./index.ts";
 import type { SpringLife } from "./life.ts";
 import { runEatingGame } from "../../minigame/index.ts";
+import { layPicnic } from "./picnicSetup.ts";
+import { picnicComplete } from "./finale.ts";
 
 vi.mock("./food.ts", () => ({ hungryFood: vi.fn(async () => true) }));
 vi.mock("../../minigame/index.ts", () => ({ runEatingGame: vi.fn(async () => ({ best: 8, score: 5 })) }));
+vi.mock("./picnicSetup.ts", () => ({ layPicnic: vi.fn(async () => {}) }));
+vi.mock("./finale.ts", async (original) => ({ ...await original<typeof import("./finale.ts")>(), picnicComplete: vi.fn(async () => {}) }));
 
 function fixture(stage = "hungry") {
   const save = seasonsDefaults(4);
@@ -41,8 +45,11 @@ function fixture(stage = "hungry") {
   const life = {
     arriveForPicnic: vi.fn(async () => { expect(locked).toBe(true); events.push("arrive"); }),
     sitForPicnic: vi.fn(() => events.push("seat")),
+    picnicLaid: vi.fn(() => progress.stage !== "picnic" || !!progress.data?.picnicLaid),
     picnicPeople: [player]
   } as unknown as SpringLife;
+  vi.mocked(layPicnic).mockImplementation(async (c) => { events.push("lay"); c.progress.data = { ...c.progress.data, picnicLaid: true }; });
+  vi.mocked(picnicComplete).mockImplementation(async () => { events.push("complete"); });
   const activity = async (run: () => Promise<void>) => {
     activityLocks++;
     locked = true;
@@ -64,7 +71,10 @@ describe("spring food, picnic and game form one activity", () => {
     // 2026-12-15 second pass: proposed once by the sakura, never again after the food or at the blanket.
     expect(f.lines).not.toContain("Let's have a picnic!");
     expect(f.ctx.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ options: ["likeYes"] }));
-    expect(f.events).toEqual(["arrive", "seat", "stand", "seat"]);
+    // §2 the blanket is laid once before the dialogue; §3 the child stays seated through the game, then the
+    // "Picnic Complete!" beat plays before the finale.
+    expect(f.events).toEqual(["lay", "arrive", "seat", "complete", "seat"]);
+    expect(f.progress.data).toMatchObject({ picnicLaid: true });
     expect(f.progress.data).toMatchObject({ foodLabel: "apple", best: 8, lastScore: 5, minigameCompleted: true });
     expect(runEatingGame).toHaveBeenCalledTimes(1);
   });

@@ -12,7 +12,8 @@ import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { View } from "../../../world/areas/room.ts";
 import type { SceneCamera, Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
-import { springFinale } from "./finale.ts";
+import { picnicComplete, springFinale } from "./finale.ts";
+import { layPicnic } from "./picnicSetup.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
 import { springChat } from "./chat.ts";
 import { checkpoint, nextSpringStage, springChatStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
@@ -495,11 +496,12 @@ async function seasonQuiz(ctx: StoryContext) {
   checkpoint(ctx, { seasonQuiz: true });
 }
 
-async function sakura(ctx: StoryContext) {
+async function sakura(ctx: StoryContext, life: SpringLife) {
   const world = ctx.town.spring;
   const riverbank = world.spots().riverbank;
   if (!ctx.progress.data?.seasonQuiz) await seasonQuiz(ctx);
   await ctx.cinematic([world.views.grove], 0, async () => {
+    life.placeMissingCast([EMI, REN]);
     await ctx.say(ren, "I like cherry blossoms.", "さくらが すき。");
     await ctx.say(emi, "I want to see cherry blossoms.", "さくらが みたいな。");
     await ctx.say(ren, "Let's have a picnic!", "ピクニックを しよう！");
@@ -617,6 +619,8 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
 
 export async function picnic(ctx: StoryContext, life: SpringLife) {
   await ctx.scene(async (camera) => {
+    // §2: the blanket is brought and laid out once; a reload before `picnicLaid` replays it from the empty lawn.
+    if (!life.picnicLaid()) await layPicnic(ctx, life, camera);
     await life.arriveForPicnic(camera);
     life.sitForPicnic();
     // The picnic was proposed once, by the sakura (Ren); it is not proposed again here (2026-12-15 second pass).
@@ -633,11 +637,12 @@ export async function picnic(ctx: StoryContext, life: SpringLife) {
   advance(ctx, "picnic");
 }
 
-async function minigame(ctx: StoryContext) {
+async function minigame(ctx: StoryContext, life: SpringLife) {
   await ctx.say(ren, "Let's play a game!", "ゲームを しよう！");
-  ctx.g.player.standUp();
+  // §3: the child stays seated on the blanket under the game overlay (was a stand-up and a re-seat).
   const score = await playEatingGame(ctx);
   ctx.setStage("finale", { ...ctx.progress.data, ...score, minigameCompleted: true });
+  await picnicComplete(ctx, life);
 }
 
 const picnicRuns = new WeakMap<StoryContext, Promise<void>>();
@@ -655,7 +660,7 @@ export function picnicSequence(ctx: StoryContext, life: SpringLife): Promise<voi
     }
     if (springStage(ctx.progress) === "picnic") await picnic(ctx, life);
     if (springStage(ctx.progress) === "minigame") {
-      await minigame(ctx);
+      await minigame(ctx, life);
       life.sitForPicnic();
     }
   })().finally(() => picnicRuns.delete(ctx));
@@ -685,6 +690,7 @@ function requiredResident(ctx: StoryContext) {
 
 function marker(ctx: StoryContext) {
   if (picnicRuns.has(ctx)) return null;
+  if (springStage(ctx.progress) === "sakura") return runtimes.get(ctx)?.castReady([EMI, REN]) ? EMI : null;
   if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   // A built, verified bridge at this stage plays Haru's crossing by itself: no star to tap meanwhile.
   if (springStage(ctx.progress) === "bridge" && (crossingRuns.has(ctx) || ctx.town.spring.bridgeBuilt)) return null;
@@ -747,7 +753,7 @@ export const spring: Story = {
         break;
       case "arrivals": await residentArrival(ctx, life); break;
       case "gather": await gatherAtRiver(ctx, life); break;
-      case "sakura": await sakura(ctx); break;
+      case "sakura": await sakura(ctx, life); break;
       case "strawberries": await strawberries(ctx, life); break;
       case "hungry":
       case "picnic":

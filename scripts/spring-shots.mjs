@@ -29,7 +29,7 @@ const expansion = fx.seasonsDefaults(4);
 expansion.visited = expansion.firstJourneyDone = true;
 expansion.calendarLessonDone = true;
 expansion.stories.spring = { stage: preset === "landscape" ? "river" : "arrival", done: false };
-if (["complete", "minigame", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
+if (["complete", "minigame", "picnic", "finale", "bridgefall", "crossing", "arch", "baskets"].includes(preset)) {
   // A child's meander: down from the hills with two bends, then off to the side.
   const pts = [];
   for (const [x, z] of fx.RIVER_SPINE) pts.push([x, z]);
@@ -85,6 +85,8 @@ if (["complete", "minigame", "finale", "bridgefall", "crossing", "arch", "basket
   expansion.houses[1] = { ...house, floors: floors[1] || floors[0] || 1 };
   expansion.stories.spring = preset === "minigame"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, foodLabel: "apple" } }
+    : preset === "picnic"
+    ? { stage: "picnic", done: false, data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, handoverThanks: true, foodLabel: "apple" } }
     : preset === "finale"
     ? { stage: "minigame", done: false, data: { growth: 1, picked: 1, irrigated: true, harvestCount: 3, handedOver: true, foodLabel: "apple", best: 120, lastScore: 120 } }
     : { stage: "complete", done: true, data: { growth: 1, picked: 0.5, foodLabel: "apple" } };
@@ -163,6 +165,7 @@ try {
   if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else if (preset === "finale") await playFinale(page, renderer, errors);
+  else if (preset === "picnic") await playPicnic(page, renderer, errors);
   else if (preset === "bridgefall") await playBridgeFall(page, renderer, errors);
   else if (preset === "crossing") await playCrossing(page, renderer, errors);
   else if (preset === "arch") await playArch(page, renderer, errors);
@@ -547,6 +550,53 @@ async function playLandscape(page, renderer, errors) {
     return { route: route.length };
   });
   console.log("walk", JSON.stringify(walk), "renderer", renderer, "errors", errors.length);
+}
+
+/**
+ * preset=picnic (2026-12-15 §2–3): from the picnic stage, tap Emi's star and film the blanket set-up (a frame every
+ * 0.3 s), the seated dialogue, the game (stopped early), the "Picnic Complete!" beat and the start of the finale up
+ * to the rain. Reports the people's positions per frame (nobody should stand up after the setup).
+ */
+async function playPicnic(page, renderer, errors) {
+  const shot = (name) => page.screenshot({ path: join(out, `picnic-${name}.png`) });
+  const star = await page.evaluate(() => window.__ms.state().seasons.stories.find((story) => story.id === "spring")?.star);
+  if (!star) throw new Error("spring marker star not in view");
+  await page.mouse.click(star.x, star.y);
+  const start = Date.now();
+  let frame = 0, last = 0;
+  const beats = new Set(), log = [];
+  while (Date.now() - start < 120000) {
+    const now = Date.now();
+    const s = await page.evaluate(() => {
+      const st = window.__ms.state().seasons;
+      const spring = st.stories.find((x) => x.id === "spring");
+      const pos = (c) => c?.root.visible && c.root.parent ? [+c.position.x.toFixed(2), +c.position.y.toFixed(2), +c.position.z.toFixed(2)] : null;
+      return { stage: spring?.stage, laid: !!spring?.data?.picnicLaid, weather: st.weather, camera: st.camera,
+        ask: !!document.querySelector(".ask:not(.hidden)"),
+        next: !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost)"),
+        line: document.querySelector(".dialogue:not(.hidden) .en")?.textContent ?? null,
+        game: document.querySelector("[data-test=eating-game]")?.dataset.phase ?? null,
+        complete: !!document.querySelector("[data-test=seasons-picnic-complete]"),
+        people: [window.__ms.game.player, ...["house-lot-1", "house-lot-2", "spring-farmer"].map((id) => window.__ms.game.seasons.stories.resident(id))].map(pos) };
+    });
+    if (now - last > 300) { last = now; await shot(`t${String(frame++).padStart(3, "0")}`); log.push({ t: (now - start) / 1000, ...s }); }
+    if (s.complete && !beats.has("complete")) { beats.add("complete"); await page.waitForTimeout(600); await shot("beat-complete"); }
+    if (s.ask) { await shot("beat-answer"); await page.evaluate(() => window.__ms.say("Yes, I do.")); await page.waitForTimeout(300); continue; }
+    if (s.line && !beats.has(s.line)) { beats.add(s.line); await shot(`beat-line-${beats.size}`); }
+    if (s.game === "instructions" || s.game === "playing") {
+      if (!beats.has("game")) { beats.add("game"); await shot("beat-game"); }
+      // The instructions run by themselves; once playing, Stop ends the game like a child giving up (the story goes on).
+      if (s.game === "playing") { await page.waitForTimeout(1500); await page.locator("[data-test=eating-stop]").click(); }
+      await page.waitForTimeout(300);
+      continue;
+    }
+    if (s.game === "results") { await shot("beat-results"); await page.locator("[data-test=eating-continue]").click(); continue; }
+    if (s.next) { await page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)").click(); continue; }
+    if (s.weather === "rain" && beats.has("complete")) { await page.waitForTimeout(800); await shot("beat-rain"); break; }
+    await page.waitForTimeout(100);
+  }
+  await writeFile(join(out, "report-picnic.json"), JSON.stringify({ renderer, errors, log }, null, 1));
+  console.log("picnic frames", frame, "beats", [...beats].length, "renderer", renderer, "errors", errors.length, "complete", beats.has("complete"));
 }
 
 /**
