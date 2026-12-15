@@ -335,3 +335,49 @@ test("a saved chassis survives reload and Change My Bus replaces it on one ordin
   await continueTown(page);
   expect(await state(page)).toMatchObject({ art: replacement.art, chassis: null, defaultPlatform: false });
 });
+
+test("the bus designer offers the shared shape tools and a bus built from shapes alone passes validation", async ({ page }) => {
+  await seed(page);
+  await continueTown(page);
+  await standAtStop(page);
+  await page.keyboard.press("Space");
+  await expect(canvas(page), ready("the bus drawing canvas is open").message).toBeVisible();
+  for (const kind of ["pen", "line", "rectangle", "roundedRectangle", "square", "triangle", "circle", "filled"]) {
+    await expect(page.locator(`.draw-veil:not(.hidden) [data-test=shape-${kind}]`)).toBeVisible();
+  }
+  await expect(page.locator(".draw-veil:not(.hidden) [data-test=draw-undo]")).toBeVisible();
+  const drag = async (x1: number, y1: number, x2: number, y2: number) => {
+    const box = (await canvas(page).boundingBox())!;
+    await page.mouse.move(box.x + box.width * x1, box.y + box.height * y1);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * x2, box.y + box.height * y2, { steps: 8 });
+    await page.mouse.up();
+  };
+  // Body: a filled rounded rectangle; windows: outline squares; a door: a rectangle.
+  await page.locator("[data-test=shape-roundedRectangle]").click();
+  await page.locator("[data-test=shape-filled]").click();
+  await drag(.06, .03, .94, .74);
+  await page.locator("[data-test=shape-filled]").click();
+  await page.locator(".draw-veil:not(.hidden) .crayon-btn[data-color=yellow]").click();
+  await page.locator("[data-test=shape-square]").click();
+  for (const x of [.3, .48, .66]) await drag(x, .12, x + .12, .3);
+  await page.locator("[data-test=shape-rectangle]").click();
+  await drag(.1, .2, .22, .7);
+  // A headlight and a stripe (the paper's wheels are supplied, as the guide says: drawn wheels are not part of the body).
+  await page.locator("[data-test=shape-circle]").click();
+  await drag(.07, .5, .1, .56);
+  await page.locator(".draw-veil:not(.hidden) .crayon-btn[data-color=red]").click();
+  await page.locator("[data-test=shape-line]").click();
+  await drag(.25, .55, .9, .55);
+  // One Undo per gesture: the stripe goes and is drawn again.
+  const before = (await drawing(page)).strokes.length;
+  await page.locator("[data-test=draw-undo]").click();
+  expect((await drawing(page)).strokes.length).toBeLessThan(before);
+  await drag(.25, .55, .9, .55);
+  await page.screenshot({ path: test.info().outputPath("bus-shapes.png") });
+  await page.locator("[data-test=draw-finish]").click();
+  await preview(page);
+  await page.locator("[data-test=bus-drive]").click();
+  await expect.poll(async () => (await state(page)).phase, ready("the shape-built bus drives in")).toBe("arriving");
+  expect((await savedBus(page)).art).not.toBeNull();
+});

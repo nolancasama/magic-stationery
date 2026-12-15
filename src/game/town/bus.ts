@@ -332,6 +332,9 @@ async function design(g: Game, saved: Art | null): Promise<BusDesign | null> {
       designStage = "body";
       const out = await g.drawFree(spot, {
         title: "Design your bus!", ja: "バスを デザインしよう！", say: "Design your bus!",
+        // 2026-12-15 stabilization §7: the shared shape toolkit (pen, line, rectangles, triangle, circle, filled or
+        // outline, eraser, fill, undo), as in the house and bridge designers. Validation is unchanged.
+        shapes: true, eraser: true,
         guide: drawBusGuide,
         initial,
         validate: (drawing) => {
