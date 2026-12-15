@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SOURCE_Z, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
-import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, riverCorridor, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
+import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, riverCorridor, RiverShape, savedBridgeSite, shapeOffsets, stationS, WIDTH_V2, type RiverPoint } from "./river.ts";
 import { clipRiverStroke, liveDabs, riverArt, undoRiverGesture } from "./landscape.ts";
-import { checkCrossing, crossingMap, initialCrossing } from "./deck.ts";
+import { checkCrossing, crossingMap, initialCrossing, riverCrossingProblem, snapCrossing } from "./deck.ts";
+import type { BridgeParams } from "./api.ts";
 import { NavMap } from "../../world/nav.ts";
 import { BOUNDS, BUS_SHELTER, rect } from "../layout.ts";
 import { HouseLot } from "../lots.ts";
@@ -211,6 +212,153 @@ describe("bridgeable fitted rivers", () => {
     expect(initial).not.toBeNull();
     expect(checkCrossing(shape, initial!, nav)).toBeNull();
     expect(shape.maxWidth).toBeCloseTo(WIDTH_V2.max);
+  });
+
+  it("maps and snaps to the final sample that Build will validate and save", () => {
+    const shape = new RiverShape({ v: 2, offsets: new Array(RIVER_STATIONS_V2).fill(0), widths: new Array(RIVER_STATIONS_V2).fill(2.7) });
+    const nav = navFor(shape), map = crossingMap(shape, nav);
+    const valid = map.filter((entry) => entry.ok);
+    expect(valid.length).toBeGreaterThan(0);
+    for (const entry of map) {
+      expect(shape.siteAt(entry.s, entry.angle).s).toBe(entry.s);
+      if (entry.ok) expect(checkCrossing(shape, entry.s, nav, entry.angle)).toBeNull();
+    }
+    // A pointer at the river's off-land source must choose the closest usable reach.
+    const source = shape.points[0].s;
+    expect(checkCrossing(shape, source, nav)).not.toBeNull();
+    const snapped = snapCrossing(shape, nav, map, source);
+    const nearest = valid.reduce((best, entry) => Math.abs(entry.s - source) < Math.abs(best.s - source) ? entry : best);
+    expect(snapped).not.toBeNull();
+    if (!snapped) throw new Error("usable crossing expected");
+    expect(snapped.s).toBe(nearest.s);
+    expect(checkCrossing(shape, snapped.s, nav, snapped.angle)).toBeNull();
+    const params: BridgeParams = { v: 3, s: snapped.s, angle: snapped.angle, arc: true, verified: false };
+    const site = savedBridgeSite(shape, params);
+    expect(site).toEqual(shape.siteAt(snapped.s, snapped.angle));
+    expect(site.s).toBe(params.s);
+    expect(savedBridgeSite(shape, { ...params, verified: true })).toEqual(site);
+    // A valid location remains available even when absent from the guide's candidate list.
+    const perpendicular = valid.find((entry) => !entry.angle);
+    expect(perpendicular).toBeDefined();
+    if (!perpendicular) throw new Error("perpendicular crossing expected");
+    expect(snapCrossing(shape, nav, [], perpendicular.s + 0.01)?.s).toBe(perpendicular.s);
+  });
+
+  it("refuses a river with no feasible crossing using a bilingual revision problem", () => {
+    const shape = new RiverShape({ v: 1, offsets: new Array(RIVER_OFFSETS).fill(0) });
+    const blocked = new NavMap(BOUNDS, [{ ...BOUNDS }]);
+    expect(crossingMap(shape, blocked).some((entry) => entry.ok)).toBe(false);
+    expect(snapCrossing(shape, blocked, [], shape.bridgeSite().s)).toBeNull();
+    const problem = riverCrossingProblem(shape, blocked);
+    expect(problem?.en).toBeTruthy();
+    expect(problem?.ja).toBeTruthy();
+    expect(riverCrossingProblem(shape, navFor(shape))).toBeNull();
+  });
+});
+
+describe("bridge arc coordinates and saved sites", () => {
+  const rivers = [
+    new RiverShape({ v: 1, offsets: new Array(RIVER_OFFSETS).fill(0) }),
+    new RiverShape({ v: 2, offsets: Array.from({ length: RIVER_STATIONS_V2 }, (_, k) => Math.sin(k * 0.31) * 1.3), widths: new Array(RIVER_STATIONS_V2).fill(2.4) })
+  ];
+
+  it("looks up actual sample arc lengths without advancing on every conversion", () => {
+    for (const shape of rivers) for (const point of shape.points) {
+      // The old s / 0.35 index assumption failed this identity because resampling overshoots its thresholds.
+      expect(shape.at(point.s)).toBe(point);
+      expect(shape.nearest(point.x, point.z)?.point).toBe(point);
+      const site = shape.siteAt(point.s);
+      expect(site.s).toBe(point.s);
+      expect(site.centre).toEqual({ x: point.x, z: point.z });
+      expect(shape.siteAt(site.s)).toEqual(site);
+    }
+  });
+
+  it("preserves legacy v2 and v3 placements exactly, including unverified repairs", () => {
+    for (const shape of rivers) {
+      const s = shape.points[Math.floor(shape.points.length * 0.45)].s;
+      const oldIndex = Math.round(Math.max(0, Math.min(shape.points.length - 1, s / 0.35)));
+      const oldPoint = shape.points[oldIndex];
+      const reach = oldPoint.width / 2 + BANK + 0.55;
+      const expected = {
+        s: oldPoint.s, centre: { x: oldPoint.x, z: oldPoint.z }, across: { x: oldPoint.nx, z: oldPoint.nz },
+        span: reach * 2, water: oldPoint.width,
+        community: { x: oldPoint.x + oldPoint.nx * reach, z: oldPoint.z + oldPoint.nz * reach },
+        farm: { x: oldPoint.x - oldPoint.nx * reach, z: oldPoint.z - oldPoint.nz * reach }
+      };
+      for (const params of [{ v: 2, s }, { v: 3, s, verified: false }, { v: 3, s, verified: true }] satisfies BridgeParams[]) {
+        const before = JSON.stringify(params);
+        expect(savedBridgeSite(shape, params)).toEqual(expected);
+        expect(savedBridgeSite(shape, params)).toEqual(expected);
+        expect(JSON.stringify(params)).toBe(before);
+      }
+      expect(savedBridgeSite(shape, null)).toEqual(savedBridgeSite(shape, { v: 1, rise: 0.2 }));
+    }
+  });
+
+  it("restores a new angled crossing from its unchanged arc coordinate", () => {
+    const shape = rivers[1], s = shape.bridgeSite().s;
+    const params: BridgeParams = { v: 3, s, arc: true, angle: Math.PI / 12, verified: false };
+    const before = JSON.stringify(params), site = shape.siteAt(s, params.angle);
+    expect(savedBridgeSite(shape, params)).toEqual(site);
+    expect(savedBridgeSite(shape, { ...params, verified: true })).toEqual(site);
+    expect(site.s).toBe(s);
+    expect(JSON.stringify(params)).toBe(before);
+  });
+});
+
+describe("crossings judge the straight deck over curved water", () => {
+  /** Dense mathematical fixtures isolate crossing geometry from the drawing fitter and nav routing. */
+  function curved(curvature: number, width: number = WIDTH_V2.min) {
+    const points: RiverPoint[] = [];
+    let s = 0;
+    for (let i = 0; i <= 320; i++) {
+      const t = -4 + i / 40, x = 2 + curvature * t * t, z = -12 + t;
+      if (i) s += Math.hypot(x - points[i - 1].x, z - points[i - 1].z);
+      const length = Math.hypot(2 * curvature * t, 1), tx = 2 * curvature * t / length, tz = 1 / length;
+      points.push({ x, z, s, tx, tz, nx: -tz, nz: tx, width });
+    }
+    return Object.assign(Object.create(RiverShape.prototype) as RiverShape, {
+      points, length: s, maxWidth: width,
+      nearest(x: number, z: number, reach = 6) {
+        let best: RiverPoint | null = null, distance = reach;
+        for (const point of points) {
+          const d = Math.hypot(x - point.x, z - point.z);
+          if (d < distance) { distance = d; best = point; }
+        }
+        return best ? { point: best, distance, d: (x - best.x) * best.nx + (z - best.z) * best.nz } : null;
+      }
+    });
+  }
+  const clear = new NavMap(BOUNDS, []);
+
+  it("allows a moderate bend whose deck and both landings are clear", () => {
+    const shape = curved(0.08), s = shape.points[160].s;
+    const before = shape.at(s - 1.6), after = shape.at(s + 1.6);
+    expect(before.tx * after.tx + before.tz * after.tz).toBeLessThan(0.9);
+    expect(checkCrossing(shape, s, clear)).toBeNull();
+  });
+
+  it("rejects a strongly bent reach and selects the nearest usable alternative", () => {
+    const shape = curved(0.8), preferred = shape.points[160].s;
+    expect(checkCrossing(shape, preferred, clear)).not.toBeNull();
+    const map = crossingMap(shape, clear), valid = map.filter((entry) => entry.ok);
+    expect(valid.length).toBeGreaterThan(0);
+    const selected = snapCrossing(shape, clear, map, preferred);
+    expect(selected).not.toBeNull();
+    if (!selected || !valid.length) throw new Error("alternative crossing expected");
+    const distance = Math.min(...valid.map((entry) => Math.abs(entry.s - preferred)));
+    expect(Math.abs(selected.s - preferred)).toBeCloseTo(distance);
+    expect(checkCrossing(shape, selected.s, clear, selected.angle)).toBeNull();
+  });
+
+  it("keeps narrow and wide straight reaches usable and rejects an obstacle inside the deck", () => {
+    for (const width of [WIDTH_V2.min, WIDTH_V2.max]) {
+      const shape = curved(0, width), s = shape.points[160].s;
+      expect(checkCrossing(shape, s, clear)).toBeNull();
+      const blocked = new NavMap(BOUNDS, [rect(2, -12, 0.4, 0.4)]);
+      expect(checkCrossing(shape, s, blocked)).not.toBeNull();
+    }
   });
 });
 

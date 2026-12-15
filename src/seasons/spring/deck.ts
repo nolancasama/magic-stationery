@@ -16,7 +16,8 @@ import type { SceneAssets } from "../scenery.ts";
 import type { Problem, XZ } from "./api.ts";
 import type { BridgeSite } from "./bridge.ts";
 import { bridgeRails, RAIL_HEIGHT, railPosts, type RailLine, type RailPoint } from "./rails.ts";
-import { WIDTH_V2, type RiverShape } from "./river.ts";
+import { BANK, WIDTH_V2, type RiverShape } from "./river.ts";
+import { PLANTS, decorTrunkClearance } from "./vegetation.ts";
 import type { BridgeSupport } from "./support.ts";
 
 export const DECK_PX = 64;
@@ -59,11 +60,41 @@ export function fromDeck(site: BridgeSite, px: number, py: number): XZ {
 const FARM_GATE: XZ = { x: FARM.minX - 0.8, z: FARM.maxZ - 0.5 };
 
 /** Null when the crossing at `s` is usable, otherwise why not (said to the child). */
-export function checkCrossing(shape: RiverShape, s: number, nav: NavMap, ignore?: "width" | "bend"): Problem | null {
-  const site = shape.siteAt(s);
-  if (ignore !== "width" && site.water > MAX_WATER) return { en: "The river is too wide here!", ja: "ここは かわが ひろすぎるよ！" };
-  const before = shape.at(s - 1.6), after = shape.at(s + 1.6);
-  if (ignore !== "bend" && before.tx * after.tx + before.tz * after.tz < 0.9) return { en: "The river bends too much here!", ja: "ここは かわが まがりすぎて いるよ！" };
+export function checkCrossing(shape: RiverShape, s: number, nav: NavMap, angle = 0): Problem | null {
+  const site = shape.siteAt(s, angle);
+  if (site.water > MAX_WATER) return { en: "The river is too wide here!", ja: "ここは かわが ひろすぎるよ！" };
+  const bend = { en: "Let's find firm ground for both ends!", ja: "はしの りょうはしが じょうぶな じめんに のる ばしょを さがそう！" };
+  // Check the actual straight drawing frame, including its overruns, across its whole width.
+  // Each longitudinal strip must cross one stretch of water and finish beyond both soft banks.
+  const length = deckLength(site), cols = Math.ceil(length / 0.15), rows = Math.ceil(DECK_WIDTH / 0.2);
+  for (let r = 0; r <= rows; r++) {
+    let waterRuns = 0, wet = false;
+    for (let c = 0; c <= cols; c++) {
+      const along = length * c / cols;
+      const p = fromDeck(site, along * DECK_PX, DECK_WIDTH * r / rows * DECK_PX);
+      const near = shape.nearest(p.x, p.z, shape.maxWidth / 2 + BANK + 1);
+      const water = !!near && near.distance < near.point.width / 2;
+      if (water && !wet) waterRuns++;
+      wet = water;
+      if (waterRuns > 1) return bend;
+      // The landing cross-sections (not only their centres) must be on stable ground.
+      if ((c === 0 || c === cols || Math.abs(along - DECK_OVERRUN) < 0.08 || Math.abs(along - length + DECK_OVERRUN) < 0.08)
+        && near && near.distance < near.point.width / 2 + BANK + 0.15) return bend;
+      if (p.x < LAND.minX + 1 || p.x > LAND.maxX - 1 || p.z < LAND.minZ + 1 || p.z > LAND.maxZ - 1) {
+        return { en: "Too close to the edge of town!", ja: "まちの はしに ちかすぎるよ！" };
+      }
+      if (LOTS_V2.some((lot) => Math.abs(p.x - lot.x) < lot.w / 2 + 1 && Math.abs(p.z - lot.z) < lot.d / 2 + 1)) {
+        return { en: "Too close to a house!", ja: "いえに ちかすぎるよ！" };
+      }
+      // Water is deliberately excluded here; furniture, trees, farm and bounds still block the deck.
+      if (nav.obstacles.some((o) => p.x > o.minX - 0.12 && p.x < o.maxX + 0.12 && p.z > o.minZ - 0.12 && p.z < o.maxZ + 0.12)
+        || nav.ovals.some((o) => ((p.x - o.x) / (o.rx + 0.12)) ** 2 + ((p.z - o.z) / (o.rz + 0.12)) ** 2 < 1)
+        || PLANTS.some((tree) => tree.kind !== "shrub" && Math.hypot(p.x - tree.x, p.z - tree.z) < decorTrunkClearance(tree) + 0.12)) {
+        return { en: "Something is in the way!", ja: "じゃまな ものが あるよ！" };
+      }
+    }
+    if (waterRuns !== 1) return bend;
+  }
   for (const end of [site.community, site.farm]) {
     if (end.x < LAND.minX + 1 || end.x > LAND.maxX - 1 || end.z < LAND.minZ + 1 || end.z > LAND.maxZ - 1) {
       return { en: "Too close to the edge of town!", ja: "まちの はしに ちかすぎるよ！" };
@@ -81,13 +112,16 @@ export function checkCrossing(shape: RiverShape, s: number, nav: NavMap, ignore?
   return null;
 }
 
-/** Every 0.5 m of river: valid crossings, for the guide while choosing. */
-export function crossingMap(shape: RiverShape, nav: NavMap): { s: number; ok: boolean }[] {
-  const out: { s: number; ok: boolean }[] = [];
-  for (let s = 0; s < shape.length; s += 0.5) {
-    const p = shape.at(s);
+export type Crossing = { s: number; ok: boolean; angle?: number };
+const CROSSING_ANGLES = [0, Math.PI / 24, -Math.PI / 24, Math.PI / 12, -Math.PI / 12];
+
+/** Every actual sample (~0.35 m), finer than the former half-metre search. */
+export function crossingMap(shape: RiverShape, nav: NavMap): Crossing[] {
+  const out: Crossing[] = [];
+  for (const p of shape.points) {
     if (p.x < LAND.minX || p.x > LAND.maxX || p.z < LAND.minZ || p.z > LAND.maxZ) continue;
-    out.push({ s, ok: !checkCrossing(shape, s, nav) });
+    const angle = CROSSING_ANGLES.find((angle) => !checkCrossing(shape, p.s, nav, angle));
+    out.push({ s: p.s, ok: angle !== undefined, ...(angle ? { angle } : {}) });
   }
   return out;
 }
@@ -101,19 +135,25 @@ export function initialCrossing(map: readonly { s: number; ok: boolean }[], pref
   return best;
 }
 
-/** Emergency only: preserve all other restrictions and relax just one geometric limit. */
-export function fallbackCrossing(shape: RiverShape, nav: NavMap, map: readonly { s: number }[]): number | null {
-  let best: number | null = null, violation = Infinity;
-  for (const { s } of map) {
-    const water = shape.siteAt(s).water;
-    const a = shape.at(s - 1.6), b = shape.at(s + 1.6);
-    const bend = a.tx * b.tx + a.tz * b.tz;
-    const rule = water > MAX_WATER ? "width" : bend < 0.9 ? "bend" : null;
-    if (!rule || checkCrossing(shape, s, nav, rule)) continue;
-    const excess = rule === "width" ? water - MAX_WATER : 0.9 - bend;
-    if (excess < violation) { best = s; violation = excess; }
+/** Preserve arbitrary valid choices; unsuitable points snap to the closest usable sample. */
+export function snapCrossing(shape: RiverShape, nav: NavMap, map: readonly Crossing[], preferredS: number): { s: number; angle: number } | null {
+  const s = shape.siteAt(preferredS).s;
+  const angle = CROSSING_ANGLES.find((angle) => !checkCrossing(shape, s, nav, angle));
+  if (angle !== undefined) return { s, angle };
+  const next = initialCrossing(map, s);
+  if (next === null) return null;
+  return { s: next, angle: map.find((entry) => entry.s === next && entry.ok)?.angle ?? 0 };
+}
+
+/** A river is accepted only if the same chooser/Build rules can find a real crossing. */
+export function riverCrossingProblem(shape: RiverShape, nav: NavMap): Problem | null {
+  // Search near the story location first, stopping as soon as one usable crossing is found.
+  const preferred = shape.bridgeSite().s;
+  const samples = [...shape.points].sort((a, b) => Math.abs(a.s - preferred) - Math.abs(b.s - preferred));
+  for (const p of samples) for (const angle of CROSSING_ANGLES) {
+    if (!checkCrossing(shape, p.s, nav, angle)) return null;
   }
-  return best;
+  return { en: "Your bridge needs a safe place to cross. Try painting a gentler bend!", ja: "あんぜんに はしを かけられる ばしょが ほしいな。かわの まがりかたを すこし ゆるく してみよう！" };
 }
 
 // ───────────── the drawing ─────────────

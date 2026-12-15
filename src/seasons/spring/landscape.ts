@@ -19,8 +19,9 @@ import { h } from "../../ui/dom.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { NavMap } from "../../world/nav.ts";
 import { BUS_STOP, FARM, FARMER_START, LAND, MAIN_ROAD, RIVER_SPINE } from "../layout.ts";
-import type { BridgeParams, RiverParams, XZ } from "./api.ts";
-import { checkCrossing, checkDeckArt, crossingMap, fallbackCrossing, initialCrossing, DECK_PX, DECK_WIDTH, DECK_Y, deckLength, deckTexture, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
+import type { BridgeParams, Problem, RiverParams, XZ } from "./api.ts";
+import type { BridgeSite } from "./bridge.ts";
+import { checkCrossing, checkDeckArt, crossingMap, snapCrossing, DECK_PX, DECK_WIDTH, DECK_Y, deckLength, deckTexture, fromDeck, toDeck, WALK_HALF } from "./deck.ts";
 import { fitRiverV2, riverCorridor, RiverShape, type Dab } from "./river.ts";
 
 export interface LandscapeHost {
@@ -334,7 +335,7 @@ export function riverArt(strokes: readonly PaintStroke[]): Art {
 }
 
 /** The river flow: paint on the land, preview the fitted river on the land, accept or redraw. */
-export function drawRiverOnLand(host: LandscapeHost): Promise<{ art: Art; params: RiverParams } | null> {
+export function drawRiverOnLand(host: LandscapeHost, crossingProblem: (shape: RiverShape) => Problem | null): Promise<{ art: Art; params: RiverParams } | null> {
   return new Promise((resolve) => {
     const mode = new LandscapeMode(host, "landscape-river");
     host.holdCamera(landView());
@@ -460,8 +461,11 @@ export function drawRiverOnLand(host: LandscapeHost): Promise<{ art: Art; params
         mode.showTip("Paint one long river from the hills to the side!", "やまから よこまで ながい かわを かこう！", true);
         return;
       }
+      const candidate = new RiverShape(fit.params);
+      const problem = crossingProblem(candidate);
+      if (problem) { mode.showTip(problem.en, problem.ja, true); return; }
       fittedParams = fit.params;
-      fitted = new RiverShape(fit.params);
+      fitted = candidate;
       mode.bar.replaceChildren(...checking);
       mode.setMode("check", "Your river", "きみの かわ");
       mode.showTip("This is your river. Make it?", "これが きみの かわだよ。つくる？");
@@ -550,29 +554,24 @@ function bridgeInk(strokes: readonly BridgeStroke[]): BridgeStroke[] {
 }
 
 /**
- * Choose a crossing (explore: tap or drag along the river, the child walks there, the nearest valid crossing
+ * Choose a crossing (explore: tap or drag along the river, the nearest valid crossing
  * glows; arrow keys step along), then draw the bridge from above over it (draw mode).
  */
 export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: NavMap, startS: number,
-  repair?: { art: Art; fall: XZ }): Promise<{ art: Art; params: BridgeParams } | null> {
+  repair?: { art: Art; fall: XZ; site: BridgeSite; params: BridgeParams }): Promise<{ art: Art; params: BridgeParams } | null> {
   return new Promise((resolve) => {
     const mode = new LandscapeMode(host, "landscape-bridge");
-    const map = crossingMap(shape, nav);
-    const preferred = { s: startS, ok: !checkCrossing(shape, startS, nav) };
-    const initial = initialCrossing([...map, preferred], startS);
-    const fallback = !repair && initial === null ? fallbackCrossing(shape, nav, map) : null;
-    if (fallback !== null) console.warn("bridge:fallback", fallback);
-    let s = repair ? startS : initial ?? fallback ?? startS;
+    const map = repair ? [] : crossingMap(shape, nav);
+    const initial = repair ? null : snapCrossing(shape, nav, map, startS);
+    let s = repair ? startS : initial?.s ?? startS;
+    let angle = initial?.angle ?? 0;
     let phase: "choose" | "draw" = "choose";
     let problem: { en: string; ja: string } | null = null;
 
     function crossingProblem(next: number) {
-      const issue = checkCrossing(shape, next, nav);
-      if (next !== fallback || !issue) return issue;
-      const rule = issue.en === "The river is too wide here!" ? "width" : issue.en === "The river bends too much here!" ? "bend" : null;
-      return rule ? checkCrossing(shape, next, nav, rule) : issue;
+      return repair ? null : checkCrossing(shape, next, nav, angle);
     }
-    const site = () => shape.siteAt(s);
+    const site = () => repair ? repair.site : shape.siteAt(s, angle);
     const mark = () => { mode.canvas.dataset.s = String(s); };
     mark();
 
@@ -584,21 +583,20 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       const { centre } = site();
       host.holdCamera(overView(centre.x, centre.z, 15), snap);
     }
-    function choose(next: number, walk: boolean) {
-      const c = shape.siteAt(next);
-      problem = crossingProblem(next);
-      if (problem) { buildB.disabled = !!crossingProblem(s); mode.showTip(problem.en, problem.ja, true); return; }
-      s = c.s;
+    function choose(next: number) {
+      const choice = snapCrossing(shape, nav, map, next);
+      if (!choice) { buildB.disabled = true; return; }
+      s = choice.s;
+      angle = choice.angle;
       mark();
       buildB.disabled = false;
       follow();
-      if (walk) void host.g.player.walkTo(c.community.x, c.community.z);
     }
     function showChoose() {
       phase = "choose";
       mode.bar.replaceChildren(cancelB, buildB);
       mode.setMode("explore", "Choose a place", "ばしょを えらぶ");
-      mode.showTip("Walk along the river. Where do you want the bridge?", "かわに そって あるこう。どこに はしを つくる？");
+      mode.showTip("Tap or slide along the river to choose your bridge!", "かわを タップしたり なぞったりして はしの ばしょを えらぼう！");
       follow();
     }
 
@@ -699,7 +697,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       if (phase === "choose") {
         // Valid stretches glow softly along the river; the chosen crossing is a bright band.
         let run: XZ[] = [];
-        const flush = () => { if (run.length > 1) mode.line(run, 0.5, "#fff6c9", 0.5); run = []; };
+        const flush = () => { if (run.length > 1) mode.line(run, 0.5, "#a5ed9a", 0.5); run = []; };
         for (const c of map) { if (c.ok) { const p = shape.at(c.s); run.push({ x: p.x, z: p.z }); } else flush(); }
         flush();
         const c = site();
@@ -774,7 +772,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         dragging = true;
         const g = mode.toGround(e.clientX, e.clientY);
         const near = g && shape.nearest(g.x, g.z, 6);
-        if (near) choose(near.point.s, true);
+        if (near) choose(near.point.s);
         return;
       }
       const p = deckPoint(e);
@@ -790,7 +788,7 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
         if (!dragging) return;
         const g = mode.toGround(e.clientX, e.clientY);
         const near = g && shape.nearest(g.x, g.z, 6);
-        if (near && Math.abs(near.point.s - s) > 0.4) choose(near.point.s, false);
+        if (near && Math.abs(near.point.s - s) > 0.15) choose(near.point.s);
         return;
       }
       const p = deckPoint(e);
@@ -803,7 +801,6 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     });
     const end = (e: PointerEvent) => {
       if (phase === "choose") {
-        if (dragging) void host.g.player.walkTo(site().community.x, site().community.z);
         dragging = false;
         return;
       }
@@ -817,10 +814,10 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
     const keys = (e: KeyboardEvent) => {
       if (phase !== "choose" || (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
       e.preventDefault();
-      const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -0.5 : 0.5;
-      let next = s + step;
-      while (next > 0 && next < shape.length && crossingProblem(next)) next += step;
-      if (next > 0 && next < shape.length) choose(next, true);
+      const direction = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+      const next = map.filter((entry) => entry.ok && (entry.s - s) * direction > 0.1)
+        .sort((a, b) => Math.abs(a.s - s) - Math.abs(b.s - s))[0];
+      if (next) choose(next.s);
       mark();
     };
     window.addEventListener("keydown", keys, true);
@@ -848,17 +845,22 @@ export function designBridgeOnLand(host: LandscapeHost, shape: RiverShape, nav: 
       showDraw();
     });
     const dropShape = () => { shapes.cancel(); shapePreview = []; };
-    backB.addEventListener("click", () => { dropShape(); shapeStrip.hidden = true; showChoose(); });
+    backB.addEventListener("click", () => { if (repair) return; dropShape(); shapeStrip.hidden = true; showChoose(); });
+    backB.hidden = !!repair;
     undoB.addEventListener("click", () => { dropShape(); const count = gestures.pop() ?? 0; if (count) strokes.splice(-count); markGestures(); dirty = true; });
     clearB.addEventListener("click", () => { dropShape(); strokes.length = 0; gestures.length = 0; markGestures(); dirty = true; });
     doneB.addEventListener("click", () => {
       const art = finalArt();
       const issue = checkDeckArt(art, site(), shape);
       if (issue) { mode.showTip(issue.en, issue.ja, true); return; }
-      finish({ art, params: { v: 3, s, verified: false } });
+      // Repair keeps the original saved coordinate and coordinate convention, including legacy v2.
+      const params: BridgeParams = repair && repair.params.v !== 1
+        ? { ...repair.params, v: 3, verified: false }
+        : { v: 3, s, verified: false, arc: true, ...(angle ? { angle } : {}) };
+      finish({ art, params });
     });
 
     mode.instruct("Make a bridge!", "はしを つくろう！");
-    if (repair) showDraw(); else { showChoose(); choose(s, false); }
+    if (repair) showDraw(); else { showChoose(); if (initial) choose(s); }
   });
 }

@@ -20,9 +20,9 @@ import { grovePlan, SakuraGrove } from "./grove.ts";
 import { FARM_PATHS, JUNCTION, type Path } from "./land.ts";
 import { planPaths } from "./pathNetwork.ts";
 import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y, type PicnicSetup } from "./picnic.ts";
-import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
+import { BANK, defaultRiverParams, RiverShape, savedBridgeSite, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
-import { BridgeDeck, DECK_Y } from "./deck.ts";
+import { BridgeDeck, DECK_Y, riverCrossingProblem } from "./deck.ts";
 import { createBridgeSupport, type BridgeSupport } from "./support.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
 import { riverFillKeys, riverFrontCurve, RiverView } from "./water.ts";
@@ -107,7 +107,15 @@ export class SpringScenery implements SpringWorld {
   get groveBuilt() { return !!this.grove; }
 
   // ───────────── river ─────────────
-  drawRiver() { return drawRiverOnLand(this.landscapeHost()); }
+  drawRiver() { return drawRiverOnLand(this.landscapeHost(), (shape) => riverCrossingProblem(shape, this.crossingNav(shape))); }
+
+  /** Test candidate water without carving the world or opening an existing bridge. */
+  private crossingNav(shape: RiverShape) {
+    const nav = this.host.nav();
+    return new NavMap(nav.bounds, nav.obstacles, nav.agentRadius, nav.ovals, {
+      capsules: [...shape.capsules(), ...this.host.lots.wallCapsules()]
+    });
+  }
 
   private landscapeHost(): LandscapeHost {
     return { g: this.g, holdCamera: (view, snap) => this.host.holdCamera(view, snap) };
@@ -208,7 +216,8 @@ export class SpringScenery implements SpringWorld {
     if (!this.shape) return null;
     const start = repair && this.bridgeParams && this.bridgeParams.v !== 1 ? this.bridgeParams.s : this.shape.bridgeSite().s;
     if (repair && this.bridge) this.bridge.group.visible = false;
-    try { return await designBridgeOnLand(this.landscapeHost(), this.shape, this.host.nav(), start, repair); }
+    const existing = repair && this.bridge && this.bridgeParams ? { ...repair, site: this.bridge.site, params: this.bridgeParams } : undefined;
+    try { return await designBridgeOnLand(this.landscapeHost(), this.shape, this.crossingNav(this.shape), start, existing); }
     finally { if (this.bridge) this.bridge.group.visible = true; }
   }
 
@@ -223,7 +232,7 @@ export class SpringScenery implements SpringWorld {
     let site: BridgeSite;
     if (params?.v === 2 || params?.v === 3) {
       // The child's crossing and their top-down drawing (2026-12-13).
-      site = shape.siteAt(params.s);
+      site = savedBridgeSite(shape, params);
       if (params.v === 3) this.support = createBridgeSupport(art, site, (x, z) => {
         const near = shape.nearest(x, z);
         return !!near && near.distance < near.point.width / 2;

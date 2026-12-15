@@ -27,7 +27,7 @@ export type RiverParams = { v: 1; offsets: number[] } | { v: 2; offsets: number[
  * v2 (2026-12-13): top-down drawing at the crossing the child chose: `s` is the arc length along the river centre.
  * v3: exact ink, same frame/site as v2, tested by the player before `verified` becomes true.
  */
-export type BridgeParams = { v: 1; rise: number } | { v: 2; s: number } | { v: 3; s: number; verified: boolean };
+export type BridgeParams = { v: 1; rise: number } | { v: 2; s: number } | { v: 3; s: number; verified: boolean; arc?: true; angle?: number };
 export interface Problem { en: string; ja: string }
 
 export interface SpringSpots {

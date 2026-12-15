@@ -305,7 +305,10 @@ export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
   }
   const bridge = object(geo.bridge);
   if ((bridge.v === 2 || bridge.v === 3) && typeof bridge.s === "number" && Number.isFinite(bridge.s) && bridge.s >= 0) {
-    out.bridge = bridge.v === 3 ? { v: 3, s: bridge.s, verified: bridge.verified === true } : { v: 2, s: bridge.s };
+    out.bridge = bridge.v === 3 ? { v: 3, s: bridge.s, verified: bridge.verified === true,
+      ...(bridge.arc === true ? { arc: true as const,
+        ...(typeof bridge.angle === "number" && Number.isFinite(bridge.angle) ? { angle: Math.max(-Math.PI / 12, Math.min(Math.PI / 12, bridge.angle)) } : {}) } : {})
+    } : { v: 2, s: bridge.s };
   } else if (bridge.v !== 2 && bridge.v !== 3 && typeof bridge.rise === "number" && Number.isFinite(bridge.rise)) {
     out.bridge = { v: 1, rise: Math.max(0, Math.min(0.45, bridge.rise)) };
   }
