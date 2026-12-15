@@ -2,7 +2,7 @@ import { CanvasTexture, CylinderGeometry, DoubleSide, Mesh, MeshLambertMaterial,
 import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
-import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
+import { picnicLayout, PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
 import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
@@ -471,6 +471,13 @@ export class SpringLife {
     person.hand.add(prop);
     const before = person.reachTarget;
     const start = person.hand.getWorldPosition(new Vector3());
+    const layout = picnicLayout(this.ctx.town.spring.spots().picnicBlanket);
+    // Each eater uses the nearby serving place, rather than stretching across the larger cloth. The prop
+    // and the character's ordinary arm reach retain their existing size.
+    const plate = layout.slots.reduce((nearest, slot) =>
+      Math.hypot(slot.x - start.x, slot.z - start.z)
+        < Math.hypot(nearest.x - start.x, nearest.z - start.z) ? slot : nearest);
+    const pickup = new Vector3(plate.x, PICNIC_BLANKET_TOP_Y + 0.2, plate.z);
     const target = new Vector3(), reach = start.clone();
     const handTurn = new Quaternion(), facing = new Quaternion();
     person.reachTarget = reach;
@@ -481,9 +488,13 @@ export class SpringLife {
       // Head geometry is centred 0.27 m above its pivot; the smile is 0.085 m below that.
       target.set(0.04, 0.185, 0.31);
       person.head.localToWorld(target);
-      const raised = t < 0.28 ? t / 0.28 : t < 0.72 ? 1 : (1 - t) / 0.28;
+      const raised = t < 0.18 ? 0 : t < 0.42 ? (t - 0.18) / 0.24 : t < 0.72 ? 1 : (1 - t) / 0.28;
       const smooth = raised * raised * (3 - 2 * raised);
-      reach.lerpVectors(start, target, smooth);
+      if (t < 0.18) {
+        const down = t / 0.18;
+        reach.lerpVectors(start, pickup, down * down * (3 - 2 * down));
+      } else if (t < 0.72) reach.lerpVectors(pickup, target, smooth);
+      else reach.lerpVectors(start, target, smooth);
       person.hand.getWorldQuaternion(handTurn);
       person.head.getWorldQuaternion(facing);
       prop.quaternion.copy(handTurn.invert().multiply(facing));

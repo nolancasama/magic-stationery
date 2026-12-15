@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FARM, LAND, LOTS_V2, RIVER_OFFSETS, RIVER_STATIONS_V2 } from "../layout.ts";
 import { BANK, RiverShape, shapeOffsets } from "./river.ts";
 import { CROSSING_CLEAR, grovePlan, groveTreeSpacing, inGroveLawn } from "./grove.ts";
-import { onBlanket, PICNIC_BASKET, PICNIC_BLANKET, PICNIC_SLOTS } from "./picnic.ts";
+import { blanketSegmentDistance, picnicRiverClearance, onBlanket, PICNIC_BASKET, PICNIC_BLANKET, PICNIC_SLOTS } from "./picnic.ts";
 
 // As in river.test.ts, exercise both corridor extremes and a rapidly alternating drawing. Include v2
 // widths because bank positions must follow the painted water, rather than a fixed world-x corridor.
@@ -25,6 +25,8 @@ describe("picnic sakura composition", () => {
         for (const b of plan.picnic.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(1.2);
       }
       const blanket = plan.blankets[0];
+      expect(picnicRiverClearance(shape, blanket)).toBeGreaterThanOrEqual(1.5);
+      for (const tree of plan.trees) expect(blanketSegmentDistance(blanket, tree)).toBeGreaterThan(0.4 * tree.scale);
       for (const [i, slot] of PICNIC_SLOTS.entries()) {
         const dish = onBlanket(blanket, slot);
         // Inside the cloth with a plate's margin.

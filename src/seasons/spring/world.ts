@@ -19,7 +19,7 @@ import { Farm, farmSeats } from "./farm.ts";
 import { grovePlan, SakuraGrove } from "./grove.ts";
 import { FARM_PATHS, JUNCTION, type Path } from "./land.ts";
 import { planPaths } from "./pathNetwork.ts";
-import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y, type PicnicSetup } from "./picnic.ts";
+import { onBlanket, Picnic, picnicLayout, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y, type PicnicSetup } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape, savedBridgeSite, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
 import { BridgeDeck, DECK_Y, riverCrossingProblem } from "./deck.ts";
@@ -547,15 +547,15 @@ export class SpringScenery implements SpringWorld {
   finaleViews(): FinaleViews {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
     const plan = this.grove?.plan ?? grovePlan(shape);
-    const blankets = plan.blankets.length ? plan.blankets : [{ x: -0.5, z: -16 }];
-    const centre = blankets.reduce((a, b) => ({ x: a.x + b.x / blankets.length, z: a.z + b.z / blankets.length }), { x: 0, z: 0 });
-    const near = shape.nearest(centre.x, centre.z, 12);
-    // From the centre toward the river (the open side of the clearing).
-    const out = near ? { x: -near.point.nx, z: -near.point.nz } : { x: 1, z: 0 };
-    const base = Math.atan2(out.x, out.z);
+    const layout = picnicLayout(plan.blankets[0] ?? { x: -0.5, z: -16, angle: 0 });
+    const centre = layout.blanket;
+    // The layout's river-facing, tree-free camera approach also drives the setup shots.
+    const anchor = layout.cameras.conversation;
+    const base = Math.atan2(anchor.x - centre.x, anchor.z - centre.z);
+    const radius = Math.hypot(anchor.x - centre.x, anchor.z - centre.z) + 1.8;
     const orbit = (t: number): View => {
-      const a = base + 0.55 - t * 1.0, r = 5.4 - Math.sin(t * Math.PI) * 0.5;
-      return { pos: v(centre.x + Math.sin(a) * r, 2.15 + t * 0.35, centre.z + Math.cos(a) * r), look: v(centre.x, 0.62, centre.z) };
+      const a = base + 0.4 - t * 0.8, r = radius - Math.sin(t * Math.PI) * 0.3;
+      return { pos: v(centre.x + Math.sin(a) * r, 4 + t * 0.35, centre.z + Math.cos(a) * r), look: v(centre.x, 0.62, centre.z) };
     };
     const final = FINALE_PANORAMA;
     const from = orbit(1);
@@ -736,7 +736,7 @@ export class SpringScenery implements SpringWorld {
       shelter: plan.shelter,
       groveTrees: plan.trees,
       // Play spots around the one blanket, clear of the cloth and the seated feet (§12).
-      picnicPlay: plan.blankets.flatMap((b) => ([[2.3, 0.9], [-2.3, 0.8], [2.0, -0.9]] as const).map((p) => onBlanket(b, p))),
+      picnicPlay: plan.blankets.flatMap((b) => ([[2.6, 1.8], [-2.6, 1.8], [0, 2.6]] as const).map((p) => onBlanket(b, p))),
       bridge: site ? { community: site.community, farm: site.farm } : null
     };
   }
@@ -784,26 +784,25 @@ export class SpringScenery implements SpringWorld {
     return null;
   }
 
-  private postcardView(shape: RiverShape, site: BridgeSite) {
-    // The river point ~6 m downstream of the bridge (the N-S leg), stood on its farm-side bank.
-    let best = shape.points[0];
-    for (const p of shape.points) if (Math.abs(p.z - (site.centre.z + 6)) < Math.abs(best.z - (site.centre.z + 6)) && p.x < 12) best = p;
-    const out = best.width / 2 + 1.3;
-    return { pos: v(best.x - best.nx * out, 2.5, best.z - best.nz * out), look: v(site.centre.x - 0.8, 1.15, site.centre.z - 3.5) };
+  private picnicView(blanket: { x: number; z: number; angle: number }, wide: boolean): View {
+    const layout = picnicLayout(blanket), centre = layout.blanket;
+    const anchor = wide ? layout.cameras.wide : layout.cameras.conversation;
+    const distance = Math.hypot(anchor.x - centre.x, anchor.z - centre.z);
+    // Standard views keep the town's verticals and world-z heading. The higher postcard includes the dry
+    // strip, actual river and blossom crowns; the conversation view retains all four seats and the full cloth.
+    return { pos: v(centre.x, wide ? 8.5 : 6.5, centre.z + distance + (wide ? 5 : 4)), look: v(centre.x, 0.65, centre.z) };
   }
 
   get views(): SpringViews {
     const shape = this.shape ?? new RiverShape(defaultRiverParams());
     const site = this.site() ?? shape.bridgeSite();
     const plan = this.grove?.plan ?? grovePlan(shape);
-    const lawn: XZ = plan.blankets[0] ?? { x: -0.5, z: -16 };
+    const lawn = plan.blankets[0] ?? { x: -0.5, z: -16, angle: 0 };
     return {
       river: { pos: v(-1, 24, 15), look: v(6, 0, -9) },
       bridge: { pos: v(site.centre.x - 1.2, 3.4, site.centre.z + 7.2), look: v(site.centre.x, 0.45, site.centre.z) },
-      grove: { pos: v(lawn.x - 6.5, 5.2, lawn.z + 8.5), look: v(lawn.x + 1.2, 1.1, lawn.z - 1.2) },
-      // From the farm bank downstream, back up the river: the child's bridge across the water, the sakura
-      // grove behind it on the far bank, petals riding the current toward the viewer, the valley beyond.
-      postcard: this.postcardView(shape, site),
+      grove: this.picnicView(lawn, false),
+      postcard: this.picnicView(lawn, true),
       farm: { pos: v((L.FARM.minX + L.FARM.maxX) / 2 - 1, 6.5, L.FARM.maxZ + 6.5), look: v((L.FARM.minX + L.FARM.maxX) / 2, 0.3, -12.5) },
       panorama: L.PANORAMA_VIEW
     };

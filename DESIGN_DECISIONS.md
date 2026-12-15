@@ -3115,3 +3115,29 @@ browser acceptance and judged the frames.
   "Wheels are ready! Don't draw wheels.・タイヤは もう あるよ", and ink inside a guide wheel below the body line turns
   the refusal into "The wheels are ready! Erase the wheels you drew." / 「タイヤは もう あるよ！ かいた タイヤを けしてね！」
   marked on that wheel, instead of the misleading door message. *Rejected:* silently ignoring the drawn wheels.
+
+## 2026-12-15 — Four Seasons spring: a spacious shared picnic
+
+- One 3.75 × 3.1875 m blanket replaces the 2.5 × 2.125 m version: both dimensions grow by 50%.
+  Its single texture contains exactly 6 × 6 pink and cream checks, with no repetition; the carried fold shares it.
+- Four inward-facing seats occupy the two side edges in pairs, leaving the water-facing edge empty. Hip and leg
+  footprints stay on the cloth, supported at `PICNIC_BLANKET_TOP_Y`. Dishes sit beside the feet, about 0.61 m from
+  their eater, and the basket occupies the open centre. Plates, food, basket and arm reach keep their existing sizes.
+- `placePicnic` chooses a bank-relative site from the actual saved `RiverShape`, trying nearby stations and farther
+  inland offsets before planting trees. Clearance measures the filled rotated rectangle against every river segment,
+  expanded by its widest endpoint and the full bank slope. This conservative envelope guarantees at least 1.5 m
+  between every part of the cloth and the bank top, including curved edges and variable widths. Lots, farm, road,
+  reserved footpaths, fixed scenery trunks and land boundaries exclude candidate sites.
+- `picnicLayout` transforms the blanket, seats, dish slots, basket, right-hand unfold edge and camera anchors together.
+  The grove reserves the resulting clearing and river-facing cinematic approach before placing its blossom framers.
+  Ren unfolds from the right edge with a nearby hand target following the actual cloth scale. Prop placement and
+  seating include walks; the wider setup and finale cameras frame the enlarged group. Standard picnic views keep
+  camera and target at the same world x to avoid yaw. Seated rain, sunshine and celebration retain the existing flow.
+- Save review: `SeasonsSave.geography` stores river/bridge/lake geometry; picnic progress stores stages, food artwork,
+  harvest count and the `picnicLaid` flag. Blanket centres, seats and prop coordinates are not persisted. Existing
+  saves rebuild the same shared layout through the normal grove/world load path; no migration is necessary.
+- Rejected: multiplying dishes, basket or reach by 1.5, putting a sitter on the water-facing edge, shrinking the cloth,
+  or reducing river clearance to retain old coordinates. A site must satisfy the full clearance before it is accepted.
+- Validation: unit coverage checks real texture cells/repetition, shared folded material, dimensions, seat/leg boxes,
+  pairwise spacing, unscaled dish reach and separation, straight/curved narrow/wide river envelopes and grove trunks.
+  Browser capture and final aesthetic judgment remain with the controller for this order.
