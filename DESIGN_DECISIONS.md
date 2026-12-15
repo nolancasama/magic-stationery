@@ -2917,6 +2917,10 @@ and does all browser acceptance.
   route from where they stand) on the normal stroll update, never per frame; the star waits meanwhile. Unseen
   placement stays the last resort, and the scene's own opening cut counts as unseen (the same frame as the cut,
   as `arriveForPicnic` already does). The player and camera stay free after the second house.
+
+  Browser evidence established a door-leaf blocker: the child holds a house door open, its solid leaf crosses a
+  resident's straight route, and navigation does not include that leaf. Resident door walks now check the leaf and
+  detour beyond its tip; repeated failed approaches wait for the door to close before retrying.
 - **§2 Picnic arrival cinematic — accepted, one continuity change.** The lawn is empty until the setup: blanket,
   dishes and basket are shown only once a new checkpoint `picnicLaid` is set (or the stage is past `picnic`).
   *Modified:* the plan has Haru carry the strawberries, but Haru handed the basket to the child at the farm ("Here
