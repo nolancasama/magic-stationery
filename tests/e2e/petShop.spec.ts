@@ -246,6 +246,6 @@ test("released pets step out, live and interact in town", async ({ page }) => {
   for (const kind of ["dogChasesCat", "catStalksBird", "snakeSurprisesResident", "residentPetsDog"]) {
     await expect.poll(() => page.evaluate((k) => (window.__ms as unknown as { postgame: PetsApi }).postgame.petsForce(k), kind),
       { timeout: 30_000, intervals: [1000] }).toBe(true);
-    await expect.poll(async () => (await town()).interactions.some((i) => i.kind === kind), { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await town()).interactions.some((i) => i.kind === kind), { timeout: 30_000, message: `${kind} plays` }).toBe(true);
   }
 });

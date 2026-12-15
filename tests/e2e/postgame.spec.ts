@@ -79,13 +79,15 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
   await startTown(page, true);
   await page.locator(mapButton).click();
   await expect(page.locator(journal), precondition("the post-festival map is open")).toBeVisible();
-  await expect(page.locator(markers)).toHaveCount(7);
+  // Six since 2026-12-15: the missing-cat spot was removed (the Pet Shop cat is the only cat).
+  await expect(page.locator(markers)).toHaveCount(6);
   await expect(page.locator("[data-test=secret-books]")).toHaveAttribute("data-state", "not-started");
   await expect(page.locator(hint)).toHaveCount(0);
   await page.locator(mapButton).click();
   const colours = await page.evaluate(() => (window.__ms as unknown as Api).game.town.spotLevels);
   expect(Object.keys(colours).sort()).toEqual(SPOT_IDS.slice().sort());
-  for (const id of SPOT_IDS) expect(colours[id], id).toBeCloseTo(0.1);
+  // The Pet Shop (catHouse spot) is restored with the festival itself since 2026-12-15; the rest wait for their activity.
+  for (const id of SPOT_IDS) expect(colours[id], id).toBeCloseTo(id === "catHouse" ? 1 : 0.1);
 
   await standInTown(page, BUS_STOP.x, 8);
   await expect(page.locator(townPrompt)).toBeHidden();

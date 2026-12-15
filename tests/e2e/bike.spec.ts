@@ -456,12 +456,12 @@ test("Hana's town ride gets past people standing on its way, parks, and leaving 
   expect(r).toMatchObject({ aside: 0, yielding: 0 });
   for (const p of await where(page, ["player", "penny"])) expect(p.free, `${p.id} on walkable ground`).toBe(true);
 
-  // A second ride: Mrs. Neko (no routine of her own, so she stays put) stands just out of the stall on
+  // A second ride: Penny (who stood still on the first ride) stands just out of the stall on
   // its way, and the town is left while she is moved.
-  await put(page, "neko", -2.6, 5.25);
+  await put(page, "penny", -2.6, 5.25);
   await page.evaluate(() => (window.__ms as unknown as { postgame: { bike: { rideSoon(): void } } }).postgame.bike.rideSoon());
   await expect.poll(async () => (await bike(page)).riding, { timeout: 30_000 }).toBe("town");
-  await expect.poll(async () => (await recovery(page)).log.slice(r.log.length).join("\n"), { timeout: 10_000 }).toContain("neko:");
+  await expect.poll(async () => (await recovery(page)).log.slice(r.log.length).join("\n"), { timeout: 10_000 }).toContain("penny:");
   await page.evaluate(() => (window.__ms as unknown as Api).game.enterRoom("books", true));
   expect((await bike(page)).riding).toBeNull();
   expect(await recovery(page)).toMatchObject({ aside: 0, yielding: 0 });
