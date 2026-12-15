@@ -13,6 +13,7 @@ import { HOUSE_STORY_IDS } from "./stories/ids.ts";
 import { HouseDesigner } from "./ui/houseDesigner.ts";
 import type { Character, Collide } from "../world/characters.ts";
 import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorOccupied, easedDoorAmount, stepDoor, type DoorCircle } from "./doorClearance.ts";
+import { buildVehicle, LOT_VEHICLES, placeVehicle, type VehiclePlacement } from "./vehicles.ts";
 
 export type ResidentPhase = "waiting" | "move-in" | "approaching" | "at-door" | "entering" | "inside" | "exiting" | "outside";
 
@@ -29,9 +30,18 @@ interface Home {
   residentDoor: boolean;
   glow: boolean;
   windowsOpen: boolean;
+  /** Eased 0..1 progress of the windows towards `windowsOpen` (2026-12-15 §5: they swing, never snap). */
+  windowOpen: number;
   passage: Character | null;
   blocked: boolean;
+  /** The resident's car or bicycle; shown once the house has finished rising. */
+  vehicle: (ReturnType<typeof buildVehicle> & { placement: VehiclePlacement; shown: number }) | null;
 }
+
+/** Seconds for the windows to swing fully open or shut. */
+const WINDOW_SECONDS = 1.4;
+/** How far a spring window opens (of WINDOW_SWING). */
+const WINDOW_OPEN = 0.68;
 
 export class HouseLot {
   readonly x: number;
@@ -185,9 +195,13 @@ export class HouseLots {
       const circle = this.localCircle(home, character, x, z);
       if (circleTouchesDoor(d, circle, this.doorAmount(home))) return true;
       if (home.passage && home.passage !== character && circleInDoorway(d, circle)) return true;
-      // Approachers wait beyond the sweep while opening; a person already there can retreat.
-      if (!doorAllowsPassage(d, this.doorAmount(home), character.radius) && circleInDoorSector(d, circle) &&
-        !circleInDoorSector(d, this.localCircle(home, character))) return true;
+      // The child, whose approach opens the door, waits beyond the sweep while it opens; a person already there can
+      // retreat. 2026-12-15 (second-house obstruction): only the child. A resident walking past a door left part
+      // open (the child near it) was refused the whole swing sector on a route that never changed, and stood stuck
+      // by the door. Residents cross a doorway only after beginPassage finds it open; the leaf itself (above)
+      // stays solid for everyone, and the door never sweeps through anyone (stepDoor).
+      if (character === this.g.player && !doorAllowsPassage(d, this.doorAmount(home), character.radius) &&
+        circleInDoorSector(d, circle) && !circleInDoorSector(d, this.localCircle(home, character))) return true;
     }
     return false;
   }
@@ -216,6 +230,8 @@ export class HouseLots {
       changed = true;
       lot.home?.model.group.removeFromParent();
       lot.home?.model.dispose();
+      lot.home?.vehicle?.group.removeFromParent();
+      lot.home?.vehicle?.dispose();
       const grow = !lot.home && !!provided;
       lot.home = null;
       lot.walls = [];
@@ -255,8 +271,23 @@ export class HouseLots {
       const obstacles: ReturnType<typeof rect>[] = [];
       // Where the resident lingers outside: beside the door, away from it, just in front of the wall.
       const idle = corner((model.navFront.x < 0 ? 1 : -1) * (w / 2 + 0.25), d / 2 + 0.35);
+      // The resident's vehicle beside the house, kept clear of the other houses and their vehicles (§5).
+      const spec = LOT_VEHICLES[lot.index];
+      let vehicle: Home["vehicle"] = null;
+      if (spec) {
+        const others = this.slots.filter((other) => other !== lot)
+          .flatMap((other) => [...other.walls, ...(other.home?.vehicle ? [other.home.vehicle.placement.capsule] : [])]);
+        const placement = placeVehicle(spec.kind, lot.index, w, d, others);
+        vehicle = { ...buildVehicle(spec.kind, spec.colour), placement, shown: grow ? 0 : 1 };
+        vehicle.group.position.set(placement.x, 0, placement.z);
+        vehicle.group.rotation.y = placement.heading;
+        vehicle.group.visible = !grow;
+        this.root.add(vehicle.group);
+        lot.walls.push(placement.capsule);
+      }
       lot.home = { design, model, front, inside, idle, obstacles, rise: grow ? 0 : 1,
-        door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false, passage: null, blocked: false };
+        door: 0, nearDoor: false, residentDoor: false, glow: false, windowsOpen: false, windowOpen: 0, passage: null, blocked: false,
+        vehicle };
       lot.sign.visible = false;
     }
     if (changed) this.refreshGarden();
@@ -307,9 +338,20 @@ export class HouseLots {
         home.glow = glow;
         home.model.setNight(glow);
       }
-      if (windowsOpen !== home.windowsOpen) {
-        home.windowsOpen = windowsOpen;
-        for (const window of home.model.windows) window.setOpen(windowsOpen ? 0.68 : 0);
+      home.windowsOpen = windowsOpen;
+      const goal = windowsOpen ? 1 : 0;
+      if (home.windowOpen !== goal) {
+        home.windowOpen = goal > home.windowOpen ? Math.min(1, home.windowOpen + dt / WINDOW_SECONDS)
+          : Math.max(0, home.windowOpen - dt / WINDOW_SECONDS);
+        const swing = WINDOW_OPEN * ease.inOut(home.windowOpen);
+        for (const window of home.model.windows) window.setOpen(swing);
+      }
+      // The vehicle arrives with the finished house: a short settle-in once the walls have risen.
+      const vehicle = home.vehicle;
+      if (vehicle && vehicle.shown < 1 && home.rise >= 1) {
+        vehicle.shown = Math.min(1, vehicle.shown + dt / 0.45);
+        vehicle.group.visible = true;
+        vehicle.group.scale.setScalar(0.6 + 0.4 * ease.out(vehicle.shown));
       }
     }
   }
@@ -322,11 +364,15 @@ export class HouseLots {
       resident: { phase, entries, exits },
       clearance: home ? { blocked: home.blocked, passage: home.passage?.root.name ?? null,
         requestOpen: home.nearDoor || home.residentDoor } : null,
-      navFront: home?.front.toArray() ?? null, navInside: home?.inside.toArray() ?? null
+      navFront: home?.front.toArray() ?? null, navInside: home?.inside.toArray() ?? null,
+      windowOpen: home?.windowOpen ?? 0,
+      vehicle: home?.vehicle ? { kind: home.vehicle.placement.kind, x: home.vehicle.placement.x, z: home.vehicle.placement.z,
+        side: home.vehicle.placement.side, visible: home.vehicle.group.visible, capsule: { ...home.vehicle.placement.capsule } } : null
     }));
   }
 
   dispose() {
+    for (const { home } of this.slots) home?.vehicle?.dispose();
     for (const [character, { previous, hook }] of this.collisionHooks) {
       if (character.obstacleCollide === hook) character.obstacleCollide = previous;
     }

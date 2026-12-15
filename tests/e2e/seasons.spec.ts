@@ -105,6 +105,12 @@ async function spokenQuestion(page: Page, question: string) {
   if (await spoken.count() && (await spoken.first().textContent())?.includes(question)) await nextLine(page, question);
 }
 async function answerQuestion(page: Page, question: string, response: string | ((text: string) => string)) {
+  // A prompt with no question (the child thanks Haru straight away, 2026-12-15 §10) shows only the model phrase.
+  if (!question) {
+    await expect(page.locator(".ask:not(.hidden) .q"), ready("the prompt has no question line").message).toBeHidden();
+    await answer(page, typeof response === "string" ? response : response(""));
+    return;
+  }
   await spokenQuestion(page, question);
   const line = page.locator(".ask:not(.hidden) .q > span:not(.mini)");
   await expect(line, ready(`the prompt asks “${question}”`).message).toContainText(question, { timeout: READY_TIMEOUT });
@@ -1182,8 +1188,13 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
   await checkRiverbankRequest();
 
   await clickSpringRequest(page, "sakura", "house-lot-1");
-  const sakuraLines = await finishSpringTurn(page, "strawberries", { choices: ["spring-sakura-reuse"] });
-  expect(sakuraLines).toContain("I want to see cherry blossoms.");
+  // 2026-12-15 §8: "What season is April?" — a wrong season only asks again, then the child says "It's spring."
+  const sakuraLines = await finishSpringTurn(page, "strawberries", {
+    choices: ["spring-season-summer", "spring-season-spring", "spring-sakura-reuse"],
+    answers: [{ question: "What season is April?", response: "It's spring." }]
+  });
+  expect(sakuraLines).toEqual(expect.arrayContaining(["It's April!", "That's right!", "I want to see cherry blossoms."]));
+  expect(sakuraLines).not.toContain("It's spring!");
   const grove = await persistedSeasons(page);
   expect(grove.creations["spring-sakura"]).toEqual(expansion.creations["hanami-sakura"]);
   expect(grove.creations["hanami-sakura"]).toEqual(expansion.creations["hanami-sakura"]);
@@ -1196,10 +1207,11 @@ test("two houses lead to a riverside picnic and both paths into summer", async (
         expect(text.trim()).toBe("How many strawberries?");
         return "Three, please.";
       } },
-      { question: "What do you say?", response: "Thank you!" }
+      { question: "", response: "Thank you!" }
     ]
   });
   expect(harvestLines).toContain("Here you are!");
+  expect(harvestLines).not.toContain("What do you say?");
   expect(harvestLines).toContain("You're welcome!");
   const harvest = await persistedSeasons(page);
   expect(harvest.creations["spring-strawberry"]).toBeTruthy();

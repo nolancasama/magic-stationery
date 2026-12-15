@@ -9,6 +9,7 @@ import { REN, type SpringLife } from "./life.ts";
 import { checkpoint } from "./progress.ts";
 import { BlendedTimeOfDay } from "../../gen/timeOfDay.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
+import { BENCH_SEAT_Y, benchFront } from "../../spring/grove.ts";
 import { reachableSpot, sit, walkTo } from "./world.ts";
 
 const child = `guest:${REN}` as const;
@@ -162,7 +163,11 @@ export function activitySpots(ctx: StoryContext, radius: number): ActivitySpot[]
   spots.harvest.forEach((spot) => add(spot, "farm"));
   add(spots.farmField, "field");
   spots.riverbank.forEach((spot) => add(spot, "river"));
-  spots.benches.forEach((spot) => add(spot, "bench"));
+  // A bench's seat spot is inside its own nav footprint (§15): check the ground in front of it instead.
+  spots.benches.forEach((spot) => {
+    const front = benchFront(spot);
+    if (!nav.collides(front.x, front.z, radius)) out.push({ x: spot.x, z: spot.z, look: spot.look, kind: "bench" });
+  });
   spots.picnic.forEach((spot) => add(spot, "picnic"));
   spots.picnicPlay.forEach((spot) => add(spot, "play"));
   spots.arrivals.forEach((spot) => add(spot, "stop"));
@@ -206,7 +211,7 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
     return { person, farmer, homes, indoors: !!lot?.home, next: 0.15 + index * 0.17, at: null as ActivitySpot | null,
       slide: { x: 0, z: 0 } };
   });
-  const free = (x: number, z: number, self: typeof actors[number]) => !nav.collides(x, z, self.person.radius)
+  const free = (x: number, z: number, self: typeof actors[number], seat = false) => (seat || !nav.collides(x, z, self.person.radius))
     && actors.every((other) => other === self || !other.person.root.visible
       || Math.hypot(other.person.position.x - x, other.person.position.z - z) > 1.0);
 
@@ -249,7 +254,9 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
       // A little variety around open spots, never into anything solid.
       const jitter = seated || spot.kind === "bridge" ? 0 : 0.35;
       const x = spot.x + (random() - 0.5) * 2 * jitter, z = spot.z + (random() - 0.5) * 2 * jitter;
-      const at = free(x, z, actor) ? { x, z } : free(spot.x, spot.z, actor) ? spot : null;
+      // A bench seat lies inside the bench's own footprint; activitySpots checked the ground in front of it.
+      const bench = spot.kind === "bench";
+      const at = free(x, z, actor, bench) ? { x, z } : free(spot.x, spot.z, actor, bench) ? spot : null;
       if (!at) {
         total -= chosen.weight;
         choices.splice(choices.indexOf(chosen), 1);
@@ -260,7 +267,7 @@ function lapseActors(ctx: StoryContext, life: SpringLife, random = Math.random) 
       const poses = POSES[spot.kind];
       const pose = poses[Math.floor(random() * poses.length)];
       if (spot.kind === "picnic") person.sitAt(at.x, at.z, spot.look.x, spot.look.z, PICNIC_BLANKET_TOP_Y, "ground");
-      else if (spot.kind === "bench") sit(person, spot, 0.42);
+      else if (spot.kind === "bench") sit(person, spot, BENCH_SEAT_Y);
       else {
         person.place(at.x, at.z, Math.atan2(spot.look.x - at.x, spot.look.z - at.z));
         if (pose === "walk") {
@@ -378,9 +385,10 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
           await cameraPath(camera, views.orbit, 7);
         } finally { stop(); }
         await wait(0.65);
+        // 2026-12-15 §13: everyone stays seated on the blanket through the shower: no umbrellas, no stand-up,
+        // no walk back; ordinary rain and their reactions carry the beat.
         ctx.setWeather("rain");
         for (const person of life.picnicPeople) person.emote("surprised", 0.8);
-        life.cover(true);
         await wait(0.8);
         for (const person of life.picnicPeople) person.emote("sad", 2);
         await ctx.say(child, "Oh no!", "あっ！");
@@ -396,9 +404,9 @@ export async function springFinale(ctx: StoryContext, life: SpringLife, ui = pre
         ctx.town.weather.setFinaleSun(FINALE_SUN, 12);
         ctx.setWeather("sun");
         checkpoint(ctx, { sunshine: true });
-        life.cover(false);
-        await life.walk(life.people, world.spots().picnic);
-        life.sitForPicnic();
+        // Seated people are only re-seated if something moved them (a reload, or a stray walk).
+        life.keepPicnicSeats();
+        for (const person of life.picnicPeople) person.emote("laugh", 1.2);
         ren.emote("cheer");
         await ctx.say(child, "Thank you!", "ありがとう！");
       }

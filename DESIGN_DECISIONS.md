@@ -2655,6 +2655,11 @@ User plan (9 sections), accepted with one change; Claude placed the lots from re
 
 ## 2026-12-14 — Plan review: post-game Pet Shop
 
+> **Partly superseded 2026-12-15** ("Plan review: Pet Shop visibility and spring refinements"): the shop stands
+> from the start of the game in place of the bakery and Mrs. Neko's house (never swapped), grey until the cat
+> quest restores it; the cat quest uses the shop's roof. The "opens in full colour" and "both old buildings
+> are hidden once it is open" bullets below no longer apply.
+
 Accepted with these changes and additions:
 
 - **Slice B implementation (2026-12-15):** the current brief supersedes the earlier release/redraw bullets below: save `released` at the indoor doorway (or on leaving mid-walk), then queue `pendingExits`; released enclosures stay empty/open and tapping them explains that the pet is in town. Redraw is offered only before release.
@@ -2712,3 +2717,61 @@ Accepted with these changes and additions:
   anchors and reachable outside approaches. The room has its own hemisphere and sun light like the
   Bookstore (review change: borrowing the town's lights by re-parenting them was rejected as fragile;
   only the shown scene renders, so the cost is the same).
+
+## 2026-12-15 — Plan review: Pet Shop visibility and spring refinements
+
+User plan (17 sections), implemented directly by Claude at the user's request (no router). Accepted with these
+changes, additions and rejections:
+
+- **§1 Pet Shop visible from the start; visibility separated from access.** The `PET_SHOP` building replaces the
+  bakery and Mrs. Neko's house from the first town visit and is never swapped: grey (the old `catHouse` restore
+  uniform) until the cat quest restores it. The roof cat quest is played on the shop's roof. `petShopOpen` (the
+  festival AND the cat restored) is now access only. When the cat comes home Neko says "Come to my Pet Shop!",
+  walks into the shop door (bounded 6 s) and leaves the street; the shop opens at once, without a revisit. The
+  town label stays hidden until it opens; a click on the locked shop gives `lockedWhy` ("After the sports
+  festival" before the postgame, otherwise the cat hint). One nav map for every save (the bakery rect is gone).
+  Rejected: keeping two separate buildings until the unlock (the swap was the reported visual jump).
+- **§2 River creation.** The source moves to the valley floor (`RIVER_SOURCE_Z = -47`): the ground no longer cuts a
+  trench into the northern hill, the channel ends at a cluster of head boulders and is filled from a head pool,
+  so there is never an empty bed. The fill front follows a monotone keyed curve (`riverFrontCurve`): fast through
+  the hidden head, slowing as it passes the two watchers, with a turbulent shader (rush-scaled speed, churn,
+  streaks, bend froth, jagged foamy front) and a 90-point spray. The story cuts to the admire shot while the
+  front is still 7 m short of them and they cheer when it arrives (1 m), then a 3 s settle. Rushing-water sound:
+  one shared `waterRush` (noise through roar/hiss filters on the SFX bus), loudness from the front's distance,
+  faded out at the end, with a hard 40 s lifetime so it can never loop forever. Rejected: hiding the source
+  behind a mesh (a covered trench still reads as a cut hill).
+- **§3 Bridge railings.** Rails follow the outermost ink of each side of the drawing (offset breaks over 0.3 m
+  start a new run), 0.7 m high, posts every 0.5 m and two beams in the ink colour, in the deck's one mesh; ends
+  stay open (0.15 m). A rail is only built where the deck is at least 0.6 m wide and has walkable support 0.6 m
+  inward, so tightropes, outline-only drawings and ladder gaps keep their existing mechanics (fall through the
+  gaps). Collision uses the same lines (`railBlocks`), the route search keeps 0.22 m clear of them, and no
+  invisible surface is added anywhere else.
+- **§4 Bus arrival.** The child is never moved for the shot (a safety step only if standing in the sweep or the
+  doorway); residents route around the child; they walk off towards the bridge for `SET_OFF_SECONDS` (2.6 s)
+  while the camera turns to follow, then the cut. Addition: the riverside cut now swings round (then lifts) to
+  clear the sakura crowns when a built crossing lines the bank with trees (a crown filled the frame).
+- **§5 Houses.** Windows hinge at the top. On completion: Emi's coral car and Ren's blue bicycle (after their
+  shirts) park beside the side wall, clear of door and approach, one draw call each; a "Completed! / かんせい！"
+  banner.
+- **§6 Second-house door obstruction.** Root cause: the part-open door's swing sector blocked residents passing
+  by, so a resident leaving or entering could be pinned against the leaf. The swing sector now blocks only the
+  child; the leaf itself still blocks everyone, and the bounded recovery is kept. No camera cut to the river
+  after the second house.
+- **§7 "Change my house"** only when the resident is at their own house (within the home zone of the door or the
+  lot, or inside). Away from home a click greets, or plays the spring chat.
+- **§8 Emi's season quiz:** four season choices; spring is right, others say "Try again!".
+- **§9 Spring chat:** after the cherry blossoms, Emi and Ren each have three small exchanges (Ren's change after
+  the picnic and with rain). Optional, never asks the child to speak; any active request wins.
+- **§10** The strawberry "Thank you." prompt comes straight after the handover.
+- **§11** Food is passed hand to hand, then eaten from the hand (`handOverAndEat`).
+- **§12** One picnic blanket, 25 % larger (2.5 × 2.125 m) between the two old places; four seats, the basket on
+  the cloth.
+- **§13** Picnic rain: everyone stays seated; no umbrellas.
+- **§14** The sun pulse is one smooth sine (≈3.2 s) with a slight squash-and-stretch; size ±6 %, brightness, halo,
+  rays and light on the same wave. Rejected: the earlier quick swell (read as flicker).
+- **§15** The grove has real benches (one merged mesh, `BENCH_SEAT_Y` 0.42, nav capsules); residents sit on them
+  instead of on air.
+- **§16** Saves are unchanged in shape (`petShopOpen` keeps its meaning for access); no new lights; new meshes are
+  merged (rails in the deck mesh, benches one mesh, vehicles one each).
+- **Acceptance:** GPU (GTX 1080) evidence via `spring-shots` presets landscape/crossing/finale/complete and
+  `petshop-shots` (which now shoots the grey shop mid-game), judged from frames; Tier 1 e2e.

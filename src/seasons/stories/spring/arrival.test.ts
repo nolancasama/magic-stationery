@@ -32,13 +32,14 @@ function fixture(data: Record<string, unknown> = {}, gate?: Promise<void>) {
     radius: 0.3, position: new Vector3(), stop: vi.fn(), faceTo: vi.fn(), emote: vi.fn() }));
   const door = { x: 10, y: 1, z: 10 }, heading = 0.6;
   const unload = vi.fn(async (_people: unknown, _seats: unknown, director: {
-    approaching: (door: { x: number; y: number; z: number }, heading: number) => void;
+    approaching?: (door: { x: number; y: number; z: number }, heading: number) => void;
     stopped: (door: { x: number; y: number; z: number }, heading: number) => void;
     unloaded: () => Promise<void>;
   }) => {
     expect(locked).toBe(1);
     await gate;
-    director.approaching(door, heading);
+    // 2026-12-15: the arrival no longer moves the child as the bus approaches (the hook is optional, unused).
+    expect(director.approaching).toBeUndefined();
     events.push("stopped");
     director.stopped(door, heading);
     residents.forEach((person) => { person.root.visible = true; });

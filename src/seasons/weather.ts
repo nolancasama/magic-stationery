@@ -549,17 +549,19 @@ export class TownWeather {
   }
 
   /**
-   * The living sun (2026-12-13 fs8): a gentle breath, plus a warm pulse every 3–6 s (quick swell, slow fade) that
-   * swells the halo and rays and lifts the sunlight a little. No flashing, no post-processing; the drawing keeps
-   * its shape (at most about 5 % larger).
+   * The living sun (2026-12-13 fs8; smooth since 2026-12-15 §14): the child's sun expands and contracts on one slow
+   * sine with a gentle squash-and-stretch, and its brightness, halo, rays and the sunlight follow the same wave. No
+   * flashing, no post-processing; the drawing keeps its shape (±6 % size, ±3.5 % stretch).
    */
   private pulse() {
-    // Pulses at a slowly varying spacing: the clock is warped, so the gaps run from about 3.4 s to 5.6 s.
-    const warped = this.pulseClock / 4.5 + 0.12 * Math.sin(this.pulseClock * 0.21);
-    const local = (warped % 1) * 4.5;
-    const swell = local < 0.7 ? THREE.MathUtils.smoothstep(local, 0, 0.7) : Math.exp(-(local - 0.7) / 1.1);
-    const breath = Math.sin(this.elapsed * 1.1 + 0.18 * Math.sin(this.elapsed * 0.27));
-    return { swell, breath };
+    // 2026-12-15 §14: one smooth sinusoidal breath (about 3.2 s) instead of quick swells. `swell` (0..1) is the
+    // same wave, so size, halo, rays and warmth rise and fall together; `stretch` is a quarter-period behind, so the
+    // drawing widens a little as it shrinks in height and back (a living, squashy sun) without ever flickering.
+    const phase = this.pulseClock * (Math.PI * 2 / 3.2);
+    const breath = Math.sin(phase);
+    const swell = 0.5 + 0.5 * breath;
+    const stretch = Math.sin(phase - Math.PI / 2);
+    return { swell, breath, stretch };
   }
 
   private updateSun(dt = 0) {
@@ -581,23 +583,25 @@ export class TownWeather {
       this.sunAt.lerp(this.lapseFrom.set(target.x, target.y, target.z), 1 - Math.exp(-2.2 * dt));
     } else this.sunAt.set(target.x, target.y, target.z);
     this.sunPlaced = true;
-    const { swell, breath } = this.pulse();
+    const { swell, breath, stretch } = this.pulse();
     this.sunPulse = swell;
     let shown = false;
     if (card?.sun) {
       const sprite = card.clouds[0].sprite;
       const width = this.finaleSun?.width ?? card.sun.width;
       const height = width * card.sun.height / card.sun.width;
-      const scale = 1 + breath * 0.018 + swell * 0.045;
-      card.material.opacity *= above;
-      sprite.visible = card.material.opacity > 0.005;
+      // Expand and contract by ±6 %, with a ±3.5 % squash-and-stretch on top: the drawing keeps its shape.
+      const scale = 1 + breath * 0.06;
+      sprite.visible = (card.material.opacity *= above) > 0.005;
       sprite.position.copy(this.sunAt);
-      sprite.scale.set(width * scale, height * scale, 1);
+      sprite.scale.set(width * scale * (1 + stretch * 0.035), height * scale * (1 - stretch * 0.035), 1);
+      // Brighter as it swells (the card material is the sun's own), dimmer as it contracts.
+      sprite.material.color.setScalar(0.94 + swell * 0.06);
       const halo = card.sun.halo;
       halo.position.copy(this.sunAt);
-      const glow = 1.65 + breath * 0.04 + swell * 0.32;
+      const glow = 1.6 + swell * 0.32;
       halo.scale.set(width * glow, height * glow, 1);
-      halo.material.opacity = card.material.opacity * (0.2 + breath * 0.04 + swell * 0.2);
+      halo.material.opacity = card.material.opacity * (0.18 + swell * 0.2);
       halo.visible = sprite.visible;
       if (!this.sunRays) {
         const map = raysTexture();

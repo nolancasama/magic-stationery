@@ -2,42 +2,23 @@
 import type { Art } from "../../draw/art.ts";
 import type { XZ } from "./api.ts";
 import type { BridgeSite } from "./bridge.ts";
+import { bridgeRails, capsuleEdge, type BridgeRails } from "./rails.ts";
 
 export const STEP_REACH = 0.2;
 /** Four drawing pixels at the deck's 64 pixels per metre. */
 export const SUPPORT_CELL = 1 / 16;
+/** Walkers' route and navigation keep this far inside the railings (narrow drawings keep their middle). */
+export const RAIL_CLEAR = 0.22;
 // These are the deck frame, not the art's bounding box: drawing strokes never change the world scale.
 const PX = 64, WIDTH = 3.4, OVERRUN = 0.8;
-
-/** Exact interval where a round capsule intersects one horizontal texture edge. */
-function capsuleEdge(fixed: number, limit: number, ax: number, ay: number, bx: number, by: number, radius: number): [number, number] | null {
-  let low = Infinity, high = -Infinity;
-  const include = (a: number, b: number) => {
-    a = Math.max(0, a); b = Math.min(limit, b);
-    if (a <= b) { low = Math.min(low, a); high = Math.max(high, b); }
-  };
-  for (const [x, y] of [[ax, ay], [bx, by]]) {
-    const square = radius * radius - (fixed - y) ** 2;
-    if (square >= 0) { const reach = Math.sqrt(square); include(x - reach, x + reach); }
-  }
-  const length = Math.hypot(bx - ax, by - ay);
-  if (length) {
-    const tx = (bx - ax) / length, ty = (by - ay) / length;
-    let lo = 0, hi = limit;
-    const constrain = (k: number, offset: number, min: number, max: number) => {
-      if (Math.abs(k) < 1e-12) { if (offset < min || offset > max) hi = -Infinity; }
-      else { const a = (min - offset) / k, b = (max - offset) / k; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); }
-    };
-    constrain(tx, -tx * ax + ty * (fixed - ay), 0, length);
-    constrain(-ty, tx * (fixed - ay) + ty * ax, -radius, radius);
-    include(lo, hi);
-  }
-  return low <= high ? [low, high] : null;
-}
 
 export interface BridgeSupport {
   contains(x: number, z: number): boolean;
   supportedAt(x: number, z: number): boolean;
+  /** The drawn railings (2026-12-15). */
+  readonly rails: BridgeRails;
+  /** True when a body of `radius` at this world point would overlap a railing. */
+  railBlocks(x: number, z: number, radius: number): boolean;
   /** Supported cells connected to the verified crossing, including its full drawn width. */
   reachableAt(x: number, z: number): boolean;
   /** Community to farm; null if ink and banks do not connect. Computed once, not during movement. */
@@ -130,6 +111,14 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
     }
   }
 
+  // Railings follow the finished support grid: they need a walkway deep enough behind them.
+  const rails = bridgeRails(art, site.span, site.water, (along, side) => {
+    const p = world(along + OVERRUN, side + WIDTH / 2);
+    return supportedAt(p.x, p.z);
+  });
+  const railBlocks = (x: number, z: number, radius: number) =>
+    rails.blocks(alongAt(x, z) - OVERRUN, sideAt(x, z) - WIDTH / 2, radius, SUPPORT_CELL);
+
   // Eight neighbours, without cutting across an unsupported diagonal corner.
   const start = indexAt(site.community.x, site.community.z), goal = indexAt(site.farm.x, site.farm.z);
   const parents = new Int32Array(grid.length).fill(-1), queue = new Int32Array(grid.length);
@@ -144,6 +133,9 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
         const next = i + dr * cols + dc;
         if (parents[next] >= 0 || !grid[next]) continue;
         if (dr && dc && (!grid[i + dc] || !grid[i + dr * cols])) continue;
+        // Walkers keep inside the railings; the railings never make a sideways shortcut either.
+        const p = world(cellAlong(c + dc), cellSide(r + dr));
+        if (railBlocks(p.x, p.z, RAIL_CLEAR)) continue;
         parents[next] = i; queue[tail++] = next;
       }
     }
@@ -159,7 +151,8 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
       const count = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / (SUPPORT_CELL / 4)));
       for (let i = 0; i <= count; i++) {
         const t = i / count;
-        if (!supportedAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+        const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        if (!supportedAt(x, z) || railBlocks(x, z, RAIL_CLEAR)) return false;
       }
       return true;
     };
@@ -172,7 +165,7 @@ export function createBridgeSupport(art: Art, site: BridgeSite, isWater: (x: num
     }
   }
   return {
-    contains, supportedAt,
+    contains, supportedAt, rails, railBlocks,
     reachableAt: (x, z) => {
       const i = indexAt(x, z);
       return waypoints !== null && i >= 0 && parents[i] >= 0;

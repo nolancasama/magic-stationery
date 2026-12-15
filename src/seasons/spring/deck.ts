@@ -15,6 +15,7 @@ import { BUS_STOP, FARM, LAND, LOTS_V2 } from "../layout.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { Problem, XZ } from "./api.ts";
 import type { BridgeSite } from "./bridge.ts";
+import { bridgeRails, RAIL_HEIGHT, railPosts, type RailLine, type RailPoint } from "./rails.ts";
 import type { RiverShape } from "./river.ts";
 import type { BridgeSupport } from "./support.ts";
 
@@ -30,6 +31,7 @@ const CURB_HEIGHT = 0.07;
 const CURB_WIDTH = 0.09;
 const CURB_RUN = 0.4;
 const ARCH_STEP = 0.15;
+const RAIL_POST = 0.08;
 /** Widest water a flat deck may cross. */
 export const MAX_WATER = 3.5;
 
@@ -194,7 +196,7 @@ export function deckArch(along: number, span: number, rise: number) {
  * Kept separate from support: neither thickness nor a curb can support a footstep. Pure raster input
  * also lets unit tests check the actual triangles without a browser/canvas implementation.
  */
-export function deckEdgeGeometry(image: Pick<ImageData, "width" | "height" | "data">, span: number, legacy = false) {
+export function deckEdgeGeometry(image: Pick<ImageData, "width" | "height" | "data">, span: number, legacy = false, rails: readonly RailLine[] = []) {
   const { width: cols, height: rows, data } = image;
   const length = span + DECK_OVERRUN * 2, rise = deckArchRise(span);
   const dx = length / cols, dz = DECK_WIDTH / rows;
@@ -281,11 +283,62 @@ export function deckEdgeGeometry(image: Pick<ImageData, "width" | "height" | "da
     quad([[c, r, CURB_HEIGHT], [end, r, CURB_HEIGHT], [end, r + 1, CURB_HEIGHT], [c, r + 1, CURB_HEIGHT]], rgb, 1);
     c = end;
   }
+  const curbEnd = positions.length / 9;
+  // Railings (2026-12-15): posts and two rails on the outermost ink of each side, in that ink's colour,
+  // following the arch. Same mesh, so still one extra draw call. Faces are shaded by direction (unlit material).
+  const flip = legacy ? 1 : -1;
+  const at = (along: number, side: number, lift: number): THREE.Vector3 =>
+    new THREE.Vector3(along, DECK_Y + deckArch(along, span, rise) + lift, flip * side);
+  const face = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, colour: THREE.Color, shade: number) => {
+    for (const p of [a, b, c, a, c, d]) {
+      positions.push(p.x, p.y, p.z);
+      vertexColours.push(colour.r * shade, colour.g * shade, colour.b * shade);
+    }
+  };
+  const tint = (css: string) => {
+    const key = new THREE.Color(css).getHex();
+    let colour = colourCache.get(key);
+    if (!colour) { colour = new THREE.Color(key); colourCache.set(key, colour); }
+    return colour;
+  };
+  /** A beam between two centre points, `w` wide across and `h` tall, without end caps (posts cover them). */
+  const beam = (a: THREE.Vector3, b: THREE.Vector3, w: number, h: number, colour: THREE.Color) => {
+    const dir = b.clone().sub(a); dir.y = 0;
+    if (dir.lengthSq() < 1e-8) return;
+    const across = new THREE.Vector3(-dir.z, 0, dir.x).normalize().multiplyScalar(w / 2);
+    const up = new THREE.Vector3(0, h / 2, 0);
+    const corner = (p: THREE.Vector3, s: number, u: number) => p.clone().addScaledVector(across, s).addScaledVector(up, u);
+    face(corner(a, -1, 1), corner(b, -1, 1), corner(b, 1, 1), corner(a, 1, 1), colour, 1);
+    face(corner(a, 1, 1), corner(b, 1, 1), corner(b, 1, -1), corner(a, 1, -1), colour, 0.82);
+    face(corner(a, -1, -1), corner(b, -1, -1), corner(b, -1, 1), corner(a, -1, 1), colour, 0.82);
+    face(corner(a, -1, -1), corner(a, 1, -1), corner(b, 1, -1), corner(b, -1, -1), colour, 0.6);
+  };
+  const post = (p: RailPoint, side: number) => {
+    const colour = tint(p.colour), half = RAIL_POST / 2;
+    // Stand on the ink edge: the post's outer face is at the drawn edge.
+    const centre = p.offset - side * half;
+    const y0 = DECK_Y + deckArch(p.along, span, rise) - 0.03, y1 = y0 + 0.03 + RAIL_HEIGHT + 0.04;
+    const c = (da: number, ds: number, y: number) => new THREE.Vector3(p.along + da, y, flip * (centre + ds));
+    face(c(-half, -half, y1), c(half, -half, y1), c(half, half, y1), c(-half, half, y1), colour, 1);
+    face(c(-half, -half, y0), c(half, -half, y0), c(half, -half, y1), c(-half, -half, y1), colour, 0.75);
+    face(c(half, half, y0), c(-half, half, y0), c(-half, half, y1), c(half, half, y1), colour, 0.75);
+    face(c(-half, half, y0), c(-half, -half, y0), c(-half, -half, y1), c(-half, half, y1), colour, 0.9);
+    face(c(half, -half, y0), c(half, half, y0), c(half, half, y1), c(half, -half, y1), colour, 0.9);
+  };
+  for (const line of rails) {
+    const inset = (p: RailPoint) => p.offset - line.side * RAIL_POST / 2;
+    for (let k = 1; k < line.points.length; k++) {
+      const a = line.points[k - 1], b = line.points[k], colour = tint(a.colour);
+      beam(at(a.along, inset(a), RAIL_HEIGHT), at(b.along, inset(b), RAIL_HEIGHT), 0.07, 0.06, colour);
+      beam(at(a.along, inset(a), RAIL_HEIGHT * 0.5), at(b.along, inset(b), RAIL_HEIGHT * 0.5), 0.05, 0.045, colour);
+    }
+    for (const p of railPosts(line)) post(p, line.side);
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(vertexColours, 3));
   // Basic material needs no lighting normals; all faces are double-sided, and snow stays on the top mesh.
-  return { geometry, wallTriangles, curbTriangles: positions.length / 9 - wallTriangles };
+  return { geometry, wallTriangles, curbTriangles: curbEnd - wallTriangles, railTriangles: positions.length / 9 - curbEnd };
 }
 
 /** Top-down bridge, with exact ink/support for v3 and the original filled deck/strip for v2; both arch gently. */
@@ -333,7 +386,8 @@ export class BridgeDeck {
     mesh.name = "seasons-bridge-deck";
     this.slab.add(mesh);
     // All sides and curbs share one unlit vertex-colour mesh / one additional draw call, built once.
-    const edge = deckEdgeGeometry(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), site.span, !support);
+    const rails = (support?.rails ?? bridgeRails(art, site.span, site.water)).lines;
+    const edge = deckEdgeGeometry(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height), site.span, !support, rails);
     const sidePaint = assets.own(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     revealAlong(sidePaint);
     const sides = new THREE.Mesh(assets.own(edge.geometry), sidePaint);

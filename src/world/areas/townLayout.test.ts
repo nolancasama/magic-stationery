@@ -361,7 +361,7 @@ describe("postgame Pet Shop town layout", () => {
   const p = L.PET_SHOP;
   const footprint = box(p.at.x, p.at.z, p.w, p.d);
   const roof = box(p.at.x, p.at.z, p.w + 2 * p.roof.overhang, p.d + 2 * p.roof.overhang);
-  const open = L.townNav(true, true);
+  const open = L.townNav(true);
 
   it("uses the reserved place and covers both replaced buildings beneath its roof", () => {
     expect(L.PLACES.pets).toBe(p);
@@ -389,16 +389,15 @@ describe("postgame Pet Shop town layout", () => {
     expect(p.door.z - footprint.maxZ).toBeLessThan(1);
   });
 
-  it("swaps collision footprints while leaving the frontage and all street stations reachable", () => {
+  it("stands from the start, leaving the frontage and all street stations reachable", () => {
     const [hx, hz] = L.SPOT_GEOMETRY.catHouse;
-    for (const map of [nav, open]) {
-      expect(map.collides(L.BAKERY.x, L.BAKERY.z, 0.1)).toBe(true);
-      expect(map.collides(hx, hz, 0.1)).toBe(true);
-    }
-    // The only newly blocked floor is the narrow gap between the two former buildings.
-    expect(nav.collides(-16.8, p.at.z, 0.05)).toBe(false);
+    // 2026-12-15: one footprint from the start (the shop is built before it opens); no house, no bakery.
+    expect(open.collides(L.BAKERY.x, L.BAKERY.z, 0.1)).toBe(true);
+    expect(open.collides(hx, hz, 0.1)).toBe(true);
     expect(open.collides(-16.8, p.at.z, 0.05)).toBe(true);
-    expect(L.obstacles(true, true).rects).toContainEqual({
+    expect(L.obstacles(true).rects).not.toContainEqual({ minX: L.BAKERY.x - L.BAKERY.w / 2 - 0.1, maxX: L.BAKERY.x + L.BAKERY.w / 2 + 0.1,
+      minZ: L.BAKERY.z - L.BAKERY.d / 2 - 0.1, maxZ: L.BAKERY.z + L.BAKERY.d / 2 + 0.1 });
+    expect(L.obstacles(true).rects).toContainEqual({
       minX: footprint.minX - 0.1, maxX: footprint.maxX + 0.1,
       minZ: footprint.minZ - 0.1, maxZ: footprint.maxZ + 0.1
     });
@@ -413,7 +412,7 @@ describe("postgame Pet Shop town layout", () => {
       expect(end, `${target.x},${target.z} approach`).toBeDefined();
       expect(Math.hypot(end![0] - target.x, end![1] - target.z)).toBeLessThan(0.15);
     }
-    expect(L.townNav(false, true).collides(L.BIKES[0][0], L.BIKES[0][1], 0.01)).toBe(false);
+    expect(L.townNav(false).collides(L.BIKES[0][0], L.BIKES[0][1], 0.01)).toBe(false);
   });
 });
 

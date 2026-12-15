@@ -94,10 +94,10 @@ export function carveGround(geometry: THREE.BufferGeometry, carve: (x: number, z
     const x = position.getX(i), z = position.getZ(i);
     if (x < FINE.minX || z < FINE.minZ || z > FINE.maxZ) continue;
     const channel = carve(x, z);
-    // Outside the town the channel must cut through the hill elevation as well as the level ground. The
-    // northernmost reach closes gently beneath the existing z=-64 hill: its actual ribbon end at -70 is
-    // buried, while the open valley reserve (z=-47..-29) keeps its river and has no added scenery.
-    const sourceOpen = smoothstep(z, -69, -59);
+    // Outside the town the channel must cut through any hill elevation as well as the level ground. 2026-12-15:
+    // the channel now ends on the valley floor at the river's source, short of the northern hill, so no trench is
+    // cut into the distant hill and no empty bed runs past the water; the ribbon beyond it stays buried.
+    const sourceOpen = smoothstep(z, L.RIVER_SOURCE_Z - 3, L.RIVER_SOURCE_Z + 2);
     const source = 1 - smoothstep(z, L.LAND.minZ - 4, L.LAND.minZ);
     const cut = channel < 0 ? (-channel + position.getY(i) * source * smoothstep(-channel, 0, 0.2)) * sourceOpen : 0;
     depth.setX(i, cut);

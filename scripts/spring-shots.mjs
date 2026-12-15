@@ -158,6 +158,8 @@ try {
   await ready((arrival) => window.__ms?.state().seasons?.stage === "town" && (arrival || window.__ms.state().seasons.activity === null), preset === "arrival")
     .catch(async (error) => { console.log("state", JSON.stringify(await page.evaluate(() => { const s = window.__ms?.state().seasons; return { stage: s?.stage, activity: s?.activity, stories: s?.stories }; }))); throw error; });
   await page.waitForTimeout(800);
+  // The debug panel is only a harness here: out of the frames, and it must not swallow drawing clicks.
+  await page.addStyleTag({ content: `.dbg { display: none !important; }` });
   if (preset === "minigame") { await playMinigame(page, renderer); process.exitCode = 0; }
   else if (preset === "landscape") await playLandscape(page, renderer, errors);
   else if (preset === "finale") await playFinale(page, renderer, errors);
@@ -411,27 +413,61 @@ async function playLandscape(page, renderer, errors) {
     return { v: result.params.v, widths: [Math.min(...result.params.widths), Math.max(...result.params.widths)], strokes: result.art.strokes.length, shots: !!shots };
   });
   console.log("river", JSON.stringify(river));
+  // 2026-12-15: carve 1.4 s, then the rushing fill (8.6 s) slows past the two; the story cuts to the admire shot
+  // when the front is 7 m short of them, so the water is seen still arriving, then it settles (3 s).
   const started = Date.now();
-  for (const at of [0.8, 1.8, 2.5, 3.1, 3.7, 4.5]) {
+  const front = () => page.evaluate(() => {
+    const w = window.__ms.game.seasons.town.spring;
+    return { front: w.riverFront, at: w.riverShots()?.at ?? null };
+  });
+  for (const at of [0.8, 1.8, 2.6, 3.4, 4.2]) {
     await page.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - started)));
+    const f = await front();
+    if (f.front !== null && f.at !== null && f.front >= f.at - 7) break;
     await shot(`4-rush-${at}s`);
   }
-  await page.evaluate(() => window.__building);
-  await page.evaluate(() => {
-    const { game } = window.__ms, shots = game.seasons.town.spring.riverShots();
-    if (!shots) return;
+  for (let k = 0; k < 60; k++) {
+    const f = await front();
+    if (f.front === null || f.at === null || f.front >= f.at - 7) break;
+    await page.waitForTimeout(100);
+  }
+  const cut = await page.evaluate(() => {
+    const { game } = window.__ms, w = game.seasons.town.spring, shots = w.riverShots();
+    if (!shots) return null;
     const haru = game.seasons.stories.resident("spring-farmer"), player = game.player;
     for (const [who, spot] of [[haru, shots.haru], [player, shots.player]]) {
       who.stop(); who.root.visible = true; who.place(spot.x, spot.z); who.faceTo(spot.look.x, spot.look.z);
     }
-    haru.emote("cheer", 3); player.emote("jump", 3);
     game.seasons.debugView(shots.admire.pos.toArray(), shots.admire.look.toArray()); game.focus(shots.admire, true);
+    return { front: w.riverFront, at: shots.at };
   });
-  await page.waitForTimeout(500);
-  await shot("4-admire");
+  console.log("admire cut", JSON.stringify(cut), "after", ((Date.now() - started) / 1000).toFixed(1), "s");
+  const cutAt = Date.now();
+  let cheered = false;
+  for (const at of [0.3, 1.0, 1.7, 2.4, 3.2, 4.2, 5.4]) {
+    await page.waitForTimeout(Math.max(0, at * 1000 - (Date.now() - cutAt)));
+    const f = await front();
+    if (!cheered && (f.front === null || f.front >= f.at - 1)) {
+      cheered = true;
+      await page.evaluate(() => {
+        const { game } = window.__ms;
+        game.seasons.stories.resident("spring-farmer").emote("cheer", 3); game.player.emote("jump", 3);
+      });
+    }
+    await shot(`4-admire-${at}s`);
+  }
+  await page.evaluate(() => window.__building);
+  await page.waitForTimeout(300);
+  await shot("4-admire-settled");
   await page.evaluate(() => { const v = window.__ms.game.seasons.town.spring.views.river; window.__ms.game.seasons.debugView(v.pos.toArray(), v.look.toArray()); });
   await page.waitForTimeout(300); await settle(); await page.waitForTimeout(300);
   await shot("4-river-built");
+  // The source (2026-12-15): the channel ends at boulders on the valley floor, no trench up the northern hill.
+  for (const [name, pos, look] of [["4-source", [4, 4.5, -24], [4, 0.5, -52]], ["4-source-far", [2, 9, -6], [4, 1, -58]]]) {
+    await page.evaluate(({ pos, look }) => window.__ms.game.seasons.debugView(pos, look), { pos, look });
+    await page.waitForTimeout(300); await settle(); await page.waitForTimeout(300);
+    await shot(name);
+  }
   await page.evaluate(() => window.__ms.game.seasons.debugView(null));
   // The bridge: choose a crossing further north than the default, then draw over it.
   await page.evaluate(() => { window.__bridgeResult = window.__ms.game.seasons.town.spring.designBridge(); });
@@ -680,7 +716,9 @@ async function playCrossing(page, renderer, errors) {
   const firstHouses = log.findIndex((e) => e.stage === "houses");
   const checks = {
     oneBus: after.unloads === 1,
-    linesOnce: JSON.stringify(lines) === JSON.stringify(["It's beautiful!", "I like this river.", "I want to live here!"]),
+    // Haru's "You did it!" (the verified crossing, before the bus) comes first when the sampling catches it.
+    linesOnce: JSON.stringify(lines.filter((line) => line !== "You did it!")) === JSON.stringify(["It's beautiful!", "I like this river.", "I want to live here!"])
+      && lines.filter((line) => line === "You did it!").length <= 1 && (lines[0] === "You did it!" || !lines.includes("You did it!")),
     housesAfterLines: firstHouses > lastLine,
     lockedThroughout: log.every((e) => e.stage !== "arrivals" || e.camera === "cinematic")
   };

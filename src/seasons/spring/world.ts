@@ -16,15 +16,15 @@ import type { Character } from "../../world/characters.ts";
 import type { BridgeParams, FinaleViews, PicnicItem, RiverParams, RiverShots, Seat, SpringSpots, SpringViews, SpringWorld, XZ } from "./api.ts";
 import { BridgeView, type BridgeSite } from "./bridge.ts";
 import { Farm, farmSeats } from "./farm.ts";
-import { grovePlan, SakuraGrove } from "./grove.ts";
+import { benchCapsule, grovePlan, SakuraGrove } from "./grove.ts";
 import { JUNCTION, PATHS, type Path } from "./land.ts";
-import { Picnic } from "./picnic.ts";
+import { onBlanket, Picnic, PICNIC_BASKET, PICNIC_BLANKET_TOP_Y } from "./picnic.ts";
 import { BANK, defaultRiverParams, RiverShape, WATER_Y } from "./river.ts";
 import { StrawberryBasket } from "./basket.ts";
 import { BridgeDeck, DECK_Y } from "./deck.ts";
 import { createBridgeSupport, type BridgeSupport } from "./support.ts";
 import { designBridgeOnLand, drawRiverOnLand, type LandscapeHost } from "./landscape.ts";
-import { RiverView } from "./water.ts";
+import { riverFrontCurve, RiverView } from "./water.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 /** The spring finale's last frame (2026-12-13; tuned from rendered frames). */
@@ -120,17 +120,58 @@ export class SpringScenery implements SpringWorld {
     if (walk.length > 1) this.addPath({ points: walk, width: 0.7 });
     this.host.rebuildNav();
     if (!animate_) { this.host.carve.value = 1; return; }
-    const start = shape.points.find((p) => p.z > -40)?.s ?? 0;
-    this.river.fill.value = start;
-    this.river.reveal(0);
+    const view = this.river;
+    const start = view.head;
+    view.fill.value = start;
+    view.reveal(0);
     this.host.carve.value = 0;
-    await animate(1.4, (k) => { this.host.carve.value = k * k * (3 - 2 * k); });
-    const end = shape.points.find((p) => p.x > L.LAND.maxX + 8)?.s ?? shape.length;
-    // 3.4 s (2026-12-14): long enough to see the front come down the trench towards the cinematic camera.
-    await animate(3.4, (k) => { this.river!.fill.value = start + (end - start + 4) * k; });
-    this.river.fill.value = 1e4;
-    await animate(0.7, (k) => this.river?.reveal(k));
+    // 2026-12-15: the rush is heard (one sound, louder as the front nears the camera), seen (churn, froth and
+    // spray) and slows where Haru and the child watch, so the admire shot catches it still arriving; then it settles.
+    const sound = audio.waterRush(40);
+    const camera = this.g.engine.camera;
+    const loudness = (s: number) => {
+      const p = shape.at(s);
+      const d = Math.hypot(p.x - camera.position.x, WATER_Y - camera.position.y, p.z - camera.position.z);
+      return THREE.MathUtils.clamp(1 - (d - 3) / 28, 0, 1);
+    };
+    try {
+      await animate(1.4, (k) => {
+        this.host.carve.value = k * k * (3 - 2 * k);
+        sound.level(0.05 + 0.1 * k);
+      });
+      const end = (shape.points.find((p) => p.x > L.LAND.maxX + 8)?.s ?? shape.length) + 4;
+      const land = shape.points.find((p) => p.z > L.LAND.minZ)?.s ?? start + 20;
+      const at = this.riverShots()?.at ?? shape.points.find((p) => p.z > -12)?.s ?? (land + end) / 2;
+      const keys: [number, number][] = [[0, start], [1.6, land], [3.2, at - 7], [6.4, at + 5], [8.6, end]];
+      for (let i = 1; i < keys.length; i++) keys[i][1] = Math.max(keys[i][1], keys[i - 1][1] + 0.5);
+      const front = riverFrontCurve(keys);
+      this.filling = true;
+      view.rush.value = 1;
+      await animate(8.6, (k, dt) => {
+        const s = front(k * 8.6);
+        view.fill.value = s;
+        view.spray(dt, s, 1);
+        sound.level(0.18 + 0.82 * Math.max(loudness(s), 0.5));
+      });
+      view.fill.value = 1e4;
+      this.filling = false;
+      await animate(3, (k, dt) => {
+        const settle = 1 - k * k * (3 - 2 * k);
+        view.rush.value = settle;
+        view.spray(dt, end, 0);
+        view.reveal(Math.min(1, k * 3 / 0.7));
+        sound.level(0.1 + 0.6 * settle);
+      });
+    } finally {
+      this.filling = false;
+      view.rush.value = 0;
+      view.spray(1, 0, 0);
+      sound.stop(1.6);
+    }
   }
+
+  private filling = false;
+  get riverFront(): number | null { return this.filling && this.river ? this.river.fill.value : null; }
 
   private clearRiver() {
     this.river?.group.removeFromParent();
@@ -223,7 +264,9 @@ export class SpringScenery implements SpringWorld {
       ...this.navExtras(), openingAt: (x, z) => this.support!.contains(x, z)
     });
     const collide = player.collide, router = player.router;
-    player.collide = (x, z, r) => testNav.collides(x, z, r);
+    // The railings are the only sideways barrier on the deck; its ends and any drawn gap stay open.
+    const support = this.support;
+    player.collide = (x, z, r) => testNav.collides(x, z, r) || support.railBlocks(x, z, r);
     player.router = (ax, az, bx, bz) => this.crossingRoute(testNav, ax, az, bx, bz, true) ?? testNav.route(ax, az, bx, bz);
     // A far-bank tap also means "try crossing" when it lands on Haru or his request star.
     // Capture it before the general conversation approach can offer an unreachable-bank fallback.
@@ -424,6 +467,8 @@ export class SpringScenery implements SpringWorld {
       this.picnic = new Picnic(this.grove.plan.blankets, this.host.assets);
       this.host.root.add(this.picnic.root);
       this.picnic.set(this.picnicItems);
+      // The grove's benches are solid (§15).
+      this.host.rebuildNav();
     }
     this.groveArt = art;
     this.grove.setArt(art, this.season);
@@ -452,8 +497,10 @@ export class SpringScenery implements SpringWorld {
     if (holder === "picnic") {
       const plan = this.grove?.plan ?? grovePlan(this.shape ?? new RiverShape(defaultRiverParams()));
       const b = plan.blankets[0] ?? { x: -0.5, z: -16, angle: 0 };
-      basket.group.position.set(b.x + 0.35, 0.02, b.z + 0.25);
-      basket.group.rotation.set(0, 0, 0);
+      // In the blanket's corner beside the player's place, standing on the cloth (§12).
+      const at = onBlanket(b, PICNIC_BASKET);
+      basket.group.position.set(at.x, PICNIC_BLANKET_TOP_Y, at.z);
+      basket.group.rotation.set(0, b.angle, 0);
       basket.group.scale.setScalar(1.1);
       this.host.root.add(basket.group);
     } else {
@@ -550,7 +597,8 @@ export class SpringScenery implements SpringWorld {
         openings.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.12 });
       }
     }
-    return { capsules: [...capsules, ...this.host.lots.wallCapsules()], openings,
+    const benches = this.grove?.plan.benches.map(benchCapsule) ?? [];
+    return { capsules: [...capsules, ...benches, ...this.host.lots.wallCapsules()], openings,
       ...(verified ? {
         // Open all supported ink connected to the crossing; holes and isolated ink remain closed.
         openingAt: (x: number, z: number) => this.support!.reachableAt(x, z),
@@ -584,7 +632,9 @@ export class SpringScenery implements SpringWorld {
       picnic: plan.picnic,
       shelter: plan.shelter,
       benches: plan.benches,
-      picnicPlay: plan.blankets.map((b) => ({ x: b.x + 2.2, z: b.z + 1.4 })),
+      groveTrees: plan.trees,
+      // Play spots around the one blanket, clear of the cloth and the seated feet (§12).
+      picnicPlay: plan.blankets.flatMap((b) => ([[2.3, 0.9], [-2.3, 0.8], [2.0, -0.9]] as const).map((p) => onBlanket(b, p))),
       bridge: site ? { community: site.community, farm: site.farm } : null
     };
   }
@@ -610,6 +660,7 @@ export class SpringScenery implements SpringWorld {
       const across = (p: XZ) => ({ x: p.x - q.nx * 6, z: p.z - q.nz * 6 });
       return {
         rush,
+        at: q.s,
         admire: {
           // Far enough back for both whole figures (judged from frames, 2026-12-14); Haru's shoulder nearest.
           pos: v(base.x + q.nx * 4.1 - q.tx * 1.5, 2.3, base.z + q.nz * 4.1 - q.tz * 1.5),

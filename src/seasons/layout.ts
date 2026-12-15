@@ -122,6 +122,11 @@ export const RIVER_SPINE: readonly (readonly [number, number])[] = [
   [4, -70], [4.1, -34], [4.4, -24], [5, -17], [5.5, -11], [6, -6.2], [7.6, -2.6], [11, -0.9], [16, -0.5],
   [22, -0.8], [30, -0.5], [70, -0.6]
 ];
+/**
+ * Where the river springs from the valley floor, at the foot of the northern hill (2026-12-15). The channel is
+ * carved only south of this (no trench into the hill); boulders hide the head and the water starts here.
+ */
+export const RIVER_SOURCE_Z = -47;
 export const RIVER_OFFSETS = 48;
 /** Stations of a v2 (landscape-drawn) river: twice as many, so more of the drawing survives (2026-12-13). */
 export const RIVER_STATIONS_V2 = 96;

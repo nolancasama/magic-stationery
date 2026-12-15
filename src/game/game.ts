@@ -42,7 +42,7 @@ import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { PetShopArea } from "../world/areas/petShop.ts";
 import { PetShopActivity } from "./petShopActivity.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
-import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
+import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, PET_SHOP, SHRINE, type P2 } from "../world/areas/townLayout.ts";
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
 import { awayCount, chooseOuting, OWNER_LIFE, shouldReturn, type OwnerState, type Outing } from "./town/ownerLife.ts";
 import { sparkleSpots, TownSparkles } from "./town/sparkles.ts";
@@ -1152,7 +1152,7 @@ export class Game {
       }
       if (!isOpen(id, this.save)) {
         audio.click();
-        const why = lockedWhy(id);
+        const why = lockedWhy(id, this.save);
         this.hud.say(why.en + "!", why.ja, 2200);
         return;
       }
@@ -2081,6 +2081,14 @@ export class Game {
     const next = this.nextPlace();
     this.hud.setObjective(next ? next.en : null, next?.ja ?? "");
     this.hud.showPen(this.stepDone("pen"));
+    this.refreshPlaceLabels();
+    this.marker = next?.place ? this.town.places[next.place].label.clone().add(new THREE.Vector3(0, 0.9, 0)) : null;
+    music.setLevel(Math.min(1, 0.1 + 0.2 * restored));
+    music.start();
+  }
+
+  /** The town's place labels from the save (on arrival, and when a place opens while the child is in town). */
+  private refreshPlaceLabels() {
     // A repeated arrival without leaving (debug, harness) must not leave orphaned labels behind.
     for (const l of this.labels.values()) l.remove();
     this.labels.clear();
@@ -2094,14 +2102,32 @@ export class Game {
         if (u.done < u.total) el.classList.add("todo");
       } else {
         el.classList.add("locked");
-        const why = !isBuilt(id) ? "Coming soon" : lockedWhy(id).en;
+        const why = !isBuilt(id) ? "Coming soon" : lockedWhy(id, this.save).en;
         el.innerHTML = `${p.name}<span class="ja">${p.ja}</span><span class="prog">🔒 ${why}</span>`;
       }
       this.labels.set(id, el);
     }
-    this.marker = next?.place ? this.town.places[next.place].label.clone().add(new THREE.Vector3(0, 0.9, 0)) : null;
-    music.setLevel(Math.min(1, 0.1 + 0.2 * restored));
-    music.start();
+  }
+
+  /**
+   * Mrs. Neko's cat is home (2026-12-15): she walks from the street into her Pet Shop and it opens at once. The
+   * building already stands (it is never swapped); only access, her place and the labels change.
+   */
+  async openPetShop() {
+    this.town.setPetShop(petShopOpen(this.save));
+    if (this.area !== "town" || !this.town.petShopOpen) return;
+    const neko = this.cast.neko;
+    if (neko.root.parent === this.town.scene && this.strollers.has("neko")) {
+      this.setTownNavigation(neko, true);
+      neko.holdPosition = false;
+      neko.emote("wave", 1.2);
+      await wait(0.6); // timed-mechanic: her wave reads before she turns to the door
+      await Promise.race([neko.go(PET_SHOP.door.x, PET_SHOP.door.z), wait(6)]);
+      neko.stop();
+      neko.root.removeFromParent();
+      this.strollers.delete("neko");
+    }
+    if (this.area === "town") this.refreshPlaceLabels();
   }
 
   /**
@@ -3771,8 +3797,10 @@ export function capital(s: string): string {
 }
 
 /** Why a built place is still closed: the shop comes first; the new shops open after the festival. */
-export function lockedWhy(id: PlaceId): { en: string; ja: string } {
-  if (id === "pets") return { en: "After you find Mrs. Neko's cat", ja: "ネコさんの ねこを みつけたら ひらくよ！" };
+export function lockedWhy(id: PlaceId, save?: SaveData): { en: string; ja: string } {
+  // The Pet Shop stands from the start (2026-12-15); before the festival it, too, waits for the postgame.
+  if (id === "pets" && (!save || postGameOpen(save))) return { en: "After you find Mrs. Neko's cat", ja: "ネコさんの ねこを みつけたら ひらくよ！" };
+  if (id === "pets") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   if (id === "toys" || id === "graphics" || id === "books") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }

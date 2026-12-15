@@ -3,18 +3,21 @@ import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
 import type { Seat, SpringWorld, XZ } from "../../spring/api.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
+import { BENCH_SEAT_Y, benchFront } from "../../spring/grove.ts";
 import { HanamiScenery } from "../hanami/scenery.ts";
 import { picnicWeather } from "../hanami/flow.ts";
 import { leaveHouseForSpring } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { SceneCamera, StoryContext } from "../types.ts";
 import { goWithin } from "./direct.ts";
-import { animate } from "../../../world/tween.ts";
+import { animate, wait } from "../../../world/tween.ts";
 import { itemPicture } from "../../minigame/pictures.ts";
 import { atLeast, savedStrawberryCount, springStage, type SpringStage } from "./progress.ts";
 import { foodForSpring, fraction, moveTo, reachableSpot, routeReaches, sit, walkTo } from "./world.ts";
 
 export const FARMER = "spring-farmer";
+/** Longest the residents' walk to the river after the second house may take before it is finished for them (s). */
+export const GATHER_LIMIT = 18;
 export const [EMI, REN] = HOUSE_STORY_IDS;
 export const ARRIVING_RESIDENTS = [EMI, REN] as const;
 const lives = new WeakMap<SpringWorld, SpringLife>();
@@ -169,27 +172,66 @@ export class SpringLife {
       && routeReaches(ctx.town.nav, ctx.g.player.position, person.position, person.radius);
   }
 
-  ready(id: string) { return this.pinned === id && this.pinReady; }
+  ready(id: string) { return !this.gathering && this.pinned === id && this.pinReady; }
+
+  private gathering: Promise<void> | null = null;
+
+  /**
+   * After the second house (§6): Emi and Ren come out of their houses (bounded) and walk to their riverbank places
+   * while the child plays on. Nothing here holds the input lock or moves the camera; Emi's star waits for the end.
+   */
+  gather() {
+    if (this.gathering) return this.gathering;
+    const { ctx } = this, generation = this.generation;
+    const seats = ctx.town.spring.spots().riverbank;
+    const run = (async () => {
+      await Promise.all(this.residents.map((_, index) => leaveHouseForSpring(ctx, index)));
+      await Promise.all(this.residents.map(async (person, index) => {
+        const seat = seats[index];
+        if (!seat || generation !== this.generation) return;
+        person.root.visible = true;
+        person.setBase("idle");
+        // `reach` finishes a blocked walk only where the camera cannot see it; past GATHER_LIMIT the walker stops
+        // and is placed at the river only if that, too, happens out of sight (2026-12-13: no walk waits for ever).
+        let open = true;
+        const arrived = await Promise.race([this.reach(person, seat, () => open), wait(GATHER_LIMIT).then(() => false)]);
+        open = false;
+        if (generation !== this.generation) return;
+        if (!arrived && Math.hypot(person.position.x - seat.x, person.position.z - seat.z) > 0.6) {
+          person.stop();
+          const spot = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius);
+          if (spot && this.offscreen(person.position) && this.offscreen(spot)) moveTo(person, { ...seat, ...spot });
+        }
+        person.holdPosition = true;
+        person.faceTo(seat.look.x, seat.look.z);
+        person.emote("nod");
+      }));
+    })();
+    this.gathering = run.finally(() => {
+      this.gathering = null;
+      this.pinRetry = 0;
+      if (this.pinned) this.pinReady = this.reachable(this.pinned);
+    });
+    return this.gathering;
+  }
 
   residentState(id: string) {
     return { pinned: this.pinned === id, reachable: this.reachable(id) };
   }
 
-  private async reach(person: Character, target: Seat): Promise<boolean> {
+  /** `alive` ends the attempt between steps (a caller that gave up must not have the walker start a new walk). */
+  private async reach(person: Character, target: Seat, alive: () => boolean = () => true): Promise<boolean> {
     const { ctx } = this, nav = ctx.town.nav, player = ctx.g.player.position;
     // Try the story spot first, then another free point near it reachable by both walkers.
     if (routeReaches(nav, player, target, person.radius) && await walkTo(person, target)) return true;
+    if (!alive()) return false;
     const free = (p: XZ) =>
       this.people.every((other) => other === person || !other.root.visible
         || Math.hypot(other.position.x - p.x, other.position.z - p.z) > person.radius + other.radius);
     const alternate = reachableSpot(nav, target, player, person.radius, person.position, free);
     if (alternate && await walkTo(person, { ...target, ...alternate })) return true;
-    const point = person.position.clone();
-    const offscreen = (p: XZ) => {
-      const projected = ctx.g.engine.toScreen(point.set(p.x, 0.85, p.z));
-      return !projected || projected.x < -44 || projected.y < -44
-        || projected.x > window.innerWidth + 44 || projected.y > window.innerHeight + 44;
-    };
+    if (!alive()) return false;
+    const offscreen = (p: XZ) => this.offscreen(p);
     if (offscreen(person.position)) {
       const fallback = reachableSpot(nav, target, player, person.radius, undefined, (p) => free(p) && offscreen(p));
       if (fallback) {
@@ -197,12 +239,21 @@ export class SpringLife {
         // returning here left a resident 4.2 m short, off screen, after a doorway or a person blocked a walk).
         moveTo(person, { ...target, ...fallback });
         if (routeReaches(nav, fallback, target, person.radius) && await walkTo(person, target)) return true;
+        if (!alive()) return false;
         const near = reachableSpot(nav, target, player, person.radius, person.position, free);
         if (near) await walkTo(person, { ...target, ...near });
         return true;
       }
     }
     return false;
+  }
+
+  private readonly screenPoint = new Vector3();
+  /** True when a person standing at `p` would be out of the camera's view (with a margin). */
+  private offscreen(p: XZ) {
+    const projected = this.ctx.g.engine.toScreen(this.screenPoint.set(p.x, 0.85, p.z));
+    return !projected || projected.x < -44 || projected.y < -44
+      || projected.x > window.innerWidth + 44 || projected.y > window.innerHeight + 44;
   }
 
   private async recoverPin(id: string) {
@@ -244,15 +295,33 @@ export class SpringLife {
     }));
   }
 
+  /** Everyone onto their blanket place; anyone already sitting there is left alone (no re-seating pop). */
   sitForPicnic() {
     const { picnic } = this.ctx.town.spring.spots();
-    this.picnicPeople.forEach((person, index) => this.sitOnBlanket(person, picnic[index]));
+    this.picnicPeople.forEach((person, index) => {
+      const spot = picnic[index];
+      if (spot && !this.seatedAt(person, spot)) this.sitOnBlanket(person, spot);
+    });
+  }
+
+  /** The finale's rain and sun (§13): nobody stands; only someone moved off their place is seated again. */
+  keepPicnicSeats() { this.sitForPicnic(); }
+
+  private seatedAt(person: Character, spot: XZ) {
+    return person.benchSeat === PICNIC_BLANKET_TOP_Y && person.seated && person.root.visible
+      && Math.hypot(person.position.x - spot.x, person.position.z - spot.z) < 0.1;
   }
 
   /** Walk under the conversation camera; failed walks are placed only while a cut hides the child. */
   async arriveForPicnic(camera: SceneCamera) {
     const { ctx } = this, player = ctx.g.player;
     const spot = ctx.town.spring.spots().picnic[this.people.length];
+    // Already on the blanket (the finale straight after the game, §13): stay seated, just frame the picnic.
+    if (spot && this.seatedAt(player, spot)) {
+      camera.set(ctx.town.spring.views.postcard, true);
+      this.sitForPicnic();
+      return;
+    }
     player.standUp();
     const arrived = await goWithin(player, spot, 7);
     // A walk that did not arrive is finished by the cut to the picnic shot itself (placed in the same frame as
@@ -334,7 +403,7 @@ export class SpringLife {
 
   update(dt: number) {
     const { ctx } = this;
-    if (this.pinned && !this.pinReady && !this.recoveringPin && !ctx.busy && (this.pinRetry -= dt) <= 0) {
+    if (this.pinned && !this.pinReady && !this.recoveringPin && !this.gathering && !ctx.busy && (this.pinRetry -= dt) <= 0) {
       this.recoveringPin = true;
       const id = this.pinned;
       void this.recoverPin(id).finally(() => {
@@ -361,10 +430,11 @@ export class SpringLife {
     });
     const residents = this.residents.map(async (person, index) => {
       const bench = dry && (this.stroll + index) % 2 === 1 ? spots.benches[index] : undefined;
-      const destination = bench ?? (dry ? spots.riverbank[index] : spots.shelter[index]);
+      // A bench is walked up to from the front, then sat on at its real seat height (§15).
+      const destination = bench ? { ...benchFront(bench), look: bench.look } : dry ? spots.riverbank[index] : spots.shelter[index];
       if (!destination) return;
       person.setBase("idle");
-      if (await walkTo(person, destination) && bench && generation === this.generation) sit(person, bench, 0.42);
+      if (await walkTo(person, destination) && bench && generation === this.generation) sit(person, bench, BENCH_SEAT_Y);
     });
     void Promise.all([farmer, ...residents]).finally(() => {
       if (generation === this.generation) this.walking = false;

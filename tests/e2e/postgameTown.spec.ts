@@ -212,9 +212,15 @@ test("the missing cat: scribble refused, cat accepted, roof cat persists and the
   expect(cat).not.toBeNull();
   expect(cat!.z).toBeGreaterThan(2.7);
   expect(Math.abs(cat!.y - cat!.roof)).toBeLessThan(0.05);
+  // 2026-12-15: the cat lands on the Pet Shop's roof (the only building there) and the shop opens at once:
+  // Mrs. Neko walks in, without the building being swapped.
+  expect(await page.evaluate(() => (window.__ms as unknown as { postgame: { cat(): { petShop: boolean } | null } }).postgame.cat()?.petShop)).toBe(true);
+  await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.town.petShopOpen), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => !(window.__ms as unknown as Api).game.cast.neko.root.parent), { timeout: 15_000 }).toBe(true);
+  await expect(page.locator(".place-label", { hasText: "Pet Shop" })).toHaveCount(1);
 
-  // On the next arrival the found cat opens the Pet Shop (2026-12-14): Neko moves inside, her street spot is
-  // gone, and the one roof cat sits on the shop roof.
+  // On the next arrival the shop is still open: Neko is inside, her street spot is gone, and the one roof cat
+  // sits on the shop roof.
   await startTown(page, true);
   expect((await levels(page)).catHouse).toBe(1);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.town.petShopOpen)).toBe(true);

@@ -8,6 +8,9 @@
 
 type Wave = OscillatorType;
 
+/** A running water sound: set its loudness (0..1) each frame; stop fades it out. */
+export interface WaterRush { level(value: number): void; stop(fade?: number): void }
+
 class AudioEngine {
   ctx: AudioContext | null = null;
   master!: GainNode;
@@ -120,6 +123,69 @@ class AudioEngine {
     src.connect(f).connect(g).connect(opts.bus ?? this.sfx);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.05);
+  }
+
+  private rushing: WaterRush | null = null;
+
+  /**
+   * Rushing water for the river's creation (2026-12-15): one looped noise bed (a low roar plus a bright hiss) whose
+   * loudness the caller sets every frame from the water front, with bubbles while it is loud. Only one plays at a
+   * time (a new one fades the old), it is on the sfx bus (the SFX setting and the microphone silence it), and a
+   * hard lifetime ends it even if `stop` is never called.
+   */
+  waterRush(maxSeconds = 30): WaterRush {
+    this.rushing?.stop(0.2);
+    const ctx = this.ctx;
+    if (!ctx || !this.noiseBuf) return { level() {}, stop() {} };
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const roar = ctx.createBiquadFilter();
+    roar.type = "lowpass"; roar.frequency.value = 380; roar.Q.value = 0.7;
+    const hiss = ctx.createBiquadFilter();
+    hiss.type = "bandpass"; hiss.frequency.value = 2300; hiss.Q.value = 0.8;
+    const hissGain = ctx.createGain(), out = ctx.createGain();
+    hissGain.gain.value = 0.15;
+    out.gain.value = 0.0001;
+    src.connect(roar).connect(out);
+    src.connect(hiss).connect(hissGain).connect(out);
+    out.connect(this.sfx);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + maxSeconds);
+    let ended = false, lastBubble = 0;
+    const handle: WaterRush = {
+      level: (value: number) => {
+        if (ended) return;
+        const v = Math.max(0, Math.min(1, value)), now = ctx.currentTime;
+        out.gain.setTargetAtTime(0.0001 + v * 0.34, now, 0.12);
+        roar.frequency.setTargetAtTime(300 + v * 950, now, 0.15);
+        hissGain.gain.setTargetAtTime(0.12 + v * 0.5, now, 0.15);
+        // Bubbling: short rising blips, more of them as the water gets louder.
+        if (v > 0.25 && now - lastBubble > 0.07 && Math.random() < v * 0.55) {
+          lastBubble = now;
+          const f = 380 + Math.random() * 720;
+          this.tone(f, 0.05 + Math.random() * 0.06, { gain: 0.02 + v * 0.04, glide: f * 1.9 });
+        }
+      },
+      stop: (fade = 1.2) => {
+        if (ended) return;
+        ended = true;
+        const now = ctx.currentTime, end = now + Math.max(0.05, fade);
+        out.gain.cancelScheduledValues(now);
+        out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), now);
+        out.gain.exponentialRampToValueAtTime(0.0001, end);
+        try { src.stop(end + 0.05); } catch { /* already stopped */ }
+        if (this.rushing === handle) this.rushing = null;
+      }
+    };
+    src.onended = () => {
+      ended = true;
+      out.disconnect();
+      if (this.rushing === handle) this.rushing = null;
+    };
+    this.rushing = handle;
+    return handle;
   }
 
   /** Breaking glass: a bright crash, then a few falling tinkles. */

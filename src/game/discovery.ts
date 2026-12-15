@@ -40,7 +40,8 @@ export function discoveries(save: SaveData): Discovery[] {
       state: status(!unfinishedBed, pg.flowers.designs.length > 0 || pg.flowers.beds.some((bed) => bed !== null)) },
     { id: "bus", en: "Bus Stop", ja: "バスてい", at: SPOT_GEOMETRY.busStop.bench,
       state: status(spotRestored(pg, "busStop"), !!pg.bus.art) },
-    { id: "cat", en: "Mrs. Neko’s House", ja: "ねこさんの いえ", at: { x: catX, z: catZ + catDepth / 2 },
+    // 2026-12-15: her house is the Pet Shop from the start; the secret is the missing cat itself.
+    { id: "cat", en: "Mrs. Neko’s Cat", ja: "ねこさんの ねこ", at: { x: catX, z: catZ + catDepth / 2 },
       state: status(spotRestored(pg, "catHouse"), !!pg.cat.art) },
     { id: "bike", en: "Bicycle", ja: "じてんしゃ", at: { x: bikeX, z: bikeZ },
       state: status(spotRestored(pg, "bike"), !!pg.bike.design) }

@@ -4,17 +4,22 @@ import { shopMenu } from "../../../game/toys/shopMenu.ts";
 import { tts } from "../../../speech/tts.ts";
 import { animate, wait } from "../../../world/tween.ts";
 import { runEatingGame } from "../../minigame/index.ts";
+import { monthName, seasonOfMonth, type Month } from "../../calendar.ts";
 import { treeColourFits } from "../../tree.ts";
 import { FARMER_START } from "../../layout.ts";
-import { leaveHouseForSpring, nextHouse } from "../houses.ts";
+import { nextHouse } from "../houses.ts";
 import { HOUSE_STORY_IDS } from "../ids.ts";
 import type { View } from "../../../world/areas/room.ts";
 import type { SceneCamera, Story, StoryContext } from "../types.ts";
 import { hungryFood } from "./food.ts";
 import { springFinale } from "./finale.ts";
 import { EMI, FARMER, REN, SpringLife } from "./life.ts";
-import { checkpoint, nextSpringStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
-import { directedArrival, doorwayView, doorwayWatch, goWithin, keepPlayerInReach, plotsView, riversideView, stepWithin, walkWithin } from "./direct.ts";
+import { springChat } from "./chat.ts";
+import { checkpoint, nextSpringStage, springChatStage, savedStrawberryCount, springStage, strawberryAnswers, strawberryCount, type SpringStage } from "./progress.ts";
+import { centre, directedArrival, doorwayView, plotsView, riversideView, stepWithin, walkWithin } from "./direct.ts";
+import type { Character } from "../../../world/characters.ts";
+import type { Seat } from "../../spring/api.ts";
+import { Vector3 } from "three";
 import { foodForSpring, fraction, reachableSpot, walkTo } from "./world.ts";
 
 const farmer = "guest:spring-farmer";
@@ -60,19 +65,32 @@ async function river(ctx: StoryContext) {
   }
   const riverArt = art, riverParams = params;
   await ctx.scene(async (camera) => {
+    let building: Promise<void> | null = null;
     if (!world.riverBuilt) {
       // Shot 1: low over the child's own trench, looking upstream as the water rushes down it.
-      const building = world.buildRiver(riverArt, riverParams, true);
+      building = world.buildRiver(riverArt, riverParams, true);
       const shots = world.riverShots();
       camera.set(shots?.rush ?? world.views.river, true);
-      await building;
-      await wait(0.7); // timed-mechanic: the new water flows past the camera before the cut
+      // 2026-12-15: cut while the water is still coming, a few metres before it reaches the two on the bank.
+      if (shots) await Promise.race([building, frontReaches(world, shots.at - 7, 8)]);
+      else await building;
     }
     await celebrateRiver(ctx, camera);
+    // The fill and settle finish under the dialogue; the scene owns them until they do.
+    if (building) await building;
   });
   advance(ctx, "river");
   // The bridge request was said in the celebration shot, with the farm across the water in view.
   checkpoint(ctx, { bridgeAsked: true });
+}
+
+/** Resolves when the filling river's front passes arc length `s`, when filling ends, or after `limit` seconds. */
+function frontReaches(world: StoryContext["town"]["spring"], s: number, limit: number): Promise<void> {
+  const job = animate(limit, () => {
+    const front = world.riverFront;
+    if (front == null || front >= s) job.cancel();
+  });
+  return job;
 }
 
 /**
@@ -95,6 +113,8 @@ async function celebrateRiver(ctx: StoryContext, camera: SceneCamera) {
     camera.set(shots.admire, true);
   } else camera.set(world.views.river, true);
   await wait(0.5); // timed-mechanic: the cut reads before the cheer
+  // The two react as the rushing front comes past them (immediately when the river was already full).
+  if (shots && world.riverFront != null) await frontReaches(world, shots.at - 1, 4);
   haru.emote("cheer", 1.8);
   player.emote("jump", 1.4);
   await ctx.say(farmer, "A river!", "かわだ！");
@@ -297,6 +317,29 @@ function updateBridgeStage(ctx: StoryContext) {
   })().finally(() => bridgeHandling.delete(ctx));
 }
 
+/** Seconds the residents are seen walking off from the bus before the cut to the riverside (§4: 2–3 s). */
+export const SET_OFF_SECONDS = 2.6;
+
+/**
+ * The residents leave the bus stop for the river on their own routes (bounded) while the camera stays where it is
+ * and only turns to keep them in frame; the child is not moved. The riverside cut that follows places them.
+ */
+async function setOff(people: Character[], riverbank: Seat[], camera: SceneCamera, from: View | null) {
+  const look = new Vector3();
+  const follow = from ? animate(SET_OFF_SECONDS, () => {
+    const c = centre(people.map((person) => person.position));
+    look.set(c.x, from.look.y, c.z).lerp(from.look, 0.35);
+    camera.set({ pos: from.pos, look });
+  }) : null;
+  await Promise.all(people.map(async (person, index) => {
+    const seat = riverbank[index];
+    if (!seat) return;
+    await wait(index * 0.3); // timed-mechanic: staggered first step
+    await walkWithin(person, seat, SET_OFF_SECONDS - index * 0.3);
+  }));
+  follow?.cancel();
+}
+
 const arrivalRuns = new WeakMap<StoryContext, Promise<void>>();
 
 /**
@@ -334,21 +377,20 @@ async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCam
   const riverbank = spots.riverbank.slice(0, life.residents.length);
   // They come up the meadow from the road (south), towards the camera.
   const toRiver = () => {
-    camera.set(riversideView(riverbank), true);
+    camera.set(riversideView(riverbank, spots.groveTrees), true);
     return directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 4);
   };
   let walks: Promise<unknown> | null = null;
   if (!done("arrivalBus")) {
     await settle(world.views.panorama);
+    let doorView: View | null = null;
     await ctx.g.seasons?.unloadSpringResidents(life.residents, spots.arrivals, {
-      // The child steps aside along the pavement while the bus is still far off, out of the doorway shot.
-      approaching: (door, heading) => {
-        const { player } = ctx.g, spot = doorwayWatch(door, heading);
-        if (!nav.collides(spot.x, spot.z, player.radius)) void goWithin(player, spot, 4).then(() => player.faceTo(door.x, door.z));
-      },
-      stopped: (door, heading) => camera.set(doorwayView(door, heading), true),
+      // 2026-12-15 §4: the child is never moved for the shot; the camera frames the doorway on its own.
+      stopped: (door, heading) => camera.set(doorView = doorwayView(door, heading), true),
       unloaded: async () => {
-        await wait(1.5); // timed-mechanic: hold on the new residents beside the bus
+        await wait(0.6); // timed-mechanic: a beat on the new residents beside the bus
+        // They set off towards the river and the bridge, the camera turning to follow them for a few steps.
+        await setOff(life.residents, riverbank, camera, doorView);
         walks = toRiver();
         await wait(0.5); // timed-mechanic: the riverside reads before the bus moves
       }
@@ -384,40 +426,58 @@ async function playArrival(ctx: StoryContext, life: SpringLife, camera: SceneCam
 }
 
 /**
- * After the second house (2026-12-13): both residents finish with their houses (bounded), then one cut to the
- * riverside where they walk the last steps to the water, and the camera returns to the child. Replaces watching
- * them cross town (with unseen snaps) from the grove view.
+ * After the second house (2026-12-15 §6, replacing the 2026-12-13 cut to the riverside): the camera stays with the
+ * child and the new house, control comes straight back, and Emi and Ren leave their houses and walk to the river
+ * on their own. Emi's star and the objective appear once she is there (`SpringLife.gather`).
  */
 export async function gatherAtRiver(ctx: StoryContext, life: SpringLife) {
-  await ctx.scene(async (camera) => {
-    const world = ctx.town.spring;
-    const nav = ctx.town.nav;
-    const riverbank = world.spots().riverbank.slice(0, life.residents.length);
-    await Promise.all(life.residents.map((_, index) => leaveHouseForSpring(ctx, index)));
-    ctx.g.dialogue.hide();
-    camera.set(riversideView(riverbank), true);
-    const arrived = directedArrival(nav, life.residents, riverbank, { x: 0, z: 1 }, 4);
-    // The child is off camera at the cut: make sure they can walk to Emi afterwards.
-    const target = riverbank[0];
-    if (target) {
-      keepPlayerInReach(nav, ctx.g.player, target, (from) =>
-        reachableSpot(nav, from, target, ctx.g.player.radius));
-    }
-    await arrived;
-    life.residents.forEach((person) => {
-      person.holdPosition = true;
-      person.emote("nod");
+  ctx.g.dialogue.hide();
+  life.gather();
+  advance(ctx, "gather");
+}
+
+/** Choices for "What season is April?": English only, so the child reads the season words (§8). */
+export const SEASON_CHOICES = [
+  { value: "spring", test: "spring-season-spring", label: ["Spring", ""] },
+  { value: "summer", test: "spring-season-summer", label: ["Summer", ""] },
+  { value: "autumn", test: "spring-season-autumn", label: ["Autumn", ""] },
+  { value: "winter", test: "spring-season-winter", label: ["Winter", ""] }
+] as const;
+
+/**
+ * Emi's season question (2026-12-15 §8): "It's April!" / "What season is April?", four English choices (a wrong one
+ * only asks again), then the child says "It's spring." with the usual speech prompt. The choice is not the speaking
+ * task; both are saved as one checkpoint so a reload never asks twice.
+ */
+async function seasonQuiz(ctx: StoryContext) {
+  // April in the ordinary story; March or May when the teacher's calendar put the class there.
+  const month = seasonOfMonth(ctx.save.month) === "spring" ? ctx.save.month : 4;
+  const name = monthName(month as Month), question = `What season is ${name}?`, questionJa = `${month}がつは どの きせつ？`;
+  ctx.resident(EMI).emote("wave", 1);
+  await ctx.say(emi, `It's ${name}!`, `${month}がつだね！`);
+  await ctx.say(emi, question, questionJa);
+  ctx.g.dialogue.hide();
+  let choice: string | null = null;
+  while (choice !== "spring") {
+    choice = await shopMenu(ctx.g.ui, [question, questionJa], SEASON_CHOICES, {
+      cancel: false,
+      wrong: (value) => value === "spring" ? null : ["Try again!", "もういちど えらんでね！"]
     });
-    await wait(1.2); // timed-mechanic: a beat on the two by the river
-    advance(ctx, "gather");
-  });
+  }
+  ctx.resident(EMI).emote("cheer", 1.2);
+  await ctx.say(emi, "That's right!", "そのとおり！");
+  await ctx.ask({ kind: "command", options: ["itsSpring"], briefRetry: true,
+    question: { who: emi, en: question, ja: questionJa } });
+  ctx.resident(EMI).emote("laugh", 1.2);
+  await ctx.say(emi, "Yes! It's spring!", "うん！ はるだね！");
+  checkpoint(ctx, { seasonQuiz: true });
 }
 
 async function sakura(ctx: StoryContext) {
   const world = ctx.town.spring;
   const riverbank = world.spots().riverbank;
+  if (!ctx.progress.data?.seasonQuiz) await seasonQuiz(ctx);
   await ctx.cinematic([world.views.grove], 0, async () => {
-    await ctx.say(emi, "It's spring!", "はるだね！");
     await ctx.say(ren, "I like cherry blossoms.", "さくらが すき。");
     await ctx.say(emi, "I want to see cherry blossoms.", "さくらが みたいな。");
     await ctx.say(ren, "Let's have a picnic!", "ピクニックを しよう！");
@@ -519,9 +579,9 @@ async function strawberries(ctx: StoryContext, life: SpringLife) {
     });
   }
   if (!ctx.progress.data?.handoverThanks) {
-    await ctx.say(farmer, "What do you say?", "なんて いう？");
-    await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true,
-      question: { who: farmer, en: "What do you say?", ja: "なんて いう？" } });
+    // The child's "Thank you." follows Haru's "Here you are!" straight away, with no prompting line (§10).
+    ctx.g.dialogue.hide();
+    await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true });
     ctx.g.player.emote("bow");
     await ctx.say(farmer, "You're welcome!", "どういたしまして！");
     checkpoint(ctx, { handoverThanks: true });
@@ -639,6 +699,11 @@ export const spring: Story = {
   async run(ctx, residentId) {
     const stage = springStage(ctx.progress);
     const life = runtimes.get(ctx)!;
+    // Emi and Ren chat when they hold no request (§9); Emi's replay offer at the end follows her line.
+    if ((residentId === EMI || residentId === REN) && residentId !== marker(ctx) && springChatStage(ctx.progress)) {
+      await springChat(ctx, residentId);
+      if (!(stage === "complete" && residentId === EMI)) return;
+    }
     if (stage !== "gather" && stage !== "finale" && stage !== "complete" && residentId !== marker(ctx)) return;
     switch (stage) {
       case "arrival": await arrival(ctx); break;

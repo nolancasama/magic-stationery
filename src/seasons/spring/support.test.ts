@@ -45,7 +45,9 @@ describe("ink-only bridge support", () => {
   it("opens the entire reachable width of a wide drawing, beyond the walking guide", () => {
     const deck = support([line(0, 0, 6, 0, 2.8)]);
     expectSupportedRoute(deck);
-    for (const z of [-1.3, -0.9, 0, 0.9, 1.3]) expect(deck.reachableAt(3, z)).toBe(true);
+    for (const z of [-1.1, -0.9, 0, 0.9, 1.1]) expect(deck.reachableAt(3, z)).toBe(true);
+    // 2026-12-15: walkers keep RAIL_CLEAR inside the railings standing on the drawing's outer edges (±1.4).
+    for (const z of [-1.3, 1.3]) expect(deck.reachableAt(3, z)).toBe(false);
     expect(deck.reachableAt(3, 1.68)).toBe(false);
     expect(deck.reachableAt(3, 1.71)).toBe(false);
   });
@@ -112,6 +114,41 @@ describe("ink-only bridge support", () => {
     const bent = createBridgeSupport(art([]), SITE, (x, z) => water(x, z) && z < 0.5);
     expect(bent.supportedAt(3, -1)).toBe(false);
     expect(bent.supportedAt(3, 1)).toBe(true);
+  });
+
+  it("puts railings on a wide deck's drawn edges over the water, leaving both ends open", () => {
+    const deck = support([line(0, 0.2, 6, 0.2, 1.6)]);
+    expect(deck.rails.lines.map((l) => l.side).sort()).toEqual([-1, 1]);
+    for (const l of deck.rails.lines) {
+      // Deck-frame side is -z here (py grows as z falls): edges at z = 1.0 and z = -0.6.
+      for (const p of l.points) expect(Math.abs(p.offset - (l.side > 0 ? 0.6 : -1.0))).toBeLessThan(0.02);
+      expect(l.points[0].along).toBeGreaterThan(0.5);
+      expect(l.points[l.points.length - 1].along).toBeLessThan(5.5);
+    }
+    const r = 0.26;
+    // The child's body stops at the rail from inside and never stands on it; the ends are free.
+    expect(deck.railBlocks(3, 0.2, r)).toBe(false);
+    expect(deck.railBlocks(3, 0.85, r)).toBe(true);
+    expect(deck.railBlocks(3, -0.45, r)).toBe(true);
+    expect(deck.railBlocks(0.1, 0.95, r)).toBe(false);
+    expect(deck.railBlocks(5.9, -0.55, r)).toBe(false);
+    expectSupportedRoute(deck);
+  });
+
+  it("gives a ladder drawing railings on its side beams and keeps its rungs walkable", () => {
+    const strokes: ArtStroke[] = [line(0.3, 0.6, 5.7, 0.6, 0.1), line(0.3, -0.6, 5.7, -0.6, 0.1)];
+    for (let x = 0.4; x <= 5.6; x += 0.35) strokes.push(line(x, -0.6, x, 0.6, 0.1));
+    const deck = support(strokes);
+    expect(deck.rails.lines.length).toBe(2);
+    expectSupportedRoute(deck);
+  });
+
+  it("gives tightrope, outline-only and isolated side ink no railings", () => {
+    expect(support([line(0.8, 0, 5.2, 0, 0.08)]).rails.lines).toEqual([]);
+    expect(support([
+      line(0.8, -1.2, 5.2, -1.2, 0.1), line(5.2, -1.2, 5.2, 1.2, 0.1),
+      line(5.2, 1.2, 0.8, 1.2, 0.1), line(0.8, 1.2, 0.8, -1.2, 0.1)
+    ]).rails.lines.every((l) => l.points.every((p) => p.along < 1.2 || p.along > 4.8))).toBe(true);
   });
 
   it("never supports a step with an invisible stroke outside the texture", () => {

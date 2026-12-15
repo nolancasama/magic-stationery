@@ -6,7 +6,7 @@ import {
   PET_PERCHES, PET_ROOFS, PET_LOW_LANDING, chooseEncounter, type PetInteraction, type PetPoint
 } from "./petLife.ts";
 
-const nav = L.townNav(true, true);
+const nav = L.townNav(true);
 const floor: PetPoint = { x: -18.5, y: L.GROUND_TOP.pavement, z: 5.5 };
 const interactions = Object.keys(PET_INTERACTION_COOLDOWN) as PetInteraction[];
 

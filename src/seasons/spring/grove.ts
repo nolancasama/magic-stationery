@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { renderArt, type Art } from "../../draw/art.ts";
 import type { Season } from "../calendar.ts";
 import { FARM, LOTS_V2, RESERVES } from "../layout.ts";
@@ -8,6 +9,7 @@ import { seasonalSakuraArt, separateSakura } from "../tree.ts";
 import type { SceneAssets } from "../scenery.ts";
 import type { Seat, XZ } from "./api.ts";
 import { BANK, type RiverShape } from "./river.ts";
+import { PICNIC_SEATS } from "./picnic.ts";
 
 type Uniform = { value: number };
 interface TreeSpot { x: number; z: number; scale: number; lean: number; flip: boolean; delay: number; main: boolean }
@@ -71,7 +73,8 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
     trees.push({ x, z, scale, main, lean: (rand() - 0.5) * 0.12, flip: rand() < 0.5, delay: trees.length * 0.11 + rand() * 0.1 });
     return true;
   };
-  const blankets = [-19.8, -17.5].map((z) => bankAt(z, 2.6));
+  // One blanket for everyone (2026-12-15 §12): 25 % larger than each of the two it replaces, between their places.
+  const blankets = [bankAt(-18.65, 2.6)];
   // West framers sit beyond the lawn's full canopy margin; a moved saved lot can nudge the northern one
   // uphill. The third tree frames from the north, never between the blankets and the water.
   for (const [targetZ, back, scale] of [[-17, 6.4, 1], [-21.2, 6.4, 1.03], [-24.2, 2.3, 1.08]]) {
@@ -102,11 +105,8 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
   const picnic: Seat[] = [];
   for (const b of blankets) {
     const centre = { x: b.x, z: b.z };
-    // The fourth place on the first blanket belongs to the player, alongside all three residents.
-    const offsets = b === blankets[0]
-      ? [[0.95, 0.1], [-0.95, -0.1], [0.1, -0.85], [0, 0.85]]
-      : [[0.95, 0.1], [-0.95, -0.1], [0.1, -0.85]];
-    for (const [dx, dz] of offsets) {
+    // Emi, Ren and Haru, then the player's place: one at each side of the blanket, the dishes between their feet.
+    for (const [dx, dz] of PICNIC_SEATS) {
       const angle = Math.atan2(b.nx, b.nz), c = Math.cos(angle), s = Math.sin(angle);
       picnic.push({ x: centre.x + dx * c + dz * s, z: centre.z - dx * s + dz * c, look: centre });
     }
@@ -121,6 +121,52 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
     riverbank: [0.3, 0.5, 0.7].map((f) => front[Math.round(f * (front.length - 1))]).filter(Boolean).map((p) => seat(p, 0)),
     shelter: [0.2, 0.5, 0.8].map((f) => inner[Math.round(f * (inner.length - 1))]).filter(Boolean).map((p) => seat(p, 0.3))
   };
+}
+
+/** The seat top of the grove's riverside benches (2026-12-15 §15: people sat at this height on thin air before). */
+export const BENCH_SEAT_Y = 0.42;
+/** How far in front of a bench's seat spot a walker stands before sitting (outside the bench's nav capsule). */
+export const BENCH_FRONT = 0.62;
+
+/** Where to stand before sitting on a bench: in front of the seat, towards the view. */
+export function benchFront(bench: Seat): XZ {
+  const dx = bench.look.x - bench.x, dz = bench.look.z - bench.z, l = Math.hypot(dx, dz) || 1;
+  return { x: bench.x + dx / l * BENCH_FRONT, z: bench.z + dz / l * BENCH_FRONT };
+}
+
+/** A bench's footprint for the nav map: along its back, so the seat spot's front stays open. */
+export function benchCapsule(bench: Seat) {
+  const dx = bench.look.x - bench.x, dz = bench.look.z - bench.z, l = Math.hypot(dx, dz) || 1;
+  const fx = dx / l, fz = dz / l, half = 0.55;
+  const cx = bench.x - fx * 0.08, cz = bench.z - fz * 0.08;
+  return { ax: cx - fz * half, az: cz + fx * half, bx: cx + fz * half, bz: cz - fx * half, r: 0.2 };
+}
+
+/** Plain wooden benches, all in one merged mesh (one draw call): seat, back, four legs each. */
+function benchMesh(benches: readonly Seat[], assets: SceneAssets) {
+  const parts: THREE.BufferGeometry[] = [];
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, tilt = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (tilt) g.rotateX(tilt);
+    return g.translate(x, y, z);
+  };
+  for (const bench of benches) {
+    const local = [
+      box(1.3, 0.05, 0.42, 0, BENCH_SEAT_Y - 0.025, -0.02),
+      box(1.3, 0.2, 0.04, 0, BENCH_SEAT_Y + 0.25, -0.24, -0.16),
+      ...[-0.56, 0.56].flatMap((x) => [
+        box(0.06, BENCH_SEAT_Y - 0.05, 0.06, x, (BENCH_SEAT_Y - 0.05) / 2, 0.13),
+        box(0.06, BENCH_SEAT_Y + 0.33, 0.06, x, (BENCH_SEAT_Y + 0.33) / 2, -0.2)
+      ])
+    ];
+    const heading = Math.atan2(bench.look.x - bench.x, bench.look.z - bench.z);
+    for (const g of local) parts.push(g.rotateY(heading).translate(bench.x, 0, bench.z));
+  }
+  const geometry = assets.own(mergeGeometries(parts)!);
+  for (const g of parts) g.dispose();
+  const mesh = new THREE.Mesh(geometry, assets.own(new THREE.MeshLambertMaterial({ color: "#a8754a" })));
+  mesh.name = "seasons-grove-benches";
+  return mesh;
 }
 
 /** One drawing, many trees: one instanced billboard draw, one petal draw, one fallen-petal draw, one floating draw. */
@@ -182,6 +228,7 @@ export class SakuraGrove {
       this.fallen.setColorAt(i, this.colour.setHSL(0.94 + rand() * 0.03, 0.78, 0.8 + rand() * 0.08));
     }
     this.root.add(this.petals, this.fallen, this.floating);
+    if (this.plan.benches.length) this.root.add(benchMesh(this.plan.benches, assets));
   }
 
   private respawnPetal(i: number, y: number, rand = Math.random) {

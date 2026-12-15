@@ -324,19 +324,6 @@ function buildGraphicsShop(p: Parts): Facade {
   return { width: sg.w, bottom: signY - sg.h / 2, top: signY + sg.h / 2, frontZ: fz + 0.1 };
 }
 
-/** The bakery between the toy store and the house (scenery): a cream shop front with a blue awning. */
-function bakery(p: Parts, b: typeof L.BAKERY) {
-  const h = 2.5;
-  const fz = b.z + b.d / 2;
-  p.box(b.w, h, b.d, "#fbe9d0", { p: [b.x, h / 2, b.z] });
-  gable(p, b.w + 0.4, b.d + 0.5, 1.0, "#9a5c48", b.x, h, b.z);
-  p.box(1.5, 1.0, 0.06, "#8a5a36", { p: [b.x - 0.45, 1.25, fz + 0.02] }).box(1.36, 0.86, 0.07, "#fff8e8", { p: [b.x - 0.45, 1.25, fz + 0.025] });
-  for (let i = 0; i < 4; i++) p.capsule(0.07, 0.16, ["#d7a86e", "#c8894f", "#e0b47c", "#c8894f"][i], { p: [b.x - 0.9 + i * 0.3, 1.05, fz + 0.09], r: [0, 0, Math.PI / 2] });
-  p.box(0.8, 1.6, 0.06, "#6d4c41", { p: [b.x + 0.8, 0.8, fz + 0.02] });
-  for (let i = 0; i < 6; i++) p.box(0.5, 0.36, 0.45, i % 2 ? "#ffffff" : "#5c7fb5", { p: [b.x - 1.25 + i * 0.5, 1.98, fz + 0.22], r: [0.55, 0, 0] });
-  p.box(b.w + 0.1, 0.08, 0.1, "#cdb79a", { p: [b.x, 0.04, fz + 0.02] });
-}
-
 /** The graphics shop's board before the child makes a sign: blank, with a faint dashed outline. */
 function blankSignTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
@@ -541,10 +528,7 @@ export class TownArea {
   readonly bike: THREE.Group;
   private readonly parkedNav = L.townNav();
   private unparkedNav?: NavMap;
-  private petParkedNav?: NavMap;
-  private petUnparkedNav?: NavMap;
   private petOpen = false;
-  private bakeryMesh!: THREE.Mesh;
   private bikeParked = true;
   private readonly spots = Object.fromEntries(SPOT_IDS.map((id) => [id, makeRestoreUniforms(0.1)])) as Record<SpotId, RestoreUniforms>;
   private readonly spotMeshes = {} as Record<SpotId, THREE.Object3D>;
@@ -613,7 +597,8 @@ export class TownArea {
     const places = {} as Record<PlaceId, Place>;
     for (const s of SPECS) {
       const lay = L.PLACES[s.id];
-      const uniforms = s.id === "books" ? this.spots.bookstore : makeRestoreUniforms(s.id === "pets" ? 1 : 0.08);
+      // The Pet Shop takes the cat house's colour: grey until the missing-cat quest restores it (2026-12-15).
+      const uniforms = s.id === "books" ? this.spots.bookstore : s.id === "pets" ? this.spots.catHouse : makeRestoreUniforms(0.08);
       const group = new THREE.Group();
       const p = new Parts();
       const facade = s.build(p);
@@ -658,6 +643,8 @@ export class TownArea {
     }
     this.places = places;
     this.spotMeshes.bookstore = places.books.group;
+    // The quest's colour wave spreads over the shop that stands where her house was.
+    this.spotMeshes.catHouse = places.pets.group;
     this.setPetShop(false);
     this.decor = this.buildShopDecor();
     // Window and onlooker follow the save: Game.enterTown sets them on every visit.
@@ -681,11 +668,7 @@ export class TownArea {
 
   private buildStreetThings(street: Parts, shops: Parts) {
     for (const h of L.HOUSES) if (h !== L.SPOT_GEOMETRY.catHouse) neighbour(shops, ...h);
-    const bakeryParts = new Parts();
-    bakery(bakeryParts, L.BAKERY);
-    this.bakeryMesh = bakeryParts.mesh(worldMaterial({}, this.districts.shops));
-    this.bakeryMesh.name = "bakery";
-    this.scene.add(this.bakeryMesh);
+    // The bakery's place is the Pet Shop's from the start (2026-12-15).
     this.buildMeadow(street);
     for (const [x, z, w, d, wall, roof] of L.FAR_HOUSES) {
       neighbour(street, x, z, w, d, wall, roof);
@@ -731,9 +714,8 @@ export class TownArea {
       bed.box(w - 0.1, 0.06, d - 0.1, "#654934", { p: [x, 0.33, z] });
       this.addSpotMesh(id, bed.mesh(worldMaterial({}, this.spots[id])));
     }
-    const house = new Parts();
-    neighbour(house, ...L.SPOT_GEOMETRY.catHouse);
-    this.addSpotMesh("catHouse", house.mesh(worldMaterial({}, this.spots.catHouse)));
+    // Mrs. Neko's house is not built (2026-12-15): the Pet Shop stands there from the start (the constructor
+    // makes the shop the catHouse spot's mesh).
 
     // Bus stop in its waiting recess, facing north towards the road.
     const { bench, sign } = L.SPOT_GEOMETRY.busStop;
@@ -1061,7 +1043,8 @@ export class TownArea {
 
   // ------------------------------------------------------------ progress
   get pickables(): THREE.Object3D[] {
-    return Object.values(this.places).filter((p) => p.id !== "pets" || this.petOpen).map((p) => p.hotspot);
+    // The closed Pet Shop stays clickable: the click says why it is still closed.
+    return Object.values(this.places).map((p) => p.hotspot);
   }
 
   setPlaceLevel(id: PlaceId, level: number) {
@@ -1099,22 +1082,19 @@ export class TownArea {
   }
 
   get nav(): NavMap {
-    if (this.petOpen) return this.bikeParked
-      ? (this.petParkedNav ??= L.townNav(true, true))
-      : (this.petUnparkedNav ??= L.townNav(false, true));
     return this.bikeParked ? this.parkedNav : (this.unparkedNav ??= L.townNav(false));
   }
 
-  /** Called from the save on every town visit; geometry is constructed only once. */
+  /**
+   * Whether the Pet Shop can be entered (2026-12-15: access only). The building itself always stands in place of
+   * the bakery and Mrs. Neko's house, in the cat house's colour until the missing-cat quest restores it; it is
+   * never swapped at unlock. Called from the save on every town visit and when the quest finishes.
+   */
   setPetShop(open: boolean) {
     this.petOpen = open;
-    this.places.pets.group.visible = open;
-    this.places.pets.hotspot.visible = open;
-    this.bakeryMesh.visible = !open;
-    this.spotMeshes.catHouse.visible = !open;
   }
 
-  /** Visible state shared with the debug harness and place-label filtering. */
+  /** Whether the Pet Shop is open (accessible), shared with the debug harness and place-label filtering. */
   get petShopOpen(): boolean { return this.petOpen; }
 
   setBikeParked(parked: boolean) {

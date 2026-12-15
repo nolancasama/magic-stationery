@@ -28,6 +28,24 @@ try {
   }));
 
   await page.goto(`${base}?e2e=1&debug=1&go=1`);
+  const row = [[-16.4, 5.2, 13.5], [-16.4, 1.6, 2.7]];
+  // 2026-12-15: the Pet Shop stands from the start (grey, locked) — mid-game, before the festival.
+  await page.locator("[data-test=debug]").getByRole("button", { name: "Middle done (gym not started)", exact: true }).click();
+  await page.waitForFunction(() => window.__ms?.state().area === "town", null, { timeout: 30000 });
+  await page.evaluate(() => { document.querySelector(".dbg").style.display = "none"; window.__ms.game.objective(null); });
+  await page.evaluate(({ pos, look }) => {
+    const { game } = window.__ms, point = ([x, y, z]) => ({ x, y, z });
+    game.setTownMap(true); game.hud.setDiscoveries([]);
+    game.engine.focus(point(pos), point(look), true);
+  }, { pos: row[0], look: row[1] });
+  await page.waitForFunction(() => {
+    const { engine } = window.__ms.game;
+    return engine.camPos.distanceTo(engine.goalPos) < 0.05 && engine.camLook.distanceTo(engine.goalLook) < 0.05;
+  });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(out, "00-row-mid-game.png") });
+  const early = await page.evaluate(() => ({ open: window.__ms.state().town?.petShopOpen, labels: [...document.querySelectorAll(".place-label, [data-test=place-label]")].map((e) => e.textContent) }));
+  await page.evaluate(() => { window.__ms.game.setTownMap(false); document.querySelector(".dbg").style.display = ""; });
   await page.locator("[data-test=debug]").getByRole("button", { name: "Game finished", exact: true }).click();
   await page.waitForFunction(() => window.__ms?.state().waiting === "place");
   await page.evaluate(() => {
@@ -50,10 +68,9 @@ try {
     await page.waitForTimeout(250);
     await page.screenshot({ path: join(out, `${name}.png`) });
   };
-  const row = [[-16.4, 5.2, 13.5], [-16.4, 1.6, 2.7]];
   const roof = [[-13.6, 5.6, 9.4], [-14.6, 2.9, 2.7]];
 
-  // Closed: festival done, cat not found yet. Bakery and Neko's house as before.
+  // Closed: festival done, cat not found yet. The same building, still grey and locked (no bakery any more).
   await page.evaluate(() => window.__ms.game.enterTown(null));
   await focus(...row);
   await shot("01-row-closed");
@@ -94,7 +111,7 @@ try {
   await page.evaluate(() => window.__ms.game.enterTown("pets"));
   await page.waitForTimeout(800);
   await page.screenshot({ path: join(out, "08-back-in-town.png") });
-  console.log(JSON.stringify({ closed, open, cat }));
+  console.log(JSON.stringify({ early, closed, open, cat }));
   if (errors.length) throw new Error(errors.join("\n"));
   console.log(`Wrote 8 screenshots to ${out}`);
 } finally {

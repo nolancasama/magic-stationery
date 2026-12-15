@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { busFootprint, rectIntersectsCircle } from "../../../game/town/busBody.ts";
 import { BUS_WIDTH, DOOR_FROM_CENTRE } from "../../../game/town/busCycle.ts";
 import type { XZ } from "../../spring/api.ts";
-import { canUnloadSpringBus, springBusExitPath, springServiceBus } from "./busExit.ts";
+import { canUnloadSpringBus, inBusDoorway, springBusExitPath, springServiceBus } from "./busExit.ts";
 
 describe("spring bus exit", () => {
   const service = springServiceBus();
@@ -47,5 +47,35 @@ describe("spring bus exit", () => {
       expect(Math.abs(waiting.x - fit.door.x)).toBeGreaterThan(2 * radius);
     }
     expect(local(first.waiting).x).toBeLessThan(local(second.waiting).x);
+  });
+
+  describe("the child at the bus stop (2026-12-15 §4)", () => {
+    const door = { x: 0, z: 0, y: fit.door.bottom }, heading = 0, radius = 0.26, child = 0.26;
+    const walker = (path: ReturnType<typeof springBusExitPath>) => [path.inside, path.clear, path.waiting];
+    const segmentDistance = (p: XZ, a: XZ, b: XZ) => {
+      const dx = b.x - a.x, dz = b.z - a.z, dd = dx * dx + dz * dz;
+      const t = dd ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / dd)) : 0;
+      return Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t);
+    };
+
+    it("only the doorway strip counts as in the way; beside or behind it the child stays put", () => {
+      expect(inBusDoorway(door, heading, fit.door.w, radius, { x: 0, z: 0.8 }, child)).toBe(true);
+      expect(inBusDoorway(door, heading, fit.door.w, radius, { x: 0.3, z: 0.4 }, child)).toBe(true);
+      // Beside the door along the pavement, and a few steps out: free to stand and watch.
+      expect(inBusDoorway(door, heading, fit.door.w, radius, { x: 1.6, z: 0.9 }, child)).toBe(false);
+      expect(inBusDoorway(door, heading, fit.door.w, radius, { x: 0, z: 2.2 }, child)).toBe(false);
+      expect(inBusDoorway(door, heading, fit.door.w, radius, { x: 0, z: -1 }, child)).toBe(false);
+    });
+
+    it.each([[1.4, 0.95], [-1.4, 0.95], [1.25, 1.1], [-2.2, 1.0]])("residents go round a child standing at (%f, %f)", (x, z) => {
+      const at = { x, z };
+      expect(inBusDoorway(door, heading, fit.door.w, radius, at, child)).toBe(false);
+      for (const index of [0, 1]) {
+        const points = walker(springBusExitPath(door, heading, fit.door.w, radius, index, at, child));
+        for (let i = 1; i < points.length; i++) {
+          expect(segmentDistance(at, points[i - 1], points[i])).toBeGreaterThan(radius + child);
+        }
+      }
+    });
   });
 });

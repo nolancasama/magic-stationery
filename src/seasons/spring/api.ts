@@ -47,6 +47,8 @@ export interface SpringSpots {
   shelter: Seat[];
   /** Benches in the grove for after-story life. */
   benches: Seat[];
+  /** The sakura grove's trees (canopy scale 1 ≈ GROVE_CANOPY_RADIUS), for keeping cameras out of the crowns. */
+  groveTrees: readonly (XZ & { scale: number })[];
   /** Bridge ends (null before the river exists). */
   bridge: { community: XZ; farm: XZ } | null;
 }
@@ -82,7 +84,11 @@ export interface PicnicItem { art: Art | null; label: string }
  * upstream as the front arrives; `admire` over the shoulders of Haru and the child standing at `haru`/`player` on
  * the community bank, the river and the farm in front of them.
  */
-export interface RiverShots { rush: View; admire: View; haru: Seat; player: Seat }
+export interface RiverShots {
+  rush: View; admire: View; haru: Seat; player: Seat;
+  /** River arc length abreast of Haru and the child (2026-12-15: the front reaches them during the admire shot). */
+  at: number;
+}
 
 export interface SpringWorld {
   readonly riverBuilt: boolean;
@@ -94,8 +100,13 @@ export interface SpringWorld {
    * cancelled. Does not build anything; the land is unchanged on cancel.
    */
   drawRiver(): Promise<{ art: Art; params: RiverParams } | null>;
-  /** Installs the river and blocks navigation. `animate` plays carving and filling (about 5 s); frame it with views.river. */
+  /**
+   * Installs the river and blocks navigation. `animate` plays carving, the rushing fill (with its sound) and the
+   * settling, about 13 s; the front slows as it passes `riverShots().at` so the admire shot can catch it.
+   */
   buildRiver(art: Art, params: RiverParams, animate: boolean): Promise<void>;
+  /** Arc length of the advancing water front while the river fills, else null. */
+  readonly riverFront: number | null;
   /** Cameras and standing places for the river cinematic; null before buildRiver has been called. */
   riverShots(): RiverShots | null;
   /**

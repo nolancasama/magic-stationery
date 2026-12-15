@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FARM, LAND, LOTS_V2, RIVER_OFFSETS, RIVER_STATIONS_V2 } from "../layout.ts";
 import { BANK, RiverShape, shapeOffsets } from "./river.ts";
 import { CROSSING_CLEAR, grovePlan, groveTreeSpacing, inGroveLawn } from "./grove.ts";
+import { onBlanket, PICNIC_BASKET, PICNIC_BLANKET, PICNIC_SLOTS } from "./picnic.ts";
 
 // As in river.test.ts, exercise both corridor extremes and a rapidly alternating drawing. Include v2
 // widths because bank positions must follow the painted water, rather than a fixed world-x corridor.
@@ -17,17 +18,29 @@ describe("picnic sakura composition", () => {
     it(`case ${index}: three main trees frame an open lawn with a reserved player place`, () => {
       const plan = grovePlan(shape);
       expect(plan.trees.filter((tree) => tree.main)).toHaveLength(3);
-      expect(plan.blankets).toHaveLength(2);
-      expect(plan.picnic).toHaveLength(7);
-      const player = plan.picnic[3];
-      for (const resident of plan.picnic.slice(0, 3)) {
-        expect(Math.hypot(player.x - resident.x, player.z - resident.z)).toBeGreaterThan(1);
+      // 2026-12-15 §12: one larger blanket, four places, every dish clear of every seated person's legs.
+      expect(plan.blankets).toHaveLength(1);
+      expect(plan.picnic).toHaveLength(4);
+      for (const [i, a] of plan.picnic.entries()) {
+        for (const b of plan.picnic.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(1.2);
       }
-      const blanket = plan.blankets[0], c = Math.cos(blanket.angle), s = Math.sin(blanket.angle);
-      for (const [x, z] of [[-0.45, -0.25], [0.45, -0.2], [0, 0.3], [-0.5, 0.35]]) {
-        expect(Math.hypot(player.x - (blanket.x + x * c + z * s), player.z - (blanket.z - x * s + z * c)))
-          .toBeGreaterThan(0.43); // character radius plus a plate
+      const blanket = plan.blankets[0];
+      for (const [i, slot] of PICNIC_SLOTS.entries()) {
+        const dish = onBlanket(blanket, slot);
+        // Inside the cloth with a plate's margin.
+        expect(Math.abs(slot[0])).toBeLessThan(PICNIC_BLANKET.w / 2 - 0.17);
+        expect(Math.abs(slot[1])).toBeLessThan(PICNIC_BLANKET.d / 2 - 0.17);
+        for (const seat of plan.picnic) {
+          // Hips (radius plus a plate) and the feet ~0.45 m in towards the centre.
+          expect(Math.hypot(seat.x - dish.x, seat.z - dish.z)).toBeGreaterThan(0.43);
+          const l = Math.hypot(blanket.x - seat.x, blanket.z - seat.z);
+          const feet = { x: seat.x + (blanket.x - seat.x) / l * 0.45, z: seat.z + (blanket.z - seat.z) / l * 0.45 };
+          expect(Math.hypot(feet.x - dish.x, feet.z - dish.z), `dish ${i}`).toBeGreaterThan(0.3);
+        }
+        for (const other of PICNIC_SLOTS.slice(i + 1)) expect(Math.hypot(slot[0] - other[0], slot[1] - other[1])).toBeGreaterThan(0.36);
       }
+      const basket = onBlanket(blanket, PICNIC_BASKET);
+      for (const seat of plan.picnic) expect(Math.hypot(seat.x - basket.x, seat.z - basket.z)).toBeGreaterThan(0.5);
       for (const blanket of plan.blankets) expect(inGroveLawn(shape, blanket.x, blanket.z)).toBe(true);
       for (const seat of plan.picnic) expect(inGroveLawn(shape, seat.x, seat.z)).toBe(true);
       for (const tree of plan.trees) expect(inGroveLawn(shape, tree.x, tree.z)).toBe(false);

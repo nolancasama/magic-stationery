@@ -29,9 +29,10 @@ import { registerGuestSpeaker } from "../ui/dialogue.ts";
 import { CAST, NARRATOR_VOICE } from "../game/cast.ts";
 import { StoryEngine } from "./stories/engine.ts";
 import { STORIES } from "./stories/index.ts";
-import { canUnloadSpringBus, springBusExitPath, springServiceBus } from "./stories/spring/busExit.ts";
+import { canUnloadSpringBus, inBusDoorway, springBusExitPath, springServiceBus } from "./stories/spring/busExit.ts";
 import { ARRIVING_RESIDENTS, EMI, FARMER, springResidentState, springSceneryState } from "./stories/spring/life.ts";
-import { automaticSpringStage, springStage } from "./stories/spring/progress.ts";
+import { automaticSpringStage, springChatStage, springStage } from "./stories/spring/progress.ts";
+import type { HouseLot } from "./lots.ts";
 import { KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
 import { seedSummerStage } from "./testArt.ts";
 import { designYukata } from "./summer/yukataDesigner.ts";
@@ -60,6 +61,16 @@ const WEATHER_DRAW: Record<Weather, [string, string]> = {
   snowflake: ["Draw a snowflake!", "ゆきの けっしょうを かこう！"], lightning: ["Draw lightning!", "いなずまを かこう！"], rainbow: ["Draw a rainbow!", "にじを かこう！"], wind: ["Draw the wind!", "かぜを かこう！"]
 };
 const TRAVEL_SECONDS = 7.5;
+/** How far from their own door a resident still counts as "at home" for the house menu (a zone, not a point). */
+const HOME_ZONE = 5.5;
+
+/** A resident inside, in a doorway, or within HOME_ZONE of their door or plot. */
+export function residentAtHome(lot: HouseLot, resident: Character) {
+  if (lot.phase !== "outside" && lot.phase !== "waiting") return true;
+  if (!resident.root.visible) return true;
+  const p = resident.position, door = lot.approach;
+  return Math.hypot(p.x - door.x, p.z - door.z) <= HOME_ZONE || Math.hypot(p.x - lot.x, p.z - lot.z) <= HOME_ZONE;
+}
 /** Camera cues for the spring residents' bus (the story owns the camera). */
 export interface SpringBusDirector {
   /** The bus starts its approach; `door` is where its doorway will stop (the story moves the child clear of it). */
@@ -381,9 +392,14 @@ export class SeasonsExpansion {
       resident.holdPosition = true;
     }
     try {
+      // The child is moved only when the bus itself would hit them or they stand in its doorway (2026-12-15 §4:
+      // a step aside for the shot's composition, and a 1.4 m "near the door" rule, moved the child every time).
+      bus.pose(at.x, at.z, 0, 0);
+      bus.root.updateMatrixWorld(true);
+      const parkedDoor = bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2));
       if (sweptBusIntersectsCircle(body, approach, 0, px, pz, player.radius) ||
           sweptBusIntersectsCircle(body, -departure, 0, px, pz, player.radius) ||
-          Math.hypot(px - BUS_STOP.x, pz - body.maxZ) < 1.4) {
+          inBusDoorway(parkedDoor, bus.root.rotation.y, bus.fit.door.w, residents[0]?.radius ?? 0.26, player.position, player.radius)) {
         await player.go(px, pz < at.z ? body.minZ - 1.15 : body.maxZ + 1.7);
       }
       town.scene.add(bus.root);
@@ -409,7 +425,8 @@ export class SeasonsExpansion {
       const door = bus.root.localToWorld(new THREE.Vector3(bus.fit.door.x, bus.fit.door.bottom, BUS_WIDTH / 2));
       const heading = bus.root.rotation.y;
       for (const [index, resident] of residents.entries()) {
-        const path = springBusExitPath(door, heading, bus.fit.door.w, resident.radius, index);
+        // Their landing and waiting places step round wherever the child is standing (§4).
+        const path = springBusExitPath(door, heading, bus.fit.door.w, resident.radius, index, player.position, player.radius);
         resident.place(path.inside.x, path.inside.z, heading);
         resident.position.y = door.y;
         resident.speed = 1.45;
@@ -977,8 +994,15 @@ export class SeasonsExpansion {
     if (id && this.stories) {
       const request = this.stories.markerRequests().find((request) => request.residentId === id);
       const springHouse = request?.storyId === "spring" && springStage(this.save.stories.spring) === "houses";
+      // "Change my house" belongs to a resident at their own home (2026-12-15, DESIGN_DECISIONS "Plan review: Pet
+      // Shop visibility and spring refinements" §7): a tap on a resident elsewhere (river, picnic, farm) is a chat.
+      const homeLot = !lot && !request ? town.lots.slots.find((slot) => slot.storyId === id && !!slot.home) : undefined;
+      const away = !!homeLot && !residentAtHome(homeLot, this.stories.resident(id));
+      const springChat = away && seasonOfMonth(this.save.month) === "spring" && springChatStage(this.save.stories.spring);
+      const greetOnly = away && !springChat;
       const storyId = lot ? lot.storyId : springHouse ? undefined : request?.storyId ??
-        (id === EMI && seasonOfMonth(this.save.month) === "spring" && springStage(this.save.stories.spring) === "complete" ? "spring" : undefined);
+        (springChat || (id === EMI && seasonOfMonth(this.save.month) === "spring" && springStage(this.save.stories.spring) === "complete")
+          ? "spring" : undefined);
       this.requests.pulse(id);
       void this.runActivity(id, async () => {
         const resident = this.stories!.resident(id);
@@ -1008,7 +1032,10 @@ export class SeasonsExpansion {
         g.player.faceTo(p.x, p.z);
         resident.faceTo(g.player.position.x, g.player.position.z);
         this.talkView = lot ? townView(lot, { up: 4.5, back: 8.7, lookUp: 1.65 }) : conversationView(p.x + 0.4, p.z);
-        await this.stories!.run(id, storyId);
+        if (greetOnly) {
+          resident.emote("wave", 1.2);
+          await g.say(`guest:${id}`, "Hello!", "こんにちは！");
+        } else await this.stories!.run(id, storyId);
       });
       return;
     }

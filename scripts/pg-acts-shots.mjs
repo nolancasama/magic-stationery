@@ -61,7 +61,8 @@ try {
   };
   const shot = (name) => page.screenshot({ path: join(out, `${name}.png`) });
 
-  // Cat house grey beside the bakery, then the cat on its roof from three follow positions.
+  // The Pet Shop building grey (2026-12-15: it replaces the bakery and the cat house from the start), then the cat
+  // on its roof from three follow positions.
   await stand(-14.6, 5.8);
   await shot("01-cat-house-grey");
   await setState(function () { pg.cat.art = arg; pg.cat.restored = true; }, CAT);

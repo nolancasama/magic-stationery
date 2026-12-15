@@ -106,9 +106,33 @@ const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
  * The riverside from the north looking south (unlike the follow camera): the residents in front, the river on
  * the left, the meadow, road and bus stop behind them, where the bus leaves.
  */
-export function riversideView(seats: XZ[]): View {
+export function riversideView(seats: XZ[], trees: readonly (XZ & { scale: number })[] = []): View {
   const c = centre(seats);
-  return { pos: v(c.x - 1.5, 4.2, c.z - 9.5), look: v(c.x + 0.4, 0.6, c.z + 5) };
+  // 2026-12-15: with a crossing built, the sakura avenue lines both banks north of the seats and a crown could fill
+  // the shot. Swing the camera round the seats (then lift it) until the sightline to their heads clears every crown.
+  const base = Math.atan2(-1.5, -9.5), dist = Math.hypot(1.5, 9.5);
+  let first: View | null = null;
+  for (const height of [4.2, 6.2]) {
+    for (const swing of [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9]) {
+      const a = base + swing, px = c.x + Math.sin(a) * dist, pz = c.z + Math.cos(a) * dist;
+      // Past the seats, along the sightline (swing 0: the original composition).
+      const look = swing === 0 ? v(c.x + 0.4, 0.6, c.z + 5) : v(c.x - Math.sin(a) * 5, 0.6, c.z - Math.cos(a) * 5);
+      const view = { pos: v(px, height, pz), look };
+      first ??= view;
+      if (!trees.some((tree) => crownBlocks(tree, px, height, pz, c))) return view;
+    }
+  }
+  return first!;
+}
+
+/** Whether a sakura crown (≈3.4 m tall billboard, 1.9 m radius at scale 1) lies on the camera→heads sightline. */
+function crownBlocks(tree: XZ & { scale: number }, px: number, py: number, pz: number, c: XZ) {
+  const dx = c.x - px, dz = c.z - pz, len2 = dx * dx + dz * dz;
+  const t = ((tree.x - px) * dx + (tree.z - pz) * dz) / len2;
+  if (t <= 0 || t >= 0.95) return false;
+  const off = Math.hypot(px + dx * t - tree.x, pz + dz * t - tree.z);
+  const sightY = py + (1.1 - py) * t;
+  return off < 1.9 * tree.scale + 0.35 && sightY < 3.6 * tree.scale;
 }
 
 /** Close on the bus doorway from the pavement side, both waiting places beside it in frame. */

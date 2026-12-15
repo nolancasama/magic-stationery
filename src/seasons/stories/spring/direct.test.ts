@@ -66,4 +66,20 @@ describe("riverbank staging", () => {
     expect(view.pos.z).toBeLessThan(4);
     expect(view.look.z).toBeGreaterThan(view.pos.z);
   });
+
+  it("moves the riverside camera out from behind a sakura crown", () => {
+    const seats = [{ x: 0, z: 0 }];
+    const plain = riversideView(seats);
+    // A tree right on the original sightline, half way to the seats.
+    const tree = { x: plain.pos.x / 2, z: plain.pos.z / 2, scale: 1 };
+    const moved = riversideView(seats, [tree]);
+    expect(moved.pos.equals(plain.pos)).toBe(false);
+    // The new sightline passes the crown by more than its radius, or over it.
+    const dx = -moved.pos.x, dz = -moved.pos.z, t = ((tree.x - moved.pos.x) * dx + (tree.z - moved.pos.z) * dz) / (dx * dx + dz * dz);
+    const off = Math.hypot(moved.pos.x + dx * t - tree.x, moved.pos.z + dz * t - tree.z);
+    expect(off > 1.9 || moved.pos.y + (1.1 - moved.pos.y) * t > 3.6).toBe(true);
+    expect(moved.look.z).toBeGreaterThan(moved.pos.z);
+    // A tree off to the side changes nothing.
+    expect(riversideView(seats, [{ x: 30, z: 0, scale: 1 }])).toEqual(plain);
+  });
 });

@@ -17,6 +17,12 @@ export function automaticSpringStage(stage: SpringStage) {
   return stage === "gather" || stage === "finale";
 }
 
+/** Once the cherry blossoms are planted, Emi and Ren chat when tapped away from home (2026-12-15 §9). */
+export function springChatStage(progress?: StoryProgress) {
+  const stage = springStage(progress);
+  return atLeast(stage, "strawberries") && stage !== "finale";
+}
+
 export function atLeast(stage: SpringStage, checkpoint: SpringStage) {
   return SPRING_STAGES.indexOf(stage) >= SPRING_STAGES.indexOf(checkpoint);
 }

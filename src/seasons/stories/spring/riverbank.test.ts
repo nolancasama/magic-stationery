@@ -71,7 +71,9 @@ describe("legacy spring riverbank", () => {
     const farmer = new Character(houseStories[0].residents[0].look);
     farmer.place(14.45, -9.55); root.add(farmer.root);
     const camera = new PerspectiveCamera(38, 1366 / 768, 0.1, 200);
-    const lawn = plan.blankets[0];
+    // The grove camera as it stood over the old first blanket (z ≈ −19.8; one blanket since 2026-12-15 §12): in this
+    // shot the blocked walker's first stop is off screen, which is the recovery path this test exercises.
+    const lawn = { x: plan.blankets[0].x, z: plan.blankets[0].z - 1.15 };
     camera.position.set(lawn.x - 6.5, 5.2, lawn.z + 8.5);
     camera.lookAt(lawn.x + 1.2, 1.1, lawn.z - 1.2); camera.updateMatrixWorld(true);
     vi.stubGlobal("window", { innerWidth: 1366, innerHeight: 768 });
@@ -124,18 +126,24 @@ describe("legacy spring riverbank", () => {
     vi.spyOn(people[1], "stop").mockImplementation(() => { originalStop(); releaseWalk?.(false); });
     vi.spyOn(people[1], "go").mockRestore();
     vi.spyOn(people[1], "go").mockImplementation(() => new Promise<boolean>((resolve) => { releaseWalk = resolve; }));
-    const place = vi.spyOn(people[1], "place");
+    // 2026-12-15 §6: no cut and no input lock; the story moves on at once and the two walk to the river by
+    // themselves. Emi's star waits for the walk, which is bounded even when a walk never finishes.
     let completed = false;
     void gatherAtRiver(ctx, life).then(() => { completed = true; });
-    for (let frame = 0; frame < 400 && !completed; frame++) {
-      stepTweens(0.05);
-      await Promise.resolve();
-    }
+    await Promise.resolve(); await Promise.resolve();
     expect(completed).toBe(true);
     expect(locked).toBe(false);
     expect(save.stories.spring.stage).toBe("sakura");
+    life.sync(EMI);
+    expect(life.ready(EMI)).toBe(false);
+    let gathered = false;
+    void life.gather().then(() => { gathered = true; });
+    for (let frame = 0; frame < 1200 && !gathered; frame++) {
+      stepTweens(0.05);
+      await Promise.resolve();
+    }
+    expect(gathered).toBe(true);
     expect(people.every((person) => person.root.visible)).toBe(true);
-    expect(place).toHaveBeenCalledTimes(1); // the cut only; no teleport after the blocked walk
     life.dispose();
     root.clear();
     lots.dispose(); assets.dispose(); vi.unstubAllGlobals();

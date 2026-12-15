@@ -167,13 +167,17 @@ function insetWindow(fit: WindowFit) {
   return strictlyInside(inset, fit.outline) ? inset : undefined;
 }
 
+/** A fully open window's swing about its top hinge (radians): the pane's bottom comes out towards the street. */
+export const WINDOW_SWING = Math.PI * 0.32;
+
 function makeWindow(art: Art, fit: WindowFit, front: number, map: THREE.Texture | null, statics: THREE.BufferGeometry[], resources: Disposable[]): WindowRig {
   const inset = insetWindow(fit);
   const frameColor = mainColour(art);
   if (inset) addStatic(statics, new THREE.ShapeGeometry(shape(fit.outline, [inset])).translate(0, 0, front - 0.006), frameColor);
   addStatic(statics, edgeRing(fit.outline.slice().reverse(), front, front - 0.11), frameColor);
 
-  const x = fit.left, y = (fit.top + fit.bottom) / 2;
+  // Hinged along the top edge (2026-12-15 §5): the bottom swings out and up, an awning window.
+  const x = (fit.left + fit.right) / 2, y = fit.top;
   const geometry = new THREE.ShapeGeometry(shape(inset ?? fit.outline));
   setUV(geometry, art, fit.toCanvas);
   geometry.translate(-x, -y, 0);
@@ -190,7 +194,7 @@ function makeWindow(art: Art, fit: WindowFit, front: number, map: THREE.Texture 
   const update = () => material.color.copy(glow ? night : day).lerp(ice, frost * (glow ? 0.45 : 1));
   return {
     mesh, glass,
-    setOpen(t) { glass.rotation.y = -clamp01(t) * Math.PI * 0.42; },
+    setOpen(t) { glass.rotation.x = -clamp01(t) * WINDOW_SWING; },
     setGlow(on) { glow = on; update(); },
     setFrost(t) { frost = clamp01(t); update(); }
   };

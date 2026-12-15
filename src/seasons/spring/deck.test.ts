@@ -166,4 +166,35 @@ describe("bridge ink walls and visual curbs", () => {
     expect(geometry.groups).toHaveLength(0); // One material, one merged draw call for all sides/curbs.
     geometry.dispose();
   });
+
+  it("adds railings to the same mesh on the drawn edges, in the ink colour, waist high on the arch", () => {
+    const { image, rect } = raster();
+    rect(0, 60, COLS, 160);
+    const stroke = { c: "#3355aa", w: 100, p: [0, 110, 384, 110] };
+    const art: Art = { w: COLS, h: ROWS, lw: 12, strokes: [stroke] };
+    const support = createBridgeSupport(art, SITE, (x) => x > 0.5 && x < 3.9);
+    expect(support.rails.lines).toHaveLength(2);
+    const { geometry, railTriangles } = deckEdgeGeometry(image, SITE.span, false, support.rails.lines);
+    expect(railTriangles).toBeGreaterThan(0);
+    expect(geometry.groups).toHaveLength(0);
+    const p = geometry.getAttribute("position"), c = geometry.getAttribute("color");
+    const first = p.count - railTriangles * 3;
+    let top = -Infinity, near = Infinity, far = -Infinity, minX = Infinity, maxX = -Infinity;
+    for (let i = first; i < p.count; i++) {
+      top = Math.max(top, p.getY(i) - DECK_Y - deckArch(p.getX(i), SITE.span, deckArchRise(SITE.span)));
+      near = Math.min(near, p.getZ(i)); far = Math.max(far, p.getZ(i));
+      minX = Math.min(minX, p.getX(i)); maxX = Math.max(maxX, p.getX(i));
+      expect(c.getZ(i)).toBeGreaterThan(c.getX(i)); // Blue ink.
+    }
+    expect(top).toBeGreaterThan(0.65);
+    expect(top).toBeLessThan(0.8);
+    // The stroke covers py 60..160 (local z 0.76..-0.80); rails stay on it.
+    expect(far).toBeLessThanOrEqual(0.77);
+    expect(near).toBeGreaterThanOrEqual(-0.81);
+    expect(far - near).toBeGreaterThan(1.4);
+    // The ends of the crossing stay open.
+    expect(minX).toBeGreaterThan(0.1);
+    expect(maxX).toBeLessThan(SITE.span - 0.1);
+    geometry.dispose();
+  });
 });

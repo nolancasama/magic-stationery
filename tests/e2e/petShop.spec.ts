@@ -96,6 +96,13 @@ test("the cat quest unlocks the shop and moves Neko's roof cat", async ({ page }
   await startTown(page);
   expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(false);
   await expect(page.locator(".place-label", { hasText: "Pet Shop" })).toHaveCount(0);
+  // 2026-12-15: the closed shop already stands (grey, in the cat house's colour); no bakery or house is built.
+  expect(await page.evaluate(() => {
+    const town = (window.__ms as Api).game.town;
+    let bakery = 0;
+    town.scene.traverse((o) => { if (o.name === "bakery") bakery++; });
+    return { shop: town.places.pets.group.visible, level: town.places.pets.uniforms.uRestore.value, bakery };
+  })).toEqual({ shop: true, level: expect.closeTo(0.1, 2), bakery: 0 });
   await page.evaluate((art) => {
     const g = (window.__ms as Api).game;
     g.save.postgame.cat = { art, restored: true };

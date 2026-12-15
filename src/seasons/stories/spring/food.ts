@@ -1,4 +1,4 @@
-import { Sprite, SpriteMaterial } from "three";
+import { Sprite, SpriteMaterial, Vector3, type Camera, type Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import { artTexture } from "../../../draw/artTexture.ts";
 import type { Character } from "../../../world/characters.ts";
@@ -11,23 +11,90 @@ export { foodAttempt, foodGuess } from "../foodDrawing.ts";
 
 const FOOD_KEY = "spring-food";
 
-async function showAndEat(resident: Character, art: Art) {
+/** The food's longest side in the hand (m): a hand-sized snack whatever the drawing's shape. */
+export const FOOD_SIZE = 0.26;
+/** How far the food sits towards the camera from its anchor, so the fist and face never cut through it. */
+const TOWARDS_CAMERA = 0.11;
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+/** The fist's grip point: just past the knuckles, along the arm. */
+function grip(person: Character, out: Vector3) {
+  person.hand.updateWorldMatrix(true, false);
+  return person.hand.localToWorld(out.set(0, -0.07, 0.03));
+}
+
+/**
+ * The hand-over (2026-12-15, DESIGN_DECISIONS "Plan review: Pet Shop visibility and spring refinements" §11): the
+ * food leaves the child's hand, arcs into the resident's, is held at the fist, lifted to the mouth with the arm
+ * (the same reach as the picnic bites) and eaten in three bites, then disappears at the mouth. The picture is a
+ * world sprite kept a little towards the camera from its anchor, so no hand, arm or face clips it.
+ */
+export async function handOverAndEat(giver: Character, resident: Character, art: Art, scene: Object3D, camera: Camera) {
   const map = artTexture(art, art.w / art.h);
-  const material = new SpriteMaterial({ map });
+  const material = new SpriteMaterial({ map, alphaTest: 0.1 });
   const food = new Sprite(material);
   const size = Math.max(art.w, art.h);
   food.name = FOOD_KEY;
-  food.scale.set(0.52 * art.w / size, 0.52 * art.h / size, 1);
-  food.position.y = 0.12;
-  resident.hand.add(food);
+  const full = new Vector3(FOOD_SIZE * art.w / size, FOOD_SIZE * art.h / size, 1);
+  food.scale.copy(full);
+  food.renderOrder = 2;
+  const from = new Vector3(), to = new Vector3(), anchor = new Vector3(), eye = new Vector3();
+  const place = (at: Vector3) => {
+    camera.getWorldPosition(eye);
+    food.position.copy(at).addScaledVector(eye.sub(at).normalize(), TOWARDS_CAMERA);
+  };
+  const before = resident.reachTarget;
+  const reach = new Vector3();
   try {
-    resident.emote("give", 1.2);
-    await wait(0.8);
-    resident.emote("think", 0.9);
-    const scale = food.scale.clone();
-    await animate(0.8, (t) => food.scale.copy(scale).multiplyScalar(1 - t));
+    giver.faceTo(resident.position.x, resident.position.z);
+    resident.faceTo(giver.position.x, giver.position.z);
+    giver.emote("give", 1.9);
+    await wait(0.35); // timed-mechanic: the child's arm comes up before the food appears in it
+    grip(giver, from);
+    place(from);
+    scene.add(food);
+    resident.emote("give", 1.8);
+    // Across to the resident's open hand in a small arc.
+    await animate(0.9, (t) => {
+      grip(giver, from);
+      grip(resident, to);
+      const k = smooth(t);
+      anchor.lerpVectors(from, to, k);
+      anchor.y += Math.sin(Math.PI * k) * 0.12;
+      place(anchor);
+    });
+    // Held at the fist for a moment, following the arm.
+    await animate(0.45, () => place(grip(resident, anchor)));
+    // Up to the mouth with the arm (the arm follows the reach target).
+    const start = grip(resident, new Vector3());
+    resident.reachTarget = reach.copy(start);
+    const mouth = () => {
+      resident.head.updateWorldMatrix(true, false);
+      return resident.head.localToWorld(to.set(0.04, 0.185, 0.31));
+    };
+    await animate(0.7, (t) => {
+      reach.lerpVectors(start, mouth(), smooth(t));
+      place(grip(resident, anchor));
+    });
+    // Three bites, smaller each time; the last one finishes it at the mouth.
+    for (const left of [0.68, 0.36, 0]) {
+      const was = food.scale.x / full.x;
+      resident.emote("nod", 0.4);
+      await animate(0.32, (t) => {
+        reach.copy(mouth());
+        food.scale.copy(full).multiplyScalar(was + (left - was) * smooth(t));
+        place(grip(resident, anchor));
+      });
+      if (left > 0) await animate(0.28, () => { reach.copy(mouth()); place(grip(resident, anchor)); });
+    }
+    food.removeFromParent();
+    // The hand comes back down.
+    const end = reach.clone();
+    await animate(0.45, (t) => reach.lerpVectors(end, start, smooth(t)));
     resident.emote("nod", 0.8);
   } finally {
+    if (resident.reachTarget === reach) resident.reachTarget = before;
     food.removeFromParent();
     material.dispose();
     map.dispose();
@@ -53,7 +120,7 @@ export async function hungryFood(ctx: StoryContext, residentId: string): Promise
     ctx.g.markDrawingSaved();
   }
 
-  await showAndEat(ctx.resident(residentId), art);
+  await handOverAndEat(ctx.g.player, ctx.resident(residentId), art, ctx.town.scene, ctx.g.engine.camera);
   await ctx.say(speaker, "Delicious!", "おいしい！");
   await ctx.say(speaker, "Thank you!", "ありがとう！");
   await ctx.say(speaker, "Let's have a picnic!", "ピクニックを しよう！");

@@ -1,13 +1,15 @@
 /**
  * The missing cat (2026-12-04 postgame). Mrs. Neko misses her black cat; the child draws a
  * cat (recognised, strict: never accepted on misses alone, the outline hint helps). Their
- * very drawing comes to life, jumps onto her roof and the whole house regains its colour.
- * The cat stays on that roof for good; asking "Where is my cat?" never makes a second one.
+ * very drawing comes to life, jumps onto the roof and the building regains its colour.
+ * 2026-12-15: that building is her Pet Shop, standing (closed, grey) from the start; she waits outside it
+ * during the quest, then goes in and it opens. The cat stays on the shop roof for good; asking
+ * "Where is my cat?" never makes a second one.
  */
 import * as THREE from "three";
 import { audio } from "../../audio/audio.ts";
 import { artFromDrawing } from "../../draw/art.ts";
-import { CAT_REST, RoofCat, roofY } from "../../world/town/roofCat.ts";
+import { PET_CAT_REST, RoofCat, roofY } from "../../world/town/roofCat.ts";
 import { animate, ease, wait } from "../../world/tween.ts";
 import type { Game } from "../game.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
@@ -17,7 +19,7 @@ import { petShopOpen } from "../save.ts";
 
 let cat: RoofCat | null = null;
 
-const houseView = () => townView({ x: CAT_REST.x + 0.4, z: 3.6 }, { back: 6.8, up: 5.2, lookUp: 2.2 });
+const houseView = () => townView({ x: PET_CAT_REST.x + 0.4, z: 3.6 }, { back: 6.8, up: 5.2, lookUp: 2.2 });
 
 async function playerSays(g: Game, phrase: PhraseId, question: { en: string; ja: string }) {
   for (let tries = 0; ; tries++) {
@@ -31,12 +33,13 @@ function showCat(g: Game) {
   const art = g.save.postgame.cat.art;
   if (!art) return;
   if (cat && cat.art === art && cat.root.parent === g.town.scene) {
-    cat.setPetShop(petShopOpen(g.save));
+    cat.setPetShop(true);
     return;
   }
   cat?.dispose();
   cat = new RoofCat(art);
-  cat.setPetShop(petShopOpen(g.save));
+  // The Pet Shop is the only roof there is (2026-12-15).
+  cat.setPetShop(true);
   g.town.scene.add(cat.root);
 }
 
@@ -80,12 +83,14 @@ export async function run(g: Game, _index: number): Promise<void> {
     c.root.position.y += Math.sin(k * Math.PI) * 1.4;
     if (Math.random() < 0.3) g.effects.twinkle(c.root.position.clone().setY(c.root.position.y + 0.3), 0.1);
   });
-  c.place(CAT_REST.x);
+  c.place(PET_CAT_REST.x);
   audio.bounce(1.2);
   await g.town.restoreSpot("catHouse");
   pg.restored = true;
   saveTown(g);
   await g.say("neko", "My cat! It's on the roof! Thank you!", "わたしの ねこ！ やねの うえに いるわ！ ありがとう！");
+  await g.say("neko", "Come to my Pet Shop!", "わたしの ペットショップに きてね！");
+  await g.openPetShop();
 }
 
 export function enterTown(g: Game): void {

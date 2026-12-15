@@ -40,7 +40,7 @@ function game() {
   camera.lookAt(PET_SHOP.door.x, 0, PET_SHOP.door.z);
   camera.updateMatrixWorld();
   return {
-    save, town: { scene: new THREE.Scene(), nav: townNav(true, true) },
+    save, town: { scene: new THREE.Scene(), nav: townNav(true) },
     seasons: null, player: { position: new THREE.Vector3(0, 0, 12) },
     engine: { camera }, petYield: new Set(), bikeYield: new Set(), townPetResidents: () => {}, seasonsBusReady: false,
     ui: { appendChild: vi.fn() }

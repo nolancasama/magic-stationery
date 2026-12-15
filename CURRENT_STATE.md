@@ -1,12 +1,37 @@
 # Current State
 
+## Pet Shop visibility and spring refinements — 2026-12-15 (main)
+User plan (17 sections; DESIGN_DECISIONS "Plan review: Pet Shop visibility and spring refinements"). Claude built it
+directly (user: no router). Four Seasons is still debug-only; the Pet Shop change is visible to everyone.
+- **Pet Shop:** the building stands from the start in place of the bakery and Mrs. Neko's house, grey until the cat
+  quest (played on its roof) restores it; then Neko walks in and it opens at once. `petShopOpen` = access only;
+  `townNav` is one map for all saves; a locked click shows `lockedWhy`. `src/world/areas/town.ts`, `townLayout.ts`,
+  `src/game/game.ts` (`openPetShop`), `src/game/town/cat.ts`.
+- **River creation:** source on the valley floor (`RIVER_SOURCE_Z`), rushing front (`riverFrontCurve`, turbulent shader,
+  spray), the cut to the watchers while the water is still coming, cheer on arrival, `audio.waterRush` (bounded).
+- **Bridge railings:** `spring/rails.ts` (rail lines from the ink; collision = `support.railBlocks`), drawn in `deck.ts`.
+- **Story/town:** bus arrival without moving the child + 2.6 s set-off walk; riverside cut avoids sakura crowns
+  (`riversideView(seats, groveTrees)`); top-hinged windows, car/bicycle, "Completed!" banner; door swing sector blocks
+  only the child (second-house obstruction); "Change my house" only at home; season quiz; spring chat; quick
+  "Thank you."; hand-to-mouth food; one larger blanket; seated rain, no umbrellas; smooth sun pulse; grove benches.
+- **Evidence (local `.ai/shots-1215/`: landscape2, crossing, finale, complete; `.ai/pg-shots/petshop/` incl.
+  `00-row-mid-game`):** river rush/admire/settled/source, railings (built + crossing), arrival cut, rain picnic, benches,
+  vehicles, Pet Shop mid-game/closed/open/roof cat — all judged, 0 page errors.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 144 files / 1407; Tier 1 95/98 (27.0 min, 2 workers, CPU
+  69%); the three (gym Ken 0.2517 > 0.25, petShop town-life interaction, seasons regular-bus "exchange") are the known
+  load intermittents and passed 3/3 on a 1-worker rerun. Second-house door fix: unit test shown failing on the old rule.
+- **Not verified:** Chromebook frame cost of the river shader/spray and rails; the water sound by ear; the window
+  swing, banner and food handover were not judged in frames (functional e2e only); the sun pulse in motion.
+- **Next steps:** autumn stories.
+
 ## Post-game Pet Shop — 2026-12-14 (branch `petshop`)
 User plan "Post-Game Pet Shop" (DESIGN_DECISIONS "Plan review: post-game Pet Shop" + slice bullets). Claude froze the save
 model and unlock rule, reviewed, corrected and did acceptance; Codex built slices A (shop/town), B (interior), C (town
 pets, one correction round) and the spec through the router (worktree `../ms-petshop-c` for C; all outcomes recorded).
-- **Unlock:** after the festival AND once Mrs. Neko's cat is found (`petShopOpen`), from the next town arrival. The bakery and her house become one
-  full-colour Pet Shop (sign, windows with props, street door); her street spot hides; her roof cat moves to the east half
-  of the shop roof. Not part of town restoration; the label and room HUD count pets drawn (0 / 4).
+- **Unlock (changed 2026-12-15, see the section above):** the Pet Shop building stands from the start, grey until the cat
+  quest restores it; access after the festival AND once Mrs. Neko's cat is found (`petShopOpen`), at once (Neko walks in).
+  Her roof cat sits on the east half of the shop roof. Not part of town restoration; the label (shown once open) and
+  room HUD count pets drawn (0 / 4).
 - **Inside:** dog pen, cat condo, bird cage, snake terrarium with hinged doors. Neko: "What animal do you like?" →
   "I like dogs." → "Can you draw a dog?" → "Yes, I can." → strict drawing (cancellable); tapping an empty enclosure skips
   the question. The drawing lives in its enclosure, saved at once. Near it, "Open cage / ケージをあける" (Space, click,
@@ -86,7 +111,7 @@ Levels 1-5 built directly by Claude; the 2026-11-24 fix pass went through the wo
 Claude reviewed and did acceptance). Plan reviews and specs: `SPEC.md` §1 (Level 1), §6 (Level 2), §7 (Level 3),
 §8 (Level 4), §9 (Level 5). All five places are built. See `DESIGN_DECISIONS.md` for the 2026-12-09 plan reviews.
 
-**Live (`main`, 2026-12-13 spring arrival cinematic + second-house freeze fix + bus redesign/overhang + continuous picnic (debug-only except the bus), 2026-12-13 Four Seasons summer: lake, matsuri, fireworks (debug-only), 2026-12-13 resident arrival fix + eating game + seasonal time-lapse (fs8, debug-only), 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
+**Live (`main`, 2026-12-15 Pet Shop visible from the start + spring refinements (river rush, bridge railings; spring debug-only), 2026-12-14 post-game Pet Shop and fs10, 2026-12-13 spring arrival cinematic + second-house freeze fix + bus redesign/overhang + continuous picnic (debug-only except the bus), 2026-12-13 Four Seasons summer: lake, matsuri, fireworks (debug-only), 2026-12-13 resident arrival fix + eating game + seasonal time-lapse (fs8, debug-only), 2026-12-13 Four Seasons Town refinements (bridge v3, finale, debug-only), 2026-12-13 spring refinements, landscape creation and the move to summer (debug-only), 2026-12-12 Four Seasons spring redesign (debug-only), 2026-12-11 My Alphabet Book + debug-only Four Seasons houses/seasons, 2026-12-10 Four Seasons redesign + solid town bus, on top of the 2026-12-09 release):** https://nolancasama.github.io/magic-stationery/.
 Public repo, GitHub Pages via Actions. Working clones: ~/Projects/ESL-Games/magic-stationery (PC),
 ~/Projects/magic-stationery (MacBook).
 

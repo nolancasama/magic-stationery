@@ -11,6 +11,7 @@ import { HOUSE_STORY_IDS } from "./ids.ts";
 import { atLeast, springStage } from "./spring/progress.ts";
 import type { Story, StoryContext } from "./types.ts";
 import { summerBorrowedResident } from "./summer/progress.ts";
+import { showCompleted } from "../ui/completed.ts";
 
 const RESIDENTS = [
   { name: "Emi", hair: "#493229", shirt: "#da7666", hairStyle: "bob", pitch: 1.14 },
@@ -221,12 +222,17 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
       ctx.save.houses[index] = design;
       town.syncDrawings(ctx.save, { index, model: result.model });
       ctx.complete();
+      // "Completed!" as the walls finish rising (§5); the second house, which completes the street, is the bigger one.
+      const big = !oldHome && index < 2 && town.lots.slots.slice(0, 2).every((slot) => !!slot.home);
+      // timed-mechanic: the house rises for 0.85 s before the banner.
+      const banner = wait(0.9 / animSpeed()).then(() => showCompleted(g.ui, big));
       const life = lives.get(character)!;
       if (life.moveIn) {
         const finished = new Promise<boolean>((resolve) => { life.finish = () => resolve(true); });
         // timed-mechanic: a move-in is a ~6 s walk in and out; past this something blocks the door.
         if (!await Promise.race([finished, wait(MOVE_IN_LIMIT).then(() => false)])) abandonMoveIn(lot, character, life);
       }
+      await banner;
     },
 
     update(ctx, dt) {

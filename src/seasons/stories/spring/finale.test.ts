@@ -60,6 +60,7 @@ function fixture(answer: boolean, resume = false) {
     people: [resident],
     picnicPeople: [resident],
     cover: (open: boolean) => { events.push(`cover:${open}`); },
+    keepPicnicSeats: () => { events.push("seats"); },
     walk: vi.fn(async () => {})
   } as unknown as SpringLife;
   const ui = {
@@ -94,9 +95,11 @@ describe("spring finale", () => {
     expect(spring.marker(ctx)).toBeNull();
     await springFinale(ctx, life, ui);
     expect(events).toEqual([
-      "rain", "cover:true", "Oh no!", "It's rainy.", "I want a sunny day.", "Can you make it sunny?",
-      "clean:false", "sun drawing", "sun", "cover:false", "Thank you!", "clean:true", "offer"
+      // 2026-12-15 §13: no umbrellas and no walk back to the blanket; only stray people are re-seated.
+      "rain", "Oh no!", "It's rainy.", "I want a sunny day.", "Can you make it sunny?",
+      "clean:false", "sun drawing", "sun", "seats", "Thank you!", "clean:true", "offer"
     ]);
+    expect(life.walk).not.toHaveBeenCalled();
     expect(vi.mocked(animate).mock.calls.map(([seconds]) => seconds)).toEqual([7, 8]);
     expect(vi.mocked(wait).mock.calls.slice(-2)).toEqual([[3], [6]]);
     expect(snapshots.slice(1, 5).map(({ data }) => (data as { finaleBeat: string }).finaleBeat))

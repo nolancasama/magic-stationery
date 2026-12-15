@@ -199,8 +199,16 @@ describe("buildHouse", () => {
     house.setSeason("spring", 0);
     expect(snow.visible).toBe(false);
     expect(window.glass.material.color.equals(night)).toBe(true);
-    window.setOpen(0.5);
-    expect(window.glass.rotation.y).toBeLessThan(0);
+    // 2026-12-15 §5: hinged at the top; the bottom swings out (+z) and up, the top edge stays put.
+    const bounds = () => { house.group.updateMatrixWorld(true); return new THREE.Box3().setFromObject(window.glass); };
+    window.setOpen(0);
+    const closed = bounds();
+    window.setOpen(0.68);
+    const open = bounds();
+    expect(window.glass.rotation.y).toBe(0);
+    expect(open.max.z).toBeGreaterThan(closed.max.z + 0.05);
+    expect(open.min.y).toBeGreaterThan(closed.min.y + 0.03);
+    expect(Math.abs(open.max.y - closed.max.y)).toBeLessThan(0.03);
     house.dispose();
   });
 });

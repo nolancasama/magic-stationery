@@ -586,11 +586,11 @@ export function postGameOpen(data: SaveData): boolean {
 }
 
 /**
- * The Pet Shop (2026-12-14) replaces Mrs. Neko's house and the bakery only once her cat is home:
- * the missing-cat quest happens at her house, so it must never be removed before it is done.
+ * Whether the Pet Shop can be entered (2026-12-14). Since 2026-12-15 the building stands in place of Mrs. Neko's
+ * house and the bakery from the start; this is access only: open once her cat is home (the quest is at the shop).
  */
 export function petShopOpen(data: SaveData): boolean {
-  // Even with debug unlock-all the cat comes first: the quest has nowhere to happen otherwise.
+  // Even with debug unlock-all the cat comes first: the shop opens when she goes into it.
   return postGameOpen(data) && data.postgame.cat.restored;
 }
 

@@ -56,8 +56,9 @@ export const BOOKSTORE = {
 };
 
 /**
- * The Pet Shop (postgame, 2026-12-14): once open (`petShopOpen`) it stands on the combined footprint
- * of the bakery and Mrs. Neko's house (x -20.0 .. -12.8), which are then no longer shown. Gable roof
+ * The Pet Shop (2026-12-14; built from the start since 2026-12-15, open only once Mrs. Neko's cat is home,
+ * `petShopOpen`) stands on the combined footprint of the bakery and Mrs. Neko's house (x -20.0 .. -12.8),
+ * which are never shown. Gable roof
  * along x, the south slope faces the street (cats walk on it): eaves at `roof.eave`, ridge `roof.rise`
  * higher at z = at.z, overhang `roof.overhang` on every side. The street door is under the sign.
  */
@@ -296,19 +297,19 @@ export function sceneryFootprints(): { name: string; rect: Rect }[] {
 }
 
 /** Obstacles: buildings, fences, hedges and furniture. Paths stay wide (≥ 2 m). */
-export function obstacles(bikeParked = true, petShopOpen = false): { rects: Rect[]; ovals: Oval[] } {
+export function obstacles(bikeParked = true): { rects: Rect[]; ovals: Oval[] } {
   const rects: Rect[] = [];
   for (const id of ["store", "market", "school", "gym", "toys", "graphics", "books"] as const) {
     const p = PLACES[id];
     rects.push(rect(p.at.x, p.at.z, p.w, p.d, 0.1));
   }
   for (const h of HOUSES) {
-    if (petShopOpen && h === SPOT_GEOMETRY.catHouse) continue;
+    // Mrs. Neko's house is never built: the Pet Shop stands there from the start (2026-12-15).
+    if (h === SPOT_GEOMETRY.catHouse) continue;
     const [x, z, w, d] = h;
     rects.push(rect(x, z, w, d, 0.1));
   }
-  if (petShopOpen) rects.push(rect(PET_SHOP.at.x, PET_SHOP.at.z, PET_SHOP.w, PET_SHOP.d, 0.1));
-  else rects.push(rect(BAKERY.x, BAKERY.z, BAKERY.w, BAKERY.d, 0.1));
+  rects.push(rect(PET_SHOP.at.x, PET_SHOP.at.z, PET_SHOP.w, PET_SHOP.d, 0.1));
   // The toy meadow's fence (west, north, and east either side of the gate), and the trees beyond it.
   const m = TOY_MEADOW;
   rects.push({ minX: BOUNDS.minX, maxX: m.minX, minZ: BOUNDS.minZ, maxZ: 0.6 });
@@ -347,8 +348,8 @@ export function obstacles(bikeParked = true, petShopOpen = false): { rects: Rect
   return { rects, ovals };
 }
 
-export function townNav(bikeParked = true, petShopOpen = false): NavMap {
-  const { rects, ovals } = obstacles(bikeParked, petShopOpen);
+export function townNav(bikeParked = true): NavMap {
+  const { rects, ovals } = obstacles(bikeParked);
   return new NavMap(BOUNDS, rects, 0.3, ovals);
 }
 
