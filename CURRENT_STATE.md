@@ -12,7 +12,7 @@ rest directly.
   "Picnic Complete!" beat, everyone seated into the rain. Evidence `../ms-picnic/.ai/shots-picnic/` (judged).
 - **Also merged:** bridge arch (`deckArchRise`), grove occupancy, door-leaf detours, gather retries, shared shape tools
   (houses + bridge).
-- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 153 files / 1484; Tier 1: TIER1_RESULT.
+- **Verified** (PC, GTX 1080 ANGLE D3D11): typecheck; unit 153 files / 1484; Tier 1 97/100 (30.3 min, 2 workers, CPU 76%); afterTalk Penny and Pet Shop town life passed alone (known load intermittents); the river/bridge test had never passed since the shape merge (it waited for `data-gesture-count`, the code writes `data-gestures`, and its rectangle locator also matched the hidden house palette): fixed in the test, passes alone.
 - **Not verified:** Chromebook frame cost of the picnic set-up; laughter/fanfare by ear; the exit-walk recovery path
   has never been triggered in a run (the walk always arrived); month change before leaving used the debug hook
   (calendar travel itself is covered by the teacher-settings test).

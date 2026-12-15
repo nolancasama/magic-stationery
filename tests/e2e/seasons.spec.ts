@@ -305,15 +305,15 @@ async function drawBridge(page: Page) {
   };
   const len = site.span + 1.6;
   const canvas = bridgeMode(page).locator("[data-test=landscape-canvas]");
-  await page.locator("[data-test=shape-rectangle]").click();
-  await page.locator("[data-test=shape-filled]").click();
+  await page.locator("[data-test=bridge-shape-tools] [data-test=shape-rectangle]").click();
+  await page.locator("[data-test=bridge-shape-tools] [data-test=shape-filled]").click();
   const drawDeck = () => drag(page, [deck(0.1, 0.65), deck(len - 0.1, 2.75)], 12, 0.14); // DECK_Y: the actual ink plane
   await drawDeck();
-  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
+  await expect(canvas).toHaveAttribute("data-gestures", "1");
   await page.locator("[data-test=landscape-undo]").click();
-  await expect(canvas).toHaveAttribute("data-gesture-count", "0");
+  await expect(canvas).toHaveAttribute("data-gestures", "0");
   await drawDeck();
-  await expect(canvas).toHaveAttribute("data-gesture-count", "1");
+  await expect(canvas).toHaveAttribute("data-gestures", "1");
   await page.locator("[data-test=landscape-done]").click();
   await expect(bridgeMode(page), ready("landscape mode closes after the bridge is drawn").message).toBeHidden({ timeout: READY_TIMEOUT });
 }
