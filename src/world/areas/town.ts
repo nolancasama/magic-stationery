@@ -19,6 +19,7 @@ import { buildProduct, type Product } from "../../objects/products.ts";
 import type { Design, ProductKind } from "../../game/save.ts";
 import { SPOT_IDS, type SpotId } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
+import { buildPetShopDisplays, buildPetShopDisplayBackdrops, buildPetShopWindowFrames, petShopDisplayGlass } from "../petShopDisplays.ts";
 
 export { SCHOOL_WINDOW } from "./townLayout.ts";
 const { SCHOOL_WINDOW } = L;
@@ -162,18 +163,9 @@ function buildPetShop(p: Parts): Facade {
   p.box(1.04, 1.9, 0.1, trim, { p: [dx, 0.95, fz + 0.025] });
   p.box(0.82, 1.48, 0.03, "#dcece7", { p: [dx, 1.1, fz + 0.085] });
   p.box(0.045, 0.18, 0.05, "#d6ab62", { p: [dx + 0.36, 0.94, fz + 0.11] });
-  for (const wx of [-2.1, 2.1]) {
-    p.box(2.2, 1.3, 0.035, "#d5e8df", { p: [wx, 1.225, fz - 0.28] });
-    for (const x of [wx - 1.1, wx + 1.1]) p.box(0.08, 1.39, 0.1, trim, { p: [x, 1.225, fz + 0.015] });
-    for (const y of [0.55, 1.9]) p.box(2.28, 0.08, 0.14, trim, { p: [wx, y, fz + 0.015] });
-    p.box(2.16, 0.05, 0.33, "#b99871", { p: [wx, 0.58, fz - 0.1] });
-  }
-  // A simple perch and bowl behind the west window, a cushion behind the east.
-  p.cyl(0.045, 0.065, 0.95, "#b68a5b", { p: [-2.1, 1.08, fz - 0.1] }, 8);
-  p.box(0.92, 0.06, 0.08, "#b68a5b", { p: [-2.1, 1.54, fz - 0.1] });
-  p.cyl(0.17, 0.13, 0.11, "#e8b76c", { p: [-2.65, 0.67, fz - 0.1] }, 12);
-  p.rbox(1.05, 0.24, 0.28, 0.1, "#e5a49b", { p: [2.1, 0.73, fz - 0.1] });
-  p.rbox(0.78, 0.12, 0.25, 0.06, "#f5d1b7", { p: [2.1, 0.87, fz - 0.1] });
+  buildPetShopDisplayBackdrops(p);
+  buildPetShopWindowFrames(p);
+  buildPetShopDisplays(p);
   return { width: 3.5, bottom: 1.98, top: h - 0.02, frontZ: fz + 0.045 };
 }
 
@@ -603,6 +595,7 @@ export class TownArea {
       const p = new Parts();
       const facade = s.build(p);
       group.add(p.mesh(worldMaterial({}, uniforms)));
+      if (s.id === "pets") group.add(petShopDisplayGlass(uniforms));
       if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
       if (s.id === "toys") {
         group.add(toyStoreGlass(uniforms));

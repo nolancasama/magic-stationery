@@ -42,7 +42,7 @@ import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { PetShopArea } from "../world/areas/petShop.ts";
 import { PetShopActivity } from "./petShopActivity.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
-import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, PET_SHOP, SHRINE, type P2 } from "../world/areas/townLayout.ts";
+import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
 import { awayCount, chooseOuting, OWNER_LIFE, shouldReturn, type OwnerState, type Outing } from "./town/ownerLife.ts";
 import { sparkleSpots, TownSparkles } from "./town/sparkles.ts";
@@ -62,7 +62,7 @@ import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { discoveries } from "./discovery.ts";
 import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
 import { PET_IDS, petsDrawn } from "./pets.ts";
-import { CAT_OWNER_STATION, createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
+import { createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
 import * as townPets from "./town/pets.ts";
 import { pickTalk, rewardExtras, SHOP_APRON_COLOR, TOWN_TALK } from "./afterTalk.ts";
@@ -351,7 +351,7 @@ export class Game {
   private townDoor: PlaceId | null = null;
   private readonly townDoorAnchor = new THREE.Vector3();
   private readonly townMovement = new THREE.Vector2();
-  private readonly townSpots = createTownSpots(() => this.cast.neko.position);
+  private readonly townSpots = createTownSpots();
   private readonly townSpotPoint = new THREE.Vector3();
   private townSpotPrompt: TownSpot | null = null;
   private townActivity: TownSpot | null = null;
@@ -959,12 +959,12 @@ export class Game {
       c.lookTarget = engaged ? playerFace : null;
       // The host works facing the shop; shoppers keep their own heading.
       c.bodyTurn = isHost ? 1.15 : wandering ? Infinity : c === partner ? 0.75 : 1.2;
-      if (this.area === "pets" && id === "neko" && this.scripting) {
+      if (this.area === "pets" && id === "neko") {
         c.lookTarget = null;
         c.bodyTurn = Infinity;
-        c.faceTo(this.engine.camPos.x, this.engine.camPos.z);
+        if (this.scripting) c.faceTo(this.player.position.x, this.player.position.z);
       }
-      if (isHost && !engaged && !c.moving && !this.scripting) {
+      if (isHost && this.area !== "pets" && !engaged && !c.moving && !this.scripting) {
         this.hostIdle += dt;
         if (this.hostIdle > 1.5) c.faceHeading(this.room.hostSpot.facing);
       } else if (isHost) this.hostIdle = 0;
@@ -1094,7 +1094,7 @@ export class Game {
       void this.runTownActivity(star, undefined, true);
       return;
     }
-    // Things a postgame activity left in town (the roof cat, the bus passenger) answer clicks.
+    // Things postgame activities left in town answer clicks.
     if (this.townInteractionReady) {
       for (const [n, m] of TOWN_ACTIVITY_MODULES.entries()) {
         const objects = m.townPickables(this);
@@ -1545,13 +1545,6 @@ export class Game {
       this.strollers.add(id);
       this.ownerHomes.set(id, station);
       void this.ownerLife(id, token);
-    }
-    if (postGameOpen(this.save) && !petShopOpen(this.save)) {
-      const c = this.cast.neko;
-      this.town.scene.add(c.root);
-      c.holdPosition = true;
-      c.place(CAT_OWNER_STATION.x, CAT_OWNER_STATION.z, 0);
-      this.strollers.add("neko");
     }
   }
 
@@ -2039,6 +2032,9 @@ export class Game {
     this.town.scene.add(this.effects.points);
     this.ambient.clear();
     for (const c of [this.player, ...Object.values(this.cast)]) c.root.removeFromParent();
+    // Neko lives in the shop even while its scene is inactive, for every save.
+    this.petShop.scene.add(this.cast.neko.root);
+    this.cast.neko.place(this.petShop.hostSpot.x, this.petShop.hostSpot.z, this.petShop.hostSpot.facing);
     this.player.carry(null);
     this.town.scene.add(this.player.root);
     this.ensurePen();
@@ -2063,7 +2059,7 @@ export class Game {
       progress[place] = p;
       if (!isFreeRoomPlace(place)) restored += p;
     }
-    for (const id of SPOT_IDS) this.town.setSpotRestored(id, spotRestored(this.save.postgame, id));
+    for (const id of SPOT_IDS) this.town.setSpotRestored(id, spotRestored(this.save, id));
     this.town.setLife({ progress, festivalOpen: festivalOpen(this.save), festivalDone: this.save.gym.steps.includes("festival") });
     this.setTownMap(false);
     this.hud.showMap(true);
@@ -2107,27 +2103,6 @@ export class Game {
       }
       this.labels.set(id, el);
     }
-  }
-
-  /**
-   * Mrs. Neko's cat is home (2026-12-15): she walks from the street into her Pet Shop and it opens at once. The
-   * building already stands (it is never swapped); only access, her place and the labels change.
-   */
-  async openPetShop() {
-    this.town.setPetShop(petShopOpen(this.save));
-    if (this.area !== "town" || !this.town.petShopOpen) return;
-    const neko = this.cast.neko;
-    if (neko.root.parent === this.town.scene && this.strollers.has("neko")) {
-      this.setTownNavigation(neko, true);
-      neko.holdPosition = false;
-      neko.emote("wave", 1.2);
-      await wait(0.6); // timed-mechanic: her wave reads before she turns to the door
-      await Promise.race([neko.go(PET_SHOP.door.x, PET_SHOP.door.z), wait(6)]);
-      neko.stop();
-      neko.root.removeFromParent();
-      this.strollers.delete("neko");
-    }
-    if (this.area === "town") this.refreshPlaceLabels();
   }
 
   /**
@@ -3422,6 +3397,7 @@ export class Game {
     if (this.afterTalk || this.scripting || this.cutaway || this.draw.isOpen || this.asker.open ||
       !this.dialogue.el.classList.contains("hidden") || this.fade.style.opacity !== "0") return false;
     if (this.area === "town") return !!this.placeWait && !this.townMap && !this.taroTalk;
+    if (this.area === "pets") return !this.leavingRoom;
     if (!this.inLevelRoom || isFreeRoomPlace(this.place) || (this.slotWait && !this.slotWait.idle) || this.pickFlight || this.doorWalk || this.doorExit === "open") return false;
     const steps: readonly Step[] = this.save[this.place].steps;
     for (const step of ROOM_STEPS[this.place]) if (!steps.includes(step)) return false;
@@ -3522,6 +3498,7 @@ export class Game {
 
   private async talkToAmbient(id: NpcId) {
     if (!this.canAfterTalk || !this.isAfterTalker(id)) return;
+    if (this.area === "pets" && id === "neko") { this.petShopActivity.talk(); return; }
     const c = this.cast[id];
     const town = this.area === "town";
     if (isFreeRoomPlace(this.place) && !town) return;
@@ -3797,10 +3774,7 @@ export function capital(s: string): string {
 }
 
 /** Why a built place is still closed: the shop comes first; the new shops open after the festival. */
-export function lockedWhy(id: PlaceId, save?: SaveData): { en: string; ja: string } {
-  // The Pet Shop stands from the start (2026-12-15); before the festival it, too, waits for the postgame.
-  if (id === "pets" && (!save || postGameOpen(save))) return { en: "After you find Mrs. Neko's cat", ja: "ネコさんの ねこを みつけたら ひらくよ！" };
-  if (id === "pets") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
+export function lockedWhy(id: PlaceId, _save?: SaveData): { en: string; ja: string } {
   if (id === "toys" || id === "graphics" || id === "books") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }

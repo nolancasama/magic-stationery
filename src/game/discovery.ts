@@ -5,7 +5,7 @@ import { newShops, POSTGAME_SHOPS, postGameOpen, type SaveData } from "./save.ts
 export type DiscoveryState = "not-started" | "started" | "done";
 
 export interface Discovery {
-  id: "toys" | "graphics" | "books" | "flowers" | "bus" | "cat" | "bike";
+  id: "toys" | "graphics" | "books" | "flowers" | "bus" | "bike";
   en: string;
   ja: string;
   state: DiscoveryState;
@@ -21,10 +21,9 @@ export function discoveries(save: SaveData): Discovery[] {
   if (!postGameOpen(save)) return [];
   const pg = save.postgame;
   const unfinishedShops = newShops(save);
-  const unfinishedBed = BED_SPOTS.find((id) => !spotRestored(pg, id));
+  const unfinishedBed = BED_SPOTS.find((id) => !spotRestored(save, id));
   const [flowerX, flowerZ] = SPOT_GEOMETRY[unfinishedBed ?? BED_SPOTS[0]];
   const [bikeX, bikeZ] = SPOT_GEOMETRY.bike;
-  const [catX, catZ, , catDepth] = SPOT_GEOMETRY.catHouse;
   return [
     ...POSTGAME_SHOPS.map(({ id, en, ja }) => {
       const shop = save[id];
@@ -34,16 +33,13 @@ export function discoveries(save: SaveData): Discovery[] {
     }),
     { id: "books", en: "Bookstore", ja: "ほんや", at: PLACES.books.door,
       count: `${bookstoreStories(pg).done}/${bookstoreStories(pg).total}`,
-      state: status(spotRestored(pg, "bookstore"), Object.values(pg.bookstore.stories).some((story) =>
+      state: status(spotRestored(save, "bookstore"), Object.values(pg.bookstore.stories).some((story) =>
         story.finished || Object.keys(story.art).length > 0 || story.pages.some((page) => page.done || page.items.length > 0 || !!page.deco))) },
     { id: "flowers", en: "Flowerbeds", ja: "かだん", at: { x: flowerX, z: flowerZ },
       state: status(!unfinishedBed, pg.flowers.designs.length > 0 || pg.flowers.beds.some((bed) => bed !== null)) },
     { id: "bus", en: "Bus Stop", ja: "バスてい", at: SPOT_GEOMETRY.busStop.bench,
-      state: status(spotRestored(pg, "busStop"), !!pg.bus.art) },
-    // 2026-12-15: her house is the Pet Shop from the start; the secret is the missing cat itself.
-    { id: "cat", en: "Mrs. Neko’s Cat", ja: "ねこさんの ねこ", at: { x: catX, z: catZ + catDepth / 2 },
-      state: status(spotRestored(pg, "catHouse"), !!pg.cat.art) },
+      state: status(spotRestored(save, "busStop"), !!pg.bus.art) },
     { id: "bike", en: "Bicycle", ja: "じてんしゃ", at: { x: bikeX, z: bikeZ },
-      state: status(spotRestored(pg, "bike"), !!pg.bike.design) }
+      state: status(spotRestored(save, "bike"), !!pg.bike.design) }
   ];
 }

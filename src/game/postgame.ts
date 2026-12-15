@@ -9,6 +9,7 @@
 import { sanitizeArt, type Art } from "../draw/art.ts";
 import { alphabetDefaults, sanitizeAlphabet, type AlphabetProgress } from "./alphabet/progress.ts";
 import { petsDefaults, sanitizePets, type PetsSave } from "./pets.ts";
+import { petActivitiesOpen, type SaveData } from "./save.ts";
 
 export const BED_COUNT = 6;
 /** Safety ceiling for the Flower Book and for imported saves. */
@@ -86,7 +87,7 @@ export interface PostgameSave {
     restored: boolean;
     alphabet: AlphabetProgress;
   };
-  /** The Pet Shop (2026-12-14), opened after the festival once Mrs. Neko's cat is home (`petShopOpen`). */
+  /** Pet Shop drawings and release state. */
   pets: PetsSave;
 }
 
@@ -231,6 +232,7 @@ export function sanitizePostgame(raw: unknown): PostgameSave {
     out.bookstore.alphabet = sanitizeAlphabet(bs.alphabet);
   }
   out.pets = sanitizePets(r.pets);
+  if (!out.pets.cat.art && out.cat.art) out.pets.cat = { art: out.cat.art, released: out.cat.restored };
   return out;
 }
 
@@ -244,9 +246,10 @@ export function bookstoreStories(pg: PostgameSave): { done: number; total: numbe
   return { done: STORY_IDS.filter((id) => pg.bookstore.stories[id]?.finished).length, total: STORY_IDS.length };
 }
 
-export function spotRestored(pg: PostgameSave, id: SpotId): boolean {
+export function spotRestored(save: SaveData, id: SpotId): boolean {
+  const pg = save.postgame;
   if (id === "busStop") return pg.bus.restored;
-  if (id === "catHouse") return pg.cat.restored;
+  if (id === "catHouse") return petActivitiesOpen(save);
   if (id === "bike") return pg.bike.restored;
   if (id === "bookstore") return pg.bookstore.restored;
   return pg.flowers.beds[Number(id.slice(3))] !== null;

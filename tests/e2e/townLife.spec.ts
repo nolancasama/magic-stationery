@@ -5,7 +5,6 @@ import { sampleBikeDesign } from "../../src/game/bike/samples.ts";
 import { defaults } from "../../src/game/save.ts";
 import { meetPoint } from "../../src/game/town/ownerLife.ts";
 import { BEDS, BIKES, BUS_STOP, OWNER_STATIONS } from "../../src/world/areas/townLayout.ts";
-import { CAT_OWNER_STATION } from "../../src/game/townSpots.ts";
 import { answerSentence, sentenceOption } from "./englishHelpers.ts";
 
 type Api = typeof window.__ms & { game: Game };
@@ -142,7 +141,7 @@ test("sparkles mark unfinished outdoor activities; tapping the sparkled bike ope
   test.setTimeout(120_000);
   await start(page);
   const shown = () => page.evaluate(() => (window.__ms as unknown as Api).game.sparkles.shown);
-  await expect.poll(shown, { timeout: 10_000 }).toEqual(expect.arrayContaining(["bike", "bus", "cat", "flowers0"]));
+  await expect.poll(shown, { timeout: 10_000 }).toEqual(expect.arrayContaining(["bike", "bus", "flowers0"]));
   expect((await shown()).filter((id) => id.startsWith("flowers"))).toEqual(["flowers0"]);
   // Walk close: the bike's star is clearer.
   await page.evaluate(([x, z]) => { const p = (window.__ms as unknown as Api).game.player; p.stop(); p.place(x + 0.4, z + 2.2); }, [BIKES[0][0], BIKES[0][1]]);
@@ -215,7 +214,6 @@ test.describe("tappable stars", () => {
     { id: "bike", at: { x: BIKES[0][0], z: BIKES[0][1] }, radius: 1.55, from: [BIKES[0][0], 9.5], input: "mouse" },
     { id: "bus", at: BUS_STOP, radius: 2.0, from: [BUS_STOP.x - 5, 9.5], input: "touch" },
     { id: "flowers0", at: { x: BEDS[0][0], z: BEDS[0][1] }, radius: 1.65, from: [BEDS[0][0] + 3, 9.5], input: "mouse" },
-    { id: "cat", at: CAT_OWNER_STATION, radius: 1.65, from: [CAT_OWNER_STATION.x + 4, 9.5], input: "touch" }
   ] as const;
 
   test("one tap on a far star walks there and opens its activity, once", async ({ page }) => {

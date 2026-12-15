@@ -18,7 +18,7 @@ export const PET_GROUND: Record<"dog" | "snake" | "cat", readonly PetPoint[]> = 
 
 /** Each adjacent pair shares one roof; switching roofs requires a ground trip. */
 export const PET_ROOFS: readonly PetPoint[] = [
-  // Both Pet Shop points stay west of its centre, away from Neko's east-half roof cat.
+  // West half of the Pet Shop roof: an east point (-14.2) broke the cat-stalks-bird stage (2026-12-15).
   petRoof(-18.8, 3.45), petRoof(-17.15, 3.45),
   // Bookstore south slope: eave 2.68, rise .9, roof depth d + .38.
   { x: 0.5, y: 2.68 + 0.9 * (1 - 0.9 / ((L.BOOKSTORE.d + 0.38) / 2)) + 0.01, z: 3.6 },

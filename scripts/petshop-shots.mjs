@@ -70,16 +70,16 @@ try {
   };
   const roof = [[-13.6, 5.6, 9.4], [-14.6, 2.9, 2.7]];
 
-  // Closed: festival done, cat not found yet. The same building, still grey and locked (no bakery any more).
+  // Festival complete: the shop is accessible and restored.
   await page.evaluate(() => window.__ms.game.enterTown(null));
   await focus(...row);
   await shot("01-row-closed");
   const closed = await page.evaluate(() => ({ open: window.__ms.state().town.petShopOpen }));
 
-  // Open: the cat is home.
+  // Add the released Pet Shop cat for its roof view.
   await page.evaluate(() => {
     const g = window.__ms.game;
-    g.save.postgame.cat = { restored: true, art: { w: 120, h: 120, lw: 9, strokes: [
+    g.save.postgame.pets.cat = { released: true, art: { w: 120, h: 120, lw: 9, strokes: [
       { c: "#222222", p: [30, 100, 30, 50, 40, 30, 50, 50, 70, 50, 80, 30, 90, 50, 90, 100, 30, 100] },
       { c: "#222222", p: [90, 90, 110, 70, 112, 50] }
     ] } };
@@ -90,7 +90,7 @@ try {
   await shot("02-row-open");
   await focus(...roof);
   await shot("03-roof-cat");
-  const cat = await page.evaluate(() => window.__ms.postgame.cat());
+  const cat = await page.evaluate(() => window.__ms.postgame.pets());
   await focus([-16.4, 2.4, 9.0], [-16.4, 1.4, 4.4]);
   await shot("04-street-door-windows");
   const open = await page.evaluate(() => ({ open: window.__ms.state().town.petShopOpen }));

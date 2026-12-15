@@ -7,7 +7,6 @@ import { bikeDebug } from "./game/town/bike.ts";
 import { bookDebug } from "./game/levels/bookstoreStory.ts";
 import { alphabetDebug } from "./game/alphabet/alphabetBook.ts";
 import { busDebug } from "./game/town/bus.ts";
-import { catState } from "./game/town/cat.ts";
 import { petsState, petsForce } from "./game/town/pets.ts";
 import { flowerState } from "./game/town/flowers.ts";
 import { discoveries } from "./game/discovery.ts";
@@ -277,7 +276,7 @@ function exposeHooks(game: Game) {
     /** Postgame town activities (2026-12-04): flowers grown, the bus visit, the roof cat. */
     /** Animation speed (evidence scripts slow page turns down). */
     setAnimSpeed,
-    postgame: { flowers: flowerState, bus: busDebug, cat: catState, pets: petsState, petsForce, bike: bikeDebug, book: bookDebug, alphabet: alphabetDebug,
+    postgame: { flowers: flowerState, bus: busDebug, pets: petsState, petsForce, bike: bikeDebug, book: bookDebug, alphabet: alphabetDebug,
       discoveries: () => discoveries(game.save) },
     wait
   };

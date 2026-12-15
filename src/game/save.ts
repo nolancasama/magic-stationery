@@ -585,14 +585,11 @@ export function postGameOpen(data: SaveData): boolean {
   return debugUnlock.all || mainStoryDone(data);
 }
 
-/**
- * Whether the Pet Shop can be entered (2026-12-14). Since 2026-12-15 the building stands in place of Mrs. Neko's
- * house and the bakery from the start; this is access only: open once her cat is home (the quest is at the shop).
- */
-export function petShopOpen(data: SaveData): boolean {
-  // Even with debug unlock-all the cat comes first: the shop opens when she goes into it.
-  return postGameOpen(data) && data.postgame.cat.restored;
-}
+/** Access to the Pet Shop is available from the start of every game. */
+export function petShopOpen(_data: SaveData): boolean { return true; }
+
+/** Animal activities open after the main story and sports festival. */
+export function petActivitiesOpen(data: SaveData): boolean { return postGameOpen(data); }
 
 export const POSTGAME_SHOPS = [
   { id: "toys", en: "Toy Store", ja: "おもちゃや" },

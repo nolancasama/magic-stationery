@@ -65,17 +65,16 @@ describe("postgame save", () => {
     const s = sanitize(JSON.parse(JSON.stringify(old)));
     expect(s.gym.steps).toContain("festival");
     expect(s.postgame).toEqual(postgameDefaults());
-    for (const id of SPOT_IDS) expect(spotRestored(s.postgame, id)).toBe(false);
+    for (const id of SPOT_IDS) expect(spotRestored(s, id)).toBe(id === "catHouse");
   });
 
   it("round-trips every activity and keeps them independent", () => {
     const pg = postgameDefaults();
     pg.flowers.designs = [art];
     pg.flowers.beds[2] = 0;
-    pg.cat = { art, restored: true };
     const back = sanitizePostgame(JSON.parse(JSON.stringify(pg)));
     expect(back).toEqual(pg);
-    expect(SPOT_IDS.filter((id) => spotRestored(back, id))).toEqual(["bed2", "catHouse"]);
+    expect(SPOT_IDS.filter((id) => spotRestored({ ...defaults(), postgame: back }, id))).toEqual(["bed2"]);
   });
 
   it("drops bed references to missing designs and restored flags without art", () => {
@@ -197,7 +196,7 @@ describe("Bookstore story counter (2026-12-07)", () => {
     const pg = postgameDefaults();
     finish(pg, STORY_ID);
     pg.bookstore.restored = true;
-    expect(spotRestored(pg, "bookstore")).toBe(true);
+    expect(spotRestored({ ...defaults(), postgame: pg }, "bookstore")).toBe(true);
     expect(bookstoreStories(pg)).toEqual({ done: 1, total: 3 });
   });
   it("a legacy single-book save shows 1 / 3 after loading", () => {
@@ -206,5 +205,26 @@ describe("Bookstore story counter (2026-12-07)", () => {
     const legacy = { story: STORY_ID, ...book, finished: true, restored: true };
     const pg = sanitizePostgame({ bookstore: legacy });
     expect(bookstoreStories(pg)).toEqual({ done: 1, total: 3 });
+  });
+});
+
+describe("legacy cat migration", () => {
+  it.each([false, true])("migrates legacy art with restored=%s", (restored) => {
+    const result = sanitize({ v: 1, postgame: { cat: { art, restored } } });
+    expect(result.postgame.pets.cat).toEqual({ art: result.postgame.cat.art, released: restored });
+    expect(result.postgame.cat.art).not.toBeNull();
+    expect(sanitize(result).postgame).toEqual(result.postgame);
+  });
+  it("prefers existing Pet Shop art", () => {
+    const other = { ...art, w: 80 };
+    const result = sanitize({ v: 1, postgame: { cat: { art, restored: true }, pets: { cat: { art: other, released: false } } } });
+    expect(result.postgame.pets.cat.art?.w).toBe(other.w);
+    expect(result.postgame.pets.cat.released).toBe(false);
+    expect(sanitize(result).postgame).toEqual(result.postgame);
+  });
+  it("leaves an absent cat empty", () => {
+    const result = sanitize({});
+    expect(result.postgame.pets.cat).toEqual({ art: null, released: false });
+    expect(sanitize(result).postgame).toEqual(result.postgame);
   });
 });

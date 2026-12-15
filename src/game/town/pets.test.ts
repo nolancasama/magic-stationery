@@ -34,7 +34,6 @@ function art(color = "#123456"): Art {
 function game() {
   const save = defaults();
   save.gym.steps.push("festival");
-  save.postgame.cat.restored = true;
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 100);
   camera.position.set(PET_SHOP.door.x, 6, 14);
   camera.lookAt(PET_SHOP.door.x, 0, PET_SHOP.door.z);
@@ -75,15 +74,10 @@ describe("town pet lifecycle", () => {
     pendingExits.clear();
   });
 
-  it("requires the open Pet Shop, released state and saved artwork", () => {
+  it("requires released state and saved artwork", () => {
     release(g, "dog");
     g.save.postgame.pets.cat = { art: art(), released: false };
     g.save.postgame.pets.bird = { art: null, released: true };
-    g.save.postgame.cat.restored = false;
-    enterTown(g);
-    expect(petsState().pets).toHaveLength(0);
-    expect(cards.created).toHaveLength(0);
-    g.save.postgame.cat.restored = true;
     enterTown(g);
     expect(petsState().pets.map((p) => p.id)).toEqual(["dog"]);
     expect(cards.created).toHaveLength(1);
