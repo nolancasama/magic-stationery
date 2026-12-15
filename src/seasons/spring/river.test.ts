@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { FARM, FARMER_START, HANAMI_MEADOW, LAND, LOTS_V2, MAIN_ROAD, RIVER_OFFSETS, RIVER_SOURCE_Z, RIVER_SPINE, RIVER_STATIONS_V2, RIVER_WIDTH } from "../layout.ts";
 import { BANK, BED_Y, corridorAt, fitRiver, fitRiverV2, riverCorridor, RiverShape, shapeOffsets, stationS, WIDTH_V2 } from "./river.ts";
 import { clipRiverStroke, liveDabs, riverArt, undoRiverGesture } from "./landscape.ts";
+import { checkCrossing, crossingMap, initialCrossing } from "./deck.ts";
+import { NavMap } from "../../world/nav.ts";
+import { BOUNDS, BUS_SHELTER, rect } from "../layout.ts";
+import { HouseLot } from "../lots.ts";
+import { HOUSE_STORY_IDS } from "../stories/ids.ts";
+import { farmObstacles } from "./farm.ts";
 
 /** Points along the spine inside the land, shifted sideways (x) by `dx` and wiggled. */
 function drawn(dx: (t: number) => number, from = 0, to = 1) {
@@ -154,6 +160,57 @@ describe("river fit v2 (painted on the land)", () => {
     const widths = inLand.map((p) => p.width);
     expect(Math.max(...widths) - Math.min(...widths)).toBeGreaterThan(1.2);
     expect(shape.maxWidth).toBeLessThanOrEqual(WIDTH_V2.max);
+  });
+});
+
+describe("bridgeable fitted rivers", () => {
+  const lots = HOUSE_STORY_IDS.map((id, i) => new HouseLot(i, id));
+  const navFor = (shape: RiverShape) => new NavMap(BOUNDS,
+    [rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles(), ...lots.map((lot) => lot.signObstacle)],
+    0.28, [], { capsules: shape.capsules() });
+
+  it("selects the preferred crossing or nearest valid entry, and returns null without one", () => {
+    expect(initialCrossing([{ s: 4, ok: true }, { s: 5, ok: true }], 5)).toBe(5);
+    expect(initialCrossing([{ s: 4, ok: true }, { s: 8, ok: false }], 7)).toBe(4);
+    expect(initialCrossing([{ s: 4, ok: false }], 5)).toBeNull();
+  });
+
+  it("finds a crossing for seeded painted rivers at narrow, medium and wide widths", () => {
+    let seed = 27431;
+    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const base = new RiverShape({ v: 1, offsets: new Array(RIVER_OFFSETS).fill(0) });
+    expect(checkCrossing(base, base.bridgeSite().s, navFor(base))).toBeNull();
+    let accepted = 0;
+    for (let i = 0; i < 500 && accepted < 108; i++) {
+      const offset = (random() * 2 - 1) * 2.5, amplitude = random() * 2, phase = random() * Math.PI * 2;
+      const width = [WIDTH_V2.min, (WIDTH_V2.min + WIDTH_V2.max) / 2, WIDTH_V2.max][i % 3];
+      const points = drawn((t) => offset + amplitude * Math.sin(t * Math.PI * 2 + phase));
+      const strokes = i % 2
+        ? points.slice(1).map((p, k) => ({ erase: false, r: width * (0.8 + 0.2 * Math.sin(k / 12)) / 2, points: [points[k], p] }))
+        : [{ erase: false, r: width / 2, points }];
+      const dabs = liveDabs(strokes.flatMap(clipRiverStroke));
+      const fit = fitRiverV2(dabs);
+      if (!fit.ok) continue;
+      accepted++;
+      const shape = new RiverShape(fit.params), nav = navFor(shape);
+      const preferred = shape.bridgeSite().s;
+      // Search the same half-metre candidates as the chooser, starting near the story site.
+      const candidates = Array.from({ length: Math.ceil(shape.length * 2) }, (_, k) => k / 2)
+        .sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+      const valid = candidates.find((s) => !checkCrossing(shape, s, nav));
+      expect(valid, `river ${i}`).toBeDefined();
+    }
+    expect(accepted).toBe(108);
+  }, 120000);
+
+  it("offers a valid initial crossing for a 3.8 metre river", () => {
+    const fit = fitRiverV2(drawn(() => 0).map((p) => ({ ...p, r: WIDTH_V2.max / 2 })));
+    if (!fit.ok) throw new Error("fit expected");
+    const shape = new RiverShape(fit.params), nav = navFor(shape), preferred = shape.bridgeSite().s;
+    const initial = initialCrossing([...crossingMap(shape, nav), { s: preferred, ok: !checkCrossing(shape, preferred, nav) }], preferred);
+    expect(initial).not.toBeNull();
+    expect(checkCrossing(shape, initial!, nav)).toBeNull();
+    expect(shape.maxWidth).toBeCloseTo(WIDTH_V2.max);
   });
 });
 

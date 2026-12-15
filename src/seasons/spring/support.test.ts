@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Art, ArtStroke } from "../../draw/art.ts";
 import type { BridgeSite } from "./bridge.ts";
 import { createBridgeSupport, SUPPORT_CELL, type BridgeSupport } from "./support.ts";
+import { BANK, WIDTH_V2 } from "./river.ts";
 
 // Axis-aligned frame: community at x=0, farm at x=6, water from x=1 to x=5.
 const SITE: BridgeSite = {
@@ -33,6 +34,20 @@ function expectSupportedRoute(deck: BridgeSupport) {
 }
 
 describe("ink-only bridge support", () => {
+  it("detects and repairs a gap at the widest river's full span", () => {
+    const span = WIDTH_V2.max + 2 * (BANK + 0.55);
+    const site: BridgeSite = { community: { x: 0, z: 0 }, farm: { x: span, z: 0 },
+      centre: { x: span / 2, z: 0 }, across: { x: -1, z: 0 }, span, water: WIDTH_V2.max };
+    const make = (strokes: ArtStroke[]) => createBridgeSupport({ ...art(strokes), w: Math.round((span + 1.6) * 64) }, site,
+      (x) => Math.abs(x - span / 2) < WIDTH_V2.max / 2);
+    const broken = make([line(0, 0, 2.1, 0, 1.5), line(4.3, 0, span, 0, 1.5)]);
+    expect(broken.route()).toBeNull();
+    expect(broken.classify(span / 2, 0)).toBe("gap");
+    const repaired = make([line(0, 0, span, 0, 1.5)]);
+    expect(repaired.route()).not.toBeNull();
+    expect(repaired.reachableAt(span / 2, 0)).toBe(true);
+    expect(repaired.rails.lines).toHaveLength(2);
+  });
   it("crosses a continuous solid deck and retains bank support outside the ink", () => {
     const deck = support([line(0, 0, 6, 0, 0.8)]);
     expectSupportedRoute(deck);
