@@ -1,11 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorOccupied, stepDoor, type DoorClearance } from "./doorClearance.ts";
+import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorDetour, doorOccupied, segmentTouchesDoor, stepDoor, type DoorClearance } from "./doorClearance.ts";
 
 const left: DoorClearance = { hingeX: 0, hingeZ: 0, width: 1.2, thickness: 0.085, height: 1.7,
   left: 0, right: 1.2, front: 0, closedAngle: 0, openAngle: Math.PI * 0.55, mechanism: "hinge" };
 const circle = (x: number, z: number, radius = 0.26) => ({ x, z, radius });
 
 describe("fitted house door clearance", () => {
+  it("routes the observed approach around the open leaf and leaves clear approaches alone", () => {
+    const door = { ...left, hingeX: -0.5, hingeZ: 1.709, front: 1.709, width: 0.98,
+      left: -0.5, right: 0.48, openAngle: 1.73 };
+    const start = circle(-0.96, 2.70), end = { x: 0, z: 3.06 };
+    const point = doorDetour(door, start, end, 1);
+    expect(point).not.toBeNull();
+    expect(segmentTouchesDoor(door, start, point!, 1)).toBe(false);
+    expect(segmentTouchesDoor(door, { ...point!, radius: start.radius }, end, 1)).toBe(false);
+    expect(doorDetour(door, circle(0, 3.2), end, 1)).toBeNull();
+    expect(doorDetour(door, start, end, 0)).toBeNull();
+  });
   it("holds open through a crossing, pauses an interrupted closing, and closes immediately once clear", () => {
     expect(stepDoor(left, 1, false, 0.1, [circle(0.6, 0.4)])).toEqual({ progress: 1, blocked: true });
     expect(stepDoor(left, 0.7, false, 0.1, [circle(0.6, 0.4)])).toEqual({ progress: 0.7, blocked: true });

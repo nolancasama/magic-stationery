@@ -12,7 +12,7 @@ import type { SceneAssets } from "./scenery.ts";
 import { HOUSE_STORY_IDS } from "./stories/ids.ts";
 import { HouseDesigner } from "./ui/houseDesigner.ts";
 import type { Character, Collide } from "../world/characters.ts";
-import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorOccupied, easedDoorAmount, stepDoor, type DoorCircle } from "./doorClearance.ts";
+import { circleInDoorSector, circleInDoorway, circleTouchesDoor, doorAllowsPassage, doorDetour, doorOccupied, easedDoorAmount, stepDoor, type DoorCircle } from "./doorClearance.ts";
 import { buildVehicle, LOT_VEHICLES, placeVehicle, type VehiclePlacement } from "./vehicles.ts";
 import { FARM_PATHS, type Path } from "./spring/land.ts";
 
@@ -175,6 +175,14 @@ export class HouseLots {
     const reach = d.width + character.radius + 0.12;
     return home.model.group.localToWorld(new THREE.Vector3((d.left + d.right) / 2, 0,
       d.front + (inside ? -reach : reach)));
+  }
+
+  doorDetour(lot: HouseLot, character: Character, start: { x: number; z: number }, end: { x: number; z: number }) {
+    const home = lot.home, d = home?.model.door?.clearanceGeometry;
+    if (!home || !d) return null;
+    const localEnd = home.model.group.worldToLocal(new THREE.Vector3(end.x, 0, end.z));
+    const point = doorDetour(d, this.localCircle(home, character, start.x, start.z), localEnd, this.doorAmount(home));
+    return point ? home.model.group.localToWorld(new THREE.Vector3(point.x, 0, point.z)) : null;
   }
 
   beginPassage(lot: HouseLot, character: Character) {

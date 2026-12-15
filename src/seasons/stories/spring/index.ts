@@ -528,7 +528,11 @@ async function sakura(ctx: StoryContext) {
   saveArt(ctx, "spring-sakura", art);
   if (!world.groveBuilt) {
     const tree = art;
-    await ctx.cinematic([world.views.grove], 0.75, () => world.plantGrove(tree, true));
+    await ctx.scene(async (camera) => {
+      camera.set(world.views.grove, true);
+      await world.plantGrove(tree, true);
+      await wait(0.75); // Hold the completed planting shot before returning to the player.
+    });
   }
   advance(ctx, "sakura");
 }

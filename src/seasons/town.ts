@@ -107,6 +107,7 @@ export class SeasonsTown {
       pathNav: () => this.makeNav(true),
       extraPaths: () => this.summer?.currentPaths ?? [],
       pathsChanged: () => this.pathsChanged(),
+      setPlantOverrides: (overrides) => this.decor?.setPlantOverrides(overrides),
       holdCamera: (view, snap) => {
         this.cameraHold = view;
         if (view) g.focus(view, snap);
@@ -281,6 +282,7 @@ export class SeasonsTown {
     const paths = [...this.spring?.currentPaths ?? [], ...this.summer?.currentPaths ?? []];
     this.groundDecor?.setPaths(paths);
     this.weather.setPaths(paths);
+    if (this.spring?.groveBuilt) this.spring.refreshVegetation();
     if (this.lots.setPaths(paths) && this.spring) this.rebuildNav();
     if (repaintSummer && this.summer?.currentPaths.length) this.summer.repaintSpringPaths();
   }

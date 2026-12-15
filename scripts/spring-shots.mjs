@@ -195,7 +195,11 @@ async function shootViews(page, renderer, errors) {
         ["follow-farmer", null, [0.2, -1.2]],
         ["follow-grove", null, [-1.2, -15.5]],
         ["river", views.river], ["bridge", views.bridge], ["grove", views.grove], ["postcard", views.postcard],
-        ["farm", views.farm], ["townView", "town"]
+        ["farm", views.farm], ["townView", "town"],
+        // 2026-12-15 vegetation occupancy: sakura vs. scenery trees from above and at eye level along the banks.
+        ["grove-above", { pos: [0, 30, -21], look: [0, 0, -23.5] }],
+        ["grove-west-eye", { pos: [-15, 2.2, -16], look: [-2, 1.6, -26] }],
+        ["grove-east-eye", { pos: [16, 2.2, -17], look: [2, 1.6, -27] }]
       ];
       for (const [name, pair, player] of plan) {
         await page.evaluate(({ pair, player }) => {

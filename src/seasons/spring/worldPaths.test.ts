@@ -24,7 +24,7 @@ function fixture() {
     windTime: { value: 0 }, windStrength: { value: 0 },
     lots: { slots } as unknown as HouseLots,
     nav: () => nav, pathNav: () => nav, extraPaths: () => [],
-    rebuildNav() {}, pathsChanged() {}, holdCamera() {}
+    rebuildNav() {}, pathsChanged() {}, setPlantOverrides() {}, holdCamera() {}
   });
   const colour = geometry.getAttribute("color") as THREE.BufferAttribute;
   const expectWear = (paths: typeof FARM_PATHS) => {
