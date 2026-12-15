@@ -162,12 +162,17 @@ export class SpringScenery implements SpringWorld {
       const total = keys[keys.length - 1][0];
       this.fillPhase = "filling";
       view.rush.value = 1;
+      view.beginFront(this.flowTime.value);
       await animate(total, (k, dt) => {
         const s = front(k * total);
         view.fill.value = s;
+        // Collapse the roll into the calm surface in the last 0.65 s, without changing the fill's pacing.
+        const ending = THREE.MathUtils.clamp((1 - k) * total / 0.65, 0, 1);
+        view.updateFront(this.flowTime.value, ending * ending * (3 - 2 * ending));
         view.spray(dt, s, 1);
         sound.level(0.18 + 0.82 * Math.max(loudness(s), 0.5));
       });
+      view.endFront();
       view.fill.value = 1e4;
       this.fillPhase = "settling";
       await animate(3, (k, dt) => {
@@ -178,6 +183,7 @@ export class SpringScenery implements SpringWorld {
         sound.level(0.1 + 0.6 * settle);
       });
     } finally {
+      view.endFront();
       this.fillPhase = "idle";
       view.rush.value = 0;
       view.spray(1, 0, 0);
@@ -190,6 +196,7 @@ export class SpringScenery implements SpringWorld {
   get riverFront(): number | null { return this.fillPhase === "filling" && this.river ? this.river.fill.value : null; }
 
   private clearRiver() {
+    this.river?.dispose();
     this.river?.group.removeFromParent();
     this.river = null;
     this.shape = null;
@@ -840,6 +847,7 @@ export class SpringScenery implements SpringWorld {
   }
 
   dispose() {
+    this.river?.dispose();
     this.releaseTestNav();
     this.grove?.dispose();
     this.picnic?.dispose();

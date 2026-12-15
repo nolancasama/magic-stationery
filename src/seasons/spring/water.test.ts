@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { RIVER_SOURCE_Z } from "../layout.ts";
 import { defaultRiverParams, RiverShape } from "./river.ts";
-import { frontPassed, riverBends, riverFillKeys, riverFrontCurve } from "./water.ts";
+import { frontPassed, riverBends, riverFillKeys, riverFrontCurve, RiverView } from "./water.ts";
+import { SceneAssets } from "../scenery.ts";
 
 describe("river fill beats (2026-12-15 second pass)", () => {
   // The default river's real numbers (head on the valley floor, rush camera 9 m above the two, east exit).
@@ -86,5 +87,49 @@ describe("river cinematic wait (2026-12-15 third pass)", () => {
     // Carve (1.4 s) + this: long enough to see the empty bed and the water coming, short enough to stay brisk.
     expect(t).toBeGreaterThan(2.2);
     expect(t).toBeLessThan(4.5);
+  });
+});
+
+describe("temporary river front lifecycle", () => {
+  it("allocates only for filling, reuses buffers and disposes both GPU resources at the end", () => {
+    const assets = new SceneAssets();
+    const view = new RiverView(new RiverShape(defaultRiverParams()), assets, { value: 0 }, () => false);
+    const name = "seasons-river-rolling-front";
+    try {
+      // Loading saved scenery constructs a RiverView without ever asking for an animated front.
+      expect(view.group.getObjectByName(name)).toBeUndefined();
+      view.fill.value = view.head + 8;
+      view.beginFront(0);
+      const mesh = view.group.getObjectByName(name) as import("three").Mesh;
+      const positions = mesh.geometry.getAttribute("position").array;
+      const first = Array.from(positions);
+      let geometriesDisposed = 0, materialsDisposed = 0;
+      mesh.geometry.addEventListener("dispose", () => geometriesDisposed++);
+      expect(Array.isArray(mesh.material)).toBe(false);
+      const material = mesh.material as import("three").Material;
+      material.addEventListener("dispose", () => materialsDisposed++);
+      view.fill.value += 3;
+      view.updateFront(1, 0.5);
+      expect(mesh.geometry.getAttribute("position").array).toBe(positions);
+      expect(Array.from(positions)).not.toEqual(first);
+      view.endFront();
+      view.endFront();
+      view.updateFront(2, 1);
+      expect(view.group.getObjectByName(name)).toBeUndefined();
+      expect(geometriesDisposed).toBe(1);
+      expect(materialsDisposed).toBe(1);
+    } finally { view.dispose(); assets.dispose(); }
+  });
+
+  it("cannot create a front after teardown during the dry carve", () => {
+    const assets = new SceneAssets();
+    const view = new RiverView(new RiverShape(defaultRiverParams()), assets, { value: 0 }, () => false);
+    try {
+      view.dispose();
+      // A pending carving tween may finish after the scenery has been cleared.
+      view.beginFront(1);
+      view.updateFront(2, 1);
+      expect(view.group.getObjectByName("seasons-river-rolling-front")).toBeUndefined();
+    } finally { assets.dispose(); }
   });
 });

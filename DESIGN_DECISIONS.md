@@ -3009,6 +3009,21 @@ the GPU at speed 1), world `setPicnicSetup`/`picnicProp`/`lowerOntoBlanket`; `fi
 `audio.giggle` (per-person pitch) and `audio.fanfare`. Evidence `../ms-picnic/.ai/shots-picnic/` (`spring-shots.mjs
 preset=picnic`): set-up, seated dialogue, card, rain; positions unchanged from the seat-down to the rain.
 
+## 2026-12-15 — Spring river creation: a temporary rolling water front
+
+- **What:** one procedural mesh (1,625 vertices, one draw call) replaces the last 4.8 m of the advancing ribbon.
+  Its cross-section rises above the settled water, curls forward and back, then drops toward the trench bed.
+  Smaller displaced waves trail behind it; vertex colours put white foam on the crest. Every row samples the
+  child's centreline and local width, with the raised roll tapered inside the banks. The existing wall spray stays.
+- **Why:** a shader front on a level ribbon reads head-on as blue paint, even with foam. Real silhouette and depth
+  make the same water visibly rush down the dry trench. A shared curved edge and phase join the mesh to the
+  ribbon using the existing fill value. Typed arrays and normals update in place; no simulation or render target.
+- **Lifecycle:** allocate only when animated filling starts, ease the roll into the surface over the final 0.65 s,
+  then remove and dispose geometry/material at fill completion (also on cleanup). Restored rivers never create it.
+  The two cinematic shots, continuous fill curve, timing, reactions, drawing and saved river parameters stay intact.
+- **Rejected:** shader-only colour changes or more spray particles: neither gives the leading water a raised,
+  curling silhouette and a face with real depth.
+
 ## 2026-12-15 — Plan review: Four Seasons Town re-entry freeze
 User plan (9 sections). Claude reviewed, reproduced and fixed it directly. The cause was one flag, the fix is
 two lines plus a guard, so a worker brief would have cost more than the change.
