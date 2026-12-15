@@ -495,11 +495,12 @@ async function seasonQuiz(ctx: StoryContext) {
   checkpoint(ctx, { seasonQuiz: true });
 }
 
-async function sakura(ctx: StoryContext) {
+async function sakura(ctx: StoryContext, life: SpringLife) {
   const world = ctx.town.spring;
   const riverbank = world.spots().riverbank;
   if (!ctx.progress.data?.seasonQuiz) await seasonQuiz(ctx);
   await ctx.cinematic([world.views.grove], 0, async () => {
+    life.placeMissingCast([EMI, REN]);
     await ctx.say(ren, "I like cherry blossoms.", "さくらが すき。");
     await ctx.say(emi, "I want to see cherry blossoms.", "さくらが みたいな。");
     await ctx.say(ren, "Let's have a picnic!", "ピクニックを しよう！");
@@ -681,6 +682,7 @@ function requiredResident(ctx: StoryContext) {
 
 function marker(ctx: StoryContext) {
   if (picnicRuns.has(ctx)) return null;
+  if (springStage(ctx.progress) === "sakura") return runtimes.get(ctx)?.castReady([EMI, REN]) ? EMI : null;
   if (springStage(ctx.progress) === "bridge" && ctx.save.geography.bridge?.v === 3 && !ctx.save.geography.bridge.verified) return FARMER;
   // A built, verified bridge at this stage plays Haru's crossing by itself: no star to tap meanwhile.
   if (springStage(ctx.progress) === "bridge" && (crossingRuns.has(ctx) || ctx.town.spring.bridgeBuilt)) return null;
@@ -743,7 +745,7 @@ export const spring: Story = {
         break;
       case "arrivals": await residentArrival(ctx, life); break;
       case "gather": await gatherAtRiver(ctx, life); break;
-      case "sakura": await sakura(ctx); break;
+      case "sakura": await sakura(ctx, life); break;
       case "strawberries": await strawberries(ctx, life); break;
       case "hungry":
       case "picnic":

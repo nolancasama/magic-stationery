@@ -2917,6 +2917,9 @@ and does all browser acceptance.
   route from where they stand) on the normal stroll update, never per frame; the star waits meanwhile. Unseen
   placement stays the last resort, and the scene's own opening cut counts as unseen (the same frame as the cut,
   as `arriveForPicnic` already does). The player and camera stay free after the second house.
+  Implementation: gathering tracks each resident and retries short walks on a timed update, with unseen placement
+  only after three failures; `spring:gather-short` records the failed step and route state for browser diagnosis.
+  The sakura marker waits for both residents, and the opening cut places anyone missing before dialogue.
 - **§2 Picnic arrival cinematic — accepted, one continuity change.** The lawn is empty until the setup: blanket,
   dishes and basket are shown only once a new checkpoint `picnicLaid` is set (or the stage is past `picnic`).
   *Modified:* the plan has Haru carry the strawberries, but Haru handed the basket to the child at the farm ("Here

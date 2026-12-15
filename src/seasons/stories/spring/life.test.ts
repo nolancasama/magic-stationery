@@ -8,6 +8,7 @@ import type { StoryContext } from "../types.ts";
 import { EMI, REN, SpringLife } from "./life.ts";
 import { reachableSpot, routeReaches } from "./world.ts";
 import { PICNIC_BLANKET_TOP_Y } from "../../spring/picnic.ts";
+import { spring } from "./index.ts";
 
 function character() {
   const position = new Vector3();
@@ -120,11 +121,61 @@ describe("compulsory spring residents", () => {
     expect(emi.position).toMatchObject({ x: riverbank[0].x, z: riverbank[0].z });
     expect(ren.position).toMatchObject({ x: riverbank[1].x, z: riverbank[1].z });
     expect(life.ready(EMI)).toBe(true);
-    expect(life.residentState(EMI)).toEqual({ pinned: true, reachable: true });
+    expect(life.residentState(EMI)).toMatchObject({ pinned: true, reachable: true });
     expect(emi.root.visible).toBe(true);
     expect(emi.holdPosition).toBe(true);
     life.sync(null);
     expect(emi.holdPosition).toBe(false);
+  });
+
+  it("requires both visible outdoor residents within 0.8m and gates the marker", () => {
+    const { ctx, emi, ren, riverbank } = fixture("sakura");
+    spring.sync!(ctx);
+    const life = new SpringLife(ctx);
+    expect(life.castReady([EMI, REN])).toBe(true);
+    ren.place(riverbank[1].x + 0.81, riverbank[1].z);
+    expect(life.castReady([EMI, REN])).toBe(false);
+    expect(spring.marker!(ctx)).toBeNull();
+    ren.place(riverbank[1].x, riverbank[1].z);
+    ren.root.visible = false;
+    expect(life.castReady([REN])).toBe(false);
+    ren.root.visible = true;
+    ctx.town.lots.slots[1].phase = "inside";
+    expect(life.castReady([REN])).toBe(false);
+    ctx.town.lots.slots[1].phase = "outside";
+    expect(life.castReady([EMI, REN])).toBe(true);
+    expect(spring.marker!(ctx)).toBe(EMI);
+    expect(emi.root.visible).toBe(true);
+  });
+
+  it("places only missing cast at their seats at the cut", () => {
+    const { ctx, emi, ren, riverbank } = fixture("sakura");
+    const life = new SpringLife(ctx);
+    life.sync(EMI);
+    emi.place(riverbank[0].x + 0.2, riverbank[0].z);
+    ren.root.visible = false;
+    life.placeMissingCast([EMI, REN]);
+    expect(emi.position.x).toBeCloseTo(riverbank[0].x + 0.2);
+    expect(ren.position).toMatchObject({ x: riverbank[1].x, z: riverbank[1].z });
+    expect(life.castReady([EMI, REN])).toBe(true);
+  });
+
+  it("retries a short walk on the timed update", async () => {
+    const { ctx, progress, ren } = fixture("houses");
+    const life = new SpringLife(ctx);
+    life.sync(null);
+    ren.go.mockImplementationOnce(async () => false);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await life.gather();
+    expect(life.residentState(REN).gather?.state).toBe("retrying");
+    expect(warning).toHaveBeenCalledWith("spring:gather-short", expect.objectContaining({ id: REN, step: "seat" }));
+    progress.stage = "sakura";
+    life.sync(EMI);
+    life.update(1.5);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    expect(life.castReady([REN])).toBe(true);
+    expect(life.residentState(REN).gather?.state).toBe("arrived");
+    warning.mockRestore();
   });
 
   it("rejects a navigation fallback across a barrier and finds free ground on the connected side", () => {

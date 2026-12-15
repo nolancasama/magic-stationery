@@ -53,6 +53,9 @@ export class SpringLife {
   private pinReady = false;
   private pinRetry = 0;
   private recoveringPin = false;
+  private gatherStates = ARRIVING_RESIDENTS.map(() => ({ state: "walking" as "walking" | "arrived" | "retrying", failures: 0, timer: 1.5, active: false }));
+  private gatherActive = false;
+  private gatherGeneration = 0;
   private readonly picnicBites = new Set<() => void>();
   private readonly picnicPaint = new Map<string, MeshLambertMaterial>();
   private picnicQuad?: PlaneGeometry;
@@ -74,6 +77,11 @@ export class SpringLife {
     if (firstInSpring && atLeast(stage, "picnic")) this.releasePlayer();
     const changed = stage !== this.stage || inSpring !== this.inSpring;
     this.inSpring = inSpring;
+    if (changed && (!inSpring || atLeast(stage, "strawberries")) && this.gatherActive) {
+      this.gatherActive = false;
+      this.gatherGeneration++;
+      this.residents.forEach((person) => { person.stop(); person.holdPosition = false; });
+    }
 
     const signs = atLeast(stage, "houses");
     if (this.hasSigns !== signs || this.stage === undefined) {
@@ -111,6 +119,7 @@ export class SpringLife {
       });
     }
     if (firstInSpring || (changed && stage === "arrival" && inSpring)) this.restorePositions(stage);
+    if (firstInSpring && stage === "sakura") this.gatherActive = true;
     if (inSpring && changed && stage === "complete") {
       this.strollTime = 0;
       this.weatherDry = undefined;
@@ -173,6 +182,32 @@ export class SpringLife {
 
   ready(id: string) { return !this.gathering && this.pinned === id && this.pinReady; }
 
+  castReady(ids: readonly string[]) {
+    return ids.every((id) => {
+      const index = ARRIVING_RESIDENTS.findIndex((entry) => entry === id);
+      if (index < 0) return false;
+      const person = this.residents[index], seat = this.ctx.town.spring.spots().riverbank[index];
+      const lot = this.ctx.town.lots.slots.find((entry) => entry.storyId === id);
+      return !!seat && !!lot && lot.phase === "outside" && person.root.visible &&
+        Math.hypot(person.position.x - seat.x, person.position.z - seat.z) <= 0.8;
+    });
+  }
+
+  placeMissingCast(ids: readonly string[]) {
+    for (const id of ids) {
+      if (this.castReady([id])) continue;
+      const index = ARRIVING_RESIDENTS.findIndex((entry) => entry === id);
+      if (index < 0) continue;
+      const person = this.residents[index], seat = this.ctx.town.spring.spots().riverbank[index];
+      if (!seat) continue;
+      const lot = this.ctx.town.lots.slots.find((entry) => entry.storyId === id);
+      if (lot) lot.phase = "outside";
+      person.root.visible = true;
+      moveTo(person, seat);
+      this.gatherStates[index].state = "arrived";
+    }
+  }
+
   private gathering: Promise<void> | null = null;
 
   /**
@@ -181,30 +216,13 @@ export class SpringLife {
    */
   gather() {
     if (this.gathering) return this.gathering;
-    const { ctx } = this, generation = this.generation;
-    const seats = ctx.town.spring.spots().riverbank;
+    const { ctx } = this, generation = ++this.gatherGeneration;
+    this.gatherActive = true;
+    this.gatherStates = ARRIVING_RESIDENTS.map(() => ({ state: "walking", failures: 0, timer: 1.5, active: false }));
     const run = (async () => {
       await Promise.all(this.residents.map((_, index) => leaveHouseForSpring(ctx, index)));
-      await Promise.all(this.residents.map(async (person, index) => {
-        const seat = seats[index];
-        if (!seat || generation !== this.generation) return;
-        person.root.visible = true;
-        person.setBase("idle");
-        // `reach` finishes a blocked walk only where the camera cannot see it; past GATHER_LIMIT the walker stops
-        // and is placed at the river only if that, too, happens out of sight (2026-12-13: no walk waits for ever).
-        let open = true;
-        const arrived = await Promise.race([this.reach(person, seat, () => open), wait(GATHER_LIMIT).then(() => false)]);
-        open = false;
-        if (generation !== this.generation) return;
-        if (!arrived && Math.hypot(person.position.x - seat.x, person.position.z - seat.z) > 0.6) {
-          person.stop();
-          const spot = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius);
-          if (spot && this.offscreen(person.position) && this.offscreen(spot)) moveTo(person, { ...seat, ...spot });
-        }
-        person.holdPosition = true;
-        person.faceTo(seat.look.x, seat.look.z);
-        person.emote("nod");
-      }));
+      if (generation !== this.gatherGeneration) return;
+      await Promise.all(this.residents.map((_, index) => this.gatherAttempt(index, false, generation)));
     })();
     this.gathering = run.finally(() => {
       this.gathering = null;
@@ -215,7 +233,54 @@ export class SpringLife {
   }
 
   residentState(id: string) {
-    return { pinned: this.pinned === id, reachable: this.reachable(id) };
+    const index = ARRIVING_RESIDENTS.findIndex((entry) => entry === id);
+    return { pinned: this.pinned === id, reachable: this.reachable(id),
+      ...(index >= 0 ? { gather: { ...this.gatherStates[index] } } : {}) };
+  }
+
+  private async gatherAttempt(index: number, retry: boolean, generation: number) {
+    const { ctx } = this, person = this.residents[index], id = ARRIVING_RESIDENTS[index];
+    const seat = ctx.town.spring.spots().riverbank[index], state = this.gatherStates[index];
+    if (!seat || state.active) return;
+    state.active = true;
+    state.state = retry ? "retrying" : "walking";
+    person.root.visible = true;
+    person.holdPosition = false;
+    const free = (p: XZ) => this.people.every((other) => other === person || !other.root.visible ||
+      Math.hypot(other.position.x - p.x, other.position.z - p.z) > person.radius + other.radius);
+    const attempt = async (target: XZ, step: string) => {
+      const route = routeReaches(ctx.town.nav, person.position, target, person.radius);
+      const arrived = route && await walkTo(person, target);
+      if (!arrived && open && generation === this.gatherGeneration) console.warn("spring:gather-short", {
+        id, position: { x: person.position.x, z: person.position.z }, seat: { x: seat.x, z: seat.z }, step, routeReaches: route
+      });
+      return arrived;
+    };
+    let open = true, timedOut = false, currentStep = retry ? "alternate" : "seat";
+    const work = async () => {
+      if (retry) {
+        const alternate = reachableSpot(ctx.town.nav, seat, ctx.g.player.position, person.radius, person.position,
+          (p) => free(p) && Math.hypot(p.x - seat.x, p.z - seat.z) <= 0.8 && Math.hypot(p.x - seat.x, p.z - seat.z) > 0.01);
+        if (alternate && await attempt(alternate, "alternate")) return true;
+        if (!open) return false;
+      }
+      currentStep = retry ? "fresh-route" : "seat";
+      return attempt(seat, retry ? "fresh-route" : "seat");
+    };
+    const arrived = await Promise.race([work(), wait(GATHER_LIMIT).then(() => { timedOut = true; return false; })]);
+    open = false;
+    if (generation !== this.gatherGeneration) { person.holdPosition = false; return; }
+    if (!arrived) person.stop();
+    if (!this.castReady([id])) {
+      if (retry) state.failures++;
+      if (timedOut) console.warn("spring:gather-short", { id, position: { x: person.position.x, z: person.position.z },
+        seat: { x: seat.x, z: seat.z }, step: `${currentStep}:timeout`, routeReaches: routeReaches(ctx.town.nav, person.position, seat, person.radius) });
+      if (state.failures >= 3 && this.offscreen(person.position) && this.offscreen(seat) && free(seat)) moveTo(person, seat);
+    }
+    state.state = this.castReady([id]) ? "arrived" : "retrying";
+    state.timer = 1.5;
+    state.active = false;
+    person.holdPosition = state.state === "arrived";
   }
 
   /** `alive` ends the attempt between steps (a caller that gave up must not have the walker start a new walk). */
@@ -402,7 +467,15 @@ export class SpringLife {
 
   update(dt: number) {
     const { ctx } = this;
-    if (this.pinned && !this.pinReady && !this.recoveringPin && !this.gathering && !ctx.busy && (this.pinRetry -= dt) <= 0) {
+    if (this.gatherActive && this.inSpring && this.stage === "sakura" && !this.gathering && !ctx.busy) {
+      this.gatherStates.forEach((state, index) => {
+        if (state.active) return;
+        if (this.castReady([ARRIVING_RESIDENTS[index]])) { state.state = "arrived"; return; }
+        state.state = "retrying";
+        if ((state.timer -= dt) <= 0) void this.gatherAttempt(index, true, this.gatherGeneration);
+      });
+    }
+    if (!(this.gatherActive && this.stage === "sakura") && this.pinned && !this.pinReady && !this.recoveringPin && !this.gathering && !ctx.busy && (this.pinRetry -= dt) <= 0) {
       this.recoveringPin = true;
       const id = this.pinned;
       void this.recoverPin(id).finally(() => {
@@ -444,6 +517,8 @@ export class SpringLife {
   dispose() {
     this.releasePlayer();
     this.generation++;
+    this.gatherGeneration++;
+    this.residents.forEach((person) => { person.holdPosition = false; });
     for (const clear of this.picnicBites) clear();
     for (const material of this.picnicPaint.values()) { material.map?.dispose(); material.dispose(); }
     this.picnicQuad?.dispose();
