@@ -1,0 +1,152 @@
+.goldfish-overlay {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(1280px, calc(100% - 24px));
+  height: min(700px, calc(100% - 24px));
+  max-width: none;
+  max-height: none;
+  padding: clamp(8px, 1.4vw, 18px);
+  overflow: hidden;
+  border: 3px solid #e5bb91;
+  border-radius: 26px;
+  background: #fff8e9;
+  color: #473143;
+  box-shadow: 0 16px 50px #201e39a0;
+  text-align: center;
+  user-select: none;
+}
+
+.goldfish-overlay[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.goldfish-overlay::backdrop { background: #23233a73; }
+.goldfish-overlay [hidden] { display: none; }
+.goldfish-overlay [lang="ja"] {
+  display: block;
+  font-family: var(--font-ja);
+  font-size: .76em;
+  font-weight: 650;
+}
+
+.goldfish-hud {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: clamp(4px, 1.2vw, 16px);
+}
+
+.goldfish-stat {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 6px clamp(6px, 1.6vw, 22px);
+  min-height: 52px;
+  border: 2px solid #e7d2b2;
+  border-radius: 14px;
+  background: #fffef9;
+  font-size: clamp(12px, 1.45vw, 19px);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.goldfish-count {
+  display: flex;
+  justify-content: center;
+  gap: 1px;
+  height: 14px;
+  width: min(22vw, 205px);
+}
+
+.goldfish-overlay img { object-fit: contain; }
+.goldfish-count img { min-width: 0; width: 16px; }
+.goldfish-paper meter { width: clamp(58px, 10vw, 128px); height: 13px; }
+.goldfish-paper meter::-webkit-meter-bar {
+  background: #eadcca;
+  border: 0;
+  border-radius: 10px;
+}
+.goldfish-paper meter::-webkit-meter-optimum-value { background: #218584; }
+
+.goldfish-stage {
+  position: relative;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+.goldfish-stage canvas {
+  display: block;
+  width: min(100%, calc(100cqh * var(--goldfish-ratio)));
+  aspect-ratio: var(--goldfish-ratio);
+  touch-action: none;
+  border-radius: 16px;
+}
+
+.goldfish-overlay button {
+  box-sizing: border-box;
+  min-width: 74px;
+  min-height: 48px;
+  padding: 5px 13px;
+  border: 2px solid #c8a784;
+  border-radius: 14px;
+  background: #fffdf7;
+  font-size: clamp(13px, 1.4vw, 18px);
+  font-weight: 800;
+  touch-action: manipulation;
+}
+
+.goldfish-overlay button:hover { background: #fff0d4; }
+.goldfish-overlay button:active { transform: translateY(1px); }
+.goldfish-overlay button:focus-visible { outline: 3px solid #3252ad; outline-offset: 2px; }
+.goldfish-done-slot { display: grid; place-items: center; }
+.goldfish-done-slot:empty { display: none; }
+
+.goldfish-result {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(425px, calc(100% - 24px));
+  max-height: calc(100% - 12px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 13px 16px 16px;
+  border: 3px solid #dcac84;
+  border-radius: 22px;
+  background: #fffaf0;
+  box-shadow: 0 12px 35px #46515b60;
+}
+
+.goldfish-result h2 { margin: 0 0 5px; font-size: clamp(18px, 2.2vw, 30px); }
+.goldfish-total { font-size: clamp(20px, 2.6vw, 36px); }
+.goldfish-result-fish { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
+.goldfish-result-fish img { width: 26px; height: 22px; }
+.goldfish-record { margin: 6px 0 0; color: #8d3053; font-weight: 800; }
+.goldfish-actions { display: flex; justify-content: center; gap: 10px; margin-top: 9px; }
+.goldfish-actions [data-test="goldfish-again"] { border-color: #bd7a92; background: #f8d5dc; }
+.goldfish-actions [data-test="goldfish-again"]:hover { background: #f5c4d0; }
+.goldfish-overlay footer { font-size: clamp(12px, 1.2vw, 16px); font-weight: 750; }
+
+.goldfish-sparkles {
+  color: #b76914;
+  font-size: 21px;
+  line-height: 1;
+  animation: goldfish-twinkle 640ms ease-out both;
+}
+.goldfish-sparkles span { margin: 0 9px; color: #b44f75; }
+
+@keyframes goldfish-twinkle {
+  from { transform: translateY(9px) scale(.55); opacity: .25; }
+  60% { transform: translateY(-3px) scale(1.18); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goldfish-sparkles { animation: none; }
+}

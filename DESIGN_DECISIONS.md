@@ -3233,3 +3233,13 @@ yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player
 3D props, lighting, cameras, Town View, frozen API (`summer/api.ts` additions). Codex slices through the router:
 (1) the goldfish game and launch panel as self-contained overlays, (2) player swimming and the swim/eat poses,
 (3) story, food ordering, progression, NPC life, checkpoints and specs.
+
+**Goldfish and launch overlays.**
+
+- The goldfish tank advances a seeded simulation in 60 Hz steps. Each fish needs 0.15 s continuously within the
+  scoop's centre before release, with at most two fish per lift. Catching the last fish also ends a round.
+- The best display tracks completed rounds during the visit. Done and Escape return the current round, including
+  an empty round after Again. A first visit with no catch and no ended round returns null.
+- Both overlays use native modal input isolation. The launch backdrop is transparent and the controls stay at the
+  bottom. The first eligible press starts the countdown and queues one launch, with readiness checked again at Go.
+- The launch button shows a timed refill for cooldown and a spinning arc while all burst slots are occupied.
