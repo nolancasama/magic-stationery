@@ -3162,6 +3162,8 @@ above), §2 by Claude directly (story text and gating, small and judgment-led).
 
 ## 2026-12-16 — Plan review: summer expansion — larger lake, swimming and an interactive matsuri
 
+- The first manual launch is a required story step; food and goldfish stations keep stars until tried. The starred path previously skipped every new activity.
+
 User plan (13 sections: eastward expansion, larger lake drawing, player swimming, matsuri moved east, goldfish
 scooping, food ordering and eating, a fireworks launch station, open festival progression, softlock rules, debug
 checkpoints, performance, saves, staged acceptance). **Accepted with the changes below.** Branch `fs11` from main.

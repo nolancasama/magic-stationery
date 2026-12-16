@@ -163,6 +163,7 @@ function required(stage: SummerStage) {
 export async function offerFinale(ctx: StoryContext) {
   if (!summerCount(ctx, "manualLaunches")) {
     await ctx.say(ren, "Try the fireworks with Taka!", "タカさんと はなびを あげてみよう！");
+    return false;
   }
   const en = "Are you ready for the big fireworks?", ja = "おおきな はなびを みる？";
   await ctx.say(ren, en, ja);
@@ -186,13 +187,28 @@ export const summer: Story = {
   },
   marker(ctx) {
     const life = lives.get(ctx);
-    const id = required(summerStage(ctx.progress)) ?? (life?.canOfferLake ? REN : null);
+    const stage = summerStage(ctx.progress);
+    const id = stage === "matsuri" && !summerCount(ctx, "manualLaunches") ? TAKA
+      : required(stage) ?? (life?.canOfferLake ? REN : null);
     return id && life?.ready(id) ? id : null;
+  },
+  extraMarkers(ctx) {
+    const life = lives.get(ctx), stage = summerStage(ctx.progress);
+    if ((stage !== "matsuri" && stage !== "complete") || !life?.isFestival || !life.night
+      || !summerCount(ctx, "manualLaunches")) return [];
+    return [!ctx.progress.data?.goldfishPlayed && SORA, !ctx.progress.data?.foodOrdered && KEEPERS[0]]
+      .filter((id): id is string => !!id && life.ready(id));
   },
   request(ctx) {
     const stage = summerStage(ctx.progress), id = required(stage);
-    if (stage === "matsuri") return { en: "Enjoy the festival! Talk to Ren when you're ready.",
-      ja: "おまつりを たのしもう！ じゅんびが できたら レンと はなそう。" };
+    if (stage === "matsuri") {
+      if (!summerCount(ctx, "manualLaunches")) return { en: "Launch your fireworks with Taka!", ja: "タカさんと はなびを あげよう！" };
+      if (!ctx.progress.data?.goldfishPlayed || !ctx.progress.data?.foodOrdered) return {
+        en: "Try the food and the goldfish! Talk to Ren when you're ready.",
+        ja: "たべものと きんぎょすくいを してみよう！ じゅんびが できたら レンと はなそう。" };
+      return { en: "Enjoy the festival! Talk to Ren when you're ready.",
+        ja: "おまつりを たのしもう！ じゅんびが できたら レンと はなそう。" };
+    }
     if (stage === "complete") return { en: "Talk to Ren about the lake!", ja: "みずうみの ことを レンと はなそう！" };
     if (id === EMI) return { en: "Talk to Emi!", ja: "エミと はなそう！" };
     if (id === HARU) return { en: "Talk to Haru!", ja: "ハルと はなそう！" };
@@ -200,6 +216,9 @@ export const summer: Story = {
   },
   hint(ctx) {
     const stage = summerStage(ctx.progress);
+    if (stage === "matsuri" && !summerCount(ctx, "manualLaunches")) {
+      return { en: "Meet Taka by the lake!", ja: "みずうみの そばで タカさんに あおう！" };
+    }
     if (stage === "matsuri" || stage === "evening" || stage === "finale") {
       return { en: "Meet Ren at the festival gate!", ja: "おまつりの いりぐちで レンに あおう！" };
     }
@@ -240,8 +259,12 @@ export const summer: Story = {
       case "yukata": await yukata(ctx); break;
       case "food": if (await favoriteStall(ctx)) advance(ctx, stage); break;
       case "stalls": if (await anyFoodStall(ctx)) advance(ctx, stage); break;
-      case "fireworks": if (await fireworks(ctx)) await life.openFestival(); break;
-      case "evening": await life.openFestival(); break;
+      case "fireworks": case "evening":
+        if (stage === "evening" || await fireworks(ctx)) {
+          await life.openFestival();
+          if (!summerCount(ctx, "manualLaunches")) await ctx.say(ren, "Let's launch your fireworks! Talk to Taka!", "はなびを あげよう！ タカさんと はなそう！");
+        }
+        break;
       case "matsuri":
         if (await offerFinale(ctx)) await summerFinale(ctx, () => life.gatherForFireworks(true));
         break;

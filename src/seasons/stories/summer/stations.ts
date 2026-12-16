@@ -60,6 +60,7 @@ export async function scoopGoldfish(ctx: StoryContext) {
     const result = await playGoldfish(g, { fish, best });
     caught = result?.caught ?? 0;
   });
+  saveSummerData(ctx, { goldfishPlayed: true });
   if (!caught) {
     await ctx.say(sora, "Let's try again!", "もういちど やってみよう！");
     return;
@@ -91,6 +92,7 @@ export async function launchFireworks(ctx: StoryContext, night: boolean, active:
     saveSummerData(ctx, { launchIntro: true });
   }
   const { g, town: { summer: world } } = ctx;
+  const firstLaunch = summerCount(ctx, "manualLaunches") === 0;
   await ctx.scene(async (camera) => {
     camera.set(world.views.launch, true);
     await stepUp(ctx, world.spots().launchFront);
@@ -116,4 +118,7 @@ export async function launchFireworks(ctx: StoryContext, night: boolean, active:
       }
     });
   });
+  if (firstLaunch && summerCount(ctx, "manualLaunches") > 0) {
+    await ctx.say(taka, "Beautiful! Enjoy the festival!", "きれい！ おまつりを たのしんでね！");
+  }
 }
