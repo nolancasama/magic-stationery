@@ -25,6 +25,9 @@ Evidence under `.ai/` (local scratch).
 - **Verified** (MacBook, ANGLE Metal Apple A18 Pro): typecheck; unit 1566; summer.spec 5/5; seasons.spec summer
   tests 5/5 (August chain, mid-matsuri reload, swim, bus after summer, spring→summer paths). Busiest frame (finale
   with bursts over the grounds) 127 calls / 317k tris; night grounds 97 calls / 300k.
+  Tier 1 (2 workers, 25.5 min): 105/107. The bike "Hana's town ride" failure is the known intermittent; it
+  passes alone. "teacher settings ... Town View" fails on the mountain-peak framing check (spring, unchanged
+  Town View), and fails identically on main e56e8d8 on this MacBook (2/2), so it predates this pass.
 - **Limits:** checkpoint-check counts a stage with no star/objective as FAIL, so `summer-complete`, `summer-free`
   and `spring-complete` "fail" by design; `spring-haru-crossing` and `spring-gathering` fail identically on main
   e56e8d8 (pre-existing, not caused by this pass). Chromebook frame cost unmeasured (the fine ground grid now
