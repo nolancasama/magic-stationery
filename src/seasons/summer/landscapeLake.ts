@@ -13,13 +13,19 @@ import { decodeLake, fitLake, LAKE_BRUSH, type LakeMask } from "./lake.ts";
 interface PaintStroke { erase: boolean; r: number; points: XZ[] }
 
 const WATER = "#2f78b7";
-const BRUSHES = { normal: LAKE_BRUSH, wide: 1.9 } as const;
+const BRUSHES = { normal: LAKE_BRUSH, wide: 2.1 } as const;
 const ERASER = 1.4;
 
-/** Straight down over the farm's east side and the zone (a slight tilt keeps people upright). */
-export function lakeLandView() {
-  const cx = (FARM.minX + LAKE_ZONE.maxX) / 2 + 0.5, cz = (LAKE_ZONE.minZ + LAKE_ZONE.maxZ) / 2 + 1.2;
-  return { pos: new THREE.Vector3(cx, 31, cz + 8), look: new THREE.Vector3(cx, 0, cz) };
+/**
+ * Straight down over the farm's east edge and the whole (expanded, 2026-12-16) zone, a slight tilt keeping people
+ * upright. The height follows the window's shape so the zone's width fits at 16:9 and at 4:3 alike.
+ */
+export function lakeLandView(aspect = typeof window === "undefined" ? 16 / 9 : window.innerWidth / Math.max(1, window.innerHeight)) {
+  const cx = (FARM.maxX - 3 + LAKE_ZONE.maxX) / 2 + 0.4, cz = (LAKE_ZONE.minZ + LAKE_ZONE.maxZ) / 2 + 1.2;
+  const width = LAKE_ZONE.maxX - (FARM.maxX - 3) + 3;
+  const halfH = Math.atan(Math.tan(THREE.MathUtils.degToRad(19)) * aspect);
+  const height = Math.max(31, width / (2 * Math.tan(halfH)) * 0.97);
+  return { pos: new THREE.Vector3(cx, height, cz + height * 0.26), look: new THREE.Vector3(cx, 0, cz) };
 }
 
 const ART_MAP = { minX: LAKE_ZONE.minX - 1, maxX: LAKE_ZONE.maxX + 1, minZ: LAKE_ZONE.minZ - 1, maxZ: LAKE_ZONE.maxZ + 1 };
@@ -36,11 +42,32 @@ export function lakeArt(strokes: readonly PaintStroke[]): Art {
   };
 }
 
-export function drawLakeOnLand(host: LandscapeHost): Promise<{ art: Art; params: LakeParams } | null> {
+/**
+ * The lake already made, as painted rows: each run of wet cells becomes one stroke, so the child adds to their own
+ * lake ("Let's make the lake bigger!", 2026-12-16) and the fitted result keeps it where it was.
+ */
+export function seedStrokes(initial: LakeParams): PaintStroke[] {
+  const m = decodeLake(initial), out: PaintStroke[] = [];
+  for (let r = 0; r < m.rows; r++) {
+    let start = -1;
+    for (let c = 0; c <= m.cols; c++) {
+      const wet = c < m.cols && m.at(c, r);
+      if (wet && start < 0) start = c;
+      if (!wet && start >= 0) {
+        out.push({ erase: false, r: m.cell * 0.75, points: [m.centre(start, r), m.centre(c - 1, r)] });
+        start = -1;
+      }
+    }
+  }
+  return out;
+}
+
+export function drawLakeOnLand(host: LandscapeHost, initial?: LakeParams | null): Promise<{ art: Art; params: LakeParams } | null> {
   return new Promise((resolve) => {
     const mode = new LandscapeMode(host, "landscape-lake");
     host.holdCamera(lakeLandView());
-    const strokes: PaintStroke[] = [];
+    const seeds = initial ? seedStrokes(initial) : [];
+    const strokes: PaintStroke[] = [...seeds];
     let current: PaintStroke | null = null;
     let tool: "normal" | "wide" | "erase" = "wide";
     let fitted: LakeMask | null = null;
@@ -153,7 +180,7 @@ export function drawLakeOnLand(host: LandscapeHost): Promise<{ art: Art; params:
     paintB.addEventListener("click", () => setTool("normal"));
     wideB.addEventListener("click", () => setTool("wide"));
     eraseB.addEventListener("click", () => setTool("erase"));
-    undoB.addEventListener("click", () => { strokes.pop(); });
+    undoB.addEventListener("click", () => { if (strokes.length > seeds.length) strokes.pop(); });
     clearB.addEventListener("click", () => { strokes.length = 0; });
     cancelB.addEventListener("click", () => finish(null));
     doneB.addEventListener("click", () => {
@@ -169,11 +196,16 @@ export function drawLakeOnLand(host: LandscapeHost): Promise<{ art: Art; params:
       mode.setMode("check", "Your lake", "きみの みずうみ");
       mode.showTip("This is your lake. Make it?", "これが きみの みずうみだよ。つくる？");
     });
-    againB.addEventListener("click", () => { strokes.length = 0; showDrawing(); });
+    againB.addEventListener("click", () => { strokes.length = 0; strokes.push(...seeds); showDrawing(); });
     okB.addEventListener("click", () => { if (fittedParams) finish({ art: lakeArt(strokes), params: fittedParams }); });
 
     showDrawing();
-    mode.instruct("Draw a lake!", "みずうみを かこう！");
-    mode.showTip("Paint the lake next to the farm. Any shape!", "はたけの となりに みずうみを かこう。どんな かたちでも いいよ！");
+    if (seeds.length) {
+      mode.instruct("Make the lake bigger!", "みずうみを おおきく しよう！");
+      mode.showTip("Paint more water next to your lake!", "みずうみの となりに もっと みずを かこう！");
+    } else {
+      mode.instruct("Draw a lake!", "みずうみを かこう！");
+      mode.showTip("Paint the lake next to the farm. Any shape!", "はたけの となりに みずうみを かこう。どんな かたちでも いいよ！");
+    }
   });
 }

@@ -32,6 +32,19 @@ export const PLANTS: readonly Plant[] = ([
   { x: -16.6, z: 12.5, height: 0.63, grove: 3, kind: "shrub" },
   { x: 9, z: 12, height: 2.3, grove: 1, kind: "tree" },
   { x: 15.5, z: 11.6, height: 0.6, grove: 1, kind: "shrub" },
+  // 2026-12-16 summer expansion: the east grounds are framed behind the stalls and beyond the lake's north-east
+  // shore; nothing stands between the lane and the fireworks sky over the lake.
+  { x: 54.6, z: -6.2, height: 2.8, grove: 0, kind: "tree" },
+  { x: 56.9, z: -9.9, height: 3.1, grove: 1, kind: "evergreen" },
+  { x: 54.3, z: -12.9, height: 2.4, grove: 2, kind: "tree" },
+  { x: 57.1, z: -16.1, height: 3, grove: 3, kind: "tree" },
+  { x: 54.7, z: -20.6, height: 2.9, grove: 0, kind: "evergreen" },
+  { x: 56.4, z: -23.6, height: 3.2, grove: 1, kind: "tree" },
+  { x: 58.4, z: -4.2, height: 0.62, grove: 2, kind: "shrub" },
+  { x: 52.6, z: -23.9, height: 0.6, grove: 3, kind: "shrub" },
+  { x: 40.4, z: -26.7, height: 2.6, grove: 2, kind: "tree" },
+  { x: 44.3, z: -25.9, height: 2.7, grove: 3, kind: "evergreen" },
+  { x: 34.6, z: -26.9, height: 0.6, grove: 0, kind: "shrub" },
 ] satisfies Plant[]).filter(({ x, z, height }) => {
   const reach = height * 0.45, valley = RESERVES.valley;
   return !picnicLawn(x, z, reach) && !(x > valley.minX - reach && x < valley.maxX + reach &&

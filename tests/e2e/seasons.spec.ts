@@ -99,6 +99,18 @@ async function nextLine(page: Page, line: string) {
   await expect(next, ready("the dialogue can advance").message).toBeVisible({ timeout: READY_TIMEOUT });
   await next.click();
 }
+/** Ren offers the finale with Yes / Not yet (2026-12-16 summer expansion) after suggesting Taka's launcher. */
+async function acceptFinale(page: Page) {
+  await nextLine(page, "Try the fireworks with Taka!");
+  const yes = page.locator("[data-test=summer-finale-yes]");
+  const spoken = dialogue(page).locator(".en");
+  await expect.poll(async () => await yes.isVisible() || (await spoken.count() > 0 && (await spoken.first().textContent())?.includes("Are you ready for the big fireworks?")),
+    ready("Ren asks whether the child is ready for the big fireworks")).toBeTruthy();
+  if (!(await yes.isVisible())) await nextLine(page, "Are you ready for the big fireworks?");
+  await expect(yes, ready("Ren offers Yes").message).toBeVisible({ timeout: READY_TIMEOUT });
+  await yes.click();
+  await nextLine(page, "Let's watch the fireworks!");
+}
 async function answer(page: Page, text: string) {
   await expect(page.locator(".ask:not(.hidden)"), ready("the speaking prompt is open").message).toBeVisible({ timeout: READY_TIMEOUT });
   expect(await page.evaluate((text) => (window as unknown as TestWindow).__ms.say(text), text)).toBe(true);
@@ -1603,7 +1615,7 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
   }, walk!.from)).toBeGreaterThan(0.5);
 
   await clickSummerRequest(page, "matsuri", REN);
-  await nextLine(page, "Let's watch the fireworks!");
+  await acceptFinale(page);
   await expect.poll(() => summer(page), ready("Ren starts the finale after free play")).toMatchObject({ stage: "finale" });
   await expect(page.locator("body"), ready("the finale switches to the clean panorama").message).toHaveClass(/(?:^|\s)ms-scenic(?:\s|$)/, { timeout: READY_TIMEOUT });
   await shot(page, "summer-fireworks");
@@ -1639,7 +1651,7 @@ test("reloading mid-matsuri restores the open evening festival without repeating
   expect(await persistedSeasons(page)).toEqual(before);
   await clickSummerRequest(page, "matsuri", REN);
   await expect(dialogue(page).locator(".en"), ready("Ren still offers the finale after reload").message)
-    .toContainText("Let's watch the fireworks!");
+    .toContainText("Try the fireworks with Taka!");
 });
 
 /**
@@ -1789,4 +1801,49 @@ test.describe("bus round trips after spring", () => {
     expect((await state(page)).seasons?.month).toBe(7);
     await walkFreely(page);
   });
+});
+
+test("swim into and out of the lake with keys and click", async ({ page }) => {
+  test.setTimeout(180_000);
+  const save = augustAfterSpring();
+  const data = seedSummerStage(save, "festival");
+  save.stories.summer = { stage: "festival", done: false, data };
+  await seed(page, true, save);
+  await idle(page);
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.enabled, ready("swimming is enabled")).toBe(true);
+  const route = await page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    const town = (game.seasons as unknown as { town: SeasonsTown }).town;
+    for (let x = 20; x < 35; x += 0.25) for (let z = -10; z > -25; z -= 0.25) {
+      if (town.summer.lakeDepth(x, z) > 0.5 && town.summer.lakeDepth(x, z + 3) === 0 &&
+        !town.nav.collides(x, z + 3, game.player.radius)) return { x, water: z, land: z + 3 };
+    }
+    return null;
+  });
+  expect(route, ready("a straight shore approach exists").message).not.toBeNull();
+  await page.evaluate(({ x, land }) => {
+    const p = (window as unknown as TestWindow).__ms.game.player;
+    p.stop(); p.place(x, land);
+  }, route!);
+  await page.keyboard.down("ArrowUp");
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the player reaches swimming depth")).toBe(true);
+  await page.keyboard.up("ArrowUp");
+  await expect.poll(() => page.evaluate(() => {
+    const { player, engine } = (window as unknown as TestWindow).__ms.game;
+    let near = false;
+    engine.scene.traverse((object) => { if (object.name === "swim-ring" && object.position.distanceTo(player.position) < 2) near = true; });
+    return near && player.position.y < -0.4;
+  }), ready("the ring and immersed player are visible")).toBe(true);
+  await page.keyboard.down("ArrowDown");
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the player returns to the shore")).toBe(false);
+  await expect.poll(() => page.evaluate(() => Math.abs((window as unknown as TestWindow).__ms.game.player.position.y)), ready("the player stands on land")).toBeLessThan(0.05);
+  await page.keyboard.up("ArrowDown");
+  await settledCamera(page);
+  const screen = await page.evaluate(({ x, water }) => {
+    const { engine, player } = (window as unknown as TestWindow).__ms.game;
+    return engine.toScreen(player.position.clone().set(x, -0.05, water));
+  }, route!);
+  expect(screen, ready("the water target is on screen").message).not.toBeNull();
+  await page.mouse.click(screen!.x, screen!.y);
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the water click reaches swimming depth")).toBe(true);
 });

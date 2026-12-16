@@ -2,23 +2,32 @@ import { Vector3 } from "three";
 import { describe, expect, it, vi } from "vitest";
 import { artFromDrawing } from "../../../draw/art.ts";
 import { shopMenu } from "../../../game/toys/shopMenu.ts";
-import { PHRASES } from "../../../speech/phrases.ts";
+import { judgeBuild } from "../../../speech/build.ts";
+import { goldfishPhrase, PHRASES, summerFoodPhrase } from "../../../speech/phrases.ts";
 import { judgeSpeech } from "../../../speech/match.ts";
 import type { Character } from "../../../world/characters.ts";
+import { stepTweens } from "../../../world/tween.ts";
+import { FOOD_LABELS } from "../../food.ts";
 import { allowedTravelSeasons, sanitizeSeasonsSave, seasonsDefaults } from "../../save.ts";
 import { seedSummerStage, sunDrawing } from "../../testArt.ts";
 import type { StoryContext } from "../types.ts";
 import { summerFinale } from "./finale.ts";
 import { favoriteFoodLabel, FAVORITE_FOOD_OPTIONS, favoriteStall, picnicStall, summerStalls } from "./food.ts";
-import { fireworks } from "./index.ts";
+import { fireworks, offerFinale } from "./index.ts";
 import { SummerLife } from "./life.ts";
-import { fireworkArt, fireworkKey, nextSummerStage, SUMMER_STAGES, summerAvailable, summerPresentation, summerStage, type SummerStage } from "./progress.ts";
+import { SummerMeals } from "./meals.ts";
+import { fireworkArt, fireworkKey, KEEPERS, nextSummerStage, REN, SORA, SUMMER_STAGES, summerAvailable,
+  summerPresentation, summerStage, TAKA, type SummerStage } from "./progress.ts";
+import { swimTarget } from "./swimmers.ts";
 
 vi.mock("../../../game/toys/shopMenu.ts", () => ({ shopMenu: vi.fn() }));
 
 const art = artFromDrawing(sunDrawing());
 const view = { pos: new Vector3(), look: new Vector3() };
 const seat = { x: 24, z: -8, look: { x: 25, z: -16 } };
+const goldfishKeeper = { ...seat, x: 49, z: -14 };
+const launchKeeper = { ...seat, x: 45, z: -12 };
+const stallKeeper = [0, 1, 2].map((i) => ({ ...seat, x: 50, z: -8 - 4 * i }));
 const mockCharacter = () => ({ root: { visible: true }, position: new Vector3(), radius: 0.3, stop: vi.fn(),
   standUp: vi.fn(), place: vi.fn(), sitAt: vi.fn(), setShirt: vi.fn(), faceTo: vi.fn(), emote: vi.fn(), lookTarget: null });
 
@@ -29,14 +38,15 @@ function fixture(stage: SummerStage, seeded = false) {
   save.stories.summer = { stage, done: stage === "complete", data };
   const world = {
     lakeBuilt: !!save.geography.lake,
-    spots: () => ({ lakeShore: [seat], lakeSit: [seat], lakeWalk: [seat], swim: [seat, seat], entry: [seat, seat],
-      stallKeeper: [seat, seat, seat], stallFront: [seat, seat, seat], festival: [seat], viewing: [seat],
-      playerViewing: seat, festivalEntry: seat }),
+    spots: () => ({ lakeShore: [seat], lakeSit: [seat], lakeWalk: [seat], swim: [seat, { ...seat, x: 26 }], entry: [seat, seat],
+      stallKeeper, stallFront: [seat, seat, seat], festival: [seat], viewing: [seat], beach: seat, gate: seat,
+      playerViewing: seat, festivalEntry: seat, goldfishKeeper, launchKeeper, benches: [seat] }),
     views: { lake: view, stalls: view, festival: view },
     fireworkViews: () => ({ crowd: () => view, pull: (t: number) => ({ pos: new Vector3(t, 0, 0), look: view.look }) }),
     fireworkSky: new Vector3(26, 15, -16), launchFirework: vi.fn(async () => {}),
     setStalls: vi.fn(), setSwimmer: vi.fn(), setRingDisplay: vi.fn(), setYukata: vi.fn(), carryFood: vi.fn(),
-    setEvening: vi.fn(), setLanterns: vi.fn()
+    setEvening: vi.fn(), setLanterns: vi.fn(), lakeDepth: () => 0.6, setGoldfish: vi.fn(),
+    biteFood: vi.fn(), handFood: vi.fn(async () => {})
   };
   const residents = new Map<string, ReturnType<typeof mockCharacter>>();
   const resident = (id: string) => {
@@ -44,19 +54,20 @@ function fixture(stage: SummerStage, seeded = false) {
     return residents.get(id)!;
   };
   const camera = { set: vi.fn(), clean: vi.fn() };
-  const say = vi.fn(async () => {}), drawFree = vi.fn(async () => ({ drawing: sunDrawing() }));
+  const say = vi.fn<StoryContext["say"]>(async () => {}), drawFree = vi.fn(async () => ({ drawing: sunDrawing() }));
   const drawFor = vi.fn(async () => ({ drawing: sunDrawing() }));
   const ask = vi.fn(async () => "iLikePizza");
   const ctx = {
     save, season: "summer", get progress() { return save.stories.summer; }, resident, say, ask,
     town: { summer: world, lots: { slots: [] }, nav: { collides: () => false, clearLine: () => true,
       route: (_x: number, _z: number, x: number, z: number) => [[x, z]] } },
-    g: { player: mockCharacter(), storage: null, drawFree, drawFor, markDrawingSaved: vi.fn() },
+    g: { player: mockCharacter(), storage: null, drawFree, drawFor, markDrawingSaved: vi.fn(),
+      canInteractInSeasons: true, hud: { say: vi.fn() } },
     persist: vi.fn(), setStage(next: string, data = save.stories.summer.data) { save.stories.summer = { stage: next, done: false, data }; },
     complete() { save.stories.summer = { ...save.stories.summer, stage: "complete", done: true }; },
     scene: async (run: (camera: unknown) => Promise<void>) => run(camera)
   } as unknown as StoryContext;
-  return { ctx, world, camera, save, say, ask, drawFree, drawFor };
+  return { ctx, world, camera, save, say, ask, drawFree, drawFor, resident };
 }
 
 describe("summer checkpoints", () => {
@@ -84,7 +95,9 @@ describe("summer checkpoints", () => {
     expect(world.setLanterns).toHaveBeenLastCalledWith(stalls);
     expect(world.setEvening).toHaveBeenLastCalledWith(Number(flags.evening));
     expect(world.setRingDisplay).toHaveBeenLastCalledWith(save.creations["summer-ring"] ?? null);
-    expect(world.setSwimmer).toHaveBeenCalledTimes(flags.lakeside ? (stage === "fireworks" ? 1 : 2) : 0);
+    const swimmers = stage === "complete" ? (life.canOfferLake ? 1 : 2)
+      : flags.lakeside && stage !== "fireworks" ? (stalls ? 1 : 2) : 0;
+    expect(world.setSwimmer).toHaveBeenCalledTimes(swimmers);
     if (flags.evening) {
       expect(world.setYukata).toHaveBeenCalledTimes(7);
       expect(world.setYukata).toHaveBeenLastCalledWith(ctx.g.player, expect.objectContaining({ art: save.creations["summer-yukata"] }));
@@ -116,6 +129,95 @@ describe("summer checkpoints", () => {
     save.creations["spring-food"] = art;
     save.stories.spring.data = { foodLabel: "donut" };
     expect(picnicStall(save)).toEqual({ art, label: "donut" });
+  });
+
+  it("has a usable order phrase for every stall food and the shaved ice fallback", () => {
+    for (const label of [...FOOD_LABELS, "kakigori"]) {
+      const id = summerFoodPhrase(label);
+      expect(id, label).toBeDefined();
+      const phrase = PHRASES[id!];
+      expect(phrase.ja).toContain("ください");
+      expect(judgeSpeech([phrase.en], [phrase])).toMatchObject({ kind: "match", id });
+      expect(judgeBuild(phrase, phrase.en)).toBe(true);
+      const distractor = PHRASES[phrase.distractors![0]];
+      expect(judgeSpeech([distractor.en], [phrase]).kind).toBe("none");
+    }
+    expect(summerFoodPhrase("?")).toBeUndefined();
+  });
+
+  it("accepts only the true goldfish count by speech and through the builder", () => {
+    const counts = Array.from({ length: 8 }, (_, i) => PHRASES[goldfishPhrase(i + 1)]);
+    for (const target of counts) {
+      for (const spoken of counts) {
+        const correct = target.id === spoken.id;
+        expect(judgeSpeech([spoken.en], [target]).kind === "match").toBe(correct);
+        expect(judgeBuild(target, spoken.en)).toBe(correct);
+      }
+    }
+    expect(judgeSpeech(["two or three goldfish"], [counts[1]]).kind).toBe("none");
+  });
+
+  it("finishes the held food before taking the next order", async () => {
+    const { ctx, world, say, ask } = fixture("matsuri", true);
+    const meals = new SummerMeals(ctx, () => [], async () => {});
+    meals.hold({ art, label: "strawberry" });
+    await meals.order(KEEPERS[0], { art, label: "pizza" });
+    expect(world.biteFood.mock.calls).toEqual([1, 2, 3].map((bite) => [ctx.g.player, bite]));
+    expect(world.biteFood.mock.invocationCallOrder[2]).toBeLessThan(say.mock.invocationCallOrder[0]);
+    expect(ask).toHaveBeenNthCalledWith(1, expect.objectContaining({ options: ["summerFood:pizza"], briefRetry: true }));
+    expect(ask).toHaveBeenNthCalledWith(2, expect.objectContaining({ options: ["thankYou"] }));
+    expect(world.handFood).toHaveBeenCalledTimes(1);
+    expect(meals.state()).toEqual({ heldFood: "pizza", bites: 0, eating: false });
+  });
+
+  it("keeps all five keepers on their stations through both free-play lighting transitions", async () => {
+    const { ctx, world, resident, save } = fixture("complete", true);
+    save.geography.lake!.cols = 45;
+    save.creations["summer-goldfish"] = art;
+    const life = new SummerLife(ctx);
+    vi.spyOn(life, "walk").mockResolvedValue(true);
+    life.sync();
+    expect(world.setGoldfish).toHaveBeenCalledWith(art);
+    const ids = [...KEEPERS, SORA, TAKA], targets = [...stallKeeper, goldfishKeeper, launchKeeper];
+    const expectStations = () => ids.forEach((id, i) => {
+      const { x, z } = targets[i];
+      expect(resident(id).place).toHaveBeenLastCalledWith(x, z, expect.any(Number));
+      expect(resident(id)).toHaveProperty("holdPosition", true);
+    });
+    expectStations();
+    expect(life.state()).toMatchObject({ night: false });
+    for (const night of [true, false]) {
+      const turn = life.toggleDayNight();
+      stepTweens(1.5);
+      expect(world.setEvening).toHaveBeenLastCalledWith(0.5);
+      stepTweens(1.5);
+      await turn;
+      expect(world.setEvening).toHaveBeenLastCalledWith(Number(night));
+      expect(life.state()).toMatchObject({ night, changingLight: false });
+      expectStations();
+    }
+    life.dispose();
+  });
+
+  it("offers the show again after Not yet and advances only on Yes", async () => {
+    const { ctx, save, say } = fixture("matsuri", true);
+    vi.mocked(shopMenu).mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    expect(await offerFinale(ctx)).toBe(false);
+    expect(summerStage(save.stories.summer)).toBe("matsuri");
+    expect(say).toHaveBeenCalledWith(`guest:${REN}`, "Try the fireworks with Taka!", expect.any(String));
+    save.stories.summer.data!.manualLaunches = 1;
+    say.mockClear();
+    expect(await offerFinale(ctx)).toBe(true);
+    expect(summerStage(save.stories.summer)).toBe("finale");
+    expect(say.mock.calls.map((call) => call[1])).toEqual(["Are you ready for the big fireworks?", "Let's watch the fireworks!"]);
+  });
+
+  it("keeps a swim target and the glide clear of other swimmers and of shallow water", () => {
+    const from = { x: 0, z: 0 }, near = { x: 0, z: 2 }, across = { x: 3.5, z: 2 }, clear = { x: 0, z: -2 };
+    const occupied = [{ x: 0, z: 2.9 }, { x: 1.8, z: 0 }];
+    expect(swimTarget([near, clear], occupied)).toBe(clear);
+    expect(swimTarget([near, across, clear], occupied, 0, { from, depth: () => 0.6 })).toBe(clear);
+    expect(swimTarget([clear], occupied, 0, { from, depth: () => 0.49 })).toBeUndefined();
   });
 
   it.each([1, 2, 3])("saves %i fireworks without repeating drawings after reload", async (count) => {

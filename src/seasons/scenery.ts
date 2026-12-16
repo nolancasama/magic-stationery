@@ -49,7 +49,8 @@ export function outerHillHeight(x: number, z: number) {
   return height;
 }
 
-const SUMMER_FLAT = { minX: 18, maxX: 37.5, minZ: -25.5, maxZ: 3 };
+// 2026-12-16 summer expansion: level out to the east grounds (x 59) as well; the hills rise again beyond them.
+const SUMMER_FLAT = { minX: 18, maxX: 60.5, minZ: -25.5, maxZ: 3 };
 
 const EAST_EXIT_Z = RIVER_SPINE[RIVER_SPINE.length - 1][1];
 

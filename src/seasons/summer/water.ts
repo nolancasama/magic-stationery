@@ -28,6 +28,15 @@ export const burstUniforms = {
   uNightGlow: { value: 0 }
 };
 
+export const MAX_LAMPS = 6;
+/**
+ * Lantern reflections (2026-12-16): x, z, strength (0 off) of a few festival lights near the water. Warm, soft and
+ * ripple-broken like the firework streaks, but short and faint; the lake itself stays cool and dark at night.
+ */
+export const lampUniforms = {
+  uLamp: { value: Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4(0, 0, 0, 0)) }
+};
+
 /** Bilinear sample of the corner distance field (m); far outside the grid reads as dry. */
 export function sampleShore(mask: LakeMask, field: Float32Array, x: number, z: number) {
   const W = mask.cols + 1, H = mask.rows + 1;
@@ -52,7 +61,7 @@ export function lakeMaterial(time: { value: number }, fill: { value: number }, m
     shader.uniforms.uLakeTime = time;
     shader.uniforms.uLakeFill = fill;
     shader.uniforms.uLakeMax = maxDepth;
-    Object.assign(shader.uniforms, burstUniforms);
+    Object.assign(shader.uniforms, burstUniforms, lampUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nattribute float aShore;\nvarying float vShore;\nvarying vec3 vLakeWorld;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShore = aShore;\nvLakeWorld = (modelMatrix * vec4(position, 1.0)).xyz;");
@@ -64,6 +73,7 @@ export function lakeMaterial(time: { value: number }, fill: { value: number }, m
         uniform vec4 uBurst[${MAX_BURSTS}];
         uniform vec3 uBurstColor[${MAX_BURSTS}];
         uniform float uNightGlow;
+        uniform vec4 uLamp[${MAX_LAMPS}];
         varying float vShore;
         varying vec3 vLakeWorld;
         float lHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -108,7 +118,18 @@ export function lakeMaterial(time: { value: number }, fill: { value: number }, m
           float broken = 0.55 + 0.45 * sin(along * 4.5 - t * 2.6 + sin(side * 2.5 + t) * 1.6);
           totalEmissiveRadiance += uBurstColor[i] * b.w * streak * broken * 1.6;
         }
-        totalEmissiveRadiance += vec3(0.5, 0.45, 0.6) * uNightGlow * 0.12;`);
+        totalEmissiveRadiance += vec3(0.5, 0.45, 0.6) * uNightGlow * 0.12;
+        for (int i = 0; i < ${MAX_LAMPS}; i++) {
+          vec4 l = uLamp[i];
+          if (l.z <= 0.0) continue;
+          vec2 rel = p - l.xy;
+          vec2 dir = normalize(cameraPosition.xz - l.xy + vec2(1e-4));
+          float along = dot(rel, dir);
+          float side = abs(dot(rel, vec2(-dir.y, dir.x)));
+          float streak = exp(-side * side / 0.16) * exp(-abs(along) / 3.2);
+          float broken = 0.5 + 0.5 * sin(along * 6.0 - t * 2.2 + sin(side * 3.0 + t * 0.7) * 1.4);
+          totalEmissiveRadiance += vec3(1.0, 0.62, 0.3) * l.z * streak * broken;
+        }`);
   };
   material.customProgramCacheKey = () => "seasons-lake-water";
   return material;

@@ -21,7 +21,7 @@ import { DrawnBus } from "../world/town/bus.ts";
 import { animate, ease, wait } from "../world/tween.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
-import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW, TOWN_VIEW_SUMMER } from "./layout.ts";
 import { allowedTravelSeasons, firstVisitMonth, isTeacherOverride, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
@@ -36,6 +36,8 @@ import type { HouseLot } from "./lots.ts";
 import { KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
 import { seedSummerStage } from "./testArt.ts";
 import { designYukata } from "./summer/yukataDesigner.ts";
+import { PlayerSwim } from "./summer/swim.ts";
+import { atLeastSummer } from "./stories/summer/progress.ts";
 import { reachableSpot, restoreSpringWorld, routeReaches, walkTo } from "./stories/spring/world.ts";
 import type { SceneCamera, WeatherRequest } from "./stories/types.ts";
 import type { View } from "../world/areas/room.ts";
@@ -110,6 +112,7 @@ export class SeasonsExpansion {
   private doorProximity = false;
   private originalBus: ParkedBus | null = null;
   private town: SeasonsTown | null = null;
+  private swim: PlayerSwim | null = null;
   private tracks: SnowTracks | null = null;
   private talkView: ReturnType<typeof conversationView> | null = null;
   private defaultDrawCalls: number | null = null;
@@ -242,6 +245,7 @@ export class SeasonsExpansion {
   }
 
   private switchMonth(month: Month, onArrival?: () => void) {
+    if (month !== this.save.month) this.swim?.disable();
     if (month !== this.save.month) this.persist();
     const nextSeason = seasonOfMonth(month);
     if (nextSeason !== seasonOfMonth(this.save.month) || !weatherAllowed(this.save.weather, nextSeason, this.freeWeather)) {
@@ -651,6 +655,7 @@ export class SeasonsExpansion {
       g.player.place(ARRIVAL.x, ARRIVAL.z, ARRIVAL.heading);
       g.player.collide = (x, z, r) => town.nav.collides(x, z, r);
       g.player.router = (ax, az, x, z) => town.nav.route(ax, az, x, z);
+      this.swim = new PlayerSwim(g.player, town.summer, () => town.nav);
       g.player.speed = 3.3;
       g.engine.setScene(town.scene);
       // Every arrival opens on the bus-stop panorama in normal control (also covers a town that was never disposed).
@@ -809,6 +814,8 @@ export class SeasonsExpansion {
   private disposeTown(saveWeather = true) {
     if (!this.town) return;
     const { g } = this;
+    this.swim?.disable();
+    this.swim = null;
     if (saveWeather) {
       this.keepSeasonSnow(seasonOfMonth(this.save.month));
       this.persist();
@@ -907,7 +914,7 @@ export class SeasonsExpansion {
   /** Bus-stop panorama (2026-12-12): automatic south of the road, with hysteresis so the edge never flickers. */
   private atBusStop = true;
   private restingView(): View {
-    if (this.viewingTown) return TOWN_VIEW;
+    if (this.viewingTown) return seasonOfMonth(this.save.month) === "summer" ? TOWN_VIEW_SUMMER : TOWN_VIEW;
     const z = this.g.player.position.z;
     if (this.atBusStop ? z < PANORAMA_ZONE.leave : z > PANORAMA_ZONE.enter) this.atBusStop = !this.atBusStop;
     return this.atBusStop ? PANORAMA_VIEW : this.follow();
@@ -993,6 +1000,16 @@ export class SeasonsExpansion {
   update(dt: number) {
     if (!this.town) return;
     const { g, town } = this;
+    const progress = this.save.stories.summer;
+    const art = this.save.creations["summer-ring"];
+    const allowed = seasonOfMonth(this.save.month) === "summer" && town.summer.lakeBuilt && !!art &&
+      (atLeastSummer(summerStage(progress), "festival") || progress?.data?.ringMade === true);
+    this.swim?.update(dt, allowed, art);
+    if (this.swim?.enabled && progress && !progress.data?.swimHint) {
+      (progress.data ??= {}).swimHint = true;
+      this.persist();
+      g.hud.say("Walk into the lake to swim!", "みずうみに はいって およごう！");
+    }
     g.player.update(dt);
     town.update(dt, g.player.position);
     this.stories?.update(dt, this.busy);
@@ -1090,6 +1107,15 @@ export class SeasonsExpansion {
     }
     if (!this.canWalk) return;
     const ground = g.engine.pick(x, y, [town.ground]);
+    if (this.swim?.enabled) {
+      const ray = g.engine.raycaster.ray;
+      const distance = (-0.05 - ray.origin.y) / ray.direction.y;
+      const wx = ray.origin.x + ray.direction.x * distance, wz = ray.origin.z + ray.direction.z * distance;
+      if (distance > 0 && town.summer.lakeDepth(wx, wz) > 0 && (!ground || distance < ground.distance)) {
+        void g.player.go(wx, wz);
+        return;
+      }
+    }
     if (ground) void g.player.go(ground.point.x, ground.point.z);
   }
 
@@ -1294,6 +1320,7 @@ export class SeasonsExpansion {
       } : null,
       summer: this.town ? {
         stage: summerStage(this.save.stories.summer),
+        swim: { enabled: this.swim?.enabled ?? false, swimming: this.swim?.swimming ?? false, depth: this.swim?.depth ?? 0 },
         residents: Object.fromEntries([...ARRIVING_RESIDENTS, FARMER, "house-lot-3", "house-lot-4", ...KEEPERS].flatMap((id) => {
           const resident = this.stories?.resident(id);
           if (!resident) return [];

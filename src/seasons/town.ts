@@ -117,6 +117,7 @@ export class SeasonsTown {
       root: this.root, assets: this.assets, ground: this.ground, weather: this.weather, rebuildNav: () => this.rebuildNav(),
       springPaths: () => this.spring.paintedPaths,
       pathsChanged: () => this.pathsChanged(false),
+      swimNav: () => this.swimNav,
       holdCamera: (view, snap) => {
         this.cameraHold = view;
         if (view) g.focus(view, snap);
@@ -266,16 +267,22 @@ export class SeasonsTown {
   }
 
   /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
-  private makeNav(forPaths = false) {
+  private makeNav(forPaths = false, swimming = false) {
     const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
     // The summer scenery exists only after the spring scenery's first nav build (constructor order).
     // Spring branches terminate on their own banks and at the farm gate. Their reconstruction must not
     // depend on whether later summer scenery or temporary sale signs have been restored yet.
-    const spring = this.spring.navExtras(forPaths), summer = forPaths ? [] : this.summer?.navExtras().capsules ?? [];
+    const spring = this.spring.navExtras(forPaths), summer = forPaths ? [] : this.summer?.navExtras(!swimming).capsules ?? [];
     return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : this.lots.obstacles())], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
   }
 
-  rebuildNav() { this.nav = this.makeNav(); }
+  /** The nav with the lake walkable, for the swimming player (2026-12-16); null without a lake. */
+  swimNav: NavMap | null = null;
+
+  rebuildNav() {
+    this.nav = this.makeNav();
+    this.swimNav = this.summer?.lakeBuilt ? this.makeNav(false, true) : null;
+  }
 
   private pathsChanged(repaintSummer = true) {
     // Construction callbacks may arrive before SummerScenery or ground decor exists.

@@ -133,6 +133,34 @@ export function addGroundDecor(root: THREE.Group, assets: SceneAssets) {
       place(flowers, cx + (random() - 0.5) * 2.2, cz + (random() - 0.5) * 1.4, scale, scale, palette, 0.15);
     }
   }
+  // 2026-12-16 summer expansion: the new east land (lake's east shore, festival grounds' edges) gets its own seeded
+  // pass, so every planting west of x 34 stays exactly where it was.
+  seed = 7411;
+  const east = { minX: 34, maxX: 61, minZ: -27, maxZ: 1.5 };
+  const atEast = () => [east.minX + random() * (east.maxX - east.minX), east.minZ + random() * (east.maxZ - east.minZ)] as const;
+  for (let n = 0; n < 34; n++) {
+    const [x, z] = atEast();
+    if (openMeadow(x, z)) continue;
+    for (let i = 0; i < 2 + Math.floor(random() * 3); i++) {
+      const scale = 0.22 + random() * 0.3;
+      place(solid, x + (random() - 0.5) * 1.5, z + (random() - 0.5) * 0.8, scale, scale * 0.56, shrubColors);
+    }
+    const scale = 0.06 + random() * 0.13;
+    place(solid, x + (random() - 0.5) * 2.4, z + (random() - 0.5) * 1.7, scale, scale * 0.38, stoneColors);
+  }
+  for (let n = 0; n < 420; n++) {
+    const [x, z] = atEast();
+    const scale = 0.4 + random() * 0.6;
+    place(grass, x, z, scale, scale * 0.72, grassColors, 0.2);
+  }
+  for (let n = 0; n < 16; n++) {
+    const [cx, cz] = atEast();
+    const palette = [flowerColors[n % flowerColors.length]];
+    for (let i = 0; i < 9; i++) {
+      const scale = 0.7 + random() * 0.5;
+      place(flowers, cx + (random() - 0.5) * 2.2, cz + (random() - 0.5) * 1.4, scale, scale, palette, 0.15);
+    }
+  }
   const stoneAndShrub = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.57, 0);
   const batches = [
     plantBatch(root, assets, "seasons-verge-stones-and-shrubs", stoneAndShrub,

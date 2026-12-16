@@ -235,11 +235,11 @@ export function fitLake(dabs: readonly Dab[]): LakeFit {
   return { ok: true, params: params(smooth), area };
 }
 
-/** A pleasant default lake (debug, fixtures): an uneven bean in the zone. */
+/** A pleasant default lake (debug, fixtures): an uneven bean across the expanded zone (2026-12-16). */
 export function defaultLakeParams(): LakeParams {
   const dabs: Dab[] = [];
-  for (let t = 0; t <= 1; t += 0.05) {
-    dabs.push({ x: 23.5 + 8 * t, z: -18 + 3.5 * Math.sin(t * Math.PI) + 2 * t, r: 3 + 1.2 * Math.sin(t * Math.PI * 2) });
+  for (let t = 0; t <= 1; t += 0.04) {
+    dabs.push({ x: 24.2 + 15.6 * t, z: -18.6 + 3 * Math.sin(t * Math.PI) + 1.2 * t, r: 3.3 + 1.1 * Math.sin(t * Math.PI * 2 + 0.4) });
   }
   const fit = fitLake(dabs);
   if (!fit.ok) throw new Error("default lake does not fit");

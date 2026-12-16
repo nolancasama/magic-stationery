@@ -65,7 +65,8 @@ const lakeDabs = [];
 for (let i = 0; i <= 80; i++) {
   const a = i / 80 * Math.PI * 2;
   const r = 4.3 + 1.1 * Math.sin(a * 2 + 0.6) - (Math.cos(a) > 0.7 ? 1.4 : 0);
-  lakeDabs.push({ x: 27.3 + Math.cos(a) * r * 1.35, z: -16.6 + Math.sin(a) * r * 0.95, r: 1.9 });
+  // 2026-12-16: across the expanded zone (x 20.5–43), ~1.55× wider than the 2026-12-13 fixture.
+  lakeDabs.push({ x: 31.6 + Math.cos(a) * r * 2.05, z: -16.6 + Math.sin(a) * r * 0.95, r: 1.9 });
 }
 const lakeFit = fx.fitLake(lakeDabs);
 if (!lakeFit.ok) throw new Error("fixture lake did not fit");
@@ -157,12 +158,57 @@ try {
     })));
     void page.evaluate(() => window.__ms.game.seasons.stories.run("house-lot-2", "summer")).catch(() => {});
     const next = page.locator(".dialogue [data-test=next]:not(.ghost)");
+    // 2026-12-16: Ren suggests Taka's launcher, asks with Yes / Not yet, then "Let's watch the fireworks!".
+    const yes = page.locator("[data-test=summer-finale-yes]");
+    for (let i = 0; i < 6 && !(await yes.isVisible()); i++) {
+      await next.or(yes).first().waitFor({ timeout: 15000 });
+      if (await next.isVisible()) await next.click();
+      await page.waitForTimeout(250);
+    }
+    await yes.click();
     await next.waitFor({ timeout: 15000 });
     await next.click();
     await hideUi();
     for (let t = 0; t <= 45; t += 2.5) {
       await shoot(`finale-${String(Math.round(t * 10)).padStart(3, "0")}`);
       await page.waitForTimeout(2380);
+    }
+  } else if (preset === "stations") {
+    // 2026-12-16: the child at each festival station at night (stalls open, lanterns lit), with candidate cameras.
+    await hideUi();
+    await page.evaluate((params) => window.__ms.game.seasons.town.summer.buildLake(params, false), lakeFit.params);
+    await page.evaluate(({ pizza, yukata }) => {
+      const { game } = window.__ms, s = game.seasons.town.summer;
+      s.setStalls([{ art: pizza, label: "pizza" }, { art: null, label: "kakigori" }, { art: null, label: "kakigori" }], true);
+      s.setLanterns(true);
+      s.setEvening(1);
+      s.setYukata(game.player, yukata);
+    }, { pizza: pizza ? fx.artFromDrawing(pizza) : null, yukata });
+    const at = (spot) => page.evaluate((spot) => {
+      const { game } = window.__ms, s = game.seasons.town.summer, p = s.spots()[spot];
+      game.player.stop(); game.player.place(p.x, p.z, Math.atan2(p.look.x - p.x, p.look.z - p.z));
+      return p;
+    }, spot);
+    const cams = JSON.parse(options.cams ?? "[]");
+    for (const [spot, viewName] of [["launchFront", "launch"], ["goldfishFront", "goldfish"]]) {
+      await at(spot);
+      const g = await page.evaluate((name) => { const l = window.__ms.game.seasons.town.summer.views[name]; return { pos: l.pos.toArray(), look: l.look.toArray() }; }, viewName);
+      await view(g.pos, g.look);
+      await page.waitForTimeout(900);
+      await shoot(`station-${viewName}`);
+      if (viewName === "launch") {
+        await page.evaluate(({ art }) => { const s = window.__ms.game.seasons.town.summer; s.pressLauncher(); void s.launchFirework(art, { index: 0.3 }); }, { art: fireworks[0] });
+        await page.waitForTimeout(2300);
+        await shoot("station-launch-burst");
+        for (const [i, c] of cams.entries()) {
+          const lf = await page.evaluate(() => window.__ms.game.seasons.town.summer.spots().launchFront);
+          const sky = await page.evaluate(() => window.__ms.game.seasons.town.summer.fireworkSky);
+          await view([lf.x + c[0], c[1], lf.z + c[2]], [sky.x + c[3], c[4], sky.z + c[5]]);
+          await page.evaluate(({ art }) => { void window.__ms.game.seasons.town.summer.launchFirework(art, { index: 0.6 }); }, { art: fireworks[1] });
+          await page.waitForTimeout(2300);
+          await shoot(`station-launch-cam${i}`);
+        }
+      }
     }
   } else if (preset === "landscape") {
     const opened = page.evaluate(() => window.__ms.game.seasons.town.summer.drawLake().then((r) => { window.__lake = r; return !!r; }));
@@ -173,7 +219,7 @@ try {
     const pts = await page.evaluate((loop) => {
       const camera = window.__ms.game.engine.camera, V = camera.position.constructor;
       return loop.map(([x, z]) => { const v = new V(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; });
-    }, Array.from({ length: 41 }, (_, i) => { const a = i / 40 * Math.PI * 2; return [27.5 + Math.cos(a) * (5.5 + Math.sin(a * 3)), -16.8 + Math.sin(a) * 4.4]; }));
+    }, Array.from({ length: 41 }, (_, i) => { const a = i / 40 * Math.PI * 2; return [31.5 + Math.cos(a) * (8.5 + Math.sin(a * 3) * 1.4), -16.8 + Math.sin(a) * 4.4]; }));
     await page.mouse.move(pts[0][0], pts[0][1]);
     await page.mouse.down();
     for (const [x, y] of pts.slice(1)) await page.mouse.move(x, y, { steps: 3 });
@@ -186,7 +232,7 @@ try {
     if (!await opened) throw new Error("lake drawing cancelled");
     const result = await page.evaluate(() => window.__lake.params);
     const anim = page.evaluate((params) => window.__ms.game.seasons.town.summer.buildLake(params, true), result);
-    await view([24, 15, 1.5], [27.5, 0, -16]);
+    await view([31, 18, 3], [31.5, 0, -16]);
     for (const t of [700, 1600, 2600, 3800]) { await page.waitForTimeout(t === 700 ? 700 : t - 700); await shoot(`lake-build-${t}`); }
     await anim;
     await page.waitForTimeout(400);
@@ -227,6 +273,27 @@ try {
     await view([12, 6, 2], [24, 0, -14]);
     await page.waitForTimeout(700);
     await shoot("farm-to-lake");
+    // 2026-12-16: the player swimming with the ring (the same state the swim controller sets).
+    await page.evaluate(({ ring }) => {
+      const { game } = window.__ms, s = game.seasons.town.summer, spots = s.spots();
+      const p = spots.swim[2] ?? spots.swim[0];
+      game.player.stop(); game.player.place(p.x, p.z, Math.PI);
+      game.player.root.position.y = -0.62; game.player.setBase("swim"); s.setRingOn(game.player, ring);
+    }, { ring });
+    {
+      const p = await page.evaluate(() => { const v = window.__ms.game.player.root.position; return [v.x, v.z]; });
+      await view([p[0] + 1.2, 1.6, p[1] + 3.2], [p[0], 0.2, p[1]]);
+    }
+    await page.waitForTimeout(1500);
+    await shoot("player-swimming");
+    await page.evaluate(() => { const { game } = window.__ms, s = game.seasons.town.summer; s.setRingOn(game.player, null); game.player.root.position.y = 0; game.player.setBase("idle"); });
+    // The promenade beach and benches from the south.
+    {
+      const b = await page.evaluate(() => window.__ms.game.seasons.town.summer.spots().beach);
+      await view([b.x - 2, 4.2, b.z + 7.5], [b.x + 1.5, 0.3, b.z - 3]);
+    }
+    await page.waitForTimeout(700);
+    await shoot("promenade-beach");
     // Stalls set up (closed), then open, with the child's food; lanterns hung.
     await page.evaluate(({ pizza }) => {
       const s = window.__ms.game.seasons.town.summer, save = window.__ms.game.seasons.save;
@@ -240,6 +307,21 @@ try {
     await page.evaluate(() => window.__ms.game.seasons.town.summer.setStalls(window.__ms.game.seasons.town.summer.stallItems.items, true));
     await page.waitForTimeout(400);
     await shoot("stalls-open");
+    for (const name of ["grounds", "goldfish", "launch"]) {
+      const g = await page.evaluate((name) => { const l = window.__ms.game.seasons.town.summer.views[name]; return { pos: l.pos.toArray(), look: l.look.toArray() }; }, name);
+      await view(g.pos, g.look);
+      await page.waitForTimeout(700);
+      await shoot(`day-${name}`);
+    }
+    await view([37, 9, 2], [46, 0.5, -13]);
+    await page.waitForTimeout(700);
+    await shoot("day-grounds-high");
+    await view([47, 24, -6], [46.5, 0, -13]);
+    await page.waitForTimeout(700);
+    await shoot("day-grounds-top");
+    await view([20, 64, 60], [20, 0, -24]);
+    await page.waitForTimeout(900);
+    await shoot("townview-summer");
     // Evening: golden hour, then night; everyone in the yukata (hue-shifted for some), at the festival.
     await page.evaluate(({ yukata }) => {
       const { game } = window.__ms, s = game.seasons.town.summer, spots = s.spots();
@@ -253,7 +335,8 @@ try {
         if (i === 3) s.carryFood(c, s.stallItems.items[0]);
         if (i === 4) s.carryFood(c, s.stallItems.items[2]);
       });
-      game.player.stop(); game.player.place(26.1, -4.9, Math.PI);
+      const gate = spots.gate;
+      game.player.stop(); game.player.place(gate.x - 0.4, gate.z - 1.6, Math.PI);
     }, { yukata });
     await page.evaluate(() => window.__ms.game.seasons.town.summer.setEvening(0.5));
     const fv = await page.evaluate(() => { const l = window.__ms.game.seasons.town.summer.views.festival; return { pos: l.pos.toArray(), look: l.look.toArray() }; });
@@ -267,9 +350,22 @@ try {
     await page.waitForTimeout(1500);
     await settle();
     await shoot("night-follow");
-    await view([26.6, 1.5, -2.4], [26.2, 1.0, -5.0]);
+    {
+      const g = await page.evaluate(() => window.__ms.game.seasons.town.summer.spots().gate);
+      await view([g.x - 0.1, 1.5, g.z - 0.3], [g.x - 0.4, 1.0, g.z - 2.4]);
+    }
     await page.waitForTimeout(500);
     await shoot("yukata-close");
+    // 2026-12-16: the east grounds at night — up the lane, the goldfish tank, the launch station over the lake.
+    for (const name of ["grounds", "goldfish", "launch"]) {
+      const g = await page.evaluate((name) => { const l = window.__ms.game.seasons.town.summer.views[name]; return { pos: l.pos.toArray(), look: l.look.toArray() }; }, name);
+      await view(g.pos, g.look);
+      await page.waitForTimeout(700);
+      await shoot(`night-${name}`);
+    }
+    await view([37, 9, 2], [46, 0.5, -13]);
+    await page.waitForTimeout(700);
+    await shoot("night-grounds-high");
     // Fireworks: crowd view tilted to the sky, then the panorama, with bursts timed for the shape.
     const cam = async (which, t) => {
       const p = await page.evaluate(({ which, t }) => { const v = window.__ms.game.seasons.town.summer.fireworkViews()[which](t); return { pos: v.pos.toArray(), look: v.look.toArray() }; }, { which, t });

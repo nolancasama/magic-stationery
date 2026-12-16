@@ -11,6 +11,9 @@ export type SummerStage = typeof SUMMER_STAGES[number];
 export const [EMI, REN] = HOUSE_STORY_IDS;
 export const HARU = "spring-farmer";
 export const KEEPERS = ["summer-aki", "summer-mio", "summer-kai"] as const;
+export const SORA = "summer-sora";
+export const TAKA = "summer-taka";
+export const FESTIVAL_KEEPERS = [...KEEPERS, SORA, TAKA] as const;
 export const MAX_FIREWORKS = 3;
 export const fireworkKey = (index: number) => `summer-firework-${index}`;
 
@@ -35,8 +38,8 @@ export function summerBorrowedResident(season: Season, save: SeasonsSave, id: st
     house === id && (index < 2 || !!save.houses[index])));
 }
 
-export function summerPresentation(stage: SummerStage) {
-  const evening = atLeastSummer(stage, "evening") && stage !== "complete";
+export function summerPresentation(stage: SummerStage, freePlayNight = false) {
+  const evening = stage === "complete" ? freePlayNight : atLeastSummer(stage, "evening");
   return {
     lakeside: atLeastSummer(stage, "swim") && !evening,
     stalls: atLeastSummer(stage, "festival"),
