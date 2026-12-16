@@ -207,10 +207,29 @@ test("manually launches one firework at Taka's station", async ({ page }) => {
 
 test("Ren waits for a Yes before starting the fireworks finale", async ({ page }) => {
   await checkpoint(page, "summer-matsuri", "matsuri");
+  expect(await summer(page)).toMatchObject({ marker: "summer-taka" });
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Launch your fireworks with Taka!");
+  await talkTo(page, "summer-taka");
+  await nextLineOrControl(page, "Are you ready?", sentenceOption(page, "letsGo"));
+  await answerSentence(page, "letsGo");
+  const panel = byTest(page, "launch-panel");
+  await panel.getByRole("button", { name: /\bLaunch\b/i }).click();
+  await expect.poll(() => activities(page)).toMatchObject({ manualLaunches: 1 });
+  await panel.getByRole("button", { name: /\bExit\b/i }).click();
+  await nextLine(page, "Beautiful! Enjoy the festival!");
   const yes = byTest(page, "summer-finale-yes");
   async function offer() {
+    // Ren waits at the festival gate, out of the launch deck's frame: step next to him first.
+    await page.evaluate(() => {
+      const g = (window as unknown as TestWindow).__ms.game;
+      const seasons = g.seasons as unknown as { stories: StoryEngine; town: { nav: { collides(x: number, z: number, r: number): boolean } } };
+      const ren = seasons.stories.resident("house-lot-2").position;
+      const spot = [[0, 1.7], [1.3, 1.1], [-1.3, 1.1], [1.7, 0], [-1.7, 0], [0, -1.7]]
+        .map(([dx, dz]) => ({ x: ren.x + dx, z: ren.z + dz }))
+        .find((p) => !seasons.town.nav.collides(p.x, p.z, g.player.radius));
+      if (spot) { g.player.stop(); g.player.place(spot.x, spot.z, Math.atan2(ren.x - spot.x, ren.z - spot.z)); }
+    });
     await talkTo(page, "house-lot-2");
-    await nextLine(page, "Try the fireworks with Taka!");
     await nextLineOrControl(page, "Are you ready for the big fireworks?", yes);
   }
   await offer();

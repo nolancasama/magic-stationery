@@ -135,11 +135,14 @@ export class StoryEngine {
     for (const story of this.stories) {
       const ctx = this.contexts.get(story.id)!;
       if (!story.available(ctx)) continue;
-      const id = story.marker(ctx);
-      const resident = id ? this.residents.get(id) : null;
-      if (!resident?.active || !resident.root.visible) continue;
-      markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character,
-        name: resident.def.name, request: story.request?.(ctx) ?? resident.def.request });
+      const primary = story.marker(ctx);
+      const ids = new Set([...(primary ? [primary] : []), ...(story.extraMarkers?.(ctx) ?? [])]);
+      for (const id of ids) {
+        const resident = this.residents.get(id);
+        if (!resident?.active || !resident.root.visible) continue;
+        markers.push({ storyId: story.id, residentId: resident.def.id, character: resident.character,
+          name: resident.def.name, request: story.request?.(ctx) ?? resident.def.request });
+      }
     }
     return markers;
   }

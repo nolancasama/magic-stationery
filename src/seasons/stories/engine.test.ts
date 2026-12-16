@@ -27,7 +27,7 @@ vi.mock("../../world/characters.ts", () => ({
   }
 }));
 
-function fixture() {
+function fixture(withExtraResident = false) {
   let season: Season = "spring";
   let save = seasonsDefaults(3);
   const scene = new Scene();
@@ -50,6 +50,7 @@ function fixture() {
     run: vi.fn(async (ctx) => { contexts.push(ctx); ctx.setStage("weather", { visited: true }); }),
     sync: vi.fn(), update: vi.fn(), dispose: vi.fn()
   };
+  if (withExtraResident) story.residents = [...story.residents, { ...story.residents[0], id: "extra", name: "Extra" }];
   const engine = new StoryEngine([story], options);
   return { engine, options, story, contexts, scene, town,
     get save() { return save; }, setSave(value: typeof save) { save = value; },
@@ -137,6 +138,22 @@ describe("Seasons resident story engine", () => {
     resident.root.visible = true;
     expect(f.engine.markerRequests()).toMatchObject([{ residentId: "test" }]);
     expect(f.engine.state()[0].marker).toBe("test");
+    f.engine.dispose();
+  });
+
+  it("appends visible extra markers without duplicating the primary", () => {
+    const f = fixture(true);
+    f.story.extraMarkers = () => ["test", "extra"];
+    expect(f.engine.markerRequests().map((marker) => marker.residentId)).toEqual(["test", "extra"]);
+    expect(f.engine.state()[0].marker).toBe("test");
+    f.engine.resident("extra").root.visible = false;
+    expect(f.engine.markerRequests().map((marker) => marker.residentId)).toEqual(["test"]);
+    f.engine.resident("extra").root.visible = true;
+    f.story.residentActive = (_ctx, id) => id !== "extra";
+    f.engine.sync();
+    expect(f.engine.markerRequests().map((marker) => marker.residentId)).toEqual(["test"]);
+    f.story.available = () => false;
+    expect(f.engine.markerRequests()).toEqual([]);
     f.engine.dispose();
   });
 

@@ -6,6 +6,7 @@ import { wait } from "../../../world/tween.ts";
 import type { Seat, StallItem } from "../../summer/api.ts";
 import { routeReaches, sit, walkTo } from "../spring/world.ts";
 import type { StoryContext } from "../types.ts";
+import { saveSummerData } from "./food.ts";
 
 export class SummerMeals {
   private food: StallItem | null = null;
@@ -38,6 +39,7 @@ export class SummerMeals {
     await Promise.all([ctx.say(who, "Here you are!", "はい、どうぞ！"),
       ctx.town.summer.handFood(keeper, ctx.g.player, item)]);
     this.hold(item);
+    saveSummerData(ctx, { foodOrdered: true });
     await ctx.ask({ kind: "command", options: ["thankYou"], briefRetry: true,
       question: { who, en: "Here you are!", ja: "はい、どうぞ！" },
       goal: { en: PHRASES.thankYou.en, ja: "ありがとう。" } });

@@ -13,7 +13,7 @@ import { seedSummerStage, sunDrawing } from "../../testArt.ts";
 import type { StoryContext } from "../types.ts";
 import { summerFinale } from "./finale.ts";
 import { favoriteFoodLabel, FAVORITE_FOOD_OPTIONS, favoriteStall, picnicStall, summerStalls } from "./food.ts";
-import { fireworks, offerFinale } from "./index.ts";
+import { fireworks, offerFinale, summer } from "./index.ts";
 import { SummerLife } from "./life.ts";
 import { SummerMeals } from "./meals.ts";
 import { fireworkArt, fireworkKey, KEEPERS, nextSummerStage, REN, SORA, SUMMER_STAGES, summerAvailable,
@@ -167,6 +167,7 @@ describe("summer checkpoints", () => {
     expect(ask).toHaveBeenNthCalledWith(1, expect.objectContaining({ options: ["summerFood:pizza"], briefRetry: true }));
     expect(ask).toHaveBeenNthCalledWith(2, expect.objectContaining({ options: ["thankYou"] }));
     expect(world.handFood).toHaveBeenCalledTimes(1);
+    expect(ctx.progress.data?.foodOrdered).toBe(true);
     expect(meals.state()).toEqual({ heldFood: "pizza", bites: 0, eating: false });
   });
 
@@ -205,11 +206,39 @@ describe("summer checkpoints", () => {
     expect(await offerFinale(ctx)).toBe(false);
     expect(summerStage(save.stories.summer)).toBe("matsuri");
     expect(say).toHaveBeenCalledWith(`guest:${REN}`, "Try the fireworks with Taka!", expect.any(String));
+    expect(shopMenu).not.toHaveBeenCalled();
     save.stories.summer.data!.manualLaunches = 1;
+    say.mockClear();
+    expect(await offerFinale(ctx)).toBe(false);
+    expect(summerStage(save.stories.summer)).toBe("matsuri");
+    expect(say.mock.calls.map((call) => call[1])).toEqual(["Are you ready for the big fireworks?"]);
     say.mockClear();
     expect(await offerFinale(ctx)).toBe(true);
     expect(summerStage(save.stories.summer)).toBe("finale");
     expect(say.mock.calls.map((call) => call[1])).toEqual(["Are you ready for the big fireworks?", "Let's watch the fireworks!"]);
+  });
+
+  it("guides the first launch, then marks untried festival stations", () => {
+    const { ctx, save, resident } = fixture("matsuri", true);
+    summer.sync!(ctx);
+    expect(summer.marker(ctx)).toBe(TAKA);
+    expect(summer.request!(ctx)).toEqual({ en: "Launch your fireworks with Taka!", ja: "タカさんと はなびを あげよう！" });
+    expect(summer.hint!(ctx)).toEqual({ en: "Meet Taka by the lake!", ja: "みずうみの そばで タカさんに あおう！" });
+    expect(summer.extraMarkers!(ctx)).toEqual([]);
+    save.stories.summer.data!.manualLaunches = 1;
+    expect(summer.marker(ctx)).toBe(REN);
+    expect(summer.request!(ctx)).toEqual({ en: "Try the food and the goldfish! Talk to Ren when you're ready.",
+      ja: "たべものと きんぎょすくいを してみよう！ じゅんびが できたら レンと はなそう。" });
+    expect(summer.extraMarkers!(ctx)).toEqual(expect.arrayContaining([SORA, KEEPERS[0]]));
+    resident(SORA).root.visible = false;
+    expect(summer.extraMarkers!(ctx)).toEqual([KEEPERS[0]]);
+    resident(SORA).root.visible = true;
+    save.stories.summer.data!.goldfishPlayed = true;
+    expect(summer.extraMarkers!(ctx)).toEqual([KEEPERS[0]]);
+    save.stories.summer.data!.foodOrdered = true;
+    expect(summer.extraMarkers!(ctx)).toEqual([]);
+    expect(summer.request!(ctx)?.en).toBe("Enjoy the festival! Talk to Ren when you're ready.");
+    summer.dispose!(ctx);
   });
 
   it("keeps a swim target and the glide clear of other swimmers and of shallow water", () => {

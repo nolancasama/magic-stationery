@@ -99,9 +99,8 @@ async function nextLine(page: Page, line: string) {
   await expect(next, ready("the dialogue can advance").message).toBeVisible({ timeout: READY_TIMEOUT });
   await next.click();
 }
-/** Ren offers the finale with Yes / Not yet (2026-12-16 summer expansion) after suggesting Taka's launcher. */
+/** Ren offers the finale with Yes / Not yet after the first manual launch. */
 async function acceptFinale(page: Page) {
-  await nextLine(page, "Try the fireworks with Taka!");
   const yes = page.locator("[data-test=summer-finale-yes]");
   const spoken = dialogue(page).locator(".en");
   await expect.poll(async () => await yes.isVisible() || (await spoken.count() > 0 && (await spoken.first().textContent())?.includes("Are you ready for the big fireworks?")),
@@ -1510,6 +1509,7 @@ function augustAfterSpring() {
 const REN = "house-lot-2";
 const EMI = "house-lot-1";
 const HARU = "spring-farmer";
+const TAKA = "summer-taka";
 const summerWorld = async (page: Page) => (await state(page)).seasons?.town?.summer;
 
 test("the whole August story makes a lake, opens the matsuri and ends with the child's fireworks", async ({ page }) => {
@@ -1581,9 +1581,10 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
   await expect(no, ready("the first saved firework offers another drawing").message).toBeVisible();
   await no.click();
   await nextLine(page, "Tonight!");
+  await nextLine(page, "Let's launch your fireworks! Talk to Taka!");
   await idle(page);
-  expect(await summer(page)).toMatchObject({ stage: "matsuri", marker: REN });
-  await expect(page.locator("[data-test=objective] .en")).toHaveText("Enjoy the festival! Talk to Ren when you're ready.");
+  expect(await summer(page)).toMatchObject({ stage: "matsuri", marker: TAKA });
+  await expect(page.locator("[data-test=objective] .en")).toHaveText("Launch your fireworks with Taka!");
   expect(await summerWorld(page)).toMatchObject({ stalls: { open: true }, lanterns: true, evening: 1, yukata: 7, fireworks: 0 });
   const beforeShow = await persistedSeasons(page);
   expect(Object.keys(beforeShow.creations).filter((key) => key.startsWith("summer-")).sort()).toEqual([
@@ -1614,6 +1615,13 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
     return Math.hypot(position.x - x, position.z - z);
   }, walk!.from)).toBeGreaterThan(0.5);
 
+  await clickSummerRequest(page, "matsuri", TAKA);
+  await answerQuestion(page, "Are you ready?", "Let's go!");
+  const launchPanel = page.locator("[data-test=launch-panel]");
+  await launchPanel.getByRole("button", { name: /\bLaunch\b/i }).click();
+  await expect.poll(async () => (await summer(page))?.activity?.manualLaunches).toBe(1);
+  await launchPanel.getByRole("button", { name: /\bExit\b/i }).click();
+  await nextLine(page, "Beautiful! Enjoy the festival!");
   await clickSummerRequest(page, "matsuri", REN);
   await acceptFinale(page);
   await expect.poll(() => summer(page), ready("Ren starts the finale after free play")).toMatchObject({ stage: "finale" });
@@ -1639,19 +1647,16 @@ test("reloading mid-matsuri restores the open evening festival without repeating
 
   async function checkOpenFestival() {
     await idle(page);
-    await expect.poll(() => summer(page), ready("the saved matsuri returns to free exploration")).toMatchObject({ stage: "matsuri", marker: REN });
+    await expect.poll(() => summer(page), ready("the saved matsuri returns to free exploration")).toMatchObject({ stage: "matsuri", marker: TAKA });
     expect(await summerWorld(page)).toMatchObject({ lake: { built: true }, stalls: { count: 3, open: true,
       labels: ["apple", "strawberry", "sandwich"] }, lanterns: true, evening: 1, yukata: 7, fireworks: 0 });
-    await expect(page.locator("[data-test=objective] .en")).toHaveText("Enjoy the festival! Talk to Ren when you're ready.");
+    await expect(page.locator("[data-test=objective] .en")).toHaveText("Launch your fireworks with Taka!");
   }
   await checkOpenFestival();
   const before = await persistedSeasons(page);
   await page.reload();
   await checkOpenFestival();
   expect(await persistedSeasons(page)).toEqual(before);
-  await clickSummerRequest(page, "matsuri", REN);
-  await expect(dialogue(page).locator(".en"), ready("Ren still offers the finale after reload").message)
-    .toContainText("Try the fireworks with Taka!");
 });
 
 /**

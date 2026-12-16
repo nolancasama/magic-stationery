@@ -33,7 +33,7 @@ import { canUnloadSpringBus, inBusDoorway, springBusExitPath, springServiceBus }
 import { ARRIVING_RESIDENTS, EMI, FARMER, springResidentState, springSceneryState } from "./stories/spring/life.ts";
 import { automaticSpringStage, springChatStage, springStage } from "./stories/spring/progress.ts";
 import type { HouseLot } from "./lots.ts";
-import { KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
+import { FESTIVAL_KEEPERS, REN, SUMMER_STAGES, summerAvailable, summerStage, type SummerStage } from "./stories/summer/progress.ts";
 import { seedSummerStage } from "./testArt.ts";
 import { designYukata } from "./summer/yukataDesigner.ts";
 import { PlayerSwim } from "./summer/swim.ts";
@@ -1321,7 +1321,7 @@ export class SeasonsExpansion {
       summer: this.town ? {
         stage: summerStage(this.save.stories.summer),
         swim: { enabled: this.swim?.enabled ?? false, swimming: this.swim?.swimming ?? false, depth: this.swim?.depth ?? 0 },
-        residents: Object.fromEntries([...ARRIVING_RESIDENTS, FARMER, "house-lot-3", "house-lot-4", ...KEEPERS].flatMap((id) => {
+        residents: Object.fromEntries([...ARRIVING_RESIDENTS, FARMER, "house-lot-3", "house-lot-4", ...FESTIVAL_KEEPERS].flatMap((id) => {
           const resident = this.stories?.resident(id);
           if (!resident) return [];
           const { x, z } = resident.position;
