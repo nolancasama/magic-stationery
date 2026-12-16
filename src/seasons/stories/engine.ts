@@ -211,8 +211,9 @@ export class StoryEngine {
       const marker = story.available(ctx) ? story.marker(ctx) : null;
       const resident = marker ? this.residents.get(marker) : null;
       const progress = this.options.save().stories[story.id];
+      const activity = story.activityState?.(ctx);
       return { id: story.id, stage: progress?.stage ?? "start", done: progress?.done ?? false,
-        marker: resident?.active && resident.root.visible ? marker : null };
+        marker: resident?.active && resident.root.visible ? marker : null, ...(activity && { activity }) };
     });
   }
 

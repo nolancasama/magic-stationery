@@ -8,19 +8,30 @@ import { summerFinale } from "./finale.ts";
 import { anyFoodStall, favoriteStall, saveSummerData } from "./food.ts";
 import { savedYukata, SummerLife } from "./life.ts";
 import { atLeastSummer, EMI, fireworkArt, fireworkKey, HARU, KEEPERS, MAX_FIREWORKS, nextSummerStage,
-  REN, summerAvailable, summerStage, type SummerStage } from "./progress.ts";
+  REN, SORA, TAKA, summerAvailable, summerStage, type SummerStage } from "./progress.ts";
+import { launchFireworks, scoopGoldfish, summerCount } from "./stations.ts";
 
 const ren = `guest:${REN}` as const;
 const emi = `guest:${EMI}` as const;
 const haru = `guest:${HARU}` as const;
 const lives = new WeakMap<StoryContext, SummerLife>();
 
-const FESTIVAL_RESIDENTS: readonly ResidentDef[] = KEEPERS.map((id, index) => ({
+const FOOD_RESIDENTS: readonly ResidentDef[] = KEEPERS.map((id, index) => ({
   id, name: ["Aki", "Mio", "Kai"][index], voice: { pitch: [0.96, 1.15, 1.02][index], rate: 0.92 },
   look: { skin: ["#c99172", "#efbb94", "#a36e53"][index], hair: "#3e3029", hairStyle: index === 1 ? "bob" : "short",
     shirt: ["#ee8f64", "#8caf69", "#6096b5"][index], legs: "#526678", shoes: "#574138" },
   home: { x: 20.7, z: -8.9 }, seasons: ["summer"], stroll: false
 }));
+const FESTIVAL_RESIDENTS: readonly ResidentDef[] = [...FOOD_RESIDENTS, {
+  id: SORA, name: "Sora", voice: { pitch: 1.17, rate: 0.9 },
+  look: { skin: "#dca17d", hair: "#272533", hairStyle: "bob", shirt: "#77b9bd", legs: "#525075", shoes: "#f0af68" },
+  home: { x: 20.7, z: -8.9 }, seasons: ["summer"], stroll: false
+}, {
+  id: TAKA, name: "Taka", voice: { pitch: 0.88, rate: 0.9 },
+  look: { skin: "#bd8266", hair: "#41454c", hairStyle: "short", shirt: "#274c83", legs: "#f4ecd9", shoes: "#593526",
+    extras: ["sportsHeadband"], extraColor: "#f5f1e8" },
+  home: { x: 20.7, z: -8.9 }, seasons: ["summer"], stroll: false
+}];
 
 function advance(ctx: StoryContext, stage: SummerStage) {
   ctx.setStage(nextSummerStage(stage));
@@ -83,7 +94,7 @@ async function swim(ctx: StoryContext) {
 async function festival(ctx: StoryContext) {
   const world = ctx.town.summer;
   await ctx.say(haru, "Let's have a festival!", "おまつりを しよう！");
-  await ctx.cinematic([world.views.stalls], 0.6, async () => {
+  await ctx.cinematic([world.views.grounds], 0.6, async () => {
     saveSummerData(ctx, { festivalSetUp: true });
     await ctx.say(`guest:${KEEPERS[0]}`, "I want a matsuri.", "おまつりが したいな。");
     await ctx.say(emi, "I want to wear a yukata.", "ゆかたを きたいな。");
@@ -149,6 +160,22 @@ function required(stage: SummerStage) {
   }
 }
 
+export async function offerFinale(ctx: StoryContext) {
+  if (!summerCount(ctx, "manualLaunches")) {
+    await ctx.say(ren, "Try the fireworks with Taka!", "タカさんと はなびを あげてみよう！");
+  }
+  const en = "Are you ready for the big fireworks?", ja = "おおきな はなびを みる？";
+  await ctx.say(ren, en, ja);
+  const ready = await shopMenu(ctx.g.ui, [en, ja], [
+    { value: true, test: "summer-finale-yes", label: ["Yes", "はい"] },
+    { value: false, test: "summer-finale-no", label: ["Not yet", "まだ"] }
+  ], { cancel: false });
+  if (!ready) return false;
+  await ctx.say(ren, "Let's watch the fireworks!", "はなびを みよう！");
+  advance(ctx, "matsuri");
+  return true;
+}
+
 export const summer: Story = {
   id: "summer",
   residents: FESTIVAL_RESIDENTS,
@@ -158,17 +185,31 @@ export const summer: Story = {
     return atLeastSummer(stage, "festival") || (id === KEEPERS[1] && atLeastSummer(stage, "lake"));
   },
   marker(ctx) {
-    const id = required(summerStage(ctx.progress));
-    return id && lives.get(ctx)?.ready(id) ? id : null;
+    const life = lives.get(ctx);
+    const id = required(summerStage(ctx.progress)) ?? (life?.canOfferLake ? REN : null);
+    return id && life?.ready(id) ? id : null;
   },
   request(ctx) {
     const stage = summerStage(ctx.progress), id = required(stage);
     if (stage === "matsuri") return { en: "Enjoy the festival! Talk to Ren when you're ready.",
       ja: "おまつりを たのしもう！ じゅんびが できたら レンと はなそう。" };
+    if (stage === "complete") return { en: "Talk to Ren about the lake!", ja: "みずうみの ことを レンと はなそう！" };
     if (id === EMI) return { en: "Talk to Emi!", ja: "エミと はなそう！" };
     if (id === HARU) return { en: "Talk to Haru!", ja: "ハルと はなそう！" };
     return { en: "Talk to Ren!", ja: "レンと はなそう！" };
   },
+  hint(ctx) {
+    const stage = summerStage(ctx.progress);
+    if (stage === "matsuri" || stage === "evening" || stage === "finale") {
+      return { en: "Meet Ren at the festival gate!", ja: "おまつりの いりぐちで レンに あおう！" };
+    }
+    if (stage === "stalls") return { en: "Meet Haru at the festival gate!", ja: "おまつりの いりぐちで ハルに あおう！" };
+    if (stage === "complete") return lives.get(ctx)?.canOfferLake ? summer.request!(ctx) : null;
+    if (stage === "festival") return { en: "Meet Haru at the beach!", ja: "みずうみの はまで ハルに あおう！" };
+    if (required(stage) === EMI) return { en: "Meet Emi by the lake!", ja: "みずうみの そばで エミに あおう！" };
+    return { en: "Meet Ren by the lake!", ja: "みずうみの そばで レンに あおう！" };
+  },
+  activityState: (ctx) => summerAvailable(ctx.season, ctx.save) ? lives.get(ctx)?.state() : undefined,
   sync(ctx) {
     let life = lives.get(ctx);
     if (!life && summerAvailable(ctx.season, ctx.save)) { life = new SummerLife(ctx); lives.set(ctx, life); }
@@ -178,9 +219,15 @@ export const summer: Story = {
     if (!summerAvailable(ctx.season, ctx.save)) return;
     const life = lives.get(ctx)!;
     const stage = summerStage(ctx.progress);
+    if (id === REN && life.canOfferLake) {
+      await life.offerLake();
+      return;
+    }
     if (id !== required(stage)) {
       const keeper = KEEPERS.findIndex((value) => value === id);
       if (life.isFestival && keeper >= 0) await life.buy(keeper);
+      else if (life.isFestival && id === SORA) await scoopGoldfish(ctx);
+      else if (id === TAKA) await launchFireworks(ctx, life.isFestival && life.night, life.launches);
       else if (life.isFestival) await ctx.say(`guest:${id}`, "I like the festival!", "おまつりが すきだよ！");
       else await ctx.say(`guest:${id}`, "It's hot today!", "きょうは あついね！");
       return;
@@ -196,9 +243,7 @@ export const summer: Story = {
       case "fireworks": if (await fireworks(ctx)) await life.openFestival(); break;
       case "evening": await life.openFestival(); break;
       case "matsuri":
-        await ctx.say(ren, "Let's watch the fireworks!", "はなびを みよう！");
-        advance(ctx, stage);
-        await summerFinale(ctx, () => life.gatherForFireworks(true));
+        if (await offerFinale(ctx)) await summerFinale(ctx, () => life.gatherForFireworks(true));
         break;
       case "finale": await summerFinale(ctx, () => life.gatherForFireworks(true)); break;
     }

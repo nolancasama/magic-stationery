@@ -3,20 +3,27 @@ import type { Art } from "../../../draw/art.ts";
 import { canvasTexture } from "../../../draw/artTexture.ts";
 import { load } from "../../../game/save.ts";
 import { displayOrder } from "../../../game/shopDecor.ts";
+import { shopMenu } from "../../../game/toys/shopMenu.ts";
 import { printCanvas, PRODUCT_COLOURS } from "../../../objects/products.ts";
+import { h } from "../../../ui/dom.ts";
 import type { Character } from "../../../world/characters.ts";
-import { animate, animSpeed } from "../../../world/tween.ts";
+import { BENCH_SEAT_Y } from "../../../world/town/seats.ts";
+import { animate, animSpeed, ease } from "../../../world/tween.ts";
 import { LAKE_ZONE } from "../../layout.ts";
 import type { Seat, StallItem, SummerSpots, XZ, YukataDesign } from "../../summer/api.ts";
 import { moveTo, reachableSpot, routeReaches, sit, walkTo } from "../spring/world.ts";
 import type { StoryContext } from "../types.ts";
 import { summerStalls } from "./food.ts";
-import { atLeastSummer, EMI, HARU, KEEPERS, REN, summerAvailable, summerBorrowedResident,
+import { SummerMeals } from "./meals.ts";
+import { atLeastSummer, EMI, FESTIVAL_KEEPERS, HARU, KEEPERS, REN, SORA, TAKA, summerAvailable, summerBorrowedResident,
   summerPresentation, summerStage, type SummerStage } from "./progress.ts";
+import { GOLDFISH_KEY, summerCount } from "./stations.ts";
+import { swimPoints, swimTarget } from "./swimmers.ts";
 
 const CLOTH = ["#a34e6a", "#327b72", "#784d91", "#a86636", "#455ca5"];
 const LAKE_REQUEST = { x: LAKE_ZONE.minX + 0.6, z: LAKE_ZONE.maxZ + 0.25 };
-type Shopper = { person: Character; stall: number; seat: Seat; phase: "buy" | "eat"; time: number };
+type Shopper = { person: Character; stall: number; seat: Seat; bench: boolean; phase: "buy" | "seat" | "eat" | "bite"; time: number; bites: number };
+type Swimmer = { spot: XZ; next: number };
 
 export function savedYukata(ctx: StoryContext): YukataDesign | null {
   const art = ctx.save.creations["summer-yukata"];
@@ -32,23 +39,46 @@ export class SummerLife {
   private dressed = new Set<Character>();
   private printed = new Set<Character>();
   private prints: { map: CanvasTexture; color: string }[] = [];
-  private swimmers = new Map<Character, XZ>();
+  private readonly swimmers = new Map<Character, Swimmer>();
+  private swimPoints: XZ[] = [];
   private ring?: Art;
+  private fish?: Art;
   private yukata?: Art;
   private items: StallItem[] = [];
   private shoppers: Shopper[] = [];
+  private customers: Character[] = [];
   private elapsed = 0;
   private nextShopper = 0;
   private stroll = 0;
-  private playerFood = 0;
+  private freePlayNight = false;
+  private changingLight = false;
+  private dayNight?: HTMLButtonElement;
   private walkingIntoLake = false;
   private opening = false;
+  private shown = false;
+  private lakeOffered = false;
+  private checkpoint: string | null = null;
+  readonly launches = new Set<Promise<void>>();
+  readonly meals: SummerMeals;
 
-  constructor(private readonly ctx: StoryContext) {}
+  constructor(private readonly ctx: StoryContext) {
+    this.meals = new SummerMeals(ctx, () => this.locations.benches);
+  }
 
   get people() { return this.cast.map(this.ctx.resident); }
   get locations() { return this.spots ??= this.ctx.town.summer.spots(); }
   get isFestival() { return this.stage === "matsuri" || this.stage === "complete"; }
+  get night() { return !!this.stage && summerPresentation(this.stage, this.freePlayNight).evening; }
+  get canOfferLake() {
+    const lake = this.ctx.save.geography.lake;
+    return this.isFestival && !this.night && !this.lakeOffered && !!lake && lake.cols < 40;
+  }
+
+  state() {
+    return { ...this.meals.state(), night: this.night, changingLight: this.changingLight, checkpoint: this.checkpoint,
+      manualLaunches: summerCount(this.ctx, "manualLaunches"), goldfishBest: summerCount(this.ctx, "goldfishBest"),
+      lakeOffered: this.lakeOffered, seated: this.ctx.g.player.seated };
+  }
 
   private face(point: XZ, look: XZ = this.ctx.town.summer.fireworkSky): Seat {
     return { x: point.x, z: point.z, look };
@@ -56,7 +86,8 @@ export class SummerLife {
 
   private place(person: Character, point: Seat, seated = false) {
     const { nav } = this.ctx.town;
-    const from = this.ctx.g.player.position;
+    const player = this.ctx.g.player;
+    const from = nav.collides(player.position.x, player.position.z, person.radius) ? this.locations.beach : player.position;
     const spot = reachableSpot(nav, point, from, person.radius) ?? reachableSpot(nav, from, from, person.radius);
     if (!spot) return;
     const seat = { ...point, ...spot };
@@ -77,7 +108,8 @@ export class SummerLife {
     const design = savedYukata(this.ctx);
     this.cast.forEach((id, index) => {
       const person = this.ctx.resident(id);
-      this.dress(person, design && ((id === EMI && this.stage !== "complete") || night) ? this.variant(id, index, design) : null);
+      this.dress(person, design && id !== SORA && id !== TAKA && ((id === EMI && this.stage !== "complete") || night)
+        ? this.variant(id, index, design) : null);
     });
     this.dress(this.ctx.g.player, night ? design : null);
   }
@@ -97,85 +129,110 @@ export class SummerLife {
 
   private printCast() {
     if (!this.prints.length) return;
-    this.people.forEach((person, index) => {
-      if (this.printed.has(person)) return;
+    this.cast.forEach((id, index) => {
+      const person = this.ctx.resident(id);
+      if (id === TAKA || this.printed.has(person)) return;
       const print = this.prints[index % this.prints.length];
       person.setShirt(print.color, print.map);
       this.printed.add(person);
     });
   }
 
-  private leaveWater() {
+  private leaveWater(person?: Character) {
     const { ctx } = this;
     const { nav, summer } = ctx.town;
-    for (const [person, water] of this.swimmers) {
-      summer.setSwimmer(person, false, null);
-      if (nav.collides(person.position.x, person.position.z, person.radius)) {
-        const entry = this.locations.entry[this.locations.swim.indexOf(water)];
-        if (entry) this.place(person, this.face(entry));
+    for (const swimmer of this.swimmers.keys()) {
+      if (person && person !== swimmer) continue;
+      summer.setSwimmer(swimmer, false, null);
+      this.swimmers.delete(swimmer);
+      if (nav.collides(swimmer.position.x, swimmer.position.z, swimmer.radius)) {
+        this.place(swimmer, this.locations.beach);
       }
     }
-    this.swimmers.clear();
   }
 
-  private setSwimmers(entries: [Character, XZ][]) {
-    this.leaveWater();
-    this.swimmers = new Map(entries);
-    this.applySwimmers();
+  private occupiedWater(person: Character) {
+    const points: XZ[] = [];
+    for (const [other, { spot }] of this.swimmers) {
+      if (other !== person) points.push(other.position, spot);
+    }
+    return points;
   }
 
-  private applySwimmers() {
-    for (const [person, spot] of this.swimmers) this.ctx.town.summer.setSwimmer(person, spot, this.ring ?? null);
+  private enterWater(person: Character, index: number) {
+    const entry = this.locations.swim[index] ?? this.locations.beach;
+    const nearest = [...this.swimPoints].sort((a, b) =>
+      Math.hypot(a.x - entry.x, a.z - entry.z) - Math.hypot(b.x - entry.x, b.z - entry.z));
+    const spot = swimTarget(nearest, this.occupiedWater(person));
+    if (!spot) return;
+    person.standUp();
+    person.holdPosition = true;
+    this.ctx.town.summer.setSwimmer(person, spot, this.ring ?? null);
+    this.swimmers.set(person, { spot, next: 6 + Math.random() * 6 });
   }
 
-  private layout(stage: SummerStage, entering: boolean) {
+  private keeperSpot(id: string, spots = this.locations): Seat | undefined {
+    if (id === SORA) return spots.goldfishKeeper;
+    if (id === TAKA) return spots.launchKeeper;
+    return spots.stallKeeper[KEEPERS.findIndex((keeper) => keeper === id)];
+  }
+
+  private placeKeepers() {
+    for (const id of FESTIVAL_KEEPERS) {
+      const spot = this.keeperSpot(id);
+      if (!spot) continue;
+      const keeper = this.ctx.resident(id);
+      if (Math.hypot(keeper.position.x - spot.x, keeper.position.z - spot.z) < 0.14) {
+        keeper.holdPosition = true;
+        keeper.faceTo(spot.look.x, spot.look.z);
+      } else this.place(keeper, spot);
+    }
+  }
+
+  private festivalSpot(id: string, index: number) {
+    const spots = this.locations;
+    if (id === REN) return this.face(spots.festival[0] ?? spots.gate, spots.gate);
+    return spots.festival[index % spots.festival.length] ?? this.face(spots.gate);
+  }
+
+  private layout(stage: SummerStage, walkIntoWater = false) {
     const { ctx, locations: spots } = this;
-    const { lakeside, evening, open } = summerPresentation(stage);
-    const old = this.stage;
-    const oldNight = old && summerPresentation(old).evening;
+    const { lakeside, evening } = summerPresentation(stage, this.freePlayNight);
     const atLake = lakeside && ctx.town.summer.lakeBuilt;
-    const festivalGround = evening || stage === "complete";
-    if (entering || stage === "arrival") {
-      this.cast.forEach((id, index) => {
-        const person = ctx.resident(id);
-        person.root.visible = true;
-        this.place(person, this.face({ x: LAKE_REQUEST.x - index * 1.15, z: LAKE_REQUEST.z + (index % 2) * 1.1 }));
-      });
-    }
-    if (festivalGround && (entering || !oldNight || stage === "complete") && !this.opening) {
-      this.leaveWater();
-      this.cast.forEach((id, index) => {
-        const keeper = KEEPERS.findIndex((value) => value === id);
-        this.place(ctx.resident(id), keeper >= 0 ? spots.stallKeeper[keeper] : spots.festival[index % spots.festival.length]);
-      });
-    } else if (atLake && stage !== "complete") {
-      const ren = ctx.resident(REN), mio = ctx.resident(KEEPERS[1]);
-      const swimRen = stage !== "fireworks";
-      if (entering || old === "lake" || old === "arrival" || stage === "swim") {
-        this.cast.forEach((id, index) => {
-          if (this.walkingIntoLake && (id === REN || id === KEEPERS[1])) return;
-          const person = ctx.resident(id);
-          const seat = spots.lakeSit[index % spots.lakeSit.length];
-          const seated = index >= 2 && id !== KEEPERS[1] && !!seat;
-          this.place(person, seated ? seat : spots.lakeShore[index % spots.lakeShore.length] ?? this.face(LAKE_REQUEST), seated);
-        });
-        if (!this.walkingIntoLake) {
-          const entries: [Character, XZ][] = [];
-          if (swimRen && spots.swim[0]) entries.push([ren, spots.swim[0]]);
-          if (spots.swim[1]) entries.push([mio, spots.swim[1]]);
-          this.setSwimmers(entries);
+    const swimmers: readonly string[] = atLake && stage !== "fireworks"
+      ? (stage === "complete" ? (this.canOfferLake ? [EMI] : [REN, EMI]) : this.shown ? [REN] : [REN, KEEPERS[1]]) : [];
+    this.cast.forEach((id, index) => {
+      const person = ctx.resident(id);
+      const swim = swimmers.indexOf(id);
+      if (swim >= 0) {
+        if (!this.walkingIntoLake && !this.swimmers.has(person)) {
+          const entry = this.face(spots.entry[swim] ?? spots.beach);
+          if (walkIntoWater) {
+            this.place(person, spots.lakeSit[swim] ?? spots.beach);
+            void this.walk(person, entry, false).then((arrived) => {
+              if (arrived && stage === this.stage && !this.night && spots === this.spots) this.enterWater(person, swim);
+            });
+          } else {
+            this.place(person, entry);
+            this.enterWater(person, swim);
+          }
         }
+        return;
       }
-      if (!swimRen && this.swimmers.delete(ren)) {
-        ctx.town.summer.setSwimmer(ren, false, null);
-        this.place(ren, spots.lakeShore[0] ?? this.face(LAKE_REQUEST));
+      this.leaveWater(person);
+      if (this.shown && this.keeperSpot(id)) return;
+      if (evening || (this.shown && id === HARU && stage === "stalls")) {
+        this.place(person, id === HARU && stage === "stalls" ? this.face(spots.gate, spots.stallFront[0]) : this.festivalSpot(id, index));
+      } else if (atLake) {
+        const seat = spots.lakeSit[index % spots.lakeSit.length];
+        const seated = index >= 2 && id !== HARU && !!seat;
+        const shore = stage === "festival" && id === HARU ? spots.beach : spots.lakeShore[index % spots.lakeShore.length];
+        this.place(person, seated ? seat : shore ?? spots.beach, seated);
+      } else {
+        this.place(person, this.face({ x: LAKE_REQUEST.x - index * 1.15, z: LAKE_REQUEST.z + (index % 2) * 1.1 }));
       }
-    }
-    if (stage === "complete" && open && ctx.town.summer.lakeBuilt) {
-      const swimmers: [Character, XZ][] = [];
-      [REN, EMI].forEach((id, index) => { if (spots.swim[index]) swimmers.push([ctx.resident(id), spots.swim[index]]); });
-      this.setSwimmers(swimmers);
-    }
+    });
+    if (this.shown) this.placeKeepers();
   }
 
   sync() {
@@ -188,18 +245,24 @@ export class SummerLife {
     const stage = summerStage(ctx.progress);
     const entering = !this.stage;
     const changed = this.stage !== stage;
+    const world = ctx.town.summer;
     const ring = ctx.save.creations["summer-ring"];
     if (entering || this.ring !== ring) {
       this.ring = ring;
-      ctx.town.summer.setRingDisplay(ring ?? null);
-      this.applySwimmers();
+      world.setRingDisplay(ring ?? null);
+      for (const [person, { spot }] of this.swimmers) world.setSwimmer(person, spot, ring ?? null);
     }
-    const world = ctx.town.summer;
-    const oldCast = this.cast;
+    const fish = ctx.save.creations[GOLDFISH_KEY];
+    if (this.fish !== fish) {
+      this.fish = fish;
+      world.setGoldfish(fish ?? null);
+    }
+    const wasNight = this.night;
     if (changed) {
       this.cast = [REN, EMI, HARU, "house-lot-3", "house-lot-4"].filter((id) => summerBorrowedResident(ctx.season, ctx.save, id));
-      if (stage === "lake" || stage === "swim") this.cast.push(KEEPERS[1]);
-      if (atLeastSummer(stage, "festival")) this.cast.push(...KEEPERS);
+      this.customers = this.cast.filter((id) => id !== REN).map(ctx.resident);
+      if (atLeastSummer(stage, "festival")) this.cast.push(...FESTIVAL_KEEPERS);
+      else if (stage === "lake" || stage === "swim") this.cast.push(KEEPERS[1]);
       for (const id of this.cast) {
         const person = ctx.resident(id);
         person.root.visible = true;
@@ -214,53 +277,55 @@ export class SummerLife {
       this.printCast();
       this.stopShopping();
     }
-    const presentation = summerPresentation(stage);
-    const { open, evening } = presentation;
-    const wardrobeChanged = !this.stage || summerPresentation(this.stage).evening !== evening
-      || (changed && (this.stage === "complete" || stage === "complete"));
-    const stalls = presentation.stalls && (stage !== "festival" || ctx.progress.data?.festivalSetUp === true);
-    const items = stalls ? summerStalls(ctx.save) : [];
+    if (changed) this.freePlayNight = false;
+    const { open, evening, stalls } = summerPresentation(stage, this.freePlayNight);
+    const show = stalls && (stage !== "festival" || ctx.progress.data?.festivalSetUp === true);
+    const stallsChanged = show !== this.shown;
+    this.shown = show;
+    const items = show ? summerStalls(ctx.save) : [];
     if (changed || items.length !== this.items.length || items.some((item, i) => item.art !== this.items[i]?.art || item.label !== this.items[i]?.label)) {
       this.items = items;
       if (!this.opening) {
-        world.setStalls(stalls ? items : null, open);
-        world.setLanterns(stalls);
+        world.setStalls(show ? items : null, open);
+        world.setLanterns(show);
       }
     }
-    if (changed) {
-      if (!this.opening) world.setEvening(Number(evening));
+    this.stage = stage;
+    if ((changed || stallsChanged) && !this.opening) {
+      if (changed) world.setEvening(Number(evening));
       this.spots = world.spots();
-      this.layout(stage, entering);
-      const newcomers = this.cast.filter((id) => !oldCast.includes(id));
-      if (!entering && stage === "festival") newcomers.forEach((id, index) => {
-        this.place(ctx.resident(id), this.locations.lakeShore[index + 3] ?? this.face(this.locations.festivalEntry));
-      });
-      this.stage = stage;
+      this.swimPoints = swimPoints(world, ctx.save.geography.lake, this.locations.swim);
+      this.layout(stage, !entering && stage === "complete");
     }
-    if (!this.opening && (wardrobeChanged || this.yukata !== ctx.save.creations["summer-yukata"])) {
+    if (show) {
+      for (const id of FESTIVAL_KEEPERS) ctx.resident(id).holdPosition = true;
+    }
+    if (!this.opening && (changed || wasNight !== evening || this.yukata !== ctx.save.creations["summer-yukata"])) {
       this.yukata = ctx.save.creations["summer-yukata"];
       this.updateOutfits(evening);
     }
+    if (stage === "complete") this.showDayNight();
+    else this.removeDayNight();
   }
 
   async startSwimming() {
-    this.spots = this.ctx.town.summer.spots();
+    const { ctx } = this;
+    const world = ctx.town.summer;
+    this.spots = world.spots();
     const spots = this.locations;
-    const swimmers: [Character, XZ][] = [];
+    this.swimPoints = swimPoints(world, ctx.save.geography.lake, spots.swim);
     this.walkingIntoLake = true;
     try {
       await Promise.all([REN, KEEPERS[1]].map(async (id, index) => {
-        const person = this.ctx.resident(id);
-        const entry = spots.entry[index], water = spots.swim[index];
-        if (!entry || !water) return;
+        const person = ctx.resident(id);
+        const entry = spots.entry[index];
+        if (!entry) return;
         if (id === KEEPERS[1]) {
-          // The new summer resident arrives on the shore when the lake opens.
           this.place(person, spots.lakeShore[index] ?? this.face(entry));
         }
-        if (await this.walk(person, this.face(entry))) swimmers.push([person, water]);
+        if (await this.walk(person, this.face(entry))) this.enterWater(person, index);
       }));
-      this.setSwimmers(swimmers);
-      this.ctx.setStage("swim");
+      ctx.setStage("swim");
     } finally { this.walkingIntoLake = false; }
   }
 
@@ -289,7 +354,77 @@ export class SummerLife {
 
   ready(id: string) {
     const person = this.ctx.resident(id);
-    return person.root.visible && !this.swimmers.has(person) && !this.ctx.town.nav.collides(person.position.x, person.position.z, person.radius);
+    return person.root.visible && !person.moving && !this.swimmers.has(person)
+      && !this.ctx.town.nav.collides(person.position.x, person.position.z, person.radius);
+  }
+
+  async offerLake() {
+    const { ctx } = this;
+    const saved = ctx.save.geography.lake;
+    if (!saved || !this.canOfferLake) return;
+    this.lakeOffered = true;
+    await ctx.say(`guest:${REN}`, "Let's make the lake bigger!", "みずうみを おおきく しよう！");
+    const accept = await shopMenu(ctx.g.ui, ["Let's make the lake bigger!", "みずうみを おおきく しよう！"], [
+      { value: true, test: "summer-lake-bigger-yes", label: ["Yes", "はい"] },
+      { value: false, test: "summer-lake-bigger-no", label: ["Not now", "またね"] }
+    ], { cancel: false });
+    if (!accept) return;
+    const world = ctx.town.summer;
+    const result = await world.drawLake(saved);
+    if (!result) return;
+    this.leaveWater();
+    await ctx.cinematic([world.views.lake], 0.75, async () => {
+      await world.buildLake(result.params, true);
+      ctx.save.geography.lake = result.params;
+      ctx.save.creations["summer-lake"] = result.art;
+      ctx.persist();
+      ctx.g.markDrawingSaved();
+      this.spots = world.spots();
+      this.swimPoints = swimPoints(world, result.params, this.locations.swim);
+      if (this.stage) this.layout(this.stage, true);
+    });
+  }
+
+  private showDayNight() {
+    if (this.dayNight || !this.ctx.g.ui) return;
+    this.dayNight = h("button", { type: "button", class: "seasons-view", "data-test": "summer-daynight",
+      style: { top: "126px" }, onclick: () => { void this.toggleDayNight(); } });
+    this.ctx.g.ui.append(this.dayNight);
+    this.labelDayNight();
+  }
+
+  private labelDayNight() {
+    this.dayNight?.setAttribute("aria-pressed", String(this.night));
+    this.dayNight?.replaceChildren(h("span", {}, this.night ? "☀️ Day" : "🌙 Night",
+      h("small", { lang: "ja" }, this.night ? "ひる" : "よる")));
+  }
+
+  private removeDayNight() {
+    this.dayNight?.remove();
+    this.dayNight = undefined;
+  }
+
+  async toggleDayNight() {
+    const { ctx } = this;
+    if (this.stage !== "complete" || this.changingLight || ctx.busy || !ctx.g.canInteractInSeasons) return;
+    this.changingLight = true;
+    const button = this.dayNight;
+    if (button) button.disabled = true;
+    try {
+      await ctx.scene(async () => {
+        const night = !this.freePlayNight, world = ctx.town.summer;
+        this.stopShopping();
+        world.setLanterns(true);
+        await animate(3, (t) => world.setEvening(ease.inOut(night ? t : 1 - t)));
+        this.freePlayNight = night;
+        this.layout("complete", !night);
+        this.updateOutfits(night);
+        this.labelDayNight();
+      });
+    } finally {
+      this.changingLight = false;
+      if (button) button.disabled = false;
+    }
   }
 
   async openFestival() {
@@ -305,20 +440,24 @@ export class SummerLife {
         const design = savedYukata(ctx);
         const exit = spots.festivalEntry;
         const change = Promise.all([...this.people, ctx.g.player].map(async (person, index) => {
+          const id = this.cast[index];
+          const station = this.keeperSpot(id);
+          if (station) {
+            if (design && id !== SORA && id !== TAKA) this.dress(person, this.variant(id, index, design));
+            return;
+          }
           if (design) {
             const target = { x: exit.x - 2.8, z: exit.z - 1 + index * 0.38 };
             const offscreen = reachableSpot(ctx.town.nav, target, person.position, person.radius, undefined,
               (point) => this.offscreen(person, point));
             if (!this.offscreen(person, person.position) && offscreen) await this.walk(person, this.face(offscreen));
-            const id = this.cast[index];
             this.dress(person, id ? this.variant(id, index, design) : design);
           }
           if (person === ctx.g.player) {
             await this.walk(person, spots.playerViewing);
             return;
           }
-          const keeper = KEEPERS.findIndex((id) => id === this.cast[index]);
-          await this.walk(person, keeper >= 0 ? spots.stallKeeper[keeper] : spots.festival[index % spots.festival.length]);
+          await this.walk(person, this.festivalSpot(id, index));
         }));
         await animate(6, (t) => world.setEvening(t / 2));
         world.setStalls(this.items, true);
@@ -335,7 +474,8 @@ export class SummerLife {
   async gatherForFireworks(place = false) {
     this.stopShopping();
     const { ctx, locations: spots } = this;
-    const people = [...this.people, ctx.g.player];
+    this.leaveWater();
+    const people = [...this.cast.filter((id) => !this.keeperSpot(id)).map(ctx.resident), ctx.g.player];
     await Promise.all(people.map((person, i) => {
       const spot = person === ctx.g.player ? spots.playerViewing : spots.viewing[i % spots.viewing.length];
       if (place && !ctx.town.nav.collides(spot.x, spot.z, person.radius)) { moveTo(person, spot); return true; }
@@ -345,11 +485,8 @@ export class SummerLife {
   }
 
   async buy(index: number) {
-    const item = this.items[index], keeper = this.ctx.resident(KEEPERS[index]);
-    await this.ctx.say(`guest:${KEEPERS[index]}`, "Here you are!", "はい、どうぞ！");
-    keeper.emote("give");
-    this.ctx.town.summer.carryFood(this.ctx.g.player, item);
-    this.playerFood = 8;
+    const item = this.items[index];
+    if (item) await this.meals.order(KEEPERS[index], item);
   }
 
   private stopShopping() {
@@ -358,24 +495,77 @@ export class SummerLife {
       this.ctx.town.summer.carryFood(person, null);
     }
     this.shoppers.length = 0;
-    if (this.playerFood > 0) this.ctx.town.summer.carryFood(this.ctx.g.player, null);
-    this.playerFood = 0;
+  }
+
+  private applyCheckpoint() {
+    const { ctx, locations: spots } = this;
+    const data = ctx.progress.data;
+    const id = data?.debugPlacement;
+    if (!data || typeof id !== "string" || ctx.g.storage?.getItem("ms.debug.sandbox") !== "1"
+      || new URLSearchParams(window.location.search).get("debug") !== "1") return;
+    const { player } = ctx.g;
+    let point: Seat | undefined;
+    switch (id) {
+      case "summer-player-swim": point = spots.swim[0] && this.face(spots.swim[0]); break;
+      case "summer-grounds": case "summer-matsuri": point = this.face(spots.gate, spots.stallFront[0]); break;
+      case "summer-goldfish-draw": case "summer-goldfish-play": point = spots.goldfishFront; break;
+      case "summer-food-order": case "summer-food-carry": point = spots.stallFront[0]; break;
+      case "summer-food-eat": point = spots.benches[0]; break;
+      case "summer-launch": point = spots.launchFront; break;
+      case "summer-finale": point = spots.playerViewing; break;
+    }
+    if (!point) return;
+    moveTo(player, point);
+    if (id === "summer-food-eat") this.meals.seatAt(point);
+    if ((id === "summer-food-carry" || id === "summer-food-eat") && this.items[0]) {
+      ctx.town.summer.carryFood(player, this.items[0]);
+      this.meals.hold(this.items[0]);
+    }
+    this.checkpoint = id;
+    delete data.debugPlacement;
+    ctx.persist();
+  }
+
+  private updateSwimmers(step: number) {
+    const world = this.ctx.town.summer;
+    let gliding = false;
+    for (const [person, swimmer] of this.swimmers) {
+      swimmer.next -= step;
+      if (Math.hypot(person.position.x - swimmer.spot.x, person.position.z - swimmer.spot.z) > 0.08) gliding = true;
+    }
+    // One glide at a time keeps other swimmers on the positions checked along its path.
+    if (gliding) return;
+    for (const [person, swimmer] of this.swimmers) {
+      if (swimmer.next > 0) continue;
+      swimmer.next = 6 + Math.random() * 6;
+      const spot = swimTarget(this.swimPoints, this.occupiedWater(person), Math.floor(Math.random() * this.swimPoints.length),
+        { from: person.position, depth: (x, z) => world.lakeDepth(x, z) });
+      if (spot) {
+        swimmer.spot = spot;
+        world.setSwimmer(person, spot, this.ring ?? null);
+        return;
+      }
+    }
   }
 
   update(dt: number) {
-    if (!this.stage || this.ctx.busy) return;
+    if (!this.stage) return;
     this.elapsed += dt * animSpeed();
     if (this.elapsed < 0.27) return;
     const step = this.elapsed;
     this.elapsed = 0;
     const { ctx, locations: spots } = this;
+    this.meals.updateSeat();
+    if (this.dayNight) this.dayNight.disabled = this.changingLight || !ctx.g.canInteractInSeasons;
+    if (ctx.busy || this.changingLight) return;
+    if (ctx.progress.data?.debugPlacement && ctx.g.canInteractInSeasons) this.applyCheckpoint();
     const world = ctx.town.summer;
-    if (this.playerFood > 0 && (this.playerFood -= step) <= 0) world.carryFood(ctx.g.player, null);
+    this.updateSwimmers(step);
     if (!this.isFestival) {
       this.stroll += step;
-      if (atLeastSummer(this.stage, "swim") && this.stroll >= 9 && spots.lakeWalk.length) {
+      if (this.stage === "swim" && this.stroll >= 9 && spots.lakeWalk.length) {
         this.stroll = 0;
-        const person = ctx.resident(this.stage === "festival" || this.stage === "stalls" ? KEEPERS[0] : HARU);
+        const person = ctx.resident(HARU);
         if (!person.moving) {
           const target = spots.lakeWalk[this.nextShopper++ % spots.lakeWalk.length];
           void this.walk(person, this.face(target), false);
@@ -392,32 +582,48 @@ export class SummerLife {
         if (Math.hypot(person.position.x - front.x, person.position.z - front.z) > 0.8) return false;
         ctx.resident(KEEPERS[stall]).emote("give");
         world.carryFood(person, this.items[stall]);
-        trip.phase = "eat";
-        trip.time = 3.3;
-        void this.walk(person, seat, false).then((arrived) => {
-          if (arrived && this.shoppers.includes(trip)) sit(person, this.face(person.position, seat.look));
-        });
+        trip.phase = "seat";
+        void this.walk(person, seat, false);
         return true;
       }
-      world.carryFood(person, null);
-      person.emote("nod");
-      return false;
+      if (trip.phase === "seat") {
+        if (Math.hypot(person.position.x - seat.x, person.position.z - seat.z) < 0.45) {
+          const occupied = ctx.g.player.seated && Math.hypot(ctx.g.player.position.x - seat.x, ctx.g.player.position.z - seat.z) < 0.65;
+          if (!occupied) sit(person, seat, trip.bench ? BENCH_SEAT_Y : 0);
+        }
+        trip.phase = "eat";
+      } else if (trip.phase === "bite") {
+        world.biteFood(person, ++trip.bites);
+        if (trip.bites === 3) return false;
+        trip.phase = "eat";
+        trip.time = 0.55;
+        return true;
+      }
+      person.emote("eat", 0.9);
+      trip.phase = "bite";
+      trip.time = 0.45;
+      return true;
     });
     this.stroll += step;
     if (this.shoppers.length >= 4 || this.stroll < 3.5) return;
     this.stroll = 0;
-    const customers = this.cast.filter((id) => id !== REN && !KEEPERS.some((keeper) => keeper === id)).map(ctx.resident);
-    const person = customers.find((candidate) => !this.swimmers.has(candidate) && !this.shoppers.some((trip) => trip.person === candidate));
+    const person = this.customers.find((candidate) =>
+      !candidate.moving && !this.swimmers.has(candidate) && !this.shoppers.some((trip) => trip.person === candidate));
     if (!person) return;
     const index = this.nextShopper++;
     const stall = index % this.items.length;
-    const seat = spots.festival[index % spots.festival.length];
-    this.shoppers.push({ person, stall, seat, phase: "buy", time: 0.9 });
+    if (!this.items[stall] || this.items[stall].label === "?") return;
+    const bench = this.night ? spots.benches[index % spots.benches.length] : spots.benches[index % Math.min(3, spots.benches.length)];
+    const seat = bench && !this.shoppers.some((trip) => trip.seat === bench) ? bench : spots.festival[index % spots.festival.length];
+    if (!seat) return;
+    this.shoppers.push({ person, stall, seat, bench: seat === bench, phase: "buy", time: 0.9, bites: 0 });
     void this.walk(person, spots.stallFront[stall], false);
   }
 
   dispose() {
     this.stopShopping();
+    this.meals.dispose();
+    this.removeDayNight();
     if (!this.stage) return;
     const { ctx } = this;
     this.leaveWater();
@@ -434,6 +640,14 @@ export class SummerLife {
     ctx.town.summer.setStalls(null, false);
     ctx.town.summer.setLanterns(false);
     ctx.town.summer.setEvening(0);
+    if (this.fish) ctx.town.summer.setGoldfish(null);
+    this.fish = undefined;
+    this.lakeOffered = false;
+    this.checkpoint = null;
+    this.freePlayNight = false;
+    this.shown = false;
+    this.spots = undefined;
+    this.items = [];
     this.cast = [];
     this.stage = undefined;
   }

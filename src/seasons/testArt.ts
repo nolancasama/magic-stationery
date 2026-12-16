@@ -125,6 +125,15 @@ export function swimmingRingDrawing(): Drawing {
   return { strokes: [{ color: "#e53935", points: oval(101) }, { color: "#e53935", points: oval(48) }] };
 }
 
+export function goldfishDrawing(): Drawing {
+  const body = circle(102, 128, 57).map(([x, y]): Pt => [x, 128 + (y - 128) * 0.7]);
+  const tail: Pt[] = [[153, 117], [211, 90], [194, 128], [211, 166], [153, 139]];
+  return { strokes: [
+    { color: "#fb8c00", points: body }, { color: "#fb8c00", points: tail },
+    { color: "#5d4037", points: circle(73, 120, 4, 8) }
+  ], fills: [{ color: "#ffc25b", x: 102, y: 128 }] };
+}
+
 /** Populate only missing creations from before the selected activity. */
 export function seedSummerStage(save: SeasonsSave, stage: SummerStage) {
   seedSpringComplete(save);
