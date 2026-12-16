@@ -3253,3 +3253,18 @@ yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player
   are temporary. A small legacy lake gives Ren a daytime request marker so his offer is reachable from the town.
 - Activity checkpoints seed their prerequisites through the existing sandbox. Placement metadata is consumed
   once the town accepts input. The debug story state exposes held food, bite count, lighting and activity records.
+
+**Station staging (Claude, after judging rendered frames).**
+
+- The launch view sits low on the promenade side, south of the deck. The child at the console is on the right and
+  the lake and bursts are on the left. Rejected alternatives: behind the child, where the sign arch and a lantern
+  pole filled the frame, and a raised view, which cropped the child out. Taka stands just off the deck's back
+  corner, beside the arch post. A spot on the deck put him behind the child or under the launch panel.
+- Talking to Sora or Taka walks the child to the tank or console, facing its work, before that station's view
+  opens. Otherwise the station camera could cut to an empty console.
+- The stall-side lantern row stands in the gaps between counters, not at an even 3.3 m spacing. That spacing
+  put a pole in front of the goldfish tank and the third stall. The lake-side row stays even. Cross strings
+  run slightly diagonal, which reads as hand-strung. A unit test keeps poles at least 0.9 m from every counter
+  front.
+- The launch sign is two one-sided faces back to back, so it reads correctly from the lane and from the deck. One
+  double-sided plane mirrors the text from behind.

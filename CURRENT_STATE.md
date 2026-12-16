@@ -1,5 +1,37 @@
 # Current State
 
+## Summer expansion: larger lake, swimming, interactive matsuri — 2026-12-16 (main, branch fs11)
+User plan (13 sections; DESIGN_DECISIONS "Plan review: summer expansion — larger lake, swimming and an interactive
+matsuri"). Claude: geography, lake zone and landscape tool, terrain/vegetation, grounds and station props, lighting,
+cameras, Town View, frozen API. Codex via the router (outcomes recorded, all accepted): goldfish game + launch panel
+overlays (fs11-game), player swimming + swim/eat poses (fs11-swim), story/food/progression/checkpoints/specs (fs11-story).
+
+**Acceptance checklist** (Not implemented / Implemented, not verified / Functionally verified / Visually verified).
+Evidence under `.ai/` (local scratch).
+
+| # | Requirement | Status | Functional | Visual | Saves / limits |
+|---|---|---|---|---|---|
+| 1 | Town east to x 59; lake zone x 20.5–43 (~2× drawable area); grounds east of the lake | Visually verified | layout unit tests (zones, summer Town View at 3 aspects) | `fs11-sc9/scenery-*`, `townview-summer` | Town View in August uses `TOWN_VIEW_SUMMER` |
+| 2 | Larger lake drawing (wide brush, aspect-aware view, old lake seeded for enlarging) | Functionally verified | lake unit tests (old 29-col lake decodes; seed+add keeps >95% and grows >1.3×); seasons.spec August chain paints in landscape mode | `fs11-land/landscape-*` | lake params self-describing: old saves unchanged, new lakes 45 cols |
+| 3 | Player swimming (walk in, smooth sinking, drawn ring, shore exit, one hint) | Functionally verified | seasons.spec "swim into and out of the lake with keys and click" | `scenery-player-swimming` | — |
+| 4 | Matsuri grounds: lane, 3 stalls, goldfish tank, launch deck, gate, two lantern rows (stall-side poles between counters), benches, paths | Visually verified | festivalPlan unit tests (spots clear of counters, poles clear of fronts, facing) | `fs11-sc9/scenery-night-grounds-high.png` | — |
+| 5 | Goldfish scooping with a drawn goldfish (mouse/touch, paper durability, best) | Functionally verified | summer.spec draws the goldfish with the pointer, plays, Done; goldfishSim unit tests | `fs11-e2e/summer-goldfish-*` (overlay judged) | `summer-goldfish` creation; `goldfishBest` in story data |
+| 6 | Food ordering, carrying, three bites (English lines) | Functionally verified | summer.spec order → "Thank you." → 3 Eat presses | `fs11-e2e/summer-food-*` | nothing new stored |
+| 7 | Player launch station (countdown first time, cooldown, ≤4 live bursts) | Visually verified | summer.spec launches one firework | `fs11-e2e3/summer-launch-burst.png` | `manualLaunches`, `launchIntro` |
+| 8 | Open free play; Ren offers the finale (Yes / Not yet) | Functionally verified | summer.spec Not yet then Yes; seasons.spec August chain + mid-matsuri reload | `fs11-fin/finale-*` (real finale, speed 1) | stages unchanged |
+| 9 | After the story: Day/Night button; Ren's one-time lake-enlarge offer for small lakes | Functionally verified (Day/Night) / Implemented (enlarge) | summer.spec day→night→day | `summer-free-night` | the enlarge offer has no browser test |
+| 10 | 13 new debug checkpoints | Functionally verified | `checkpoint-check.mjs`: 43/48; restore byte-for-byte | `.ai/fs11-cp/` | see limits |
+
+- **Verified** (MacBook, ANGLE Metal Apple A18 Pro): typecheck; unit 1566; summer.spec 5/5; seasons.spec summer
+  tests 5/5 (August chain, mid-matsuri reload, swim, bus after summer, spring→summer paths). Busiest frame (finale
+  with bursts over the grounds) 127 calls / 317k tris; night grounds 97 calls / 300k.
+- **Limits:** checkpoint-check counts a stage with no star/objective as FAIL, so `summer-complete`, `summer-free`
+  and `spring-complete` "fail" by design; `spring-haru-crossing` and `spring-gathering` fail identically on main
+  e56e8d8 (pre-existing, not caused by this pass). Chromebook frame cost unmeasured (the fine ground grid now
+  reaches x 61, ~+25k tris). Lake-enlarge offer and touch play of the goldfish game have no browser test.
+- **Next steps:** autumn stories; fix the two spring checkpoints and teach checkpoint-check that complete stages
+  are allowed to be quiet.
+
 ## Auto bridge placement, Emi-only sakura quest, spacious picnic — 2026-12-15 sixth pass (main)
 User plan (6 sections; DESIGN_DECISIONS "Plan review: automatic bridge placement ... (sixth pass)"). Codex did the
 bridge (branch stab-bridge) and the picnic (stab-picnic) via the router (outcomes recorded); Claude did the Emi-only quest.
