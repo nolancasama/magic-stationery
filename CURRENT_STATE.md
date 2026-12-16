@@ -32,6 +32,11 @@ Evidence under `.ai/` (local scratch).
   and `spring-complete` "fail" by design; `spring-haru-crossing` and `spring-gathering` fail identically on main
   e56e8d8 (pre-existing, not caused by this pass). Chromebook frame cost unmeasured (the fine ground grid now
   reaches x 61, ~+25k tris). Lake-enlarge offer and touch play of the goldfish game have no browser test.
+- **Follow-up (same day, user report "I didn't control the fireworks"):** the starred path skipped every new
+  activity. Now Ren sends the child to Taka when the festival opens (star on Taka, objective "Launch your fireworks
+  with Taka!"). Ren offers the finale only after one manual launch. After that, stars mark Sora's goldfish tank and
+  the first food stall until each is tried. Story data: `goldfishPlayed`, `foodOrdered`; engine: `Story.extraMarkers`.
+  summer.spec + seasons.spec 20/21 (the failure is the pre-existing Town View mountain check).
 - **Next steps:** autumn stories; fix the two spring checkpoints and teach checkpoint-check that complete stages
   are allowed to be quiet.
 
