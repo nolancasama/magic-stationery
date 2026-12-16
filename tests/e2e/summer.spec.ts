@@ -55,6 +55,9 @@ async function checkpoint(page: Page, id: string, stage: string) {
     .catch(() => { throw new Error(ready(`the checkpoint ${id} reloads the game`).message); });
   await idle(page);
   await expect.poll(() => summer(page), ready(`the checkpoint ${id} reaches ${stage}`)).toMatchObject({ stage });
+  // Minimise the debug panel so it never covers the conversation's sentence tiles.
+  const panel = page.locator("[data-test=debug]");
+  if (await panel.isVisible() && !(await panel.evaluate((el) => el.classList.contains("min")))) await panel.locator(".dbg-head").click();
   if (stage === "matsuri") {
     await expect.poll(() => activities(page), ready(`the checkpoint ${id} places the child`))
       .toMatchObject({ checkpoint: id });
