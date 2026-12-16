@@ -3159,3 +3159,74 @@ above), §2 by Claude directly (story text and gating, small and judgment-led).
   `picnic:clearance-fallback` and keeps the driest otherwise-valid clearing, so an unusual painted river cannot break
   the town (a sweep of 400 varied v2 rivers found a 1.5 m site every time). The bridge chooser may rotate a deck up to
   ±15° (Codex addition, kept: it widens the usable crossings on bends without relaxing any safety rule).
+
+## 2026-12-16 — Plan review: summer expansion — larger lake, swimming and an interactive matsuri
+
+User plan (13 sections: eastward expansion, larger lake drawing, player swimming, matsuri moved east, goldfish
+scooping, food ordering and eating, a fireworks launch station, open festival progression, softlock rules, debug
+checkpoints, performance, saves, staged acceptance). **Accepted with the changes below.** Branch `fs11` from main.
+
+**Geography (§1–2).**
+- `LAKE_ZONE` grows east from x 35 to **43** (14.5 → 22.5 m, +55 %); z unchanged (-24 … -9.6). `BOUNDS.maxX` 36 →
+  **59**. The old festival strip south of the lake (x 20–43, z -8.6 … -4) becomes the **lakeside promenade**: path,
+  benches facing the water, a small sandy beach where swimming starts. The matsuri moves to the **east grounds**
+  `FESTIVAL_ZONE` x 44–57, z -22 … -3.5, north of the river's east reach (bank ≈ z -2) and east of any lake.
+- The east grounds are a north–south **lane** (x ≈ 46.5) along the lake's east side, entered from the promenade by a
+  lantern gate at the south. Stalls stand on the lane's east side, counters turned west-south-west (towards the lane
+  and the lake, and three-quarters towards the north-looking follow camera). South → north: food 1, food 2, goldfish
+  scooping, food 3. The lane's lake side has benches and the **fireworks launch station** on a small wooden deck.
+  Lantern strings cross the lane. Fireworks burst over the lake's north half, seen from the lane and promenade.
+- *Rejected:* stretching spring geography; a festival south of the lake (no room, and it sat between lake and river).
+- **Saves (§2, §12): no new lake format.** `LakeParams` already carries its own `origin`, `cols`, `rows` and `cell`,
+  and `decodeLake` uses only those, so an old 29-column mask rebuilds exactly where it was. New lakes are the same
+  `v: 1` record with 45 columns. *Rejected:* versioned metadata (nothing would read it). Old lakes keep working; their
+  east shore simply faces a wider lawn before the lane. In summer free play Ren offers **"Let's make the lake
+  bigger!"**: the landscape tool opens seeded with the existing water (`drawLake(initial)`), so the child adds to it.
+
+**Swimming (§3).** Once the swimming ring exists (stage ≥ swim with `ringMade`), the lake is walkable for the
+**player only** (a second nav, `swimNav`, identical to the town nav without the lake). Depth comes from the lake's
+shore-distance field: the child wades in, sinks smoothly over ~1 m to swimming depth, the ring (the child's drawing,
+flat on the water, unchanged) appears around the waist, speed drops to ~60 %, the swim pose paddles; walking out
+reverses it. Entry and exit are possible anywhere on the shore (the fitted lake always has a dry ring), so no fixed
+entry points can trap anyone; the promenade beach is the visual invitation. The river stays blocked. A one-time
+hint: "Walk into the lake to swim!". NPC swimmers glide between spots instead of bobbing in place, keep ≥ 1.4 m apart,
+and leave by walking to the nearest shore point. No drowning, timers or damage.
+
+**Festival interactions (§5–7).** All three are reached by **talking to a resident**, the game's one interaction
+mechanism (stars, click, Space): two new festival residents join from the festival stage — **Sora** at the goldfish
+stall and **Taka**, the fireworks master, at the launch station. *Rejected:* a new clickable-prop mechanism.
+- **Goldfish (kingyo sukui).** First visit: "Can you draw a goldfish?" (forgiving, minimum ink; saved as
+  `creations["summer-goldfish"]`); later visits offer Play / Draw a new goldfish. The game is a 2D canvas overlay
+  over a close camera on the 3D tank: 8 fish from the one drawing (size 0.8–1.2, own swim rhythm, tail wiggle), a
+  paper poi that follows the pointer, **press = lower into the water, release = lift**; a fish over the poi's centre
+  area at lift is caught and arcs into the bowl by itself (touchpad-friendly: no drag to the bowl). Paper durability
+  drops while submerged, per lift, more for big or struggling fish and fast moves while submerged; it darkens,
+  thins and tears visibly; at 0 it breaks and the round ends. Then Sora: "How many goldfish?" → the child says the
+  real count ("Three goldfish.", 1–8); none caught: "Let's try again!" without the question. Best count saved
+  (`goldfishBest`). Retry at once with a new poi; nothing costs anything.
+- **Food ordering.** Keeper: "What do you want?" → the child: "<Food>, please." (only that stall's food is the
+  answer; normal speech, sentence builder, anti-spam and tap rescue) → "Here you are!" with the food visibly
+  travelling from the keeper's hand to the child's → "Thank you." The child carries it; an **Eat** button (with the
+  food's picture) plays three bites (hand to mouth, bites cut out of the child's own drawing, crumbs), sitting first
+  when a bench is within reach, then "Yum!". One item at a time: ordering while holding food first finishes the
+  current one (a quick eat). Repeatable forever, no money.
+- **Launch station.** Taka: "Are you ready?" → the child: "Let's go!" → a big "3, 2, 1!" countdown the first time
+  only; then a panel with the child's (up to three) firework cards and one large launch button (also Space/Enter).
+  The 3D lever drops, a launch sound plays, the rocket rises over the lake and bursts in the drawing; cooldown 1 s,
+  at most 4 bursts alive. Residents react "Wow!" / "Beautiful!". Exit returns control.
+
+**Progression (§8–9).** Stages are unchanged (saved strings stay valid): arrival → lake → swim → festival → yukata →
+food → stalls → fireworks → evening → matsuri → finale → complete. The goldfish drawing happens at the stall, not as
+a preparation quest (no new stage, nothing to migrate). `matsuri` is free play: objective "Enjoy the festival! Talk
+to Ren when you're ready."; Ren asks "Are you ready for the big fireworks?" (Yes / Not yet); only Ren must be
+present. Finale gathering stays behind a fade. After `complete`, summer opens in the day (swimming) with a
+**Day / Night** button that turns the festival evening on and off, so every activity stays playable. Stations never
+depend on other residents' positions; required NPCs keep the bounded walk / reachable-spot / off-screen snap rules.
+
+**Debug checkpoints (§10)** for every activity listed, each generating its prerequisites (fixture lake, ring,
+yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player at the activity.
+
+**Routing.** Claude: geography, lake zone, landscape tool, terrain, vegetation, lake/festival scenery and stations'
+3D props, lighting, cameras, Town View, frozen API (`summer/api.ts` additions). Codex slices through the router:
+(1) the goldfish game and launch panel as self-contained overlays, (2) player swimming and the swim/eat poses,
+(3) story, food ordering, progression, NPC life, checkpoints and specs.

@@ -2,7 +2,7 @@
  * The countryside's fixed composition (2026-12-12): footpaths, where decor may grow, and lot fronts.
  * Pure data and maths (no three.js) so ground, decor and tests share it.
  */
-import { FARM, FESTIVAL_ZONE, HANAMI_MEADOW, LAKE_ZONE, LAND, LOTS_V2, MAIN_ROAD, PAVEMENT, RESERVES, RIVER_CORRIDOR, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
+import { FARM, FESTIVAL_ZONE, HANAMI_MEADOW, LAKE_ZONE, LAND, LOTS_V2, MAIN_ROAD, PAVEMENT, PROMENADE, RESERVES, RIVER_CORRIDOR, RIVER_SPINE, RIVER_WIDTH } from "../layout.ts";
 import type { Rect } from "../../world/nav.ts";
 
 export type Path = { points: readonly (readonly [number, number])[]; width: number; strength?: number };
@@ -81,7 +81,7 @@ export function freeGround(x: number, z: number, margin = 0.3) {
   if (inRect(x, z, MAIN_ROAD, margin + 0.4) || inRect(x, z, PAVEMENT, margin)) return false;
   if (inRect(x, z, FARM, margin + 0.3)) return false;
   // Summer (2026-12-13): the lake zone and the festival ground stay a clean lawn (the lake may cover any of it).
-  if (inRect(x, z, LAKE_ZONE, margin) || inRect(x, z, FESTIVAL_ZONE, margin + 0.4)) return false;
+  if (inRect(x, z, LAKE_ZONE, margin) || inRect(x, z, FESTIVAL_ZONE, margin + 0.4) || inRect(x, z, PROMENADE, margin)) return false;
   if (inRect(x, z, RESERVES.valley, margin)) return false;
   if (picnicLawn(x, z, margin)) return false;
   if (riverZone(x, z, margin)) return false;

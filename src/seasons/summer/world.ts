@@ -9,7 +9,7 @@ import { artTexture } from "../../draw/artTexture.ts";
 import type { Game } from "../../game/game.ts";
 import type { View } from "../../world/areas/room.ts";
 import type { Character } from "../../world/characters.ts";
-import type { Capsule } from "../../world/nav.ts";
+import type { Capsule, NavMap } from "../../world/nav.ts";
 import { animate } from "../../world/tween.ts";
 import type { Season } from "../calendar.ts";
 import { repaintPaths } from "../gen/ground.ts";
@@ -21,7 +21,8 @@ import type { Path } from "../spring/land.ts";
 import type { TownWeather } from "../weather.ts";
 import type { FireworkOptions, FireworkViews, LakeParams, Seat, StallItem, SummerSpots, SummerViews, SummerWorld, XZ, YukataDesign } from "./api.ts";
 import { fallbackFood, Lanterns, Stalls } from "./festival.ts";
-import { FESTIVAL_ENTRY, festivalSeats, LANTERN_POLES, STALLS, stallCapsule, stallFront, stallKeeper } from "./festivalPlan.ts";
+import { BENCHES, FESTIVAL_ENTRY, FESTIVAL_GATE, festivalSeats, goldfishCapsule, goldfishFront, goldfishKeeper, LANE, LANTERN_POLES,
+  launchCapsule, launchFront, launchKeeper, LAUNCH_STATION, GOLDFISH_STALL, STALLS, stallCapsule, stallFront, stallKeeper } from "./festivalPlan.ts";
 import { Fireworks } from "./fireworks.ts";
 import { decodeLake, defaultLakeParams, lakeSeats, shoreRing, type LakeMask } from "./lake.ts";
 import { drawLakeOnLand } from "./landscapeLake.ts";
@@ -30,6 +31,8 @@ import { wearYukata } from "./yukataWear.ts";
 
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const SWIM_Y = -0.66;
+/** Deepest a swimmer's feet go (m below ground level): SWIM_Y. */
+export const SWIM_DEPTH = -SWIM_Y;
 
 export interface SummerHost {
   root: THREE.Group;
@@ -40,6 +43,8 @@ export interface SummerHost {
   springPaths(): readonly Path[];
   pathsChanged(): void;
   holdCamera(view: View | null, snap?: boolean): void;
+  /** The town nav with the lake walkable (built by the town alongside its nav). */
+  swimNav(): NavMap | null;
 }
 
 interface Swimmer { spot: XZ; ring: THREE.Mesh | null; phase: number }
@@ -79,8 +84,38 @@ export class SummerScenery implements SummerWorld {
   get lakeBuilt() { return !!this.mask; }
 
   // ───────────── lake ─────────────
-  drawLake() {
+  drawLake(_initial?: LakeParams | null) {
     return drawLakeOnLand({ g: this.g, holdCamera: (view, snap) => this.host.holdCamera(view, snap) });
+  }
+
+  private depthField: { field: Float32Array; mask: LakeMask } | null = null;
+  lakeDepth(x: number, z: number) {
+    const m = this.mask;
+    if (!m) return 0;
+    if (this.depthField?.mask !== m) this.depthField = { field: m.shoreDistance(), mask: m };
+    const f = this.depthField.field, W = m.cols + 1;
+    const gx = (x - m.params.origin[0]) / m.cell, gz = (z - m.params.origin[1]) / m.cell;
+    if (gx < 0 || gz < 0 || gx >= m.cols || gz >= m.rows) return 0;
+    const c = Math.floor(gx), r = Math.floor(gz), fx = gx - c, fz = gz - r;
+    const at = (cc: number, rr: number) => f[rr * W + cc];
+    const d = (at(c, r) * (1 - fx) + at(c + 1, r) * fx) * (1 - fz) + (at(c, r + 1) * (1 - fx) + at(c + 1, r + 1) * fx) * fz;
+    const t = THREE.MathUtils.clamp(d / 1.1, 0, 1);
+    return SWIM_DEPTH * t * t * (3 - 2 * t);
+  }
+
+  swimNav() { return this.mask ? this.host.swimNav() : null; }
+
+  private readonly ringsOn = new Map<Character, THREE.Mesh>();
+  setRingOn(c: Character, ring: Art | null) {
+    const old = this.ringsOn.get(c);
+    if (old) { old.removeFromParent(); (old.material as THREE.Material).dispose(); old.geometry.dispose(); this.ringsOn.delete(c); }
+    if (!ring) return;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial({ map: this.textureFor(ring, false), transparent: true, alphaTest: 0.15, side: THREE.DoubleSide }));
+    mesh.name = "swim-ring";
+    mesh.renderOrder = 2;
+    this.host.root.add(mesh);
+    this.ringsOn.set(c, mesh);
   }
 
   async buildLake(params: LakeParams, animate_: boolean) {
@@ -221,6 +256,27 @@ export class SummerScenery implements SummerWorld {
     this.carrying.set(c, sprite);
   }
 
+  async handFood(from: Character, to: Character, item: StallItem) {
+    this.carryFood(from, item);
+    await animate(0.6, () => {});
+    this.carryFood(from, null);
+    this.carryFood(to, item);
+  }
+
+  biteFood(c: Character, bites: number) {
+    const sprite = this.carrying.get(c);
+    if (!sprite) return;
+    if (bites >= 3) { this.carryFood(c, null); return; }
+    const k = 1 - Math.max(0, bites) * 0.22;
+    sprite.scale.multiplyScalar(k / (sprite.userData.bite ?? 1));
+    sprite.userData.bite = k;
+  }
+
+  goldfishArt: Art | null = null;
+  setGoldfish(art: Art | null) { this.goldfishArt = art; }
+
+  pressLauncher() {}
+
   setYukata(c: Character, design: YukataDesign | null) {
     wearYukata(c, design);
     if (design) this.yukata.add(c); else this.yukata.delete(c);
@@ -307,8 +363,11 @@ export class SummerScenery implements SummerWorld {
     const c = this.mask?.centroid() ?? { x: 27.5, z: -17 };
     return {
       lake: { pos: v(c.x - 4, 15, c.z + 17), look: v(c.x, 0, c.z - 0.5) },
-      stalls: { pos: v(26.1, 4.3, -0.9), look: v(26.1, 1.3, -7.6) },
-      festival: { pos: v(25.4, 3.1, -1.4), look: v(26.8, 1.6, -13) }
+      stalls: { pos: v(LANE.x - 1.5, 4.3, LANE.south + 4.5), look: v(LANE.x + 1.6, 1.3, -11) },
+      festival: { pos: v(LANE.x - 3.6, 3.1, LANE.south + 2.4), look: v(LANE.x - 4, 1.6, -15) },
+      grounds: { pos: v(LANE.x - 0.6, 3.4, LANE.south + 5), look: v(LANE.x + 0.4, 1.4, -14) },
+      goldfish: { pos: v(GOLDFISH_STALL.x - 1.2, 3.1, GOLDFISH_STALL.z + 0.6), look: v(GOLDFISH_STALL.x, 0.6, GOLDFISH_STALL.z) },
+      launch: { pos: v(LAUNCH_STATION.x + 2.2, 2.2, LAUNCH_STATION.z + 1.2), look: v(this.fireworkSky.x, 6, this.fireworkSky.z) }
     };
   }
 
@@ -328,15 +387,29 @@ export class SummerScenery implements SummerWorld {
       festival,
       viewing: [...southShore, ...festival].map(lookSky),
       playerViewing: lookSky({ x: front.x + 0.9, z: front.z - 0.3 }),
-      festivalEntry: FESTIVAL_ENTRY
+      festivalEntry: FESTIVAL_ENTRY,
+      gate: FESTIVAL_GATE,
+      beach: this.beach(lake.centre),
+      benches: BENCHES.map((b) => ({ ...b, look: { ...b.look } })),
+      goldfishFront: goldfishFront(), goldfishKeeper: goldfishKeeper(),
+      launchFront: launchFront(), launchKeeper: launchKeeper()
     };
   }
 
-  /** Lake (as row runs) and stall counters block walking. */
-  navExtras(): { capsules: Capsule[] } {
+  /** The promenade beach: the dry shore point nearest the lake's south side, facing the water. */
+  private beach(centre: XZ): Seat {
+    const m = this.mask ?? decodeLake(defaultLakeParams());
+    const ring = shoreRing(m, 0.8, 32);
+    let best = ring[0].stand, bestZ = -Infinity;
+    for (const { stand } of ring) if (stand.z > bestZ && Math.abs(stand.x - centre.x) < 4) { bestZ = stand.z; best = stand; }
+    return { x: best.x, z: best.z, look: { x: centre.x, z: centre.z } };
+  }
+
+  /** Lake (as row runs) and stall counters block walking; `lake` false leaves the water walkable (swimming). */
+  navExtras(lake = true): { capsules: Capsule[] } {
     const capsules: Capsule[] = [];
     const m = this.mask;
-    if (m) {
+    if (m && lake) {
       for (let r = 0; r < m.rows; r++) {
         let start = -1;
         for (let c = 0; c <= m.cols; c++) {
@@ -350,7 +423,10 @@ export class SummerScenery implements SummerWorld {
         }
       }
     }
-    if (this.stalls) for (let i = 0; i < STALLS.length; i++) capsules.push(stallCapsule(i));
+    if (this.stalls) {
+      for (let i = 0; i < STALLS.length; i++) capsules.push(stallCapsule(i));
+      capsules.push(goldfishCapsule(), launchCapsule());
+    }
     return { capsules };
   }
 
@@ -377,6 +453,12 @@ export class SummerScenery implements SummerWorld {
     this.time.value += dt;
     this.fireworks.update(dt);
     this.lanterns?.update();
+    for (const [c, ring] of this.ringsOn) {
+      const bob = Math.sin(this.time.value * 2.1 + c.root.id) * 0.02;
+      ring.position.set(c.root.position.x, LAKE_Y + 0.05 + bob, c.root.position.z);
+      ring.rotation.y = c.root.rotation.y;
+      ring.visible = !!c.root.parent && c.root.visible;
+    }
     for (const [c, s] of this.swimmers) {
       if (!c.root.parent) continue;
       s.phase += dt;

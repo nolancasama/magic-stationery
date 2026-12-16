@@ -27,7 +27,9 @@ export interface Look {
   scale?: number;
 }
 
-export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit" | "bow";
+export type Pose = "idle" | "walk" | "talk" | "cheer" | "wave" | "point" | "give" | "sad" | "think" | "scratch" | "surprised" | "nod" | "shake" | "jump" | "laugh" | "sit" | "bow"
+  /** 2026-12-16 summer: paddling in the water (base pose while swimming) and one bite, hand to mouth. */
+  | "swim" | "eat";
 
 const REACH_DOWN = new THREE.Vector3(0, -1, 0);
 const ARM_LENGTH = 0.29;

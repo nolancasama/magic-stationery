@@ -3,10 +3,11 @@ import type { View } from "../world/areas/room.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 
 /**
- * Walkable land (2026-12-12: the countryside; was the grid town x ±19.8, z -17.5…). Summer (2026-12-13) widens it
- * east to x 36 for the lake and festival; `LAND` (which the river and bridge fitting use) keeps x ≤ 26.
+ * Walkable land (2026-12-12: the countryside; was the grid town x ±19.8, z -17.5…). Summer (2026-12-13) widened it
+ * east to x 36 for the lake and festival; the summer expansion (2026-12-16) to x 59 for the larger lake and the east
+ * festival grounds. `LAND` (which the river and bridge fitting use) keeps x ≤ 26.
  */
-export const BOUNDS: Rect = { minX: -26, maxX: 36, minZ: -24, maxZ: 10.3 };
+export const BOUNDS: Rect = { minX: -26, maxX: 59, minZ: -24, maxZ: 10.3 };
 export const MAIN_ROAD: Rect = { minX: -66, maxX: 66, minZ: 3.65, maxZ: 7.45 };
 export const HIGH_ROAD: Rect = { minX: -19.8, maxX: 19.8, minZ: -6.65, maxZ: -4.3 };
 export const CROSS_ROAD: Rect = { minX: -1.35, maxX: 1.35, minZ: -17.5, maxZ: MAIN_ROAD.minZ };
@@ -161,12 +162,14 @@ export const LOTS_V2 = [
 export const HOUSE_LOTS: readonly Rect[] = LOTS_V2.map((lot) => rect(lot.x, lot.z, lot.w, lot.d));
 
 /**
- * Summer (2026-12-13, DESIGN_DECISIONS "Plan review: Four Seasons summer"): the child paints the lake inside
- * LAKE_ZONE, north-east and east of the farm (the east hill is flattened there); the matsuri stalls stand on
- * FESTIVAL_ZONE, south of the lake and north of the river's east reach (the farm side, reached over the bridge).
+ * Summer (2026-12-13, DESIGN_DECISIONS "Plan review: Four Seasons summer"; expanded 2026-12-16 "Plan review: summer
+ * expansion"): the child paints the lake inside LAKE_ZONE, north-east and east of the farm (x 35 → 43; lakes saved
+ * before keep their own grid origin and size). The lakeside PROMENADE runs south of the lake, north of the river's
+ * east reach; the matsuri stands on FESTIVAL_ZONE, the east grounds beyond the lake.
  */
-export const LAKE_ZONE: Rect = { minX: 20.5, maxX: 35, minZ: -24, maxZ: -9.6 };
-export const FESTIVAL_ZONE: Rect = { minX: 20.2, maxX: 32, minZ: -8.6, maxZ: -4.2 };
+export const LAKE_ZONE: Rect = { minX: 20.5, maxX: 43, minZ: -24, maxZ: -9.6 };
+export const PROMENADE: Rect = { minX: 20.2, maxX: 44, minZ: -8.6, maxZ: -4.2 };
+export const FESTIVAL_ZONE: Rect = { minX: 44, maxX: 57, minZ: -22, maxZ: -3.5 };
 
 /** Reserves: plain countryside now, used by later seasons. Nothing is drawn for them. */
 export const RESERVES = {
