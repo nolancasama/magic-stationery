@@ -1,0 +1,218 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { presetSave } from "../../src/game/debug.ts";
+import type { Game } from "../../src/game/game.ts";
+import { defaults } from "../../src/game/save.ts";
+import type { StoryEngine } from "../../src/seasons/stories/engine.ts";
+import { goldfishDrawing } from "../../src/seasons/testArt.ts";
+import { answerSentence, sentenceOption } from "./englishHelpers.ts";
+
+type SeasonsState = ReturnType<NonNullable<Game["seasons"]>["state"]>;
+type TestWindow = Omit<Window, "__ms"> & {
+  __ms: {
+    game: Game;
+    jumpToCheckpoint(id: string): void;
+    state(): { seasons: SeasonsState | null };
+  };
+};
+
+const READY_TIMEOUT = 60_000;
+const ready = (message: string) => ({
+  timeout: READY_TIMEOUT,
+  message: `HARNESS_PRECONDITION_FAILED - ${message}`
+});
+const byTest = (page: Page, id: string) => page.locator(`[data-test="${id}"]`);
+const dialogue = (page: Page) => page.locator(".dialogue:not(.hidden)");
+const spoken = (page: Page, line: string) => dialogue(page).locator(".en").filter({ hasText: line });
+const state = (page: Page) => page.evaluate(() => (window as unknown as TestWindow).__ms.state().seasons);
+const summer = async (page: Page) => (await state(page))?.stories.find((story) => story.id === "summer");
+const activities = async (page: Page) => (await summer(page))?.activity;
+
+async function visible(locator: Locator, message: string) {
+  const condition = ready(message);
+  await expect(locator, condition.message).toBeVisible({ timeout: condition.timeout });
+}
+
+async function idle(page: Page) {
+  await expect.poll(() => page.evaluate(() => {
+    const { game, state } = (window as unknown as TestWindow).__ms;
+    const seasons = state().seasons;
+    return seasons?.stage === "town" && seasons.activity === null && !!game.seasons?.canWalk;
+  }), ready("the festival is ready for exploration")).toBe(true);
+}
+
+async function checkpoint(page: Page, id: string, stage: string) {
+  const save = presetSave("done", { ...defaults().settings, mic: false, music: false, sfx: false, japanese: true });
+  await page.addInitScript((original) => {
+    if (sessionStorage.getItem("summer-test-seeded")) return;
+    localStorage.setItem("ms.save.v1", JSON.stringify(original));
+    sessionStorage.setItem("summer-test-seeded", "1");
+  }, save);
+  await page.goto("/?e2e=1&debug=1&speed=3");
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as TestWindow).__ms?.jumpToCheckpoint),
+    ready("the debug checkpoint hook is installed")).toBe("function");
+  await page.evaluate((target) => (window as unknown as TestWindow).__ms.jumpToCheckpoint(target), id);
+  await page.waitForURL((url) => url.searchParams.get("go") === "1", { timeout: READY_TIMEOUT })
+    .catch(() => { throw new Error(ready(`the checkpoint ${id} reloads the game`).message); });
+  await idle(page);
+  await expect.poll(() => summer(page), ready(`the checkpoint ${id} reaches ${stage}`)).toMatchObject({ stage });
+  if (stage === "matsuri") {
+    await expect.poll(() => activities(page), ready(`the checkpoint ${id} places the child`))
+      .toMatchObject({ checkpoint: id });
+    await expect.poll(async () => (await state(page))?.town?.summer, ready("the evening festival is open"))
+      .toMatchObject({ stalls: { open: true }, evening: 1 });
+  }
+}
+
+/** Poll for a point on the intended resident that is currently clickable through the real game canvas. */
+async function talkTo(page: Page, id: string) {
+  await idle(page);
+  let target = { x: 0, y: 0 };
+  await expect.poll(async () => {
+    const point = await page.evaluate((id) => {
+      const { game, state } = (window as unknown as TestWindow).__ms;
+      const { engine } = game;
+      if (engine.camPos.distanceTo(engine.goalPos) > 0.06 || engine.camLook.distanceTo(engine.goalLook) > 0.06) return null;
+      const seasons = game.seasons;
+      const stories = (seasons as unknown as { stories: StoryEngine | null })?.stories;
+      if (!seasons || !stories) return null;
+      const resident = stories.resident(id);
+      if (!resident.root.visible || !resident.root.parent) return null;
+      const clickable = (point: { x: number; y: number } | null) => point &&
+        document.elementFromPoint(point.x, point.y) === engine.canvas && seasons.hits(point.x, point.y);
+      const marker = state().seasons?.stories.find((story) => story.marker === id)?.star;
+      if (marker && clickable(marker)) return marker;
+      const head = resident.head.getWorldPosition(resident.position.clone());
+      for (const point of [engine.toScreen(head), engine.toScreen(head.setY(head.y - 0.22))]) {
+        if (!point || !clickable(point)) continue;
+        const hit = engine.pick(point.x, point.y, stories.roots());
+        if (hit && stories.hit(hit.object) === id) return point;
+      }
+      return null;
+    }, id);
+    if (point) target = point;
+    return !!point;
+  }, ready(`${id} is visible and clickable beside this checkpoint`)).toBe(true);
+  await page.mouse.click(target.x, target.y);
+  await expect.poll(async () => (await state(page))?.activity, ready(`the click starts the conversation with ${id}`)).toBe(id);
+}
+
+async function nextLine(page: Page, line: string) {
+  await visible(spoken(page, line), `the conversation reaches “${line}”`);
+  const next = dialogue(page).locator("[data-test=next]:not(.ghost)");
+  await visible(next, "the dialogue has a Next button");
+  await next.click();
+}
+
+async function nextLineOrControl(page: Page, line: string, control: Locator) {
+  await visible(spoken(page, line).or(control).first(), `“${line}” or its response control is visible`);
+  if (await spoken(page, line).isVisible()) await nextLine(page, line);
+  await visible(control, `the response control for “${line}” is visible`);
+}
+
+test("orders stall food and eats it in three bites", async ({ page }) => {
+  await checkpoint(page, "summer-food-order", "matsuri");
+  await expect.poll(() => activities(page), ready("the child starts with empty hands")).toMatchObject({ heldFood: null });
+  await talkTo(page, "summer-aki");
+  await nextLineOrControl(page, "What do you want?", sentenceOption(page, "summerFood:strawberry"));
+  await answerSentence(page, "summerFood:strawberry");
+  await nextLine(page, "Here you are!");
+  await visible(sentenceOption(page, "thankYou"), "the keeper has handed over the order");
+  await answerSentence(page, "thankYou");
+  await idle(page);
+
+  const eat = byTest(page, "summer-eat");
+  await expect.poll(() => activities(page)).toMatchObject({ heldFood: "strawberry", bites: 0 });
+  for (const bites of [1, 2, 3]) {
+    await visible(eat, "the Eat button is available while carrying food");
+    await eat.click();
+    if (bites < 3) {
+      await expect.poll(() => activities(page)).toMatchObject({ heldFood: "strawberry", bites, eating: false });
+      await idle(page);
+    }
+  }
+  await expect.poll(() => activities(page)).toMatchObject({ heldFood: null, eating: false });
+  await expect(eat).toBeHidden();
+});
+
+test("draws Sora's first goldfish with the pointer and leaves the game through Done", async ({ page }) => {
+  await checkpoint(page, "summer-goldfish-draw", "matsuri");
+  await talkTo(page, "summer-sora");
+  await nextLine(page, "Can you draw a goldfish?");
+  const canvas = byTest(page, "draw-canvas");
+  await visible(canvas, "the goldfish canvas is open");
+  const box = await canvas.boundingBox();
+  expect(box, ready("the goldfish canvas has pointer coordinates").message).toBeTruthy();
+  const { x, y, width, height } = box!;
+  const scale = Math.min(width, height) * 0.8 / 255;
+  const offset = { x: x + (width - 255 * scale) / 2, y: y + (height - 255 * scale) / 2 };
+  for (const { points } of goldfishDrawing().strokes) {
+    await page.mouse.move(offset.x + scale * points[0][0], offset.y + scale * points[0][1]);
+    await page.mouse.down();
+    for (const [u, v] of points.slice(1)) await page.mouse.move(offset.x + scale * u, offset.y + scale * v, { steps: 3 });
+    await page.mouse.up();
+  }
+  await byTest(page, "draw-finish").click();
+  await nextLine(page, "Let's scoop goldfish!");
+  const overlay = byTest(page, "goldfish-overlay");
+  await expect(overlay).toBeVisible();
+  const done = overlay.getByRole("button", { name: /\bDone\b/i });
+  await visible(done, "the goldfish game offers Done");
+  await done.click();
+  await expect(overlay).toBeHidden();
+  await nextLine(page, "Let's try again!");
+  await idle(page);
+  expect(await page.evaluate(() => !!JSON.parse(localStorage.getItem("ms.seasons.v1") ?? "{}").creations?.["summer-goldfish"]))
+    .toBe(true);
+});
+
+test("manually launches one firework at Taka's station", async ({ page }) => {
+  await checkpoint(page, "summer-launch", "matsuri");
+  const before = (await activities(page))?.manualLaunches;
+  if (typeof before !== "number") throw new Error(ready("the launch checkpoint exposes a launch count").message);
+  await talkTo(page, "summer-taka");
+  const panel = byTest(page, "launch-panel");
+  await expect(panel).toBeVisible();
+  const launch = panel.getByRole("button", { name: /\bLaunch\b/i });
+  await visible(launch, "the launch panel offers a Launch button");
+  await expect(launch, ready("a firework design can be launched").message).toBeEnabled({ timeout: READY_TIMEOUT });
+  await launch.click();
+  await expect.poll(() => activities(page)).toMatchObject({ manualLaunches: before + 1 });
+});
+
+test("Ren waits for a Yes before starting the fireworks finale", async ({ page }) => {
+  await checkpoint(page, "summer-matsuri", "matsuri");
+  const yes = byTest(page, "summer-finale-yes");
+  async function offer() {
+    await talkTo(page, "house-lot-2");
+    await nextLine(page, "Try the fireworks with Taka!");
+    await nextLineOrControl(page, "Are you ready for the big fireworks?", yes);
+  }
+  await offer();
+  const no = byTest(page, "summer-finale-no");
+  await visible(no, "Ren offers Not yet");
+  await no.click();
+  await idle(page);
+  expect(await summer(page)).toMatchObject({ stage: "matsuri", done: false });
+
+  await offer();
+  await yes.click();
+  await nextLine(page, "Let's watch the fireworks!");
+  await expect.poll(() => summer(page)).toMatchObject({ stage: "finale", done: false });
+});
+
+test("completed summer can switch from day to night and back", async ({ page }) => {
+  await checkpoint(page, "summer-free", "complete");
+  const toggle = byTest(page, "summer-daynight");
+  const evening = async () => (await state(page))?.town?.summer.evening;
+  await expect.poll(evening, ready("completed summer starts in daylight")).toBe(0);
+  await visible(toggle, "completed summer has a Day/Night button");
+  await expect(toggle).toContainText("Night");
+  await toggle.click();
+  await expect.poll(evening).toBe(1);
+  await idle(page);
+  await expect(toggle).toContainText("Day");
+  await toggle.click();
+  await expect.poll(evening).toBe(0);
+  await idle(page);
+  await expect(toggle).toContainText("Night");
+});

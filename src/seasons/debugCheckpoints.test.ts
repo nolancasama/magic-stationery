@@ -1,9 +1,35 @@
 import { describe, expect, it } from "vitest";
 import { CHECKPOINTS, createCheckpointSave } from "./debugCheckpoints.ts";
 import { sanitizeSeasonsSave, seasonsDefaults } from "./save.ts";
+import { summerStalls } from "./stories/summer/food.ts";
 import { SUMMER_STAGES } from "./stories/summer/progress.ts";
+import { defaultLakeParams } from "./summer/lake.ts";
 
 const target = (id: string) => CHECKPOINTS.find((entry) => entry.id === id)!;
+const lake = ["summer-lake"];
+const ring = [...lake, "summer-ring"];
+const grounds = [...ring, "summer-yukata", "summer-food-0"];
+const matsuri = [...grounds, "summer-food-1", "summer-firework-0"];
+const goldfish = [...matsuri, "summer-goldfish"];
+
+const summerActivities = [
+  { id: "lake-draw", stage: "lake", art: [] },
+  { id: "lake-done", stage: "lake", art: lake },
+  { id: "ring", stage: "swim", art: lake },
+  { id: "player-swim", stage: "festival", art: ring, placed: true },
+  { id: "prep", stage: "festival", art: ring },
+  { id: "grounds", stage: "stalls", art: grounds, placed: true },
+  { id: "yukata", stage: "yukata", art: ring },
+  { id: "goldfish-draw", stage: "matsuri", art: matsuri, placed: true },
+  { id: "goldfish-play", stage: "matsuri", art: goldfish, placed: true },
+  { id: "food-order", stage: "matsuri", art: matsuri, placed: true },
+  { id: "food-carry", stage: "matsuri", art: matsuri, placed: true },
+  { id: "food-eat", stage: "matsuri", art: matsuri, placed: true },
+  { id: "evening", stage: "evening", art: matsuri },
+  { id: "launch", stage: "matsuri", art: matsuri, placed: true },
+  { id: "finale", stage: "finale", art: matsuri, placed: true },
+  { id: "free", stage: "complete", art: goldfish }
+];
 
 describe("seasonal debug checkpoint saves", () => {
   it("all checkpoints round-trip with their stage, season month and prerequisites", () => {
@@ -65,5 +91,29 @@ describe("seasonal debug checkpoint saves", () => {
     expect(food.stories.summer.data?.sunshine).toBeUndefined();
     expect(createCheckpointSave(target("summer-swim"), source).creations["summer-ring"]).toBeUndefined();
     expect(createCheckpointSave(target("summer-swimming"), source).stories.summer.data?.ringMade).toBe(true);
+  });
+
+  it.each(summerActivities)("seeds summer-$id with the activity's prerequisites", ({ id, stage, art, placed }) => {
+    const checkpoint = target(`summer-${id}`);
+    const save = sanitizeSeasonsSave(createCheckpointSave(checkpoint, seasonsDefaults(4)));
+    const progress = save.stories.summer;
+    expect(progress).toMatchObject({ stage, done: stage === "complete" });
+    expect(Object.keys(save.creations).filter((key) => key.startsWith("summer-")).sort()).toEqual([...art].sort());
+    expect(progress.data?.debugPlacement).toBe(placed ? checkpoint.id : undefined);
+    expect(save.geography.lake).toEqual(art.includes("summer-lake") ? defaultLakeParams() : undefined);
+    expect(progress.data?.ringMade).toBe(art.includes("summer-ring") ? true : undefined);
+    expect(progress.data?.launchIntro).toBe(id === "launch" ? true : undefined);
+    if (id.startsWith("food-")) expect(summerStalls(save)[0]).toMatchObject({ label: "strawberry", art: save.creations["summer-food-0"] });
+    if (id === "lake-done") expect(progress.data?.namedLake).toBe(false);
+  });
+
+  it("reuses drawn goldfish and lake artwork only after those drawing checkpoints", () => {
+    const source = createCheckpointSave(target("summer-free"), seasonsDefaults(4));
+    source.creations["summer-goldfish"].lw = 23;
+    source.creations["summer-lake"].lw = 16;
+    expect(createCheckpointSave(target("summer-lake-draw"), source).geography.lake).toBeUndefined();
+    expect(createCheckpointSave(target("summer-lake-done"), source).creations["summer-lake"].lw).toBe(16);
+    expect(createCheckpointSave(target("summer-goldfish-draw"), source).creations["summer-goldfish"]).toBeUndefined();
+    expect(createCheckpointSave(target("summer-goldfish-play"), source).creations["summer-goldfish"].lw).toBe(23);
   });
 });

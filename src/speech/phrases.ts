@@ -9,6 +9,9 @@
 import type { travelMonthPhrase } from "../seasons/calendar.ts";
 import { ALPHABET_LETTERS } from "../game/alphabet/letters.ts";
 
+export type SummerFoodPhraseId = `summerFood:${string}`;
+export type GoldfishPhraseId = `goldfish:${number}`;
+
 /** Toy store phrase ids (2026-12-02): the toy-store work adds its ids here only. */
 type ToyPhraseId =
   | "whatColourDoYouWant"
@@ -29,6 +32,9 @@ export const alphabetPhraseId = (word: string): AlphabetPhraseId => `abc:${word}
 /** Four Seasons Town phrases, used by the debug expansion. */
 type SeasonsPhraseId =
   | ReturnType<typeof travelMonthPhrase>
+  | SummerFoodPhraseId
+  | GoldfishPhraseId
+  | "letsGo"
   | "wantFourSeasonsTown"
   | "wantOriginalTown"
   | "wantStationeryStore"
@@ -220,7 +226,57 @@ function travelMonth(id: ReturnType<typeof travelMonthPhrase>, month: string, nu
   return { id, en: `I want to go to ${month}.`, ja: `${number}がつに いきたいです。`, keys: [WANT, [month.toLowerCase(), ...aliases]] };
 }
 
+const SUMMER_FOOD_WORDS = {
+  apple: ["りんご", "apples"], banana: ["バナナ", "bananas"], grapes: ["ぶどう", "grape"],
+  strawberry: ["いちご", "strawberries"], carrot: ["にんじん", "carrots"], broccoli: ["ブロッコリー"],
+  potato: ["じゃがいも", "potatoes"], bread: ["パン"], pear: ["なし", "pears"], pineapple: ["パイナップル", "pineapples"],
+  watermelon: ["すいか", "watermelons"], onion: ["たまねぎ", "onions"], mushroom: ["きのこ", "mushrooms"],
+  peas: ["グリーンピース", "pea"], blueberry: ["ブルーベリー", "blueberries"], cookie: ["クッキー", "cookies"],
+  cake: ["ケーキ", "cakes"], donut: ["ドーナツ", "donuts", "doughnut", "doughnuts"], "ice cream": ["アイスクリーム", "ice creams"],
+  pizza: ["ピザ", "pizzas"], hamburger: ["ハンバーガー", "hamburgers"], "hot dog": ["ホットドッグ", "hot dogs"],
+  sandwich: ["サンドイッチ", "sandwiches"], lollipop: ["ペロペロキャンディー", "lollipops"], kakigori: ["かきごおり", "shaved ice"],
+  orange: ["オレンジ", "oranges"], tomato: ["トマト", "tomatoes"], milk: ["ぎゅうにゅう"], egg: ["たまご", "eggs"], juice: ["ジュース"]
+} as const;
+
+export function summerFoodPhrase(label: string): SummerFoodPhraseId | undefined {
+  if (Object.hasOwn(SUMMER_FOOD_WORDS, label)) return `summerFood:${label}`;
+}
+
+function summerFoodPhrases(): Record<SummerFoodPhraseId, Phrase> {
+  const choices = Object.entries(SUMMER_FOOD_WORDS);
+  const out: Record<SummerFoodPhraseId, Phrase> = {};
+  for (const [index, [food, [ja, ...aliases]]] of choices.entries()) {
+    const id = summerFoodPhrase(food)!;
+    out[id] = { id, en: `${food[0].toUpperCase() + food.slice(1)}, please.`, ja: `${ja}を ください。`,
+      keys: [[food, ...aliases], ["please", "pleas", "plz", "prease"]],
+      distractors: [1, 2].map((offset) => summerFoodPhrase(choices[(index + offset) % choices.length][0])!) };
+  }
+  return out;
+}
+
+const GOLDFISH_NUMBERS = [
+  ["one", "won"], ["two", "too"], ["three", "tree"], ["four", "fore"], ["five", "fife"],
+  ["six"], ["seven"], ["eight", "ate"]
+] as const;
+export const goldfishPhrase = (count: number): GoldfishPhraseId => `goldfish:${count}`;
+
+function goldfishPhrases(): Record<GoldfishPhraseId, Phrase> {
+  const out: Record<GoldfishPhraseId, Phrase> = {};
+  for (const [i, [word, ...aliases]] of GOLDFISH_NUMBERS.entries()) {
+    const count = i + 1, id = goldfishPhrase(count);
+    out[id] = { id, en: `${word[0].toUpperCase() + word.slice(1)} goldfish.`, ja: `きんぎょが ${count}ひき。`,
+      keys: [[word, String(count), ...aliases], ["goldfish", "goldfishes"]],
+      forbid: GOLDFISH_NUMBERS.flatMap(([other], index) => index === i ? [] : [other, String(index + 1)]),
+      distractors: [goldfishPhrase(count === 1 ? 3 : count - 1), goldfishPhrase(count === 8 ? 6 : count + 1)] };
+  }
+  return out;
+}
+
 export const PHRASES: Record<PhraseId, Phrase> = {
+  ...summerFoodPhrases(),
+  ...goldfishPhrases(),
+  letsGo: { id: "letsGo", en: "Let's go!", ja: "いこう！", keys: [["let's", "lets", "let us"], ["go"]],
+    distractors: ["letsPlay", "thankYou"] },
   doYouHavePen: {
     id: "doYouHavePen",
     en: "Do you have a pen?",

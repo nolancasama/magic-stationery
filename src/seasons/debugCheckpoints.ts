@@ -1,12 +1,13 @@
 /** Debug save recipes. These never write storage or mutate the real save. */
 import { artFromDrawing } from "../draw/art.ts";
 import type { Month, Season } from "./calendar.ts";
+import { isFoodLabel } from "./food.ts";
 import { seasonsDefaults, type SeasonsSave, type Weather } from "./save.ts";
 import { RiverShape } from "./spring/river.ts";
 import { HOUSE_STORY_IDS } from "./stories/ids.ts";
-import { atLeastSummer, SUMMER_STAGES, type SummerStage } from "./stories/summer/progress.ts";
+import { atLeastSummer, type SummerStage } from "./stories/summer/progress.ts";
 import {
-  houseFixture, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
+  goldfishDrawing, houseFixture, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
   springFoodDrawing, springRiverFixture, springStrawberryDrawing, sunDrawing, swimmingRingDrawing
 } from "./testArt.ts";
 
@@ -130,29 +131,62 @@ const summerLabels: Record<SummerStage, string> = {
   finale: "Fireworks finale", complete: "Completed summer"
 };
 
-function summerCheckpoint(stage: SummerStage, swimming = false) {
-  const id = swimming ? "summer-swimming" : `summer-${stage}`;
-  const data: Record<string, unknown> = swimming ? { ringMade: true } : {};
-  if (atLeastSummer(stage, "swim")) data.namedLake = true;
-  if (atLeastSummer(stage, "festival")) data.ringMade = true;
-  if (atLeastSummer(stage, "yukata")) data.festivalSetUp = true;
-  if (atLeastSummer(stage, "evening")) data.fireworksDone = true;
-  return checkpoint(id, "summer", swimming ? "Swimming (before Emi joins the lake)" : summerLabels[stage], stage, data, picnic,
-    (save) => {
-      const previous = save.stories.summer?.data;
-      const retained: Record<string, unknown> = {};
-      for (const key of ["food0", "food1", "yukataBase", "yukataObi"]) if (previous?.[key] !== undefined) retained[key] = previous[key];
-      save.stories.summer = { stage, done: false, data: retained };
-      const generated = seedSummerStage(save, stage);
-      if (swimming) {
-        save.creations["summer-ring"] ??= artFromDrawing(swimmingRingDrawing());
-      }
-      return generated;
-    });
+function summerCheckpoint(stage: SummerStage, id = `summer-${stage}`, label = summerLabels[stage],
+  data: Record<string, unknown> = {}) {
+  const stageData = {
+    ...(atLeastSummer(stage, "swim") && { namedLake: true }),
+    ...(atLeastSummer(stage, "festival") && { ringMade: true }),
+    ...(atLeastSummer(stage, "yukata") && { festivalSetUp: true }),
+    ...(atLeastSummer(stage, "evening") && { fireworksDone: true }),
+    ...data
+  };
+  return checkpoint(id, "summer", label, stage, stageData, picnic, (save) => {
+    if (id.startsWith("summer-food-") && save.creations["summer-food-0"]) {
+      const label = save.stories.summer?.data?.food0;
+      // A legacy unlabelled drawing cannot be ordered. Seed the sandbox stall with a known food.
+      if (typeof label !== "string" || !isFoodLabel(label)) delete save.creations["summer-food-0"];
+    }
+    // Only the naming conversation remains at the lake-built checkpoint.
+    const generated = seedSummerStage(save, id === "summer-lake-done" ? "swim" : stage);
+    if (id === "summer-swimming") save.creations["summer-ring"] ??= artFromDrawing(swimmingRingDrawing());
+    if (id === "summer-goldfish-play" || id === "summer-free") {
+      save.creations["summer-goldfish"] ??= artFromDrawing(goldfishDrawing());
+    }
+    return generated;
+  });
 }
 
-export const SUMMER_CHECKPOINTS: readonly DebugCheckpoint[] = SUMMER_STAGES.flatMap((stage) =>
-  stage === "swim" ? [summerCheckpoint(stage), summerCheckpoint(stage, true)] : [summerCheckpoint(stage)]);
+const placedSummerCheckpoint = (stage: SummerStage, id: string, label: string, data?: Record<string, unknown>) =>
+  summerCheckpoint(stage, id, label, { ...data, debugPlacement: id });
+
+export const SUMMER_CHECKPOINTS: readonly DebugCheckpoint[] = [
+  summerCheckpoint("arrival"),
+  summerCheckpoint("lake"),
+  summerCheckpoint("lake", "summer-lake-draw", "Draw the lake"),
+  summerCheckpoint("lake", "summer-lake-done", "Name the lake", { namedLake: false }),
+  summerCheckpoint("swim"),
+  summerCheckpoint("swim", "summer-ring", "Draw a swimming ring"),
+  summerCheckpoint("swim", "summer-swimming", "Swimming (before Emi joins the lake)", { ringMade: true }),
+  placedSummerCheckpoint("festival", "summer-player-swim", "Swim in the lake"),
+  summerCheckpoint("festival"),
+  summerCheckpoint("festival", "summer-prep", "Plan the festival"),
+  summerCheckpoint("yukata"),
+  summerCheckpoint("food"),
+  summerCheckpoint("stalls"),
+  placedSummerCheckpoint("stalls", "summer-grounds", "East festival grounds in daylight"),
+  summerCheckpoint("fireworks"),
+  summerCheckpoint("evening"),
+  placedSummerCheckpoint("matsuri", "summer-matsuri", summerLabels.matsuri),
+  placedSummerCheckpoint("matsuri", "summer-goldfish-draw", "Draw a goldfish with Sora"),
+  placedSummerCheckpoint("matsuri", "summer-goldfish-play", "Scoop goldfish with Sora"),
+  placedSummerCheckpoint("matsuri", "summer-food-order", "Order festival food"),
+  placedSummerCheckpoint("matsuri", "summer-food-carry", "Carry festival food"),
+  placedSummerCheckpoint("matsuri", "summer-food-eat", "Eat on a festival bench"),
+  placedSummerCheckpoint("matsuri", "summer-launch", "Launch fireworks with Taka", { launchIntro: true }),
+  placedSummerCheckpoint("finale", "summer-finale", summerLabels.finale),
+  summerCheckpoint("complete"),
+  summerCheckpoint("complete", "summer-free", "Summer free play")
+];
 
 /** Additional seasons can supply ordered groups without changing the selector or storage workflow. */
 export const CHECKPOINTS_BY_SEASON: Partial<Record<Season, readonly DebugCheckpoint[]>> = {
@@ -191,15 +225,19 @@ export function createCheckpointSave(target: DebugCheckpoint, source: SeasonsSav
     save.stories.spring = { stage: "complete", done: true, data: { foodLabel: source.stories.spring.data.foodLabel } };
   }
   if (target.season === "summer") {
-    const before = SUMMER_STAGES.indexOf(target.stage as SummerStage);
+    const stage = target.stage as SummerStage;
     const keys: [SummerStage, string[]][] = [
-      ["swim", ["summer-lake"]], ["festival", ["summer-ring"]], ["food", ["summer-yukata"]],
+      ["festival", ["summer-ring"]], ["food", ["summer-yukata"]],
       ["stalls", ["summer-food-0"]], ["fireworks", ["summer-food-1"]],
       ["evening", ["summer-firework-0", "summer-firework-1", "summer-firework-2"]]
     ];
-    for (const [stage, artKeys] of keys) for (const key of artKeys) copy(key, before >= SUMMER_STAGES.indexOf(stage));
+    for (const [from, artKeys] of keys) for (const key of artKeys) copy(key, atLeastSummer(stage, from));
     copy("summer-ring", target.id === "summer-swimming");
-    if (before >= SUMMER_STAGES.indexOf("swim") && source.geography.lake) save.geography.lake = structuredClone(source.geography.lake);
+    copy("summer-goldfish", target.id === "summer-goldfish-play" || target.id === "summer-free");
+    if (atLeastSummer(stage, "swim") || target.id === "summer-lake-done") {
+      if (source.geography.lake) save.geography.lake = structuredClone(source.geography.lake);
+      copy("summer-lake", true);
+    }
     // Art labels and cloth colours belong to retained art; do not carry future completion flags forward.
     const old = source.stories.summer?.data;
     const data: Record<string, unknown> = {};

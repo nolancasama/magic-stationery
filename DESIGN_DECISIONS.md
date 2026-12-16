@@ -3230,3 +3230,14 @@ yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player
 3D props, lighting, cameras, Town View, frozen API (`summer/api.ts` additions). Codex slices through the router:
 (1) the goldfish game and launch panel as self-contained overlays, (2) player swimming and the swim/eat poses,
 (3) story, food ordering, progression, NPC life, checkpoints and specs.
+
+- The five keepers stay at the world-provided stations while the stalls are shown. Mio swims before the
+  stalls appear, and Emi joins daytime free-play swimming. NPCs glide one at a time through deep water,
+  checking separation along the glide as well as at its destination.
+- Food stays in the child's hand until eaten. Ordering again finishes the held food before the new speech prompt.
+  Goldfish best scores and manual launch counts save as soon as they change. Ren offers the finale even before
+  the child has used the launcher.
+- Completed summer starts in daylight on entry. The Day/Night choice and Ren's one enlargement offer per visit
+  are temporary. A small legacy lake gives Ren a daytime request marker so his offer is reachable from the town.
+- Activity checkpoints seed their prerequisites through the existing sandbox. Placement metadata is consumed
+  once the town accepts input. The debug story state exposes held food, bite count, lighting and activity records.

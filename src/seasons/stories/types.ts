@@ -91,6 +91,8 @@ export interface Story {
   request?(ctx: StoryContext): { en: string; ja: string };
   /** An objective while no resident has a star yet (someone is still on the way); null when there is none. */
   hint?(ctx: StoryContext): { en: string; ja: string } | null;
+  /** Optional read-only semantic details for the debug harness. */
+  activityState?(ctx: StoryContext): Record<string, unknown> | undefined;
   run(ctx: StoryContext, residentId: string): Promise<void>;
   update?(ctx: StoryContext, dt: number): void;
   sync?(ctx: StoryContext): void;
