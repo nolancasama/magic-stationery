@@ -27,6 +27,12 @@ const state = (page: Page) => page.evaluate(() => (window as unknown as TestWind
 const summer = async (page: Page) => (await state(page))?.stories.find((story) => story.id === "summer");
 const activities = async (page: Page) => (await summer(page))?.activity;
 
+/** `MS_SHOTS=<dir>` saves evidence frames (still functional tests). */
+async function shot(page: Page, name: string) {
+  const dir = process.env.MS_SHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/summer-${name}.png` });
+}
+
 async function visible(locator: Locator, message: string) {
   const condition = ready(message);
   await expect(locator, condition.message).toBeVisible({ timeout: condition.timeout });
@@ -125,12 +131,14 @@ test("orders stall food and eats it in three bites", async ({ page }) => {
 
   const eat = byTest(page, "summer-eat");
   await expect.poll(() => activities(page)).toMatchObject({ heldFood: "strawberry", bites: 0 });
+  await shot(page, "food-held");
   for (const bites of [1, 2, 3]) {
     await visible(eat, "the Eat button is available while carrying food");
     await eat.click();
     if (bites < 3) {
       await expect.poll(() => activities(page)).toMatchObject({ heldFood: "strawberry", bites, eating: false });
       await idle(page);
+      await shot(page, `food-bite${bites}`);
     }
   }
   await expect.poll(() => activities(page)).toMatchObject({ heldFood: null, eating: false });
@@ -158,6 +166,19 @@ test("draws Sora's first goldfish with the pointer and leaves the game through D
   await nextLine(page, "Let's scoop goldfish!");
   const overlay = byTest(page, "goldfish-overlay");
   await expect(overlay).toBeVisible();
+  if (process.env.MS_SHOTS) {
+    await shot(page, "goldfish-start");
+    const tank = (await overlay.locator("canvas").first().boundingBox())!;
+    await page.mouse.move(tank.x + tank.width * 0.3, tank.y + tank.height * 0.5);
+    await page.mouse.down();
+    for (let i = 0; i <= 24; i++) {
+      await page.mouse.move(tank.x + tank.width * (0.3 + 0.4 * i / 24), tank.y + tank.height * (0.5 + 0.2 * Math.sin(i / 3)), { steps: 2 });
+      if (i === 12) await shot(page, "goldfish-scooping");
+    }
+    await page.mouse.up();
+    await page.waitForTimeout(600);
+    await shot(page, "goldfish-lifted");
+  }
   const done = overlay.getByRole("button", { name: /\bDone\b/i });
   await visible(done, "the goldfish game offers Done");
   await done.click();
@@ -178,8 +199,10 @@ test("manually launches one firework at Taka's station", async ({ page }) => {
   const launch = panel.getByRole("button", { name: /\bLaunch\b/i });
   await visible(launch, "the launch panel offers a Launch button");
   await expect(launch, ready("a firework design can be launched").message).toBeEnabled({ timeout: READY_TIMEOUT });
+  await shot(page, "launch-panel");
   await launch.click();
   await expect.poll(() => activities(page)).toMatchObject({ manualLaunches: before + 1 });
+  if (process.env.MS_SHOTS) { await page.waitForTimeout(2500); await shot(page, "launch-burst"); }
 });
 
 test("Ren waits for a Yes before starting the fireworks finale", async ({ page }) => {
@@ -214,6 +237,7 @@ test("completed summer can switch from day to night and back", async ({ page }) 
   await expect.poll(evening).toBe(1);
   await idle(page);
   await expect(toggle).toContainText("Day");
+  await shot(page, "free-night");
   await toggle.click();
   await expect.poll(evening).toBe(0);
   await idle(page);

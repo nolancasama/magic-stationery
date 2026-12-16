@@ -7,6 +7,8 @@ import { voiceOf } from "../../../ui/dialogue.ts";
 import { playGoldfish } from "../../summer/goldfish.ts";
 import { openLaunchPanel } from "../../summer/launchPanel.ts";
 import { minimumInkProblem } from "../foodDrawing.ts";
+import type { Seat } from "../../summer/api.ts";
+import { moveTo, walkTo } from "../spring/world.ts";
 import type { StoryContext } from "../types.ts";
 import { saveSummerData } from "./food.ts";
 import { fireworkArt, SORA, TAKA } from "./progress.ts";
@@ -18,6 +20,16 @@ export const GOLDFISH_KEY = "summer-goldfish";
 export function summerCount(ctx: StoryContext, key: "goldfishBest" | "manualLaunches") {
   const value = ctx.progress.data?.[key];
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+/** Step the child up to a station (in frame of its view) and face its work. */
+async function stepUp(ctx: StoryContext, spot: Seat) {
+  const { player } = ctx.g;
+  if (Math.hypot(player.position.x - spot.x, player.position.z - spot.z) > 0.12) {
+    const speed = player.speed;
+    try { if (!await walkTo(player, spot)) moveTo(player, spot); } finally { player.speed = speed; }
+  }
+  player.faceTo(spot.look.x, spot.look.z);
 }
 
 export async function scoopGoldfish(ctx: StoryContext) {
@@ -44,6 +56,7 @@ export async function scoopGoldfish(ctx: StoryContext) {
   let caught = 0;
   await ctx.scene(async (camera) => {
     camera.set(world.views.goldfish, true);
+    await stepUp(ctx, world.spots().goldfishFront);
     const result = await playGoldfish(g, { fish, best });
     caught = result?.caught ?? 0;
   });
@@ -80,6 +93,7 @@ export async function launchFireworks(ctx: StoryContext, night: boolean, active:
   const { g, town: { summer: world } } = ctx;
   await ctx.scene(async (camera) => {
     camera.set(world.views.launch, true);
+    await stepUp(ctx, world.spots().launchFront);
     await openLaunchPanel(g, {
       designs, countdown, cooldown: 1, maxLive: 4, live: () => active.size,
       speak: (en, ja) => {

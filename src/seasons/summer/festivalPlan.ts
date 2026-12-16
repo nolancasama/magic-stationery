@@ -69,7 +69,9 @@ export function launchFront(): Seat {
 }
 export function launchKeeper(): Seat {
   const s = LAUNCH_STATION;
-  return seat(rotAbout(s, -1.6, -0.4), rotAbout(s, 0, -0.6));
+  // Just off the deck's back corner beside the arch post, watching the child: right of the child in the launch view,
+  // clear of the launch panel.
+  return seat(rotAbout(s, 1.15, -1.25), rotAbout(s, 0, -0.2));
 }
 
 /**
