@@ -158,6 +158,14 @@ try {
     })));
     void page.evaluate(() => window.__ms.game.seasons.stories.run("house-lot-2", "summer")).catch(() => {});
     const next = page.locator(".dialogue [data-test=next]:not(.ghost)");
+    // 2026-12-16: Ren suggests Taka's launcher, asks with Yes / Not yet, then "Let's watch the fireworks!".
+    const yes = page.locator("[data-test=summer-finale-yes]");
+    for (let i = 0; i < 6 && !(await yes.isVisible()); i++) {
+      await next.or(yes).first().waitFor({ timeout: 15000 });
+      if (await next.isVisible()) await next.click();
+      await page.waitForTimeout(250);
+    }
+    await yes.click();
     await next.waitFor({ timeout: 15000 });
     await next.click();
     await hideUi();
