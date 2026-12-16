@@ -27,8 +27,11 @@ export const GOLDFISH_STALL = { x: 49.7, z: -14.5, heading: FACE_LANE } as const
 export const STALL_SIZE = { w: 2.3, d: 1.25 } as const;
 export const GOLDFISH_SIZE = { w: 2.7, d: 1.6 } as const;
 
-/** The launch station: a small wooden deck on the lake side of the lane, the control facing the lake (west). */
-export const LAUNCH_STATION = { x: 44.4, z: -12.6, heading: -Math.PI / 2 } as const;
+/**
+ * The launch station: a small wooden deck on the lawn between the lake and the lane (clear of the lane's lantern row,
+ * so nothing hangs over the control or in front of the sky), the control facing the lake (west).
+ */
+export const LAUNCH_STATION = { x: 43.2, z: -12.6, heading: -Math.PI / 2 } as const;
 
 type Placed = { x: number; z: number; heading: number };
 const rotAbout = (s: Placed, dx: number, dz: number): XZ => ({
@@ -49,7 +52,11 @@ function capsuleOf(s: Placed, w: number) {
 }
 export function stallCapsule(i: number) { return capsuleOf(STALLS[i], STALL_SIZE.w); }
 export function goldfishCapsule() { return capsuleOf(GOLDFISH_STALL, GOLDFISH_SIZE.w); }
-export function launchCapsule() { return capsuleOf(LAUNCH_STATION, 1.5); }
+/** Only the console blocks (the deck is walkable; the child stands right behind the console). */
+export function launchCapsule() {
+  const a = rotAbout(LAUNCH_STATION, -0.3, 0.15), b = rotAbout(LAUNCH_STATION, 0.3, 0.15);
+  return { ax: a.x, az: a.z, bx: b.x, bz: b.z, r: 0.36 };
+}
 
 export function stallFront(i: number): Seat { const s = STALLS[i]; return seat(rot(s, 0, 1.3), { x: s.x, z: s.z }); }
 export function stallKeeper(i: number): Seat { const s = STALLS[i]; return seat(rot(s, 0, -0.95), rot(s, 0, 3)); }
@@ -58,19 +65,23 @@ export function goldfishKeeper(): Seat { const s = GOLDFISH_STALL; return seat(r
 /** The player stands behind the control (lane side), looking over it and the lake. */
 export function launchFront(): Seat {
   const s = LAUNCH_STATION;
-  return seat(rotAbout(s, 0, -0.85), rotAbout(s, 0, 6));
+  return seat(rotAbout(s, 0, -0.6), rotAbout(s, 0, 6));
 }
 export function launchKeeper(): Seat {
   const s = LAUNCH_STATION;
-  return seat(rotAbout(s, -1.25, -0.55), rotAbout(s, 0.6, -1.6));
+  return seat(rotAbout(s, -1.6, -0.4), rotAbout(s, 0, -0.6));
 }
 
 /**
  * Lantern poles in two rows along the lane (west edge, then east edge, south to north); strings run along each row
  * and across the lane between facing poles.
  */
+// The lake-side row is evenly spaced; the stall-side row stands in the gaps between counters, so no pole
+// sits in front of a stall (or blocks the goldfish tank's close view).
+const STALL_GAPS = [LANE.south - 0.4, -9.1, -12.6, -16.4, LANE.north + 1];
 export const LANTERN_ROWS: readonly (readonly XZ[])[] = [0, 1].map((side) => {
   const x = side ? LANE.x + LANE.width / 2 + 0.15 : LANE.x - LANE.width / 2 - 0.15;
+  if (side) return STALL_GAPS.map((z) => ({ x, z }));
   const out: XZ[] = [];
   for (let z = LANE.south - 0.4; z >= LANE.north + 0.5; z -= 3.3) out.push({ x, z });
   return out;

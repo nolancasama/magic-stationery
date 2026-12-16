@@ -56,3 +56,35 @@ describe("Four Seasons spring countryside layout (2026-12-12)", () => {
     expect(panned.pos.x - panned.look.x).toBeCloseTo(WIDE_VIEW.pos.x - WIDE_VIEW.look.x);
   });
 });
+
+describe("summer expansion geography (2026-12-16)", () => {
+  it("keeps the lake, promenade and east grounds apart from each other, the farm and the river's east reach", async () => {
+    const L = await import("./layout.ts");
+    expect(L.LAKE_ZONE.maxX).toBeGreaterThanOrEqual(42);
+    expect(L.LAKE_ZONE.maxX - L.LAKE_ZONE.minX).toBeGreaterThan(14.5 * 1.5);
+    expect(L.FESTIVAL_ZONE.minX).toBeGreaterThanOrEqual(L.LAKE_ZONE.maxX);
+    expect(L.BOUNDS.maxX).toBeGreaterThanOrEqual(L.FESTIVAL_ZONE.maxX + 1);
+    expect(L.PROMENADE.maxZ).toBeLessThan(-3); // the river's east reach runs along z ≈ -0.6
+    expect(L.FESTIVAL_ZONE.maxZ).toBeLessThan(-3);
+    expect(L.LAKE_ZONE.minX).toBeGreaterThan(L.FARM.maxX);
+  });
+
+  it("frames every lot, the farm, the bus stop, the land's edge and the east grounds in summer Town View", async () => {
+    const THREE = await import("three");
+    const L = await import("./layout.ts");
+    const points = [...L.LOTS_V2.map(({ x, z }) => [x, 0, z]), [L.FARM.minX, 0, L.FARM.minZ], [L.FARM.maxX, 0, L.FARM.maxZ],
+      [L.BUS_STOP.x, 0, L.BUS_STOP.z], [L.LAND.minX + 4, 0, L.LAND.minZ], [L.FESTIVAL_ZONE.maxX, 0, L.FESTIVAL_ZONE.minZ],
+      [L.FESTIVAL_ZONE.maxX, 0, L.FESTIVAL_ZONE.maxZ]];
+    for (const aspect of [1366 / 768, 1280 / 720, 4 / 3]) {
+      const camera = new THREE.PerspectiveCamera(38, aspect, 0.1, 400);
+      camera.position.copy(L.TOWN_VIEW_SUMMER.pos);
+      camera.lookAt(L.TOWN_VIEW_SUMMER.look);
+      camera.updateMatrixWorld();
+      for (const [x, y, z] of points) {
+        const p = new THREE.Vector3(x, y, z).project(camera);
+        expect(Math.max(Math.abs(p.x), Math.abs(p.y)), `${x},${z} at ${aspect.toFixed(2)}`).toBeLessThan(0.95);
+      }
+    }
+    expect(L.TOWN_VIEW_SUMMER.pos.x).toBe(L.TOWN_VIEW_SUMMER.look.x);
+  });
+});

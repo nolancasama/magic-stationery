@@ -49,7 +49,8 @@ function sampleAxis(min: number, nearMin: number, nearMax: number, max: number, 
 }
 
 /** Fine grid includes the source behind the northern hill, not just the visible valley mouth. */
-export const FINE = { minX: L.LAND.minX - 4, maxX: L.LAND.maxX + 18, minZ: -74, maxZ: L.LAND.maxZ + 1.5 };
+// 2026-12-16: the fine grid reaches past the east festival grounds (paths, light pools and the lane are painted there).
+export const FINE = { minX: L.LAND.minX - 4, maxX: L.BOUNDS.maxX + 2, minZ: -74, maxZ: L.LAND.maxZ + 1.5 };
 
 /**
  * One indexed surface. `aCarve` (metres down, scaled by the uCarve uniform) sinks the river channel and `aBank`

@@ -81,6 +81,16 @@ export const TOWN_VIEW: View = {
   look: new THREE.Vector3(1, 8, -6)
 };
 
+/**
+ * Summer Town View (2026-12-16 expansion): an untilted overview widened east so the lake, the promenade and the east
+ * festival grounds (x ≤ 57) join every lot, the farm, the bus stop and the land's north edge inside 92% of the frame
+ * at 16:9 and 4:3, filling as much of it as a ~37° pitch allows (searched; the winter mountain is not part of summer).
+ */
+export const TOWN_VIEW_SUMMER: View = {
+  pos: new THREE.Vector3(20, 64, 60),
+  look: new THREE.Vector3(20, 0, -24)
+};
+
 /** One permanent story landform, in front of the legacy distant ridges. */
 export const WINTER_MOUNTAIN = { x: -24, z: -52, width: 40, height: 19, depth: 22 };
 export const MOUNTAIN_VIEW: View = {
