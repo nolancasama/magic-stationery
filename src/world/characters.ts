@@ -1011,10 +1011,28 @@ export class Character {
 
   private applyPose(dt: number) {
     const t = this.time;
-    const pose = this.moving || this.tuckArms ? "walk" : this.pose;
+    const pose = (this.moving || this.tuckArms) && this.pose !== "swim" ? "walk" : this.pose;
     let aLx = 0, aLz = 0.1, aRx = 0, aRz = 0.1, lL = 0, lR = 0, hx = 0, hy = 0, hz = 0, headLean = 0, bodyY = 0, lift = 0;
     const breathe = Math.sin(t * 1.8) * 0.012;
     switch (pose) {
+      case "swim": {
+        const stroke = Math.sin(t * Math.PI * 1.8);
+        aLx = -1.25 + stroke * 0.18;
+        aRx = -1.25 - stroke * 0.18;
+        aLz = 0.35 + stroke * 0.22;
+        aRz = 0.35 - stroke * 0.22;
+        hx = -0.13;
+        hz = stroke * 0.035;
+        bodyY = stroke * 0.012;
+        break;
+      }
+      case "eat": {
+        const bite = Math.sin(Math.PI * Math.max(0, Math.min(1, (this.poseUntil - t) / 0.9)));
+        aRx = -1.7 * bite;
+        aRz = 0.35 * bite;
+        hx = 0.12 * bite;
+        break;
+      }
       case "walk": {
         const s = Math.sin(this.walkPhase);
         lL = s * 0.6;

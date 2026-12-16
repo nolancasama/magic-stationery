@@ -1790,3 +1790,48 @@ test.describe("bus round trips after spring", () => {
     await walkFreely(page);
   });
 });
+
+test("swim into and out of the lake with keys and click", async ({ page }) => {
+  test.setTimeout(180_000);
+  const save = augustAfterSpring();
+  const data = seedSummerStage(save, "festival");
+  save.stories.summer = { stage: "festival", done: false, data };
+  await seed(page, true, save);
+  await idle(page);
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.enabled, ready("swimming is enabled")).toBe(true);
+  const route = await page.evaluate(() => {
+    const { game } = (window as unknown as TestWindow).__ms;
+    const town = (game.seasons as unknown as { town: SeasonsTown }).town;
+    for (let x = 20; x < 35; x += 0.25) for (let z = -10; z > -25; z -= 0.25) {
+      if (town.summer.lakeDepth(x, z) > 0.5 && town.summer.lakeDepth(x, z + 3) === 0 &&
+        !town.nav.collides(x, z + 3, game.player.radius)) return { x, water: z, land: z + 3 };
+    }
+    return null;
+  });
+  expect(route, ready("a straight shore approach exists").message).not.toBeNull();
+  await page.evaluate(({ x, land }) => {
+    const p = (window as unknown as TestWindow).__ms.game.player;
+    p.stop(); p.place(x, land);
+  }, route!);
+  await page.keyboard.down("ArrowUp");
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the player reaches swimming depth")).toBe(true);
+  await page.keyboard.up("ArrowUp");
+  await expect.poll(() => page.evaluate(() => {
+    const { player, engine } = (window as unknown as TestWindow).__ms.game;
+    let near = false;
+    engine.scene.traverse((object) => { if (object.name === "swim-ring" && object.position.distanceTo(player.position) < 2) near = true; });
+    return near && player.position.y < -0.4;
+  }), ready("the ring and immersed player are visible")).toBe(true);
+  await page.keyboard.down("ArrowDown");
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the player returns to the shore")).toBe(false);
+  await expect.poll(() => page.evaluate(() => Math.abs((window as unknown as TestWindow).__ms.game.player.position.y)), ready("the player stands on land")).toBeLessThan(0.05);
+  await page.keyboard.up("ArrowDown");
+  await settledCamera(page);
+  const screen = await page.evaluate(({ x, water }) => {
+    const { engine, player } = (window as unknown as TestWindow).__ms.game;
+    return engine.toScreen(player.position.clone().set(x, -0.05, water));
+  }, route!);
+  expect(screen, ready("the water target is on screen").message).not.toBeNull();
+  await page.mouse.click(screen!.x, screen!.y);
+  await expect.poll(async () => (await state(page)).seasons?.summer?.swim.swimming, ready("the water click reaches swimming depth")).toBe(true);
+});

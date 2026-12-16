@@ -3192,6 +3192,9 @@ entry points can trap anyone; the promenade beach is the visual invitation. The 
 hint: "Walk into the lake to swim!". NPC swimmers glide between spots instead of bobbing in place, keep ≥ 1.4 m apart,
 and leave by walking to the nearest shore point. No drowning, timers or damage.
 
+- Player swimming uses the available swim nav only when the saved ring and summer progress permit it; the regular nav remains authoritative for shore recovery.
+- Depth drives damped immersion, speed and hysteretic pose/ring transitions; the follow camera stays at ground height.
+
 **Festival interactions (§5–7).** All three are reached by **talking to a resident**, the game's one interaction
 mechanism (stars, click, Space): two new festival residents join from the festival stage — **Sora** at the goldfish
 stall and **Taka**, the fireworks master, at the launch station. *Rejected:* a new clickable-prop mechanism.
