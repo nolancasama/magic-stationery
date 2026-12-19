@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { Ray, Vector3 } from "three";
 import { reconstructStructured, STRUCTURED_CATEGORIES, type StructuredResult } from "./structuredVolume";
 import { validateMesh } from "../vendor/draw-to-3d/mesh/validate";
-import type { MeshPart, RasterImage } from "../vendor/draw-to-3d/types";
+import { createDocument, renderDocument } from "../vendor/draw-to-3d/raster/rasterize";
+import { floodRegion, growIntoLines, interior, softTint } from "../draw/fill";
+import { mainColour, type Art, type ArtStroke } from "../draw/art";
+import type { MeshPart, RasterImage, RGBA } from "../vendor/draw-to-3d/types";
 
 const LIMIT = 4800;
 const wood = [156, 87, 35], blue = [24, 95, 210], red = [224, 50, 23], white = [210, 216, 228];
@@ -34,6 +37,65 @@ function racket(strings = false) {
 function lineDistance(x: number, y: number, ax: number, ay: number, bx: number, by: number) {
   const t = Math.max(0, Math.min(1, ((x-ax)*(bx-ax)+(y-ay)*(by-ay))/((bx-ax)**2+(by-ay)**2)));
   return Math.hypot(x-ax-t*(bx-ax), y-ay-t*(by-ay));
+}
+// Controller fixtures copied verbatim from .ai/fixture-drawings.txt. Keep art-unit
+// coordinates/widths: renderArt scales the long side, not both dimensions to 128.
+const line = (p: number[], c: string, w?: number): ArtStroke => ({ p, c, w });
+const art = (w: number, h: number, strokes: ArtStroke[], fills: Art["fills"] = []): Art => ({ w, h, lw: 4, strokes, fills });
+const controllerDrawings = {
+  chair: art(120, 165, [line([29, 12, 91, 13, 91, 80, 29, 81, 29, 12], "#467a9b"), line([20, 91, 101, 91, 102, 107, 19, 107, 20, 91], "#467a9b"), line([29, 80, 26, 151], "#467a9b", 7), line([92, 80, 96, 151], "#467a9b", 7), line([30, 130, 94, 130], "#467a9b", 5)], [{ x: 60, y: 40, c: "#91c0dc" }, { x: 60, y: 98, c: "#91c0dc" }]),
+  desk: art(160, 125, [line([12, 17, 148, 17, 148, 38, 12, 38, 12, 17], "#93613e"), line([25, 39, 23, 114], "#647b96", 8), line([134, 39, 138, 114], "#647b96", 8), line([24, 78, 135, 78], "#647b96", 5)], [{ x: 60, y: 27, c: "#e3b77f" }]),
+  racket: art(100, 200, [line([50, 10, 73, 17, 88, 37, 89, 69, 76, 94, 58, 106, 42, 106, 23, 93, 11, 68, 12, 39, 27, 17, 50, 10], "#2b8d77", 6), line([42, 105, 43, 180, 57, 180, 58, 105], "#2b8d77", 6), ...[30, 45, 60, 75].map(x => line([x, 29, x, 89], "#b4c9d4", 2)), ...[35, 50, 65, 80].map(y => line([23, y, 77, y], "#b4c9d4", 2)), line([44, 151, 56, 151], "#324564", 4), line([44, 161, 56, 161], "#324564", 4)]),
+  hoop: art(150, 135, [line([14, 30, 22, 17, 53, 10, 96, 10, 127, 17, 137, 30, 126, 42, 96, 49, 53, 49, 22, 42, 14, 30], "#d46738", 6), line([21, 39, 42, 118, 108, 118, 129, 39], "#8d9dae", 3), ...[36, 61, 86, 111].map(x => line([x, 47, x + (75 - x) * 0.35, 118], "#8d9dae", 3)), line([30, 72, 120, 72], "#8d9dae", 3), line([36, 96, 114, 96], "#8d9dae", 3)])
+};
+function rgba(hex: string): RGBA {
+  const n = parseInt(hex.slice(1), 16);
+  return [n >> 16 & 255, n >> 8 & 255, n & 255, 255];
+}
+/** DOM-free counterpart of renderArt/paintFills: engine round polylines with AA,
+ * identical scaling/minimum widths, and the actual game's bucket/auto-fill helpers. */
+function fixtureRasters(drawing: Art): { raw: RasterImage; filled: RasterImage } {
+  const scale = Math.min(4, 128 / Math.max(drawing.w, drawing.h));
+  const w = Math.max(2, Math.ceil(drawing.w * scale)), h = Math.max(2, Math.ceil(drawing.h * scale));
+  const strokeRaster = (widen: number, min: number) => {
+    const doc = createDocument(w, h);
+    doc.layers[0].ops = drawing.strokes.map((s,i) => ({ kind: "stroke", id: `stroke-${i}`, color: rgba(s.c),
+      width: Math.max(min, (s.w ?? drawing.lw) * scale * widen),
+      points: Array.from({length:s.p.length/2},(_,j) => ({x:s.p[j*2]*scale,y:s.p[j*2+1]*scale})) }));
+    return renderDocument(doc);
+  };
+  const strokes = strokeRaster(1,1.5), thick = strokeRaster(1.8,3);
+  const barrier = Uint8Array.from({length:w*h},(_,i) => thick.data[i*4+3] > 40 ? 1 : 0);
+  const steps = Math.ceil(Math.max(1.5, Math.max(drawing.lw,...drawing.strokes.map(s => s.w ?? drawing.lw))*scale));
+  const render = (auto: boolean): RasterImage => {
+    const colors = new Array<string | null>(w*h).fill(null);
+    for (const f of drawing.fills ?? []) {
+      const region = floodRegion(barrier,w,h,f.x*scale,f.y*scale);
+      if (region) for (let i = 0; i < region.length; i++) if (region[i]) colors[i] = f.c;
+    }
+    if (auto) {
+      const inside = interior(barrier,w,h), tint = softTint(mainColour(drawing));
+      for (let i = 0; i < colors.length; i++) if (inside[i] && !colors[i]) colors[i] = tint;
+    }
+    const regions = new Map<string,Uint8Array>(), data = new Uint8ClampedArray(w*h*4);
+    colors.forEach((c,i) => {
+      if (!c) return;
+      if (!regions.has(c)) regions.set(c,new Uint8Array(w*h));
+      regions.get(c)![i] = 1;
+    });
+    for (const [c,region] of regions) {
+      const grown = growIntoLines(region,barrier,w,h,steps), color = rgba(c);
+      for (let i = 0; i < grown.length; i++) if (grown[i]) data.set(color,i*4);
+    }
+    for (let i = 0; i < w*h; i++) {
+      const p = i*4, a = strokes.data[p+3]/255, behind = data[p+3]/255*(1-a), total = a+behind;
+      if (!total) continue;
+      for (let c = 0; c < 3; c++) data[p+c] = (strokes.data[p+c]*a+data[p+c]*behind)/total;
+      data[p+3] = total*255;
+    }
+    return {width:w,height:h,data};
+  };
+  return {raw:render(false),filled:render(true)};
 }
 function hoop() {
   return raster((x, y) => {
@@ -97,6 +159,47 @@ function fourLegs(output: StructuredResult) {
 }
 
 describe("structured drawing reconstruction", () => {
+  it.each(["chair","desk","racket","hoop"] as const)("reconstructs controller fixture %s at renderArt scale", category => {
+    const drawing = controllerDrawings[category], input = fixtureRasters(drawing);
+    expect(Math.max(input.raw.width,input.raw.height)).toBe(128);
+    expect(input.raw.width).toBeLessThanOrEqual(128);
+    const alphaAt = (image: RasterImage,x: number,y: number) => {
+      const scale = 128/Math.max(drawing.w,drawing.h);
+      return image.data[(Math.floor(y*scale)*image.width+Math.floor(x*scale))*4+3];
+    };
+    if (category === "chair") {
+      // Raw contains the child's bucket fills, but only auto-fill closes the
+      // space between the seat and cross rail that defeated frame detection.
+      expect(alphaAt(input.raw,60,98)).toBe(255);
+      expect(alphaAt(input.raw,60,117)).toBe(0);
+      expect(alphaAt(input.filled,60,117)).toBe(255);
+    } else if (category === "racket") {
+      // Keep strings and grip cavities transparent in raw, unlike auto-fill.
+      for (const y of [55,130]) {
+        expect(alphaAt(input.raw,50,y)).toBe(0);
+        expect(alphaAt(input.filled,50,y)).toBe(255);
+      }
+    }
+    const output = reconstructStructured(input,category,LIMIT); check(output);
+    expect(output.result.properties!.dimensions[2]).toBeGreaterThan(0.01);
+    if (category === "chair" || category === "desk") {
+      fourLegs(output);
+      const slab = role(output,category === "chair" ? "seat" : "tabletop");
+      expect(slab).toHaveLength(1);
+      expect(slab[0].properties.dimensions[2]).toBeGreaterThan(slab[0].properties.dimensions[0]*0.6);
+    } else if (category === "racket") {
+      const head = role(output,"racket-frame"), handle = role(output,"handle");
+      expect(head).toHaveLength(1); expect(handle).toHaveLength(1);
+      const bounds = head[0].properties.bounds;
+      expect(hits(output.result.parts,[(bounds.min[0]+bounds.max[0])/2,(bounds.min[1]+bounds.max[1])/2,2],[0,0,-1])).toBe(false);
+      expect(handle[0].properties.dimensions[1]).toBeGreaterThan(0.2);
+      expect(Math.abs(handle[0].properties.bounds.max[1]-bounds.min[1])).toBeLessThan(0.02);
+    } else {
+      const rim = role(output,"rim")[0];
+      expect(rim.properties.dimensions[1]).toBeLessThan(rim.properties.dimensions[0]*0.1);
+      expect(hits(output.result.parts,[0,2,0],[0,-1,0])).toBe(false);
+    }
+  });
   it("keeps the frozen category set", () => expect([...STRUCTURED_CATEGORIES]).toEqual(["chair", "desk", "racket", "hoop"]));
   it("reconstructs a chair's seat, thin backrest and four separated legs", () => {
     const output = build(chair(), "chair"); check(output); fourLegs(output);

@@ -230,21 +230,28 @@ class Assembly {
 
 function furniture(a: Assembly, image: RasterImage, mask: Uint8Array, category: "chair" | "desk"): boolean {
   const w = image.width, b = a.bounds, bw = width(b), bh = height(b);
-  const wide = Array.from({ length: image.height }, (_, y) => runs(mask, w, y).some(r => width(r) >= bw * 0.55));
-  const panels = bands(wide, b.y0, b.y1).filter(p => p.y1 < b.y1 - bh * 0.2);
-  // A front-view back panel precedes the seat. In side view the upper back may
-  // be only a thin post, leaving the seat as the sole broad band.
-  const seat = category === "desk" ? panels[0] : panels.find((p, i) =>
-    (i > 0 || panels.length === 1) && p.y0 > b.y0 + bh * 0.25);
-  if (!seat) return false;
-  const seatMask = select(mask, w, (_x, y) => y >= seat.y0 && y <= seat.y1), sb = box(seatMask, w)!;
-  const thinRows = Array.from({ length: image.height }, (_, y) => runs(mask, w, y).filter(r => width(r) <= width(sb) * 0.2));
-  const probes = thinRows.slice(seat.y1 + 2, b.y1 + 1).filter(rs => rs.length === 2 && cx(rs[1]) - cx(rs[0]) > width(sb) * 0.3);
-  if (probes.length < Math.max(4, (b.y1 - seat.y1) * 0.45)) return false;
+  const analyze = (source: Uint8Array) => {
+    const wide = Array.from({ length: image.height }, (_, y) => runs(source, w, y).some(r => width(r) >= bw * 0.55));
+    const panels = bands(wide, b.y0, b.y1).filter(p => p.y1 < b.y1 - bh * 0.2);
+    // A side-view back may be only a thin post, leaving one broad seat band.
+    const seat = category === "desk" ? panels[0] : panels.find((p, i) =>
+      (i > 0 || panels.length === 1) && p.y0 > b.y0 + bh * 0.25);
+    if (!seat) return null;
+    const seatMask = select(source, w, (_x, y) => y >= seat.y0 && y <= seat.y1), sb = box(seatMask, w)!;
+    const thinRows = Array.from({ length: image.height }, (_, y) => runs(source, w, y).filter(r => width(r) <= width(sb) * 0.2));
+    const probes = thinRows.slice(seat.y1 + 2, b.y1 + 1).filter(rs => rs.length === 2 && cx(rs[1]) - cx(rs[0]) > width(sb) * 0.3);
+    if (probes.length < Math.max(4, (b.y1 - seat.y1) * 0.45)) return null;
+    return { source, wide, seat, seatMask, sb, thinRows, probes };
+  };
+  // Legs can start at the backrest and enclose every gap down to a cross rail.
+  // Auto-fill then merges the panels/frame; raw still contains the explicit fills.
+  const plan = analyze(mask) ?? analyze(maskOf(a.raw));
+  if (!plan) return false;
+  const { source, wide, seat, seatMask, sb, thinRows, probes } = plan;
   const depth = width(sb) * MPP * (category === "desk" ? 0.7 : 0.95);
   if (!a.part(image, seatMask, depth, category === "desk" ? "tabletop" : "seat")) return false;
   if (category === "chair") {
-    const back = select(mask, w, (_x, y) => y < seat.y0);
+    const back = select(source, w, (_x, y) => y < seat.y0);
     const backBounds = box(back, w);
     if (!backBounds || height(backBounds) < bh * 0.2) return false;
     const panel = a.part(image, back, Math.max(3, width(sb) * 0.07) * MPP, "backrest");
@@ -259,7 +266,7 @@ function furniture(a: Assembly, image: RasterImage, mask: Uint8Array, category: 
       const rs = thinRows[y].filter(r => Math.abs(cx(r) - center) < width(sb) * 0.22);
       const r = rs.sort((r, s) => Math.abs(cx(r) - center) - Math.abs(cx(s) - center))[0];
       const x0 = r?.x0 ?? Math.round(center - typical / 2), x1 = r?.x1 ?? Math.round(center + typical / 2);
-      for (let x = x0; x <= x1; x++) if (x >= 0 && x < w && mask[y * w + x]) legMask[y * w + x] = 1;
+      for (let x = x0; x <= x1; x++) if (x >= 0 && x < w && source[y * w + x]) legMask[y * w + x] = 1;
     }
     const lb = box(legMask, w);
     if (!lb || height(lb) < (b.y1 - seat.y1) * 0.8) return false;
@@ -273,7 +280,7 @@ function furniture(a: Assembly, image: RasterImage, mask: Uint8Array, category: 
   }
   // Broad thin strokes below the seat are rails; preserve them without closing leg gaps.
   for (const rail of bands(wide, seat.y1 + 1, b.y1)) {
-    const railMask = select(mask, w, (_x, y) => y >= rail.y0 && y <= rail.y1);
+    const railMask = select(source, w, (_x, y) => y >= rail.y0 && y <= rail.y1);
     if (height(rail) > bh * 0.12) return false;
     const p = a.part(image, railMask, Math.max(2, height(rail)) * MPP, "rail-front");
     if (!p) return false;
@@ -303,17 +310,36 @@ function rounded(depth: number): MethodSettings {
 
 function racket(a: Assembly, ink: Uint8Array): boolean {
   const { width: w, height: h } = a.raw, b = a.bounds;
-  const { holes } = enclosed(ink, w, h), hb = box(holes, w);
+  const { holes } = enclosed(ink, w, h);
+  const envelope = ink.map((v, i) => v || holes[i] ? 1 : 0);
+  const spans = Array.from({ length: h }, (_, y) => {
+    const row = runs(envelope, w, y);
+    return row.length ? row[row.length - 1].x1 - row[0].x0 + 1 : 0;
+  });
+  const widest = spans.indexOf(Math.max(...spans));
+  let neck = -1;
+  for (let y = widest + 1; y <= b.y1 - 3; y++) {
+    if (spans.slice(y,y+4).every(span => span > 0 && span <= width(b) * 0.35)) { neck = y; break; }
+  }
+  if (neck < 0) return false;
+  // Strings split the head into cells; grip bands also enclose cells. Only the
+  // holes above the sustained narrow neck belong to the head.
+  const headHoles = select(holes, w, (_x,y) => y < neck), hb = box(headHoles, w);
   if (!hb || width(hb) < width(b) * 0.4 || height(hb) < height(b) * 0.2 || hb.y1 > b.y1 - height(b) * 0.18) return false;
   const stroke = Math.max(2, Math.min(6, (width(b) - width(hb)) / 2));
-  const headBottom = Math.min(b.y1, Math.ceil(hb.y1 + stroke));
-  const envelope = select(ink.map((v, i) => v || holes[i] ? 1 : 0), w, (_x, y) => y <= headBottom);
-  const distance = squaredDistance(envelope.map(v => v ? 0 : 1), w, h);
-  const band = envelope.map((v, i) => v && distance[i] <= stroke * stroke ? 1 : 0);
+  const head = select(envelope, w, (_x, y) => y < neck);
+  const distance = squaredDistance(head.map(v => v ? 0 : 1), w, h);
+  const band = head.map((v, i) => v && distance[i] <= stroke * stroke ? 1 : 0);
   const frame = a.part(a.raw, band, stroke * MPP, "racket-frame", rounded(stroke * MPP));
   if (!frame || frame.result.diagnostics.stats.holes !== 1) return false;
-  const handle = select(ink, w, (_x, y) => y > headBottom - 1), handleBounds = box(handle, w);
+  const handle = select(ink, w, (_x, y) => y >= neck), handleBounds = box(handle, w);
   if (!handleBounds || width(handleBounds) > width(b) * 0.35 || height(handleBounds) < height(b) * 0.18) return false;
+  // A U outline and grip bands describe one shaft, not a branching tube. Fill
+  // each drawn row's span before sweeping, retaining its actual front colours.
+  for (let y = neck; y <= handleBounds.y1; y++) {
+    const row = runs(handle, w, y);
+    if (row.length) for (let x = row[0].x0; x <= row[row.length-1].x1; x++) handle[y*w+x] = 1;
+  }
   return !!a.part(a.raw, handle, stroke * MPP, "handle", { method: "tube", depthRatio: 1, segments: 6,
     backFace: "solid", backColor: sample(a.raw, handle) });
 }
