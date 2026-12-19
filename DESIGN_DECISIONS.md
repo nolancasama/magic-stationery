@@ -3345,3 +3345,27 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   already-declared `earcut` package. Browser/visual acceptance belongs to the controller; the
   unrun `scripts/volume-shots.mjs` records four-angle, display and held/back evidence plus renderer
   and draw calls. No gameplay state machine or save format was added.
+### Implementation — shared flower and sakura volumes
+
+- `objects/plantVolume.ts` uses the vendored drawing-preserving organic inflation at 128 px and imports
+  `volumeMesh` from `drawnVolume.ts` without changing that adapter. Flowers use modest relief; sakura crown
+  depth is inferred near 82% of the widest continuous drawn crown span. Local horizontal ink runs cap wood
+  depth, so a trunk and separated bare branches stay thin rather than filling their intervening empty space.
+  Original canvas framing is retained: winter's remaining wood is not stretched into the missing canopy.
+- CPU successes and failures are cached by the original Art/category/season. Live users share one geometry
+  and atlas through reference-counted, idempotent leases; the last release disposes GPU resources while the
+  CPU result remains reusable. The grove also registers leases with its existing SceneAssets owner.
+  Actual per-copy caps are 900 flower / 2,500 tree triangles; invalid, open, non-manifold or over-budget
+  reconstruction keeps the existing sprite or two-plane instanced fallback.
+- Each bed draws its volume copies in one InstancedMesh, with small yaw variation toward the usual camera,
+  the existing growth timing and per-copy sway phases. A narrow lower stalk occupying at least 18% of the
+  drawing height replaces the existing green stem; head-only drawings retain that stem. This avoids placing
+  an entire drawn plant on a second stem. Flower Book reuse and picker pictures are unchanged.
+- Each grove look uses one instanced volume draw, preserving the seasonal art function, shader crown sway,
+  snow, see-through and incoming/outgoing `uDissolve`. Each seasonal silhouette has its own cache entry;
+  transitions fill their instance matrices separately, including mixed successful/fallback looks. Petals
+  remain unchanged. Animation changes transforms/uniforms only, with no per-frame geometry generation.
+- No state machine is added. Existing `flowerState()` and the grove's `growing` getter retain their read-only
+  growth observations. Unit coverage checks closed geometry and triangle caps, crown/trunk depth, bare
+  branch thickness, blank fallback, original-art seasonal cache identity and shared resource lifetime.
+  Visual and draw-call acceptance remains with the controller.
