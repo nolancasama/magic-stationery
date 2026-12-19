@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { renderArt, type Art } from "../../draw/art.ts";
+import { plantVolume, type PlantVolume } from "../../objects/plantVolume.ts";
 import type { Season } from "../calendar.ts";
 import { FARM, LOTS_V2, RESERVES } from "../layout.ts";
 import { applySeeThrough } from "../gen/seeThrough.ts";
@@ -128,13 +129,14 @@ export function grovePlan(shape: RiverShape, crossings: readonly XZ[] | null = n
   };
 }
 
-/** One drawing, many trees: one instanced billboard draw, one petal draw, one fallen-petal draw, one floating draw. */
+/** One drawing, many trees: one instanced volume draw, one petal draw, one fallen-petal draw, one floating draw. */
 export class SakuraGrove {
   readonly root = new THREE.Group();
   readonly plan: ReturnType<typeof grovePlan>;
   private trees?: THREE.InstancedMesh;
   private treeMaterial?: THREE.MeshLambertMaterial;
   private treeMap?: THREE.Texture;
+  private treeVolume?: PlantVolume | null;
   private readonly treePlane = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);
   private readonly petals: THREE.InstancedMesh;
   private readonly fallen: THREE.InstancedMesh;
@@ -151,7 +153,7 @@ export class SakuraGrove {
   private growth = 10;
   private time = 0;
 
-  constructor(readonly shape: RiverShape, assets: SceneAssets, private readonly windTime: Uniform, private readonly windStrength: Uniform,
+  constructor(readonly shape: RiverShape, private readonly assets: SceneAssets, private readonly windTime: Uniform, private readonly windStrength: Uniform,
     crossings: readonly XZ[] | null = null) {
     this.root.name = "seasons-sakura-grove";
     this.plan = grovePlan(shape, crossings);
@@ -216,12 +218,14 @@ export class SakuraGrove {
     this.trees?.removeFromParent();
     this.trees?.dispose();
     this.treeMaterial?.dispose();
-    this.treeMap?.dispose();
+    if (this.treeVolume) this.treeVolume.dispose();
+    else this.treeMap?.dispose();
     this.dissolve.value = 0;
     const made = this.makeTrees(art, season, false);
     this.trees = made.mesh;
     this.treeMaterial = made.material;
     this.treeMap = made.map;
+    this.treeVolume = made.volume;
     this.root.add(this.trees);
     const spring = season === "spring";
     this.petals.visible = this.floating.visible = this.fallen.visible = spring;
@@ -240,10 +244,9 @@ export class SakuraGrove {
       const made = this.makeTrees(this.art, season, true);
       this.next = { season, ...made };
       this.root.add(made.mesh);
-      made.mesh.instanceMatrix.copy(this.trees.instanceMatrix);
-      for (let i = 0; i < made.mesh.count; i++) {
-        if (this.trees.instanceColor) { this.trees.getColorAt(i, this.colour); made.mesh.setColorAt(i, this.colour); }
-      }
+      // A failed reconstruction can leave either look on the two-plane fallback. Fill each
+      // look independently rather than copying instance matrices with incompatible counts.
+      this.updateTrees();
     }
     this.dissolve.value = THREE.MathUtils.clamp(t, 0, 1);
     const fading = this.season === "spring" ? 1 - this.dissolve.value : 1;
@@ -251,7 +254,7 @@ export class SakuraGrove {
     this.petalFade = fading;
   }
 
-  private next: { season: Season; mesh: THREE.InstancedMesh; material: THREE.MeshLambertMaterial; map: THREE.Texture } | null = null;
+  private next: { season: Season; mesh: THREE.InstancedMesh; material: THREE.MeshLambertMaterial; map: THREE.Texture; volume: PlantVolume | null } | null = null;
   private readonly dissolve = { value: 0 };
   private petalFade = 1;
 
@@ -260,7 +263,8 @@ export class SakuraGrove {
     this.next.mesh.removeFromParent();
     this.next.mesh.dispose();
     this.next.material.dispose();
-    this.next.map.dispose();
+    if (this.next.volume) this.next.volume.dispose();
+    else this.next.map.dispose();
     this.next = null;
     this.petalFade = 1;
   }
@@ -272,7 +276,11 @@ export class SakuraGrove {
       this.aspect = aspect;
       this.height = Math.min(3.4, 3.8 / aspect);
     }
-    const map = new THREE.CanvasTexture(canvas);
+    // Cache by the saved drawing and season: winter's bare branches need their own
+    // silhouette, while every copy of a seasonal look shares a single reconstruction.
+    const volume = plantVolume(art, "sakura-tree", season, canvas);
+    if (volume) this.assets.own(volume);
+    const map = volume?.map ?? new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     const material = applySnowCover(new THREE.MeshLambertMaterial({ map, alphaTest: 0.22, side: THREE.DoubleSide }));
     const compile = material.onBeforeCompile;
@@ -302,10 +310,13 @@ export class SakuraGrove {
     material.customProgramCacheKey = () => `${key.call(material)}|seasons-grove|${incoming ? "in" : "out"}`;
     // Crowns open fully where they hide someone (shared camera see-through, 2026-12-13).
     applySeeThrough(material, 1);
-    const mesh = new THREE.InstancedMesh(this.treePlane, material, this.plan.trees.length * 2);
+    const mesh = new THREE.InstancedMesh(volume?.geometry ?? this.treePlane, material, this.plan.trees.length * (volume ? 1 : 2));
+    mesh.userData.volume = !!volume;
+    mesh.userData.aspect = volume ? aspect : this.aspect;
+    mesh.userData.height = volume ? Math.min(3.4, 3.8 / aspect) : this.height;
     mesh.name = incoming ? "seasons-sakura-trees-next" : "seasons-sakura-trees";
     mesh.frustumCulled = false;
-    return { mesh, material, map };
+    return { mesh, material, map, volume };
   }
 
   grow() { this.growth = 0; this.updateTrees(); }
@@ -349,24 +360,35 @@ export class SakuraGrove {
 
   private updateTrees() {
     if (!this.trees) return;
+    this.updateTreeLook(this.trees);
+    if (this.next) this.updateTreeLook(this.next.mesh);
+  }
+
+  private updateTreeLook(mesh: THREE.InstancedMesh) {
+    const volume = mesh.userData.volume as boolean;
+    const aspect = mesh.userData.aspect as number, height = mesh.userData.height as number;
+    const faces = volume ? 1 : 2;
     for (let i = 0; i < this.plan.trees.length; i++) {
       const p = this.plan.trees[i];
       const progress = THREE.MathUtils.clamp((this.growth - p.delay) / 1.5, 0.001, 1);
       const grown = 1 - (1 - progress) ** 3;
       const pop = Math.sin(THREE.MathUtils.clamp((this.growth - p.delay - 1.5) / 0.4, 0, 1) * Math.PI);
       const scale = p.scale * (1 + pop * 0.05);
-      for (let face = 0; face < 2; face++) {
-        this.dummy.position.set(p.x, 0.02, p.z + (face ? -0.03 : 0.03));
+      for (let face = 0; face < faces; face++) {
+        this.dummy.position.set(p.x, 0.02, p.z + (volume ? 0 : face ? -0.03 : 0.03));
         this.dummy.rotation.set(-0.22, (p.flip ? Math.PI : 0) + 0.03, p.lean);
-        this.dummy.scale.set(this.height * this.aspect * scale * (0.6 + 0.4 * grown), this.height * scale * grown, 1);
+        const width = height * aspect * scale * (0.6 + 0.4 * grown);
+        // The reconstructed depth uses the same units as its width. It grows with
+        // the crown instead of remaining an unscaled slab behind the drawing.
+        this.dummy.scale.set(width, height * scale * grown, volume ? width : 1);
         this.dummy.updateMatrix();
-        this.trees.setMatrixAt(i * 2 + face, this.dummy.matrix);
+        mesh.setMatrixAt(i * faces + face, this.dummy.matrix);
         this.colour.setScalar((face ? 0.8 : 1) * (0.94 + (i % 3) * 0.03) * (1 + pop * 0.16));
-        this.trees.setColorAt(i * 2 + face, this.colour);
+        mesh.setColorAt(i * faces + face, this.colour);
       }
     }
-    this.trees.instanceMatrix.needsUpdate = true;
-    if (this.trees.instanceColor) this.trees.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   }
 
   dispose() {
@@ -374,7 +396,8 @@ export class SakuraGrove {
     this.root.removeFromParent();
     this.trees?.dispose();
     this.treeMaterial?.dispose();
-    this.treeMap?.dispose();
+    if (this.treeVolume) this.treeVolume.dispose();
+    else this.treeMap?.dispose();
     this.petals.dispose();
     this.floating.dispose();
     this.fallen.dispose();

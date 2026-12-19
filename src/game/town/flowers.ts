@@ -13,13 +13,17 @@ import { FLOWER_BOOK_CAPACITY, removeFlowerDesign, type FlowerBook, type SpotId 
 import { shopMenu, type ShopOption } from "../toys/shopMenu.ts";
 import { townDrawSpot, townView } from "./common.ts";
 import { flowerLayout } from "./flowerLayout.ts";
+import { plantVolume, type PlantVolume } from "../../objects/plantVolume.ts";
 
 const SOIL_Y = 0.36;
 const stemGeo = new THREE.CylinderGeometry(0.012, 0.016, 1, 5);
 stemGeo.translate(0, 0.5, 0);
 const stemMat = new THREE.MeshLambertMaterial({ color: "#4f9a46" });
 
-interface Bed { group: THREE.Group; heads: THREE.Sprite[]; phases: number[]; art: Art }
+interface Bed {
+  group: THREE.Group; heads: THREE.Object3D[]; phases: number[]; art: Art;
+  volume: PlantVolume | null; mesh?: THREE.InstancedMesh;
+}
 const beds = new Map<number, Bed>();
 let time = 0;
 
@@ -31,25 +35,58 @@ function buildBed(g: Game, i: number, art: Art): Bed {
   const [x, z, w, d] = BEDS[i];
   const group = new THREE.Group();
   group.name = `flowers-bed${i}`;
-  const heads: THREE.Sprite[] = [];
+  const heads: THREE.Object3D[] = [];
   const phases: number[] = [];
-  for (const p of flowerLayout(x, z, w, d)) {
-    const stem = new THREE.Mesh(stemGeo, stemMat);
-    stem.position.set(p.x, SOIL_Y, p.z);
-    stem.scale.set(1, p.height, 1);
-    stem.userData.height = p.height;
-    const head = artSprite(art, 0.26);
-    head.position.set(p.x, SOIL_Y + p.height, p.z);
+  const layout = flowerLayout(x, z, w, d);
+  const volume = plantVolume(art, "flower");
+  const mesh = volume ? new THREE.InstancedMesh(volume.geometry,
+    new THREE.MeshLambertMaterial({ map: volume.map }), layout.length) : undefined;
+  if (mesh) {
+    mesh.name = `flowers-bed${i}-volumes`;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(mesh);
+  }
+  for (const p of layout) {
+    // A narrow drawn stalk replaces the green stem; head-only drawings retain
+    // the existing stems. Never place the child's whole plant on a second stem.
+    if (!volume?.hasStem) {
+      const stem = new THREE.Mesh(stemGeo, stemMat);
+      stem.position.set(p.x, SOIL_Y, p.z);
+      stem.scale.set(1, p.height, 1);
+      stem.userData.height = p.height;
+      group.add(stem);
+    }
+    const head = volume ? new THREE.Object3D() : artSprite(art, 0.26);
+    if (volume) {
+      const height = volume.hasStem ? p.height + 0.26 : 0.26;
+      head.scale.set(height * volume.aspect, height, height * volume.aspect);
+      head.rotation.set(-0.35, Math.sin(p.phase) * 0.2, 0);
+    }
+    head.position.set(p.x, SOIL_Y + (volume?.hasStem ? 0 : p.height), p.z);
     head.userData.height = p.height;
     head.userData.scale = head.scale.clone();
-    group.add(stem, head);
+    head.userData.flowerHead = true;
+    group.add(head);
     heads.push(head);
     phases.push(p.phase);
   }
   g.town.scene.add(group);
-  const bed = { group, heads, phases, art };
+  const bed = { group, heads, phases, art, volume, mesh };
   beds.set(i, bed);
+  updateInstances(bed);
   return bed;
+}
+
+function updateInstances(bed: Bed) {
+  if (!bed.mesh) return;
+  for (let n = 0; n < bed.heads.length; n++) {
+    const head = bed.heads[n];
+    head.updateMatrix();
+    bed.mesh.setMatrixAt(n, head.matrix);
+  }
+  bed.mesh.visible = bed.heads.some(h => h.visible);
+  bed.mesh.instanceMatrix.needsUpdate = true;
 }
 
 function removeBed(i: number) {
@@ -57,6 +94,9 @@ function removeBed(i: number) {
   if (!bed) return;
   bed.group.removeFromParent();
   disposeSprites(bed.group);
+  bed.mesh?.dispose();
+  if (bed.mesh) (bed.mesh.material as THREE.Material).dispose();
+  bed.volume?.dispose();
   beds.delete(i);
 }
 
@@ -64,17 +104,19 @@ function removeBed(i: number) {
 function setGrowth(bed: Bed, k: number) {
   const stemK = Math.min(1, k / 0.6), headK = Math.max(0, (k - 0.45) / 0.55);
   for (const o of bed.group.children) {
+    if (o === bed.mesh) continue;
     const h = o.userData.height as number;
-    if (o instanceof THREE.Sprite) {
-      o.position.y = SOIL_Y + h * stemK;
+    if (o.userData.flowerHead) {
+      o.position.y = SOIL_Y + (bed.volume?.hasStem ? 0 : h * stemK);
       const s = o.userData.scale as THREE.Vector3;
       const pop = headK < 1 ? headK * (1 + 0.25 * Math.sin(headK * Math.PI)) : 1;
-      o.scale.set(s.x * pop, s.y * pop, 1);
+      o.scale.set(s.x * pop, s.y * pop, bed.volume ? s.z * pop : 1);
       o.visible = headK > 0;
     } else {
       o.scale.y = Math.max(0.001, h * stemK);
     }
   }
+  updateInstances(bed);
 }
 
 async function drawFlower(g: Game, i: number): Promise<Art | null> {
@@ -200,7 +242,13 @@ export function townUpdate(_g: Game, dt: number): void {
   if (!beds.size) return;
   time += dt;
   for (const bed of beds.values()) {
-    for (let n = 0; n < bed.heads.length; n++) bed.heads[n].material.rotation = Math.sin(time * 1.5 + bed.phases[n]) * 0.09;
+    for (let n = 0; n < bed.heads.length; n++) {
+      const head = bed.heads[n];
+      const sway = Math.sin(time * 1.5 + bed.phases[n]) * 0.09;
+      if (head instanceof THREE.Sprite) head.material.rotation = sway;
+      else head.rotation.z = sway;
+    }
+    updateInstances(bed);
   }
 }
 
