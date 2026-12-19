@@ -101,8 +101,11 @@ function validVolume(r: ConversionResult): boolean {
       r.properties.dimensions.some(d => !(d > 0 && Number.isFinite(d))));
 }
 
-/** `rimY`: a structured hoop's rim centre above the root (fitted units), so callers can seat it on the ring. */
-interface Volume { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; w: number; h: number; d: number; rimY?: number; dispose(): void }
+/**
+ * Structured hoop rim (fitted units): `rimY` its centre above the root, `rimBackZ` the tube's
+ * rearmost z, `rimTube` its thickness, so callers can seat it on the ring and bracket it.
+ */
+interface Volume { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; w: number; h: number; d: number; rimY?: number; rimBackZ?: number; rimTube?: number; dispose(): void }
 const cache = new WeakMap<Art, Map<string, StructuredResult | null>>();
 const geometryCache = new WeakMap<ConversionResult, Map<string, THREE.BufferGeometry>>();
 const textureCache = new WeakMap<ConversionResult, THREE.DataTexture>();
@@ -155,14 +158,16 @@ export function volumeMesh(result: ConversionResult, fit: { w: number; h: number
   references.set(map,(references.get(map) ?? 0)+1);
   let disposed = false;
   const rimParts = new Set(result.diagnostics.messages.filter(m => m.code === "STRUCTURED_PART" && m.message === "rim").map(m => m.componentIndex));
-  let rimY: number | undefined;
+  let rimY: number | undefined, rimBackZ: number | undefined, rimTube: number | undefined;
   if (rimParts.size) {
-    let lo = Infinity, hi = -Infinity;
-    for (const p of result.parts) if (rimParts.has(p.componentIndex)) for (let i = 1; i < p.positions.length; i += 3) { lo = Math.min(lo, p.positions[i]); hi = Math.max(hi, p.positions[i]); }
+    let lo = Infinity, hi = -Infinity, back = Infinity;
+    for (const p of result.parts) if (rimParts.has(p.componentIndex)) for (let i = 0; i < p.positions.length; i += 3) {
+      lo = Math.min(lo, p.positions[i + 1]); hi = Math.max(hi, p.positions[i + 1]); back = Math.min(back, p.positions[i + 2]);
+    }
     const oy = bottomAligned.has(result) ? properties.bounds.min[1] : 0;
-    if (hi >= lo) rimY = ((lo + hi) / 2 - oy - (centered ? h / 2 : 0)) * s;
+    if (hi >= lo) { rimY = ((lo + hi) / 2 - oy - (centered ? h / 2 : 0)) * s; rimBackZ = back * s; rimTube = (hi - lo) * s; }
   }
-  return { mesh, w: w*s, h: h*s, d: d*s, rimY, dispose: () => {
+  return { mesh, w: w*s, h: h*s, d: d*s, rimY, rimBackZ, rimTube, dispose: () => {
     if (disposed) return;
     disposed = true;
     for (const resource of [geometry,map]) {

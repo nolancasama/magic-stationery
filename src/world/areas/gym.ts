@@ -8,6 +8,7 @@
  * Erased: empty displays with faint outlines.
  */
 import * as THREE from "three";
+import { HOOP_BOARD_BEHIND_ROOT } from "../../objects/gym.ts";
 import { WORD_KINDS } from "../../objects/registry.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materials.ts";
@@ -37,8 +38,15 @@ export const FESTIVAL_GUESTS = [
   { id: "oka", x: 0.57, z: 1.5 },
   { id: "green", x: 1.72, z: 1.5 }
 ] as const;
-/** The hoops' rings (balls drop through them). */
-export const RINGS = [v(-2.4, 2.6, -2.55), v(2.4, 2.6, -2.55)];
+/** The backboards' rear face (they hang off the wall on brackets) and their painted front face. */
+const BACKBOARD_BACK_Z = -2.645;
+const BACKBOARD_FRONT_Z = BACKBOARD_BACK_Z + 0.05;
+/**
+ * The hoops' rings (balls drop through them). 2026-12-19: the ring centre stands
+ * HOOP_BOARD_BEHIND_ROOT in front of the board, so whole rims (up to 0.25 m radius) and nets
+ * clear it and only the hoop's bracket meets it (it was 4.5 cm out, so rims cut the board).
+ */
+export const RINGS = [v(-2.4, 2.6, BACKBOARD_FRONT_Z + HOOP_BOARD_BEHIND_ROOT), v(2.4, 2.6, BACKBOARD_FRONT_Z + HOOP_BOARD_BEHIND_ROOT)];
 /** The badminton racket board, centred under the SPORTS FESTIVAL banner (x 0). */
 export const RACKET_BOARD = { x: 0, y: 1.45, w: 1.3, h: 0.95 };
 const RACKET_WALL_Z = -2.995;
@@ -159,7 +167,7 @@ export class GymArea implements RoomArea {
     const steel = "#78909c";
     const red = "#e53935";
     const wallZ = -2.99;
-    const backZ = -2.645;
+    const backZ = BACKBOARD_BACK_Z;
     /** A square bar from a to b in the y-z plane at x (its length along local y). */
     const strut = (x: number, ay: number, az: number, by: number, bz: number) => {
       const len = Math.hypot(by - ay, bz - az);
@@ -347,7 +355,7 @@ export class GymArea implements RoomArea {
     return {
       soccerBalls: make("soccerBalls", "soccerBall", balls, v(-2.9, 1.35, 2.3), { x: -2.9, z: 1.55 }, VIEWS.cart, [v(-3.45, 0.2, 1.95), v(-2.35, 1.05, 2.65)]),
       basketballs: make("basketballs", "basketball", basketballs, v(3.6, 1.75, -2.6), { x: 3.5, z: -1.8 }, VIEWS.rack, [v(2.95, 0.3, -2.95), v(4.4, 1.4, -2.3)]),
-      hoops: make("hoops", "hoop", hoops, v(-2.4, 1.85, -2.4), { x: -2.65, z: -1.35 }, VIEWS.hoops, [v(-3.05, 2.0, -2.95), v(-1.75, 3.4, -2.3)]),
+      hoops: make("hoops", "hoop", hoops, v(-2.4, 1.85, -2.4), { x: -2.65, z: -1.35 }, VIEWS.hoops, [v(-3.05, 2.0, -2.95), v(-1.75, 3.4, -1.95)]),
       rackets: make("rackets", "racket", rackets, v(RACKET_BOARD.x, 2.4, -2.7), { x: RACKET_BOARD.x, z: -1.75 }, VIEWS.wall, [v(-0.7, 0.95, -2.95), v(0.7, 2.2, -2.55)]),
       bats: make("bats", "bat", bats, v(BAT_BUCKET.x, 1.45, -2.5), { x: BAT_BUCKET.x, z: -1.7 }, VIEWS.bats, [v(BAT_BUCKET.x - 0.33, 0.05, -2.95), v(BAT_BUCKET.x + 0.33, 1.15, -2.3)])
     };

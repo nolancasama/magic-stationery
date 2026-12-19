@@ -430,6 +430,14 @@ describe("gym cutaways in the schoolyard", () => {
     expect(nav.collides(p.x, p.z, 0.3)).toBe(false);
   });
 
+  it("reports the raised schoolyard and goal mat so a soccer ball rests on them", () => {
+    const { ken, player } = L.CUTAWAY.soccer;
+    expect(L.groundTopAt(ken.x + 0.4, ken.z + 0.25)).toBe(L.GROUND_TOP.path);
+    expect(L.groundTopAt(player.x + 0.35, player.z - 0.1)).toBe(L.GROUND_TOP.path);
+    expect(L.groundTopAt(L.GOAL.x, L.GOAL.z)).toBe(L.GROUND_TOP.goalMat);
+    expect(L.groundTopAt(0, -40)).toBe(L.GROUND_TOP.grass);
+  });
+
   it("keeps the window onlooker away from the entrance and off the running track", () => {
     const { x, z } = L.WINDOW_ONLOOKER;
     const { at, d, door } = L.PLACES.school;

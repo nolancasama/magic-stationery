@@ -35,12 +35,43 @@ export function buildBasketball(tint: THREE.Color | null): Made {
   return m;
 }
 
-/** A ring with its net hanging below (origin at the bottom of the net). */
+/**
+ * Hoop placement (2026-12-19). A hoop's root sits under its rim centre; the backboard's front
+ * face is this far behind the root. The widest hoop drawing (fit 0.5 m, a circular rim) has a
+ * 0.25 m radius, so 0.30 m keeps every rim and net in front of the board, and the mounting
+ * bracket bridges the rest. The gym derives its ring positions from this.
+ */
+export const HOOP_BOARD_BEHIND_ROOT = 0.3;
+
+/**
+ * The steel mounting bracket from the backboard to the back of a rim: a plate on the board,
+ * an arm under the rim's back edge and a brace below it. Root coordinates (+Z front, board at
+ * -HOOP_BOARD_BEHIND_ROOT). `rimBackZ` is the rim tube's rearmost point, `rimBottomY` its
+ * underside and `tube` its thickness; the arm reaches half a tube under the rim so they meet.
+ */
+export function addHoopBracket(p: Parts, rimBackZ: number, rimBottomY: number, tube: number) {
+  const steel = "#78909c";
+  // 4 mm proud of the board, over the painted target square.
+  const boardZ = -HOOP_BOARD_BEHIND_ROOT + 0.004;
+  const tip = Math.min(rimBackZ + tube * 0.5, -0.02);
+  const armH = 0.026;
+  const armY = rimBottomY - armH / 2;
+  p.box(0.15, 0.08, 0.012, steel, { p: [0, armY - 0.012, boardZ + 0.006] });
+  const len = Math.max(0.01, tip - boardZ);
+  p.box(0.05, armH, len, steel, { p: [0, armY, boardZ + len / 2] });
+  // Brace: from the plate's foot up to the middle of the arm.
+  const ay = armY - 0.045, az = boardZ + 0.012, by = armY - armH / 2, bz = boardZ + len * 0.6;
+  const strut = Math.hypot(by - ay, bz - az);
+  p.box(0.03, strut, 0.018, steel, { p: [0, (ay + by) / 2, (az + bz) / 2], r: [Math.atan2(bz - az, by - ay), 0, 0] });
+}
+
+/** A ring with its net hanging below and its bracket to the backboard (origin at the bottom of the net). */
 export function buildHoop(tint: THREE.Color | null): Made {
   const m = made("hoop", 0.5, tint);
   const c = col(tint, "#e53935");
   const p = new Parts();
   p.torus(0.2, 0.018, c, { p: [0, 0.48, 0], r: [Math.PI / 2, 0, 0] }, Math.PI * 2, 6, 24);
+  addHoopBracket(p, -0.218, 0.48 - 0.018, 0.036);
   // The net: strands narrowing towards the bottom.
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;

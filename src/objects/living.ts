@@ -12,10 +12,12 @@ import { audio } from "../audio/audio.ts";
 import { renderArt, type Art } from "../draw/art.ts";
 import type { Effects } from "../world/effects.ts";
 import type { Engine } from "../world/engine.ts";
-import { blobShadow, timeUniform } from "../world/materials.ts";
+import { blobShadow, timeUniform, vividMat } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { made, type Made } from "./made.ts";
 import { artVolume, livingVolumeCategory } from "./drawnVolume.ts";
+import { addHoopBracket, HOOP_BOARD_BEHIND_ROOT } from "./gym.ts";
+import { Parts } from "../world/parts.ts";
 import { addBookPages, playBookOpen } from "./bookOpen.ts";
 import { buildDrawnScissorArms, snip } from "./scissors.ts";
 
@@ -50,6 +52,8 @@ const texCache = {
 /** Keep the hoop's ring and net openings clear; the child's own fills still apply. */
 /** Height of the gym's ring above a hoop display anchor (gym.ts: anchor = RINGS.y - 0.48). */
 export const HOOP_RIM_ABOVE_ROOT = 0.48;
+/** Smallest gap between the backboard's painted face and any part of a hoop other than its bracket. */
+const HOOP_BOARD_CLEARANCE = 0.045;
 
 export function autoFillForObject(label?: string): boolean {
   return label !== "hoop";
@@ -131,7 +135,20 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     // shirt / the display wall. Crayons also lean on their bottom ledge.
     if (["notebook", "schoolbag", "crayon"].includes(opts.label ?? "")) volume.mesh.position.z = volume.d / 2;
     // The gym's hoop anchors sit 0.48 below the ring (RINGS.y - 0.48): seat the 3D rim on the ring itself.
-    if (opts.label === "hoop" && volume.rimY !== undefined) volume.mesh.position.y = HOOP_RIM_ABOVE_ROOT - volume.rimY;
+    // The rim is centred on the root; the bracket spans the measured gap from the board to the
+    // back of the drawn rim, so only the bracket meets the board.
+    if (opts.label === "hoop" && volume.rimY !== undefined) {
+      volume.mesh.position.y = HOOP_RIM_ABOVE_ROOT - volume.rimY;
+      // Never behind the board, even for an unusual drawing whose net reaches past its rim.
+      const back = volume.mesh.geometry.boundingBox!.min.z;
+      volume.mesh.position.z = Math.max(0, HOOP_BOARD_CLEARANCE - HOOP_BOARD_BEHIND_ROOT - back);
+      const tube = volume.rimTube ?? 0.03;
+      const p = new Parts();
+      addHoopBracket(p, (volume.rimBackZ ?? back) + volume.mesh.position.z, HOOP_RIM_ABOVE_ROOT - tube / 2, tube);
+      const bracket = p.mesh(vividMat);
+      bracket.name = "hoop-bracket";
+      m.inner.add(bracket);
+    }
     volume.mesh.material.onBeforeCompile = shader => {
       shader.uniforms.uGlow = fx.glow;
       shader.fragmentShader = shader.fragmentShader
@@ -172,6 +189,8 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     const geo = new THREE.PlaneGeometry(w, h, 12, 8);
     geo.translate(0, h / 2, 0);
     const sprite = new THREE.Mesh(geo, mat);
+    // A flat hoop picture (no 3D rim could be built) hangs just in front of the board, as before.
+    if (opts.label === "hoop") sprite.position.z = HOOP_BOARD_CLEARANCE - HOOP_BOARD_BEHIND_ROOT;
     m.inner.add(sprite);
     m.parts.sprite = sprite;
   }
@@ -182,7 +201,7 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     const gw = w * (g.canvas.width / (g.canvas.width - Math.ceil(256 * 0.16)));
     const gh = gw / g.aspect;
     const glowGeo = new THREE.PlaneGeometry(gw, gh);
-    glowGeo.translate(0, h / 2, -0.004);
+    glowGeo.translate(0, h / 2, (opts.label === "hoop" && !volume ? HOOP_BOARD_CLEARANCE - HOOP_BOARD_BEHIND_ROOT : 0) - 0.004);
     const glow = new THREE.Mesh(glowGeo, new THREE.MeshBasicMaterial({ map: gt, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, toneMapped: false }));
     m.inner.add(glow);
     m.parts.glow = glow;

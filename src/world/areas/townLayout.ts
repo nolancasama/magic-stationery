@@ -248,6 +248,17 @@ export const TOWN_GROUND_PATCHES: readonly GroundPatch[] = (() => {
   return patches;
 })();
 
+/**
+ * The visible town ground's top at (x, z): the highest flat patch there (patches stack, the
+ * highest is the one drawn on top). Things resting on the ground stand on this, not on y 0
+ * (2026-12-19: the schoolyard is 4 cm and the goal mat 7.6 cm above the base grass).
+ */
+export function groundTopAt(x: number, z: number): number {
+  let top = 0;
+  for (const p of TOWN_GROUND_PATCHES) if (x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ && p.top > top) top = p.top;
+  return top;
+}
+
 /** Trees: x, z, size, kind. */
 export const TREES: [number, number, number, "round" | "sakura" | "pine"][] = [
   // Park.

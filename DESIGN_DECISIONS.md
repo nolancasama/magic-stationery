@@ -3416,3 +3416,24 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   The CPU benchmark reports medians of five 128px reconstructions after warm-up; measured desktop medians
   were approximately chair 9 ms, desk 7 ms, racket 20 ms and hoop 24 ms (not Chromebook measurements).
   No state machine is introduced; part roles and final bounds are exposed read-only in the returned result.
+
+## 2026-12-19 — Plan review: hoop clear of the backboard, soccer ball on the schoolyard
+User plan (two visual faults, root causes not offsets). Claude implemented it directly (user: "do yourself").
+- **Hoop root cause:** the ring anchors (`RINGS`) sat 4.5 cm in front of the backboard's painted face
+  (z -2.595), which suited the old flat hoop picture. A reconstructed 3D rim is round and centred on the
+  anchor, so its back half (radius up to 0.25 m at the 0.5 m fit) and the back of the net passed through the
+  board. The models-mode hoop (r 0.2) did the same.
+- **Decision:** `RINGS.z` is now derived: board front + `HOOP_BOARD_BEHIND_ROOT` (0.30 m), enough for the
+  widest possible drawn rim plus clearance. The rim centre stays on `RINGS`, so the basketball shot's target is
+  the real ring. Each hoop owns a steel mounting bracket (`addHoopBracket`: plate on the board, arm under the
+  rim's back edge, brace) whose length comes from the actual rim geometry (`rimBackZ`, `rimTube` measured from
+  the `rim` part, like `rimY`). If an unusual drawing's net reached past its rim, the mesh moves forward so
+  nothing but the bracket is within 4.5 cm of the board. A flat fallback picture keeps its old place just in
+  front of the board. Rejected: a fixed bracket on the board with the rim moved per drawing (the shot target
+  would have to follow each drawing), and scaling drawings down (changes the child's proportions).
+- **Soccer root cause:** the ball and the drawn sphere were correct (bottom at y 0, `rad` = real radius); the
+  soccer cutaway placed and bounced the ball on y 0, but the schoolyard surface is 0.04 and the goal mat 0.076
+  (`GROUND_TOP`), so it sank 4–7.6 cm. **Decision:** `groundTopAt(x, z)` reads the rendered ground patches;
+  the pass, the shot start and `bounceOut` use it (the gym floor keeps y 0). Rejected: lifting the ball by a
+  constant.
+- Not changed (noticed): the baseball cutaway's home plate is placed at y 0.02, under the 0.04 schoolyard.

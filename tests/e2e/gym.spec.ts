@@ -1,7 +1,7 @@
 /** Play Level 5 from an unlocked save, using the gym drawing fixtures and a fake browser recogniser. */
 import { expect, test, type Page } from "@playwright/test";
 import type { Game, NpcId } from "../../src/game/game.ts";
-import type { P2 } from "../../src/world/areas/townLayout.ts";
+import { groundTopAt, type P2 } from "../../src/world/areas/townLayout.ts";
 import {
   defaults, GLYPH_KEYS, MARKET_SLOT_KEYS, MARKET_STEPS, SCHOOL_STEPS, SLOT_KEYS,
   STORE_STEPS, ZOO_SLOT_KEYS, ZOO_STEPS
@@ -163,6 +163,31 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       if (g.cutaway) {
         seen.broken ||= g.town.windowBroken;
         seen.onlooker ||= g.town.windowOnlookerVisible;
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  // 2026-12-19: the drawn soccer ball's lowest vertex, every frame of the schoolyard cutaway
+  // (pass, shot, bounce and rest), to compare with the ground there afterwards.
+  await page.evaluate(() => {
+    const w = window as unknown as TestWindow & { ballSamples?: { x: number; z: number; low: number }[] };
+    const samples: { x: number; z: number; low: number }[] = (w.ballSamples = []);
+    const sample = () => {
+      const g = w.__ms.game;
+      if (g.cutaway) {
+        for (const holder of g.town.scene.children) {
+          let sphere: import("three").Mesh | null = null;
+          holder.traverse((o) => { if (o.userData.drawnVolume === "sphere") sphere = o as import("three").Mesh; });
+          if (!sphere || !holder.visible) continue;
+          const mesh = sphere as import("three").Mesh;
+          mesh.updateWorldMatrix(true, false);
+          const pos = mesh.geometry.getAttribute("position");
+          const p = g.engine.camera.position.clone();
+          let low = Infinity;
+          for (let i = 0; i < pos.count; i++) low = Math.min(low, p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).y);
+          samples.push({ x: holder.position.x, z: holder.position.z, low });
+        }
       }
       requestAnimationFrame(sample);
     };
@@ -370,6 +395,12 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   const windowView = { pos: { x: 11.3, y: 1.9, z: -6.2 }, look: { x: 8.9, y: 1.05, z: -8.5 } };
   expect(await page.evaluate(() => (window as unknown as { cutawaySeen: unknown }).cutawaySeen),
     "the window breaks in the baseball cutaway; the onlooker stays out of it").toEqual({ broken: true, onlooker: false });
+  // The soccer ball never sinks into the schoolyard or the goal mat, and it does come down onto them.
+  const balls = await page.evaluate(() => (window as unknown as { ballSamples: { x: number; z: number; low: number }[] }).ballSamples);
+  expect(balls.length, "HARNESS_PRECONDITION_FAILED - the drawn 3D soccer ball must be sampled in the cutaway").toBeGreaterThan(20);
+  const gaps = balls.map(({ x, z, low }) => low - groundTopAt(x, z));
+  expect(Math.min(...gaps), "soccer ball sinks into the ground").toBeGreaterThan(-0.004);
+  expect(gaps.filter((gap) => gap < 0.004).length, "soccer ball rests on the ground").toBeGreaterThan(5);
   expect(await windowState()).toEqual({ broken: true, onlooker: true });
   await townShot(page, "window-town", windowView.pos, windowView.look);
   await page.reload();

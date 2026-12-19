@@ -33,7 +33,7 @@ import type { WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
 import { FESTIVAL_AISLE, FESTIVAL_COACH, FESTIVAL_GUESTS, FESTIVAL_STUDENTS, KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
-import { CUTAWAY, GOAL as TOWN_GOAL } from "../../world/areas/townLayout.ts";
+import { CUTAWAY, GOAL as TOWN_GOAL, groundTopAt } from "../../world/areas/townLayout.ts";
 import type { Character } from "../../world/characters.ts";
 import { Parts } from "../../world/parts.ts";
 import { vividMat } from "../../world/materials.ts";
@@ -260,16 +260,20 @@ async function flight(ball: THREE.Object3D, from: THREE.Vector3, to: THREE.Vecto
   ball.position.copy(to);
 }
 
-/** Bounce and roll on the floor from where it is, losing height each bounce, rolling as it moves. */
-async function bounceOut(ball: THREE.Object3D, rad: number, vel: THREE.Vector3, seconds = 1.6) {
+/**
+ * Bounce and roll on the floor from where it is, losing height each bounce, rolling as it moves.
+ * `floor(x, z)` is the ground's top there (the gym floor is y 0; the schoolyard is higher).
+ */
+async function bounceOut(ball: THREE.Object3D, rad: number, vel: THREE.Vector3, seconds = 1.6, floor: (x: number, z: number) => number = () => 0) {
   const vy = { v: vel.y };
   await animate(seconds, (_k, dt) => {
     vy.v -= 9.8 * dt;
     ball.position.x += vel.x * dt;
     ball.position.z += vel.z * dt;
     ball.position.y += vy.v * dt;
-    if (ball.position.y < rad) {
-      ball.position.y = rad;
+    const rest = floor(ball.position.x, ball.position.z) + rad;
+    if (ball.position.y < rest) {
+      ball.position.y = rest;
       if (vy.v < -0.6) audio.bounce(1.2 + Math.random() * 0.2);
       vy.v = -vy.v * 0.6;
       vel.x *= 0.85;
@@ -333,13 +337,15 @@ async function kick(g: Game, ken: Character) {
     { c: g.player, at: S.player, face: goal }
   ], view, async () => {
     g.town.scene.add(ball);
-    const atKen = v(S.ken.x + 0.4, rad, S.ken.z + 0.25);
+    // Rest on the schoolyard's surface, not y 0 (it sank 4 cm into the yard, 7.6 cm into the mat).
+    const onGround = (x: number, z: number) => v(x, groundTopAt(x, z) + rad, z);
+    const atKen = onGround(S.ken.x + 0.4, S.ken.z + 0.25);
     ball.position.copy(atKen);
     await wait(0.6);
     // The pass.
     ken.emote("jump", 0.5);
     audio.bounce(0.8);
-    const atPlayer = v(S.player.x + 0.35, rad, S.player.z - 0.1);
+    const atPlayer = onGround(S.player.x + 0.35, S.player.z - 0.1);
     await flight(ball, atKen, atPlayer, 0.12, 0.7, 10);
     g.player.faceTo(goal.x, goal.z);
     await wait(0.35);
@@ -352,7 +358,7 @@ async function kick(g: Game, ken: Character) {
     g.effects.burst(net, 30, { colors: ["#ffffff", "#fdd835", "#66bb6a"], speed: 1.2, size: 0.05 });
     audio.fanfare();
     for (const c of [ken, g.player]) c.emote("cheer", 1.8);
-    await bounceOut(ball, rad, v(-0.5, 1.0, 0), 1.0);
+    await bounceOut(ball, rad, v(-0.5, 1.0, 0), 1.0, groundTopAt);
     await g.say("ken", "**Goal!** Yay!", "ゴール！ やったー！");
     g.log("soccer:goal");
   });

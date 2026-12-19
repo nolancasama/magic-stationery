@@ -2272,7 +2272,9 @@ export class Game {
   private placeItem(slot: Slot, i: number, m: Made) {
     const a = slot.anchors[i];
     if ((m as Living).art) {
-      m.root.position.copy(a.p).add(new THREE.Vector3(0, 0, i * 0.012));
+      // Copies step forward so overlapping pictures never z-fight; each hoop has its own
+      // backboard and must stay exactly where its bracket meets the board.
+      m.root.position.copy(a.p).add(new THREE.Vector3(0, 0, slot.word === "hoop" ? 0 : i * 0.012));
       m.root.rotation.set(DISPLAY[slot.word].tilt, 0, a.r.z);
       m.root.scale.setScalar(1);
     } else {

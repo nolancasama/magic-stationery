@@ -1,5 +1,19 @@
 # Current State
 
+## Hoop clear of the backboard, soccer ball on the schoolyard — 2026-12-19 (dv2 → main)
+User plan (DESIGN_DECISIONS "Plan review: hoop clear of the backboard, soccer ball on the schoolyard").
+- Hoop: `RINGS.z` = board front + `HOOP_BOARD_BEHIND_ROOT` (0.30); each hoop (drawn 3D, models mode) has a steel
+  bracket sized from its measured rim (`addHoopBracket`, `rimBackZ`/`rimTube`); hoop display copies no longer
+  step forward 1.2 cm (`placeItem`). Flat fallback picture keeps its old spot.
+- Soccer: `groundTopAt(x, z)` (townLayout) — the cutaway's pass, shot and bounce rest on the schoolyard (0.04)
+  and goal mat (0.076) instead of y 0.
+- Verified (GTX 1080): unit 1,644; `hoop.test.ts`; gym.spec now samples the ball's lowest vertex every cutaway
+  frame (fails on the old code: −7.6 cm; passes now). `scripts/contact-shots.mjs` measures both hoops (rim 5 cm
+  clear, bracket on the board) and four ball drawings; before/after frames in `.ai/contact/{before,final}`.
+  Tier 1 (1 worker, 55.5 min): 109/110; the bike "Hana's town ride" intermittent passed alone. Pushed live
+  (main fast-forwarded to dv2; the 2D-to-3D drawings below were already live).
+- Noticed, not changed: the baseball home plate sits at y 0.02, under the 0.04 schoolyard.
+
 ## 2D-to-3D drawings: school, sport, furniture, plants — 2026-12-19 (branch dv2)
 User plan (DESIGN_DECISIONS "Plan review: 2D-to-3D for school, sport, furniture and plant drawings" + three
 implementation subsections). Drawing mode only; every object starts from the child's saved art, flat art is the fallback.
