@@ -3369,3 +3369,40 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   growth observations. Unit coverage checks closed geometry and triangle caps, crown/trunk depth, bare
   branch thickness, blank fallback, original-art seasonal cache identity and shared resource lifetime.
   Visual and draw-call acceptance remains with the controller.
+### Structural reconstruction implementation
+- `structuredVolume.ts` keeps the frozen four-category interface and uses the pinned engine's `convert`,
+  mask/component/distance helpers, mesh validation and physical-property measurements. Host code isolates
+  semantic rasters, places the converted parts and packs their textures; no vendor code changes.
+- Furniture uses broad horizontal silhouette bands (at least 55% of drawing width). A desk's first band is
+  its tabletop; a chair needs a separate upper backrest (panel or side-view post) and lower seat. The seat/top is extruded through
+  95% / 70% of its drawn width respectively. Two separated thin lower strokes must be visible for at
+  least 45% of the lower frame; their shapes become narrow rods, copied to front/back depth for four legs.
+  Thin broad lower bands become front/back rails. The backrest retains its drawn panel/support silhouette
+  but only 7% of seat-width depth, attached at the seat's rear edge. Unclear structures keep the flat art.
+- Rackets require an enclosed head and a narrow lower handle. Enclosed raw-background regions identify
+  the head envelope, including heads divided by strings. An inward distance band becomes a closed rounded
+  frame following the child's outline; the handle uses the engine's tube sweep. Strings are deliberately
+  omitted: the head opening is real geometry, with no opaque face or auto-fill across its centre.
+- Hoops require an enclosed, wide shallow rim near the top and a hanging net with openings. The drawn rim
+  width determines a circular rounded ring, rotated into XZ; its colour is sampled from the drawn rim.
+  The child's raw net strokes are thin closed extrusions with their actual holes, wrapped into two tapered
+  half-cones and stretched vertically to meet the rim. One contour-smoothing pass avoids collinear cap/side
+  T-junctions in dense net cells. Both hoop centre and net cells stay geometrically open, so no alpha-test
+  material is needed. Rectangular input rasters use an independent square rim raster to retain circularity.
+- Front slab faces retain the child's cropped artwork. Hidden faces and inferred rear rods use opaque
+  sampled-colour atlas swatches, rather than projecting the front picture through the object's depth.
+  Every returned part is revalidated after placement/wrapping, the actual triangle total must fit the caller's
+  cap, and the complete assembly is centred in X/Z with its bottom at Y=0. Each part has measured volume;
+  whole-assembly mass/volume remain unavailable because structural joints overlap (as in engine multipart).
+- **Hoop anchor integration:** `gym.ts` places roots at `RINGS.y - 0.48` (2.12 m for the 2.6 m rings).
+  Reconstruction retains the drawn net-to-rim height in pixel metres; uniform fitting means its exact
+  displayed height depends on the drawing. Find the `STRUCTURED_PART` diagnostic with message `rim`, then
+  use that part's final bounds centre `rimY` and the adapter scale
+  `s = min(fit.w / dimensions[0], fit.h / dimensions[1])`. The existing anchor needs a local mesh offset
+  `0.48 - s * rimY` in Y to align the horizontal rim precisely to `RINGS`; keep the living-object root
+  convention and the gym anchors unchanged. This offset belongs in the adapter/integration worker's scope.
+- Synthetic unit tests cover four separated legs, depth, filled panels and rails, head/hoop centre rays,
+  net taper, rectangular input, front/hidden texture handling, invalid drawings, manifold closure and budgets.
+  The CPU benchmark reports medians of five 128px reconstructions after warm-up; measured desktop medians
+  were approximately chair 9 ms, desk 7 ms, racket 20 ms and hoop 24 ms (not Chromebook measurements).
+  No state machine is introduced; part roles and final bounds are exposed read-only in the returned result.
