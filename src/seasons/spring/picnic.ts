@@ -1,3 +1,4 @@
+import { artVolume, foodVolumeCategory } from "../../objects/drawnVolume.ts";
 import * as THREE from "three";
 import { itemPicture } from "../minigame/pictures.ts";
 import type { SceneAssets } from "../scenery.ts";
@@ -246,7 +247,12 @@ export class Picnic {
       art.scale.set(0.34 * Math.min(1.4, aspect), 0.34 / Math.max(1, aspect) , 1);
       art.position.y = 0.012;
       art.rotation.x = -0.32;
-      dish.add(art);
+      const volume = item.art && artVolume(item.art, foodVolumeCategory(item.label), { w: 0.32, h: 0.32 });
+      if (volume) {
+        volume.mesh.position.y = 0.012;
+        dish.add(volume.mesh);
+        this.owned.push(volume);
+      } else dish.add(art);
       this.dishes.add(dish);
     });
     this.layout();

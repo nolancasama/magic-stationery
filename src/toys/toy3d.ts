@@ -8,11 +8,12 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { canvasVolume } from "../objects/drawnVolume.ts";
 import { canvasTexture } from "../draw/artTexture.ts";
 import { polygonArea, simplify, trace } from "../draw/silhouette.ts";
 import type { Design } from "../game/save.ts";
 import type { Point } from "../recognition/strokes.ts";
-import { carSprite, tone, TOY_COLOURS } from "./toyArt.ts";
+import { carSprite, kendamaSprite, topSprite, tone, TOY_COLOURS } from "./toyArt.ts";
 
 /** Grid cells across the picture's longer side when tracing its outline. */
 const GRID = 96;
@@ -166,6 +167,70 @@ function layered(picture: HTMLCanvasElement, depth: number, owner: Owner): THREE
   return group;
 }
 
+/** Preserve the original image's coordinate frame, so drawn body and fixed
+ * wheel/cup/handle anchors continue to line up after reconstruction. */
+function positionedVolume(picture: HTMLCanvasElement, category: string) {
+  const outlines = alphaOutlines(pixels(picture));
+  if (!outlines.length) return null;
+  const points = outlines.flat();
+  const left = Math.min(...points.map(p => p[0])), right = Math.max(...points.map(p => p[0]));
+  const top = Math.min(...points.map(p => p[1])), bottom = Math.max(...points.map(p => p[1]));
+  const volume = canvasVolume(picture, category, { w: right-left, h: bottom-top }, true);
+  if (!volume) return null;
+  volume.mesh.position.set((left+right-picture.width)/2, (picture.height-top-bottom)/2, 0);
+  return volume;
+}
+
+export function shelfVolume(kind: "top" | "kendama" | "plush", d: Design, picture: HTMLCanvasElement): ToyModel {
+  const owner = new Owner(), root = new THREE.Group();
+  root.name = `toy-${kind}-3d`;
+  const size = picture.width;
+  if (kind === "plush") {
+    const volume = positionedVolume(picture, "plush");
+    if (volume) { owner.own(volume); root.add(volume.mesh); return { root, layered: false, dispose: () => owner.dispose() }; }
+  } else if (kind === "top") {
+    // The art is the top face, NOT its side profile. Preserve the physical cone, handle and tip.
+    const top = topSprite(d), diameter = size * 0.62, height = diameter * 0.62;
+    const disc = canvasVolume(top.disc, "toy-car", { w: diameter, h: diameter }, true);
+    if (disc) {
+      owner.own(disc);
+      const tipY = picture.height / 2 - size * 0.92, rimY = tipY + height;
+      disc.mesh.geometry.scale(1,1, diameter * 0.055 / disc.d);
+      disc.mesh.rotation.x = -Math.PI / 2;
+      disc.mesh.position.y = rimY;
+      const body = new THREE.Mesh(owner.own(new THREE.ConeGeometry(diameter/2, height, 24)), owner.own(new THREE.MeshLambertMaterial({color: tone(top.colour, 0.78)})));
+      body.rotation.z = Math.PI; body.position.y = tipY + height/2;
+      const handle = new THREE.Mesh(owner.own(new THREE.CylinderGeometry(diameter*0.05,diameter*0.05,diameter*0.22,12)), owner.own(new THREE.MeshLambertMaterial({color: "#b08048"})));
+      handle.position.y = rimY + diameter*0.11;
+      root.add(body, disc.mesh, handle);
+      return { root, layered: false, dispose: () => owner.dispose() };
+    }
+  } else {
+    // The ball and decorated handle are independent, as in the 2D kendama.
+    const k = kendamaSprite(d), s = size*0.92/k.ken.height, ballSize = k.ball.width*s;
+    const ken = positionedVolume(k.ken, "toy-car");
+    const ball = canvasVolume(k.ball, "baseball", { w: ballSize, h: ballSize }, true);
+    if (ken && ball) {
+      owner.own(ken); owner.own(ball);
+      ken.mesh.position.multiplyScalar(s);
+      ken.mesh.scale.set(s,s,s * (k.ken.width * 0.17 / ken.d));
+      ken.mesh.position.y += picture.height/2-size*0.04-k.ken.height*s/2;
+      ball.mesh.position.set(size*0.3,picture.height/2-size*0.72,0);
+      const a = new THREE.Vector3((k.points.tie.x-k.ken.width/2)*s, picture.height/2-size*0.04-k.points.tie.y*s, 0);
+      const b = ball.mesh.position.clone().add(new THREE.Vector3(0,ball.h/2,0));
+      const curve = new THREE.QuadraticBezierCurve3(a,new THREE.Vector3(size*0.2,picture.height/2-size*0.62,0),b);
+      const string = new THREE.Line(owner.own(new THREE.BufferGeometry().setFromPoints(curve.getPoints(16))),owner.own(new THREE.LineBasicMaterial({color: "#493424"})));
+      root.add(ken.mesh,ball.mesh,string);
+      return { root, layered: false, dispose: () => owner.dispose() };
+    }
+    ken?.dispose(); ball?.dispose();
+  }
+  // The original picture remains visible if these drawings aren't reconstructable.
+  const mesh = new THREE.Mesh(owner.own(new THREE.PlaneGeometry(picture.width,picture.height)), owner.own(new THREE.MeshLambertMaterial({map: owner.own(canvasTexture(picture)), transparent: true, alphaTest: 0.3, side: THREE.DoubleSide})));
+  root.add(mesh);
+  return { root, layered: true, dispose: () => owner.dispose() };
+}
+
 /** The toy car on its shelf: the child's body (as carSprite draws it) extruded, four real wheels. */
 export function carModel(d: Design, picture: HTMLCanvasElement): ToyModel {
   const owner = new Owner();
@@ -179,8 +244,9 @@ export function carModel(d: Design, picture: HTMLCanvasElement): ToyModel {
   const top = picture.height - 2 - body.height * s;
   const outlines = alphaOutlines(pixels(body));
   const depth = carDepth(outlineHeight(outlines));
-  const geometry = depth > 0 ? bodyGeometry({ width: body.width, height: body.height, outlines, depth }) : null;
-  if (!geometry) {
+  const volume = depth > 0 ? positionedVolume(body, "toy-car") : null;
+  const geometry = depth > 0 && !volume ? bodyGeometry({ width: body.width, height: body.height, outlines, depth }) : null;
+  if (!geometry && !volume) {
     root.add(layered(picture, picture.height * 0.18, owner));
     return { root, layered: true, dispose: () => owner.dispose() };
   }
@@ -189,9 +255,16 @@ export function carModel(d: Design, picture: HTMLCanvasElement): ToyModel {
   // The body canvas's centre in the picture's centred, +y-up frame.
   inner.position.set(body.width * s / 2 - picture.width / 2, picture.height / 2 - (top + body.height * s / 2), 0);
   root.add(inner);
-  const face = owner.own(new THREE.MeshLambertMaterial({ map: owner.own(solidFace(body, tone(colour, 0.8))) }));
-  const edge = owner.own(new THREE.MeshLambertMaterial({ color: tone(colour, 0.8) }));
-  const mesh = new THREE.Mesh(owner.own(geometry), [face, edge]);
+  let mesh: THREE.Mesh;
+  if (volume) {
+    owner.own(volume);
+    volume.mesh.scale.z = depth / volume.d;
+    mesh = volume.mesh;
+  } else {
+    const face = owner.own(new THREE.MeshLambertMaterial({ map: owner.own(solidFace(body, tone(colour, 0.8))) }));
+    const edge = owner.own(new THREE.MeshLambertMaterial({ color: tone(colour, 0.8) }));
+    mesh = new THREE.Mesh(owner.own(geometry!), [face, edge]);
+  }
   mesh.name = "toy-car-body";
   inner.add(mesh);
   const r = car.wheelR;

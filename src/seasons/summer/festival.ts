@@ -1,3 +1,4 @@
+import { artVolume, foodVolumeCategory } from "../../objects/drawnVolume.ts";
 /**
  * Matsuri scenery (2026-12-13; moved to the east grounds' lane 2026-12-16): three yatai stalls with the child's food,
  * the goldfish stall with its tank, the fireworks launch station, the lantern gate, lantern strings along the lane,
@@ -259,8 +260,11 @@ export class Stalls {
   private readonly tarps: THREE.Object3D[] = [];
   private readonly foods: THREE.Object3D[] = [];
   private readonly fish: TankFish[] = [];
+  private readonly flatFishGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private fishMat: THREE.MeshBasicMaterial | null = null;
   private fishArt: Art | null = null;
+  private fishVolume: ReturnType<typeof artVolume> = null;
+  private fishReady = false;
   private readonly button: THREE.Mesh;
   private readonly lever: THREE.Group;
   private press = 0;
@@ -293,9 +297,19 @@ export class Stalls {
       const signMesh = new THREE.Mesh(sign, signMat), foodMesh = new THREE.Mesh(food, signMat);
       this.owned.push(sign, food);
       signMesh.name = "stall-sign"; foodMesh.name = "stall-food";
-      stall.add(frame, signMesh, foodMesh, cover);
+      stall.add(frame, signMesh, cover);
       this.tarps.push(cover);
-      this.foods.push(foodMesh);
+      const volume = item.art && artVolume(item.art, foodVolumeCategory(item.label), { w: 0.31, h: 0.35 });
+      if (volume) {
+        const stock = new THREE.InstancedMesh(volume.mesh.geometry, volume.mesh.material, 4);
+        const dummy = new THREE.Object3D();
+        for (let k = 0; k < 4; k++) {
+          dummy.position.set((k - 1.5) * 0.4, 0.975, STALL_SIZE.d / 2 - 0.25);
+          dummy.updateMatrix(); stock.setMatrixAt(k, dummy.matrix);
+        }
+        stock.name = "stall-food";
+        stall.add(stock); this.foods.push(stock); this.owned.push(volume, stock);
+      } else { stall.add(foodMesh); this.foods.push(foodMesh); }
       this.group.add(stall);
     });
 
@@ -320,7 +334,7 @@ export class Stalls {
     this.owned.push(gfCover.geometry);
     gf.add(gfFrame, gfSign, water, gfCover);
     this.tarps.push(gfCover);
-    const fishGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const fishGeo = this.flatFishGeo;
     this.owned.push(fishGeo);
     for (let k = 0; k < 6; k++) {
       const mesh = new THREE.Mesh(fishGeo, waterMat);
@@ -384,10 +398,14 @@ export class Stalls {
 
   /** The child's goldfish in the tank (or a plain one). */
   setGoldfish(art: Art | null) {
-    if (this.fishMat && art === this.fishArt) return;
+    if (this.fishReady && art === this.fishArt) return;
+    this.fishReady = true;
     this.fishArt = art;
     const old = this.fishMat;
     const source = art ?? fallbackGoldfish();
+    this.fishVolume?.dispose();
+    this.fishVolume = art ? artVolume(art, "fish", { w: 1, h: 1 }, true) : null;
+    this.fishVolume?.mesh.geometry.rotateX(-Math.PI / 2);
     const canvas = renderArt(source, 128).canvas;
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -395,8 +413,16 @@ export class Stalls {
     this.owned.push(texture, this.fishMat);
     const aspect = canvas.width / canvas.height;
     for (const f of this.fish) {
-      f.mesh.material = this.fishMat;
-      f.mesh.scale.set(f.size * Math.min(1.6, aspect), 1, f.size / Math.max(1, 1 / aspect) );
+      if (this.fishVolume) {
+        // Drawing plane faces up, as before, but the inflated body has thickness.
+        f.mesh.geometry = this.fishVolume.mesh.geometry;
+        f.mesh.material = this.fishVolume.mesh.material;
+        f.mesh.scale.setScalar(f.size);
+      } else {
+        f.mesh.geometry = this.flatFishGeo;
+        f.mesh.material = this.fishMat;
+        f.mesh.scale.set(f.size * Math.min(1.6, aspect), 1, f.size / Math.max(1, 1 / aspect));
+      }
     }
     old?.dispose();
   }
@@ -426,7 +452,7 @@ export class Stalls {
     for (const f of this.foods) f.visible = open;
   }
 
-  dispose() { for (const o of this.owned) o.dispose(); this.group.removeFromParent(); }
+  dispose() { this.fishVolume?.dispose(); for (const o of this.owned) o.dispose(); this.group.removeFromParent(); }
 }
 
 function setV(g: THREE.BufferGeometry, v0: number, v1: number) {

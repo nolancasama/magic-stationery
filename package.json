@@ -18,6 +18,8 @@
     "test:kit": "node --test tests/support/kit.selftest.mjs"
   },
   "dependencies": {
+    "@types/earcut": "^3.0.0",
+    "earcut": "^3.2.5",
     "three": "^0.186.1"
   },
   "devDependencies": {

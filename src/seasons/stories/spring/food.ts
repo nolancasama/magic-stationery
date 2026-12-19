@@ -1,3 +1,4 @@
+import { artVolume, foodVolumeCategory } from "../../../objects/drawnVolume.ts";
 import { Sprite, SpriteMaterial, Vector3, type Camera, type Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import { artTexture } from "../../../draw/artTexture.ts";
@@ -30,13 +31,14 @@ function grip(person: Character, out: Vector3) {
  * (the same reach as the picnic bites) and eaten in three bites, then disappears at the mouth. The picture is a
  * world sprite kept a little towards the camera from its anchor, so no hand, arm or face clips it.
  */
-export async function handOverAndEat(giver: Character, resident: Character, art: Art, scene: Object3D, camera: Camera) {
+export async function handOverAndEat(giver: Character, resident: Character, art: Art, scene: Object3D, camera: Camera, label = "food") {
   const map = artTexture(art, art.w / art.h);
   const material = new SpriteMaterial({ map, alphaTest: 0.1 });
-  const food = new Sprite(material);
+  const volume = artVolume(art, foodVolumeCategory(label), { w: FOOD_SIZE, h: FOOD_SIZE }, true);
+  const food = volume?.mesh ?? new Sprite(material);
   const size = Math.max(art.w, art.h);
   food.name = FOOD_KEY;
-  const full = new Vector3(FOOD_SIZE * art.w / size, FOOD_SIZE * art.h / size, 1);
+  const full = volume ? new Vector3(1, 1, 1) : new Vector3(FOOD_SIZE * art.w / size, FOOD_SIZE * art.h / size, 1);
   food.scale.copy(full);
   food.renderOrder = 2;
   const from = new Vector3(), to = new Vector3(), anchor = new Vector3(), eye = new Vector3();
@@ -98,6 +100,7 @@ export async function handOverAndEat(giver: Character, resident: Character, art:
     food.removeFromParent();
     material.dispose();
     map.dispose();
+    volume?.dispose();
   }
 }
 
@@ -120,7 +123,7 @@ export async function hungryFood(ctx: StoryContext, residentId: string): Promise
     ctx.g.markDrawingSaved();
   }
 
-  await handOverAndEat(ctx.g.player, ctx.resident(residentId), art, ctx.town.scene, ctx.g.engine.camera);
+  await handOverAndEat(ctx.g.player, ctx.resident(residentId), art, ctx.town.scene, ctx.g.engine.camera, String(ctx.progress.data?.foodLabel ?? "food"));
   await ctx.say(speaker, "Delicious!", "おいしい！");
   await ctx.say(speaker, "Thank you!", "ありがとう！");
   // 2026-12-15 second pass: no "Let's have a picnic!" here. Emi proposes the picnic once, by the sakura; the

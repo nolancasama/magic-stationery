@@ -9,7 +9,7 @@ import { canvasTexture } from "../draw/artTexture.ts";
 import { renderSign } from "../graphics/signArt.ts";
 import { buildProduct, printCanvas, type Product } from "../objects/products.ts";
 import { toyPicture } from "../toys/toyArt.ts";
-import { carModel } from "../toys/toy3d.ts";
+import { carModel, shelfVolume } from "../toys/toy3d.ts";
 import type { ClassroomArea } from "../world/areas/classroom.ts";
 import type { GraphicsArea } from "../world/areas/graphics.ts";
 import type { TownArea } from "../world/areas/town.ts";
@@ -50,8 +50,8 @@ export function syncToyDisplays(area: ToyStoreArea, save: SaveData) {
   for (const kind of TOY_KINDS) {
     const list = displayOrder(save.toys.designs[kind], save.toys.shown[kind]);
     const pictures = list.map((d) => toyPicture(kind, d));
-    // Only the car stands as a 2.5D solid; stuffed animals are flat pictures again (2026-12-06).
-    const models = kind === "car" ? list.map((d, i) => carModel(d, pictures[i])) : [];
+    // Preserve separate functional pieces on the shelf; the 2D toy activities remain unchanged.
+    const models = kind === "kite" ? [] : list.map((d, i) => kind === "car" ? carModel(d, pictures[i]) : shelfVolume(kind, d, pictures[i]));
     area.setToys(kind, pictures, models);
   }
 }

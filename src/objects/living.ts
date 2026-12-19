@@ -15,6 +15,7 @@ import type { Engine } from "../world/engine.ts";
 import { blobShadow, timeUniform } from "../world/materials.ts";
 import { animate, arc, ease, wait } from "../world/tween.ts";
 import { made, type Made } from "./made.ts";
+import { artVolume, livingVolumeCategory } from "./drawnVolume.ts";
 import { addBookPages, playBookOpen } from "./bookOpen.ts";
 import { buildDrawnScissorArms, snip } from "./scissors.ts";
 
@@ -77,7 +78,10 @@ export function fitSize(art: Art, fit: Fit): { w: number; h: number } {
 
 /** The artwork as a living object. Root sits at the drawing's bottom centre. */
 export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?: boolean; label?: string; hinge?: boolean } = {}): Living {
-  const { w, h } = fitSize(art, fit);
+  const category = !opts.hinge && livingVolumeCategory(opts.label);
+  const texture = textureOf(art, autoFillForObject(opts.label));
+  const volume = category ? artVolume(art, category, fit, false, texture.image as HTMLCanvasElement) : null;
+  const { w, h } = volume ?? fitSize(art, fit);
   const scissors = opts.label === "scissors" && opts.hinge;
   const fx: LivingFx = {
     uWave: { value: 0 },
@@ -87,7 +91,7 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     uSize: { value: new THREE.Vector2(w, h) },
     glow: { value: 0 }
   };
-  const mat = new THREE.MeshBasicMaterial({ map: textureOf(art, autoFillForObject(opts.label)), transparent: true, alphaTest: 0.06, side: THREE.DoubleSide, toneMapped: false });
+  const mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.06, side: THREE.DoubleSide, toneMapped: false });
   if (scissors) mat.forceSinglePass = true;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGlow = fx.glow;
@@ -117,7 +121,18 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
   };
   mat.customProgramCacheKey = () => scissors ? "ms-scissors" : "ms-living";
   const m = made(opts.label ?? "drawing", h, null) as Living;
-  if (scissors) {
+  if (volume) {
+    volume.mesh.material.onBeforeCompile = shader => {
+      shader.uniforms.uGlow = fx.glow;
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uGlow;")
+        .replace("#include <dithering_fragment>", "#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.93, 0.6), uGlow * 0.55);");
+    };
+    volume.mesh.material.customProgramCacheKey = () => "ms-living-volume";
+    m.parts.sprite = volume.mesh;
+    m.inner.add(volume.mesh);
+    mat.dispose();
+  } else if (scissors) {
     buildDrawnScissorArms(m, art, w, h, mat);
     m.parts.sprite = m.parts.armA;
   } else if (opts.hinge && opts.label === "book") {

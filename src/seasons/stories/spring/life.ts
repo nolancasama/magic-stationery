@@ -1,3 +1,4 @@
+import { artVolume, foodVolumeCategory } from "../../../objects/drawnVolume.ts";
 import { CanvasTexture, CylinderGeometry, DoubleSide, Mesh, MeshLambertMaterial, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3, type Object3D } from "three";
 import type { Art } from "../../../draw/art.ts";
 import type { Character } from "../../../world/characters.ts";
@@ -464,9 +465,12 @@ export class SpringLife {
     const geometry = kind === "cup"
       ? this.picnicCup ??= new CylinderGeometry(0.065, 0.045, 0.13, 10, 1, true)
       : this.picnicQuad ??= new PlaneGeometry(1, 1);
-    const prop = new Mesh(geometry, material);
+    const art = kind !== "cup" ? this.ctx.save.creations[kind === "berry" ? "spring-strawberry" : "spring-food"] : null;
+    const size = kind === "berry" ? 0.16 : 0.24;
+    const volume = art && artVolume(art, foodVolumeCategory(kind === "berry" ? "strawberry" : String(this.ctx.progress.data?.foodLabel ?? "food")), { w: size, h: size }, true);
+    const prop = volume ? volume.mesh : new Mesh(geometry, material);
     prop.name = `seasons-picnic-held-${kind}`;
-    if (kind !== "cup") prop.scale.setScalar(kind === "berry" ? 0.16 : 0.24);
+    if (!volume && kind !== "cup") prop.scale.setScalar(kind === "berry" ? 0.16 : 0.24);
     prop.position.z = 0.035;
     person.hand.add(prop);
     const before = person.reachTarget;
@@ -505,6 +509,7 @@ export class SpringLife {
       active = false;
       motion.cancel();
       prop.removeFromParent();
+      if (volume) volume.dispose();
       if (person.reachTarget === reach) person.reachTarget = before;
       this.picnicBites.delete(clear);
     };

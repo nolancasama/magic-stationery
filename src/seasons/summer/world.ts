@@ -1,3 +1,4 @@
+import { artVolume, canvasVolume, foodVolumeCategory } from "../../objects/drawnVolume.ts";
 /**
  * Summer scenery (2026-12-13; DESIGN_DECISIONS "Plan review: Four Seasons summer"): the child's lake, the matsuri
  * ground, lanterns, evening light, fireworks, swimmers, food in hand and the yukata. Stories drive it through
@@ -139,7 +140,7 @@ export class SummerScenery implements SummerWorld {
   private season: Season = "spring";
   private readonly swimmers = new Map<Character, Swimmer>();
   private readonly yukata = new Set<Character>();
-  private readonly carrying = new Map<Character, THREE.Sprite>();
+  private readonly carrying = new Map<Character, THREE.Group>();
   private ringDisplay: THREE.Mesh | null = null;
   private readonly time = { value: 0 };
   private readonly fireworks: Fireworks;
@@ -183,13 +184,31 @@ export class SummerScenery implements SummerWorld {
 
   swimNav() { return this.mask ? this.host.swimNav() : null; }
 
+  private makeRing(art: Art, size: number, horizontal: boolean): THREE.Mesh {
+    const volume = artVolume(art, "swim-ring", { w: size, h: size }, true);
+    if (volume) {
+      if (horizontal) volume.mesh.geometry.rotateX(-Math.PI / 2);
+      volume.mesh.userData.release = volume.dispose;
+      return volume.mesh;
+    }
+    const geometry = new THREE.PlaneGeometry(size, size);
+    if (horizontal) geometry.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ map: this.textureFor(art, false), transparent: true, alphaTest: 0.15, side: THREE.DoubleSide }));
+    mesh.userData.release = () => { geometry.dispose(); mesh.material.dispose(); };
+    return mesh;
+  }
+  private releaseRing(ring: THREE.Mesh | null | undefined) {
+    if (!ring) return;
+    ring.removeFromParent();
+    ring.userData.release?.();
+  }
+
   private readonly ringsOn = new Map<Character, THREE.Mesh>();
   setRingOn(c: Character, ring: Art | null) {
     const old = this.ringsOn.get(c);
-    if (old) { old.removeFromParent(); (old.material as THREE.Material).dispose(); old.geometry.dispose(); this.ringsOn.delete(c); }
+    if (old) { this.releaseRing(old); this.ringsOn.delete(c); }
     if (!ring) return;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ map: this.textureFor(ring, false), transparent: true, alphaTest: 0.15, side: THREE.DoubleSide }));
+    const mesh = this.makeRing(ring, 0.95, true);
     mesh.name = "swim-ring";
     mesh.renderOrder = 2;
     this.host.root.add(mesh);
@@ -275,7 +294,7 @@ export class SummerScenery implements SummerWorld {
       old.target = { x: spot.x, z: spot.z };
       return;
     }
-    old?.ring?.removeFromParent();
+    this.releaseRing(old?.ring);
     if (spot === false) {
       if (!old) return;
       this.swimmers.delete(c);
@@ -291,8 +310,7 @@ export class SummerScenery implements SummerWorld {
     c.root.position.set(spot.x, SWIM_Y, spot.z);
     let ringMesh: THREE.Mesh | null = null;
     if (ring) {
-      ringMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2),
-        new THREE.MeshLambertMaterial({ map: this.textureFor(ring, false), transparent: true, alphaTest: 0.15, side: THREE.DoubleSide }));
+      ringMesh = this.makeRing(ring, 0.95, true);
       ringMesh.name = "swim-ring";
       ringMesh.renderOrder = 2;
       this.host.root.add(ringMesh);
@@ -303,13 +321,13 @@ export class SummerScenery implements SummerWorld {
   }
 
   setRingDisplay(art: Art | null) {
-    this.ringDisplay?.removeFromParent();
+    this.releaseRing(this.ringDisplay);
     this.ringDisplay = null;
     if (!art || !this.mask) return;
     const entry = this.spots().entry[0];
     if (!entry) return;
     // Propped on the grass by the first swimming spot, tilted toward the path.
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), new THREE.MeshLambertMaterial({ map: this.textureFor(art, false), transparent: true, alphaTest: 0.15, side: THREE.DoubleSide }));
+    const m = this.makeRing(art, 0.85, false);
     m.position.set(entry.x + 0.7, 0.4, entry.z + 0.3);
     m.rotation.set(-0.35, 0.3, 0);
     m.name = "swim-ring-display";
@@ -342,21 +360,34 @@ export class SummerScenery implements SummerWorld {
     this.host.weather.setTimeOfDay(eveningBlend.value > 0.8 ? "night" : "day");
   }
 
+  private foodProp(item: StallItem) {
+    const art = item.art ?? this.fallback(item.label);
+    const group = new THREE.Group();
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.textureFor(art) }));
+    const size = Math.max(art.w, art.h);
+    sprite.scale.set(0.34 * art.w / size, 0.34 * art.h / size, 1);
+    group.add(sprite);
+    const category = foodVolumeCategory(item.label);
+    const volume = item.art ? artVolume(art, category, { w: 0.34, h: 0.34 }, true) : null;
+    if (volume) { sprite.visible = false; group.add(volume.mesh); }
+    group.userData = { art, category, sprite, volume, release: () => {
+      group.userData.volume?.dispose();
+      group.userData.texture?.dispose();
+      sprite.material.dispose();
+    } };
+    return group;
+  }
+
   carryFood(c: Character, item: StallItem | null) {
     const old = this.carrying.get(c);
     if (old) {
       old.removeFromParent();
-      (old.userData.texture as THREE.Texture | undefined)?.dispose();
-      (old.material as THREE.SpriteMaterial).dispose();
+      old.userData.release();
       this.carrying.delete(c);
     }
     if (!item) return;
-    const art = item.art ?? this.fallback(item.label);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.textureFor(art) }));
-    const size = Math.max(art.w, art.h);
-    sprite.scale.set(0.34 * art.w / size, 0.34 * art.h / size, 1);
+    const sprite = this.foodProp(item);
     sprite.position.y = 0.1;
-    sprite.userData.art = art;
     sprite.name = "carried-food";
     c.hand.add(sprite);
     this.carrying.set(c, sprite);
@@ -365,10 +396,7 @@ export class SummerScenery implements SummerWorld {
   /** The food arcs from the giver's hand to the receiver's (a little hop), then the receiver carries it. */
   async handFood(from: Character, to: Character, item: StallItem) {
     this.carryFood(from, null);
-    const art = item.art ?? this.fallback(item.label);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.textureFor(art) }));
-    const size = Math.max(art.w, art.h);
-    sprite.scale.set(0.34 * art.w / size, 0.34 * art.h / size, 1);
+    const sprite = this.foodProp(item);
     sprite.name = "handed-food";
     this.host.root.add(sprite);
     const a = this.sv, b = this.sv2;
@@ -381,7 +409,7 @@ export class SummerScenery implements SummerWorld {
       });
     } finally {
       sprite.removeFromParent();
-      sprite.material.dispose();
+      sprite.userData.release();
     }
     this.carryFood(to, item);
   }
@@ -396,7 +424,7 @@ export class SummerScenery implements SummerWorld {
     c.hand.getWorldPosition(this.sv);
     this.fx.burst(this.sv.setY(this.sv.y + 0.08), 7, "#d9a96a", 0.55, Math.max(0, c.root.position.y) + 0.01, 0.018);
     if (bites >= 3) { this.carryFood(c, null); return; }
-    const state = sprite.userData as { art?: Art; canvas?: HTMLCanvasElement; texture?: THREE.CanvasTexture; bites?: number };
+    const state = sprite.userData as { art?: Art; canvas?: HTMLCanvasElement; texture?: THREE.CanvasTexture; bites?: number; sprite: THREE.Sprite; volume: ReturnType<typeof artVolume>; category: string };
     if (!state.canvas && state.art) {
       const source = renderArt(state.art, 256).canvas;
       const canvas = document.createElement("canvas");
@@ -405,7 +433,7 @@ export class SummerScenery implements SummerWorld {
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       state.canvas = canvas; state.texture = texture; state.bites = 0;
-      const material = sprite.material as THREE.SpriteMaterial;
+      const material = state.sprite.material;
       material.map = texture; material.needsUpdate = true;
     }
     const canvas = state.canvas, g = canvas?.getContext("2d");
@@ -424,6 +452,14 @@ export class SummerScenery implements SummerWorld {
     g.globalCompositeOperation = "source-over";
     state.bites = bites;
     state.texture.needsUpdate = true;
+    if (state.volume) {
+      state.volume.mesh.removeFromParent();
+      state.volume.dispose();
+      // Reconstruct the bitten silhouette only at a bite, never during the frame loop.
+      state.volume = canvasVolume(canvas, state.category, { w: 0.34 * (1 - 0.16 * bites), h: 0.34 * (1 - 0.16 * bites) }, true);
+      if (state.volume) sprite.add(state.volume.mesh);
+      state.sprite.visible = !state.volume;
+    }
   }
 
   goldfishArt: Art | null = null;
@@ -689,6 +725,10 @@ export class SummerScenery implements SummerWorld {
 
   dispose() {
     this.fireworks.clear();
+    for (const ring of this.ringsOn.values()) this.releaseRing(ring);
+    for (const swimmer of this.swimmers.values()) this.releaseRing(swimmer.ring);
+    this.releaseRing(this.ringDisplay);
+    for (const c of this.carrying.keys()) this.carryFood(c, null);
     this.stalls?.dispose();
     eveningBlend.value = 0;
   }

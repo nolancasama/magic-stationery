@@ -3270,3 +3270,25 @@ yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player
   front.
 - The launch sign is two one-sided faces back to back, so it reads correctly from the lane and from the deck. One
   double-sided plane mirrors the text from behind.
+
+## 2026-12-19 — Draw to 3D for drawn objects
+- Use the pure Draw to 3D conversion/reconstruction engine at upstream commit
+  `46f579ea321a77b9f3e49e3664f71a059a89be45`. The known vocabulary label
+  chooses the category; no new recognition call, network service, or save migration.
+- Market fruit/vegetables/egg, zoo bananas/bamboo, and gym soccer/basketball use
+  the existing living-object root and animations. True rolling balls are spheres;
+  organic fruit uses drawing-preserving volume reconstruction with localized colour
+  parts (e.g. an apple stem). Unknown/invalid drawings keep the old artwork plane.
+- Spring picnic plates, held food, summer stall displays, carried/bitten food,
+  and the drawn goldfish in the 3D tank use reconstructed volumes. The 2D
+  minigames and the farm's dense instanced background fruit retain their original
+  renderer. The swim ring fills the band between its outlines, excluding its
+  central opening, and must retain a hole to be accepted.
+- Toy displays use the engine's beveled car body (original four wheels and anchors),
+  inflated plush, a separately modeled top face and cone/handle, and separate
+  kendama ball, handle and string. The toy play stages stay unchanged.
+- The adapter consumes the existing filled artwork at 128px, caps each reconstruction
+  at 4,800 triangles, caches successful and failed CPU results by drawing/category,
+  and uses one shared atlas/draw call per reconstructed object. Counter duplicates
+  and tank fish share geometry. Saved drawings, model mode, buildings, bridges,
+  buses, bicycle, kites, books, scissors, clothing and animated pets are untouched.
