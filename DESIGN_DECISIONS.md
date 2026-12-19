@@ -3329,10 +3329,16 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   least 45% of the lower frame; their shapes become narrow rods, copied to front/back depth for four legs.
   Thin broad lower bands become front/back rails. The backrest retains its drawn panel/support silhouette
   but only 7% of seat-width depth, attached at the seat's rear edge. Unclear structures keep the flat art.
-- Rackets require an enclosed head and a narrow lower handle. Enclosed raw-background regions identify
-  the head envelope, including heads divided by strings. An inward distance band becomes a closed rounded
-  frame following the child's outline; the handle uses the engine's tube sweep. Strings are deliberately
-  omitted: the head opening is real geometry, with no opaque face or auto-fill across its centre.
+  If auto-fill merges the backrest, seat and cross-rail gaps into one broad region (legs may start at the
+  backrest and pass through the seat), detection retries the raw mask, which retains the child's explicit
+  panel fills. The same panel/leg evidence thresholds still apply; gaps are excluded from the frame mesh.
+- Rackets require an enclosed head and a narrow lower handle. The ink-plus-enclosed-background envelope
+  identifies the broad upper lobe and its transition to four consecutive narrow shaft rows (at most 35%
+  of drawing width). Only enclosed cells above that neck belong to the head, so string cells stay included
+  while grip cavities are excluded. An inward distance band becomes a closed rounded frame following the
+  child's outline. The handle's raw row spans are filled between their edges before the engine's tube sweep,
+  turning a U outline with grip bands into one shaft while retaining its drawn colours/bands. Strings are
+  deliberately omitted: no opaque face or auto-fill crosses the geometrically open head centre.
 - Hoops require an enclosed, wide shallow rim near the top and a hanging net with openings. The drawn rim
   width determines a circular rounded ring, rotated into XZ; its colour is sampled from the drawn rim.
   The child's raw net strokes are thin closed extrusions with their actual holes, wrapped into two tapered
@@ -3353,6 +3359,10 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   convention and the gym anchors unchanged. This offset belongs in the adapter/integration worker's scope.
 - Synthetic unit tests cover four separated legs, depth, filled panels and rails, head/hoop centre rays,
   net taper, rectangular input, front/hidden texture handling, invalid drawings, manifold closure and budgets.
+  The four controller fixtures from `.ai/fixture-drawings.txt` also run at renderArt's actual 128px-long-side
+  scale and stroke widths without a DOM: engine round-polylines provide raster coverage, and the game's
+  bucket, automatic interior-fill and fill-growth helpers reproduce raw/filled inputs. Pixel preconditions
+  verify the chair frame gaps and racket head/grip cavities differ between raw and automatically filled art.
   The CPU benchmark reports medians of five 128px reconstructions after warm-up; measured desktop medians
   were approximately chair 9 ms, desk 7 ms, racket 20 ms and hoop 24 ms (not Chromebook measurements).
   No state machine is introduced; part roles and final bounds are exposed read-only in the returned result.
