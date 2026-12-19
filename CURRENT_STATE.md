@@ -1,13 +1,20 @@
 # Current State
 
-## Drawn stationery volumes — 2026-12-19
-Implemented drawing-derived pencil/pen/crayon/bat lathes, beveled eraser, thin ruler/notebook,
-peaked milk carton and closed rounded schoolbag, with front-only artwork and inferred side/back
-colours. Wired the frozen chair/desk/racket/hoop interface; its current null stub keeps flat art.
-Added category/topology/depth/texture/dispatch tests and the controller-run `scripts/volume-shots.mjs`
-(documented in AGENTS.md). Typecheck and unit validation were attempted but fail to resolve the
-already-declared `earcut` dependency (unit run: 135 files / 1,364 tests passed, 26 suites cannot load).
-No browser checks or screenshots run; rendered acceptance is pending with the controller.
+## 2D-to-3D drawings: school, sport, furniture, plants — 2026-12-19 (branch dv2)
+User plan (DESIGN_DECISIONS "Plan review: 2D-to-3D for school, sport, furniture and plant drawings" + three
+implementation subsections). Drawing mode only; every object starts from the child's saved art, flat art is the fallback.
+- `objects/manufacturedVolume.ts` (via `drawnVolume.ts`): pencil/pen/crayon/bat lathes, beveled eraser, thin ruler,
+  notebook with page edge, milk carton with gable top, rounded schoolbag (display, packing, Taro's back). Cap-sliver repair
+  (`splitSlivers`) keeps straight-edged caps free of zero-area triangles.
+- `objects/structuredVolume.ts`: chair/desk frames (slab seat/top, thin backrest, four legs, rails), racket (open
+  frame + tube handle, strings omitted), hoop (horizontal rim seated on the gym ring via `rimY`, open tapered net).
+- `objects/plantVolume.ts`: flower beds and sakura grove as one shared instanced volume per drawing/season (caps 900 /
+  2,500 triangles); seasonal dissolve, sway, snow and see-through kept; billboards remain the fallback.
+- Verified: typecheck, 1,637 unit tests; `scripts/volume-shots.mjs` (hardware GTX 1080) front/side/rear/elevated,
+  display and held frames for all 13 objects judged by Claude; spring/winter grove and flower beds judged against a
+  baseline (winter bare trunks are unchanged seasonal art, not a regression). Tier 1 was running when pushed (see the latest commit for its result).
+- Next: on a Chromebook, open the store, school and gym with drawn objects and the spring grove and watch frame rate
+  (first reconstruction is CPU work on load: ~5–25 ms per drawing on desktop). Racket strings are not modelled.
 
 ## Summer expansion: larger lake, swimming, interactive matsuri — 2026-12-16 (main, branch fs11)
 User plan (13 sections; DESIGN_DECISIONS "Plan review: summer expansion — larger lake, swimming and an interactive
