@@ -708,13 +708,17 @@ test("Toy Store orders, cutaway, activities, shelf replay and free making surviv
     expect(s!.depth / s!.height, `${kind} stays shallow`).toBeLessThan(0.6);
   }
   if (await solid(page, "car")) expect((await solid(page, "car"))!.parts).toEqual(["toy-car-body", "toy-car-tyres", "toy-car-wheel-faces"]);
-  for (const kind of ["kite", "top", "kendama", "plush"] as const) expect(await solid(page, kind), kind).toBeNull();
+  // 2026-12-19 "Draw to 3D for drawn objects": the top, kendama and plush displays are reconstructed
+  // volumes; the kite stays the child's flat art (its play stage is unchanged too).
+  expect(await solid(page, "kite"), "kite").toBeNull();
+  for (const kind of ["top", "kendama", "plush"] as const) expect(await solid(page, kind), kind).not.toBeNull();
   expect(await page.evaluate(() => {
     const mesh = (window as unknown as Harness).__ms.game.toys.toyMesh("plush");
     const material = mesh.material as MeshLambertMaterial;
     return { shown: material.visible, flat: mesh.geometry.type === "PlaneGeometry", positiveScale: mesh.scale.x > 0 && mesh.scale.y > 0,
       facingFront: Math.abs(mesh.rotation.y) < Math.PI / 2, unmirroredTexture: material.map?.repeat.x === 1 };
-  })).toEqual({ shown: true, flat: true, positiveScale: true, facingFront: true, unmirroredTexture: true });
+    // The flat cut-out stays as the play stage's take-off reference but is hidden behind the plush volume.
+  })).toEqual({ shown: false, flat: true, positiveScale: true, facingFront: true, unmirroredTexture: true });
   expect((await saved(page)).kendama, "big cup alone restores the shop").toBe(1);
   await expect(button(page, "objective")).toContainText(/Free Toy.Making/i);
   await expect.poll(() => page.evaluate(() => {

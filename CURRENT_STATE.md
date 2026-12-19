@@ -12,7 +12,7 @@ implementation subsections). Drawing mode only; every object starts from the chi
   2,500 triangles); seasonal dissolve, sway, snow and see-through kept; billboards remain the fallback.
 - Verified: typecheck, 1,637 unit tests; `scripts/volume-shots.mjs` (hardware GTX 1080) front/side/rear/elevated,
   display and held frames for all 13 objects judged by Claude; spring/winter grove and flower beds judged against a
-  baseline (winter bare trunks are unchanged seasonal art, not a regression). Tier 1 was running when pushed (see the latest commit for its result).
+  baseline (winter bare trunks are unchanged seasonal art, not a regression). Tier 1 (GTX 1080): 107/110 first run; market and Pet Shop failures were timing flakes (pass on rerun, also on the e9791aa baseline); Toy Store spec updated to e9791aa's 3D top/kendama/plush and now passes.
 - Next: on a Chromebook, open the store, school and gym with drawn objects and the spring grove and watch frame rate
   (first reconstruction is CPU work on load: ~5–25 ms per drawing on desktop). Racket strings are not modelled.
 
