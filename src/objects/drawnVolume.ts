@@ -101,7 +101,8 @@ function validVolume(r: ConversionResult): boolean {
       r.properties.dimensions.some(d => !(d > 0 && Number.isFinite(d))));
 }
 
-interface Volume { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; w: number; h: number; d: number; dispose(): void }
+/** `rimY`: a structured hoop's rim centre above the root (fitted units), so callers can seat it on the ring. */
+interface Volume { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; w: number; h: number; d: number; rimY?: number; dispose(): void }
 const cache = new WeakMap<Art, Map<string, StructuredResult | null>>();
 const geometryCache = new WeakMap<ConversionResult, Map<string, THREE.BufferGeometry>>();
 const textureCache = new WeakMap<ConversionResult, THREE.DataTexture>();
@@ -153,7 +154,15 @@ export function volumeMesh(result: ConversionResult, fit: { w: number; h: number
   references.set(geometry,(references.get(geometry) ?? 0)+1);
   references.set(map,(references.get(map) ?? 0)+1);
   let disposed = false;
-  return { mesh, w: w*s, h: h*s, d: d*s, dispose: () => {
+  const rimParts = new Set(result.diagnostics.messages.filter(m => m.code === "STRUCTURED_PART" && m.message === "rim").map(m => m.componentIndex));
+  let rimY: number | undefined;
+  if (rimParts.size) {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of result.parts) if (rimParts.has(p.componentIndex)) for (let i = 1; i < p.positions.length; i += 3) { lo = Math.min(lo, p.positions[i]); hi = Math.max(hi, p.positions[i]); }
+    const oy = bottomAligned.has(result) ? properties.bounds.min[1] : 0;
+    if (hi >= lo) rimY = ((lo + hi) / 2 - oy - (centered ? h / 2 : 0)) * s;
+  }
+  return { mesh, w: w*s, h: h*s, d: d*s, rimY, dispose: () => {
     if (disposed) return;
     disposed = true;
     for (const resource of [geometry,map]) {

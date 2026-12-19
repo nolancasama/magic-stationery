@@ -85,7 +85,8 @@ try {
     precondition(!serverError && server.exitCode === null, `own preview server failed on ${port}: ${serverError ?? server.exitCode}`);
     try {
       // Do not mistake a pre-existing server for the process this script owns.
-      if (!serverOutput.includes(`:${port}/`)) throw new Error("own preview not listening yet");
+      // Vite colours the port number: strip ANSI escapes before matching.
+      if (!serverOutput.replace(/\x1b\[[0-9;]*m/g, "").includes(`:${port}/`)) throw new Error("own preview not listening yet");
       const response = await fetch(base, { signal: AbortSignal.timeout(1000), cache: "no-store" });
       if (response.ok) { served = await response.text(); break; }
     } catch { /* readiness polling, not a gameplay delay */ }

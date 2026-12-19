@@ -48,6 +48,9 @@ const texCache = {
 };
 
 /** Keep the hoop's ring and net openings clear; the child's own fills still apply. */
+/** Height of the gym's ring above a hoop display anchor (gym.ts: anchor = RINGS.y - 0.48). */
+export const HOOP_RIM_ABOVE_ROOT = 0.48;
+
 export function autoFillForObject(label?: string): boolean {
   return label !== "hoop";
 }
@@ -127,6 +130,8 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
     // it so the notebook rests on its board and the bag sits outside Taro's
     // shirt / the display wall. Crayons also lean on their bottom ledge.
     if (["notebook", "schoolbag", "crayon"].includes(opts.label ?? "")) volume.mesh.position.z = volume.d / 2;
+    // The gym's hoop anchors sit 0.48 below the ring (RINGS.y - 0.48): seat the 3D rim on the ring itself.
+    if (opts.label === "hoop" && volume.rimY !== undefined) volume.mesh.position.y = HOOP_RIM_ABOVE_ROOT - volume.rimY;
     volume.mesh.material.onBeforeCompile = shader => {
       shader.uniforms.uGlow = fx.glow;
       shader.fragmentShader = shader.fragmentShader
