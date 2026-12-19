@@ -211,6 +211,7 @@ const COPY_TINTS: Partial<Record<WordId, (string | null)[]>> = {
 };
 
 /** How the child's drawing is shown in each display (drawing mode). */
+const uprightDisplayArt = new WeakMap<Art, Art>();
 const DISPLAY: Record<WordId, { fit: Fit; upright?: boolean; hinge?: boolean; entrance: keyof typeof ENTRANCES; tilt: number }> = {
   pencil: { fit: { w: 0.16, h: 0.5 }, upright: true, entrance: "spin", tilt: 0 },
   pen: { fit: { w: 0.16, h: 0.5 }, upright: true, entrance: "spin", tilt: 0 },
@@ -2257,7 +2258,12 @@ export class Game {
   makeItem(word: WordId, index: number, art: Art | null, tint: string | null, glow = false): Made {
     if (this.drawingMode && art) {
       const cfg = DISPLAY[word];
-      return buildLiving(cfg.upright ? uprightArt(art) : art, cfg.fit, { glow, label: word, hinge: cfg.hinge });
+      let displayArt = art;
+      if (cfg.upright) {
+        displayArt = uprightDisplayArt.get(art) ?? uprightArt(art);
+        uprightDisplayArt.set(art,displayArt);
+      }
+      return buildLiving(displayArt, cfg.fit, { glow, label: word, hinge: cfg.hinge });
     }
     return WORD_KINDS[word].build(tint ? new THREE.Color(tint) : null, index);
   }

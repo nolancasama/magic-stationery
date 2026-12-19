@@ -79,8 +79,9 @@ export function fitSize(art: Art, fit: Fit): { w: number; h: number } {
 /** The artwork as a living object. Root sits at the drawing's bottom centre. */
 export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?: boolean; label?: string; hinge?: boolean } = {}): Living {
   const category = !opts.hinge && livingVolumeCategory(opts.label);
-  const texture = textureOf(art, autoFillForObject(opts.label));
-  const volume = category ? artVolume(art, category, fit, false, texture.image as HTMLCanvasElement) : null;
+  const autoFill = autoFillForObject(opts.label);
+  const texture = textureOf(art, autoFill);
+  const volume = category ? artVolume(art, category, fit, false, texture.image as HTMLCanvasElement, autoFill) : null;
   const { w, h } = volume ?? fitSize(art, fit);
   const scissors = opts.label === "scissors" && opts.hinge;
   const fx: LivingFx = {
@@ -122,6 +123,10 @@ export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?:
   mat.customProgramCacheKey = () => scissors ? "ms-scissors" : "ms-living";
   const m = made(opts.label ?? "drawing", h, null) as Living;
   if (volume) {
+    // These anchors describe the old artwork plane: put the rear surface on
+    // it so the notebook rests on its board and the bag sits outside Taro's
+    // shirt / the display wall. Crayons also lean on their bottom ledge.
+    if (["notebook", "schoolbag", "crayon"].includes(opts.label ?? "")) volume.mesh.position.z = volume.d / 2;
     volume.mesh.material.onBeforeCompile = shader => {
       shader.uniforms.uGlow = fx.glow;
       shader.fragmentShader = shader.fragmentShader

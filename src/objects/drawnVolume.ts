@@ -6,6 +6,8 @@ import { convert } from "../vendor/draw-to-3d/convert";
 import { defaultSettings } from "../vendor/draw-to-3d/settings";
 import { reconstruct, DEFAULT_CATEGORIES, type CategoryDefinition } from "../vendor/draw-to-3d/reconstruct";
 import type { ConversionResult, RasterImage } from "../vendor/draw-to-3d/types";
+import { reconstructStructured, STRUCTURED_CATEGORIES, type StructuredResult } from "./structuredVolume.ts";
+import { manufacturedCategories, manufacturedSolid, manufacturedSurfaces } from "./manufacturedVolume.ts";
 
 const RESOLUTION = 128;
 export const DRAWN_TRIANGLE_LIMIT = 4800;
@@ -30,9 +32,11 @@ const custom: CategoryDefinition[] = [
 const categories = [...DEFAULT_CATEGORIES, ...custom].map(c => ({
   ...c, params: { segments: 24, resolution: 22, bevelSegments: 2, ...c.params }
 }));
-const living = new Set(["apple", "orange", "tomato", "carrot", "egg", "banana", "bamboo", "soccer-ball", "basketball", "baseball"]);
+const living = new Set(["apple", "orange", "tomato", "carrot", "egg", "banana", "bamboo", "soccer-ball", "basketball", "baseball", ...manufacturedCategories, ...STRUCTURED_CATEGORIES]);
+const bottomAligned = new WeakSet<ConversionResult>();
 export function livingVolumeCategory(label = ""): string | null {
-  const id = label === "soccerBall" ? "soccer-ball" : label.toLowerCase().replace(/ /g, "-");
+  const aliases: Record<string,string> = { soccerBall: "soccer-ball", pen: "marker", bat: "baseball-bat", milk: "milk-carton" };
+  const id = aliases[label] ?? label.toLowerCase().replace(/ /g, "-");
   return living.has(id) ? id : null;
 }
 const food = new Set(["apple", "orange", "tomato", "carrot", "egg", "banana", "grapes", "strawberry", "broccoli", "potato", "bread", "pear",
@@ -74,75 +78,134 @@ export function reconstructPixels(drawing: RasterImage, category: string): Conve
   } else if (category === "toy-car") {
     r = convert({ drawing, settings: { ...settings, method: { method: "bevel", depth: 0.25, bevelSize: 0.024, bevelSegments: 2, sideColoring: "edge-sample", sideColor: [200,200,200,255], backFace: "through", backColor: [255,255,255,255] } } });
   } else {
-    r = reconstruct({ drawing, category, settings, categories });
+    const solid = manufacturedSolid(drawing, category, settings);
+    if (solid === null) return null;
+    r = solid ?? reconstruct({ drawing, category, settings, categories: manufacturedCategories.has(category)
+      ? categories.map(c => c.id === category ? { ...c, params: { ...c.params, axis: "vertical" } } : c) : categories });
   }
-  if (!r.ok || !r.texture || !r.properties || !r.parts.length ||
-      r.diagnostics.stats.triangles > DRAWN_TRIANGLE_LIMIT ||
-      r.parts.some(p => !p.validation.closed || !p.validation.manifold || p.validation.nonFiniteValues > 0) ||
-      r.properties.dimensions.some(d => !(d > 0 && Number.isFinite(d)))) return null;
+  if (!validVolume(r)) return null;
+  if (["pencil","marker","crayon","baseball-bat"].includes(category) && r.method !== "lathe") return null;
+  manufacturedSurfaces(r, drawing, category);
+  if (manufacturedCategories.has(category)) bottomAligned.add(r);
   // A ball should really roll like a sphere, and fruit must not fall back to a flat card.
   if ((category === "basketball" || category === "soccer-ball" || category === "baseball") && r.method !== "sphere") return null;
   if (["apple","orange","tomato","carrot","egg","banana","bamboo","fish","plush"].includes(category) && r.method === "extrude") return null;
   return r;
 }
 
+function validVolume(r: ConversionResult): boolean {
+  return !(!r.ok || !r.texture || !r.properties || !r.parts.length ||
+      r.diagnostics.stats.triangles > DRAWN_TRIANGLE_LIMIT ||
+      r.parts.reduce((n,p) => n + p.indices.length / 3,0) > DRAWN_TRIANGLE_LIMIT ||
+      r.parts.some(p => !p.validation.closed || !p.validation.manifold || p.validation.nonFiniteValues > 0) ||
+      r.properties.dimensions.some(d => !(d > 0 && Number.isFinite(d))));
+}
+
 interface Volume { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>; w: number; h: number; d: number; dispose(): void }
-const cache = new WeakMap<Art, Map<string, ConversionResult | null>>();
+const cache = new WeakMap<Art, Map<string, StructuredResult | null>>();
+const geometryCache = new WeakMap<ConversionResult, Map<string, THREE.BufferGeometry>>();
+const textureCache = new WeakMap<ConversionResult, THREE.DataTexture>();
+const references = new WeakMap<THREE.BufferGeometry | THREE.DataTexture, number>();
 /** All parts share the engine's texture atlas. One mesh/draw call per object. */
-export function volumeMesh(result: ConversionResult, fit: { w: number; h: number }, centered = false): Volume {
+export function volumeMesh(result: ConversionResult, fit: { w: number; h: number }, centered = false, opts: { alphaTest?: number; doubleSided?: boolean } = {}): Volume {
   const { texture, properties } = result;
   if (!texture || !properties) throw new Error("Invalid reconstructed model");
   const [w,h,d] = properties.dimensions;
   const s = Math.min(fit.w / w, fit.h / h);
-  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
-  for (const p of result.parts) {
-    const offset = positions.length / 3;
-    for (let i = 0; i < p.positions.length; i += 3) positions.push(p.positions[i] * s, (p.positions[i + 1] - (centered ? h / 2 : 0)) * s, p.positions[i + 2] * s);
-    for (const n of p.normals) normals.push(n);
-    for (const uv of p.uvs) uvs.push(uv);
-    for (const i of p.indices) indices.push(i + offset);
+  let geometries = geometryCache.get(result);
+  if (!geometries) geometryCache.set(result, geometries = new Map());
+  const key = `${s}:${centered}`;
+  let geometry = geometries.get(key);
+  if (!geometry) {
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+    const [minX,minY] = properties.bounds.min, [maxX] = properties.bounds.max;
+    const ox = bottomAligned.has(result) ? (minX+maxX)/2 : 0;
+    const oy = bottomAligned.has(result) ? minY : 0;
+    for (const p of result.parts) {
+      const offset = positions.length / 3;
+      for (let i = 0; i < p.positions.length; i += 3) positions.push((p.positions[i] - ox) * s, (p.positions[i + 1] - oy - (centered ? h / 2 : 0)) * s, p.positions[i + 2] * s);
+      for (const n of p.normals) normals.push(n);
+      for (const uv of p.uvs) uvs.push(uv);
+      for (const i of p.indices) indices.push(i + offset);
+    }
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+    geometries.set(key,geometry);
+    geometry.addEventListener("dispose", () => geometries!.delete(key));
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-  const map = new THREE.DataTexture(new Uint8Array(texture.data), texture.width, texture.height);
-  map.flipY = false;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.minFilter = THREE.LinearFilter; map.magFilter = THREE.LinearFilter;
-  map.needsUpdate = true;
-  const material = new THREE.MeshLambertMaterial({ map });
+  let map = textureCache.get(result);
+  if (!map) {
+    map = new THREE.DataTexture(new Uint8Array(texture.data), texture.width, texture.height);
+    map.flipY = false;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.minFilter = THREE.LinearFilter; map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    textureCache.set(result,map);
+    map.addEventListener("dispose", () => textureCache.delete(result));
+  }
+  const material = new THREE.MeshLambertMaterial({ map, alphaTest: opts.alphaTest ?? 0, side: opts.doubleSided ? THREE.DoubleSide : THREE.FrontSide });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.userData.drawnVolume = result.method;
-  return { mesh, w: w*s, h: h*s, d: d*s, dispose: () => { geometry.dispose(); material.dispose(); map.dispose(); } };
+  references.set(geometry,(references.get(geometry) ?? 0)+1);
+  references.set(map,(references.get(map) ?? 0)+1);
+  let disposed = false;
+  return { mesh, w: w*s, h: h*s, d: d*s, dispose: () => {
+    if (disposed) return;
+    disposed = true;
+    for (const resource of [geometry,map]) {
+      const count = (references.get(resource) ?? 1)-1;
+      references.set(resource,count);
+      if (!count) resource.dispose();
+    }
+    material.dispose();
+  } };
 }
 
-export function artVolume(art: Art, category: string, fit: { w: number; h: number }, centered = false, rendered?: HTMLCanvasElement): Volume | null {
+export function artVolume(art: Art, category: string, fit: { w: number; h: number }, centered = false, rendered?: HTMLCanvasElement, autoFill = true): Volume | null {
   let byCategory = cache.get(art);
   if (!byCategory) cache.set(art, byCategory = new Map());
-  if (!byCategory.has(category)) {
-    let result: ConversionResult | null = null;
+  const cacheKey = STRUCTURED_CATEGORIES.has(category) && !autoFill ? `${category}:open` : category;
+  if (!byCategory.has(cacheKey)) {
+    let result: StructuredResult | null = null;
     try {
-      // Living objects already have the exact fallback texture. Resample it
-      // instead of repeating the expensive automatic fill pass.
-      const canvas = rendered ? smallCanvas(rendered) : renderArt(art, RESOLUTION, { autoFill: category !== "swim-ring" }).canvas;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        let raster: RasterImage = ctx.getImageData(0,0,canvas.width,canvas.height);
-        if (category === "swim-ring") {
-          const filled = renderArt(art, RESOLUTION).canvas;
-          const fillCtx = filled.getContext("2d");
-          if (fillCtx) raster = ringRaster(raster, fillCtx.getImageData(0,0,filled.width,filled.height));
+      if (STRUCTURED_CATEGORIES.has(category)) {
+        const raw = !autoFill && rendered ? smallCanvas(rendered) : renderArt(art, RESOLUTION, { autoFill: false }).canvas;
+        const filled = autoFill ? renderArt(art, RESOLUTION, { autoFill: true }).canvas : raw;
+        const rawCtx = raw.getContext("2d"), filledCtx = autoFill ? filled.getContext("2d") : rawCtx;
+        if (rawCtx && filledCtx) {
+          const rawRaster = rawCtx.getImageData(0,0,raw.width,raw.height);
+          const filledRaster = autoFill ? filledCtx.getImageData(0,0,filled.width,filled.height) : rawRaster;
+          const structured = reconstructStructured({ raw: rawRaster, filled: filledRaster },category,DRAWN_TRIANGLE_LIMIT);
+          if (structured && validVolume(structured.result)) {
+            bottomAligned.add(structured.result);
+            result = structured;
+          }
         }
-        result = reconstructPixels(raster, category);
+      } else {
+        // Living objects already have the exact fallback texture. Resample it
+        // instead of repeating the expensive automatic fill pass.
+        const canvas = rendered ? smallCanvas(rendered) : renderArt(art, RESOLUTION, { autoFill: category !== "swim-ring" }).canvas;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          let raster: RasterImage = ctx.getImageData(0,0,canvas.width,canvas.height);
+          if (category === "swim-ring") {
+            const filled = renderArt(art, RESOLUTION).canvas;
+            const fillCtx = filled.getContext("2d");
+            if (fillCtx) raster = ringRaster(raster, fillCtx.getImageData(0,0,filled.width,filled.height));
+          }
+          const reconstructed = reconstructPixels(raster, category);
+          if (reconstructed) result = { result: reconstructed };
+        }
       }
     } catch { /* Bad/unsupported drawings keep the original sprite. */ }
-    byCategory.set(category, result);
+    byCategory.set(cacheKey, result);
   }
-  const result = byCategory.get(category);
-  return result ? volumeMesh(result, fit, centered) : null;
+  const result = byCategory.get(cacheKey);
+  return result ? volumeMesh(result.result, fit, centered, result) : null;
 }
 
 function smallCanvas(canvas: HTMLCanvasElement) {

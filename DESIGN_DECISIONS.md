@@ -3318,3 +3318,30 @@ User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). 
   specs must still pass. Visuals judged from rendered frames.
 - Rejected: one uniform inflate for everything (loses openings and structure); replacing drawings with standard
   models (the plan forbids it); per-copy reconstruction for flowers/trees (Chromebook cost).
+
+### Implementation — stationery, milk and schoolbag (2026-12-19)
+- The living drawing adapter maps pen to `marker`, bat to `baseball-bat`, milk to `milk-carton`,
+  and dispatches chair/desk/racket/hoop through the frozen structured interface. It renders raw and
+  filled artwork at the same 128px resolution; null or invalid results retain the existing drawing.
+- Pencil/pen/crayon/bat use the engine's lathe with a vertical axis after `uprightArt`; the drawn
+  outline supplies the taper and handle. Host bevel/extrusion depths are relative to ink bounds:
+  eraser 0.32 of its shorter side, ruler 0.10 of width, notebook 0.075 of width, schoolbag 0.52 of
+  width (rounded bevel 0.065 of width). The schoolbag stays closed with no drawing-mode hinge.
+- Milk uses a closed rectangular body, depth 0.95 of drawn width, with two folded roof panels.
+  Broad upper rows locate the shoulders and the drawn highest rows locate the ridge; drawings
+  without a usable peak retain the flat fallback. No engine/vendor changes are needed.
+- Front UVs retain the artwork. A strip in the same texture atlas supplies representative colours
+  per drawing row to sides and backs, retaining colour bands without duplicating front lettering,
+  pockets or tick marks. Notebook edges use alternating paper lines across the thickness and
+  sampled cover bands. UV seams preserve closed geometry and one material/draw call per object.
+- Geometry fits the existing DISPLAY box and keeps the bottom-centre origin. Notebook, crayon and
+  schoolbag meshes move forward half their depth inside the unchanged living root: the notebook's
+  back rests on its board, the crayon clears its ledge, and the bag clears its wall/Taro's shirt.
+  Existing display/packing/back attachment, GRIPS, entrances and glow paths remain in use.
+- Successful and failed conversions remain cached by drawing/category. Upright artwork is cached
+  too, so repeated anchors share fitted geometry and atlas while retaining per-object glow materials.
+  The 4,800-triangle cap is checked against both diagnostics and actual indices.
+- Validation attempted: `npm run typecheck` and `npm test` both blocked by the checkout's missing
+  already-declared `earcut` package. Browser/visual acceptance belongs to the controller; the
+  unrun `scripts/volume-shots.mjs` records four-angle, display and held/back evidence plus renderer
+  and draw calls. No gameplay state machine or save format was added.

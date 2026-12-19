@@ -1,7 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { Box3, Vector3 } from "three";
-import { livingVolumeCategory, foodVolumeCategory, reconstructPixels, ringRaster, volumeMesh, DRAWN_TRIANGLE_LIMIT } from "./drawnVolume.ts";
-import type { RasterImage } from "../vendor/draw-to-3d/types";
+import { describe, expect, it, vi } from "vitest";
+import { Box3, DoubleSide, FrontSide, Vector3 } from "three";
+import { artVolume, livingVolumeCategory, foodVolumeCategory, reconstructPixels, ringRaster, volumeMesh, DRAWN_TRIANGLE_LIMIT } from "./drawnVolume.ts";
+import * as artRendering from "../draw/art.ts";
+import * as structured from "./structuredVolume.ts";
+import { validateMesh } from "../vendor/draw-to-3d/mesh/validate";
+import type { ConversionResult, RasterImage } from "../vendor/draw-to-3d/types";
 
 function raster(fn: (x: number, y: number) => number[] | null, width = 96, height = 96): RasterImage {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -12,11 +15,83 @@ function raster(fn: (x: number, y: number) => number[] | null, width = 96, heigh
   return { width, height, data };
 }
 const red = [224, 40, 40], brown = [100, 55, 21];
+const blue = [24, 65, 230];
+const stationery = [
+  { label: "pencil", category: "pencil" },
+  { label: "pen", category: "marker" },
+  { label: "crayon", category: "crayon" },
+  { label: "bat", category: "baseball-bat" },
+  { label: "eraser", category: "eraser" },
+  { label: "ruler", category: "ruler" },
+  { label: "notebook", category: "notebook" },
+  { label: "milk", category: "milk-carton" },
+  { label: "schoolbag", category: "schoolbag" },
+];
+
+function stationeryRaster(category: string): RasterImage {
+  return raster((x, y) => {
+    let inside = false;
+    if (["pencil", "marker", "crayon"].includes(category)) {
+      inside = y >= 8 && y <= 88 && Math.abs(x - 48) <= Math.min(8, (y - 8) * 8 / 18);
+    } else if (category === "baseball-bat") {
+      const radius = y <= 44 ? 14 : y < 64 ? 14 - (y - 44) * 0.5 : 4;
+      inside = y >= 10 && y <= 88 && Math.abs(x - 48) <= radius;
+    } else if (category === "eraser") {
+      inside = x >= 15 && x <= 81 && y >= 32 && y <= 64;
+    } else if (category === "ruler") {
+      inside = x >= 38 && x <= 58 && y >= 8 && y <= 88;
+    } else if (category === "milk-carton") {
+      inside = y >= 8 && y <= 88 && x >= 24 && x <= 72 && y >= 8 + Math.abs(x - 48) * 20 / 24;
+    } else if (category === "schoolbag") {
+      const dx = x - Math.max(28, Math.min(68, x));
+      const dy = y - Math.max(21, Math.min(81, y));
+      inside = dx * dx + dy * dy <= 36;
+    } else {
+      inside = x >= 22 && x <= 74 && y >= 12 && y <= 84;
+    }
+    return inside ? (x >= 43 && x <= 53 && y >= 43 && y <= 53 ? blue : red) : null;
+  });
+}
+
+function expectClosedVolume(result: ConversionResult | null): asserts result is ConversionResult {
+  expect(result).not.toBeNull();
+  expect(result!.parts.length).toBeGreaterThan(0);
+  let triangles = 0;
+  for (const part of result!.parts) {
+    // Recalculate topology from the actual geometry, independently of the
+    // reconstruction's stored validation flags and diagnostic triangle count.
+    const validation = validateMesh(part.positions, part.indices);
+    expect(validation.closed).toBe(true);
+    expect(validation.manifold).toBe(true);
+    expect(validation.nonFiniteValues).toBe(0);
+    expect(validation.degenerateTriangles).toBe(0);
+    triangles += part.indices.length / 3;
+  }
+  expect(triangles).toBeGreaterThan(0);
+  expect(triangles).toBeLessThanOrEqual(DRAWN_TRIANGLE_LIMIT);
+}
+
+function widthAt(result: ConversionResult, fraction: number): number {
+  const { bounds, dimensions } = result.properties!;
+  let min = Infinity, max = -Infinity;
+  for (const part of result.parts) for (let i = 0; i < part.positions.length; i += 3) {
+    const y = (part.positions[i + 1] - bounds.min[1]) / dimensions[1];
+    if (Math.abs(y - fraction) < 0.09) {
+      min = Math.min(min, part.positions[i]);
+      max = Math.max(max, part.positions[i]);
+    }
+  }
+  expect(Number.isFinite(min) && Number.isFinite(max)).toBe(true);
+  return max - min;
+}
+
 describe("game drawing volumes", () => {
   it("only upgrades supported living objects", () => {
     expect(livingVolumeCategory("soccerBall")).toBe("soccer-ball");
     expect(livingVolumeCategory("basketball")).toBe("basketball");
-    for (const label of ["book", "scissors", "racket", "hoop", "dog", "cat", "bus", "house"]) expect(livingVolumeCategory(label)).toBeNull();
+    for (const { label, category } of stationery) expect(livingVolumeCategory(label)).toBe(category);
+    for (const label of ["chair", "desk", "racket", "hoop"]) expect(livingVolumeCategory(label)).toBe(label);
+    for (const label of ["book", "scissors", "dog", "cat", "bus", "house"]) expect(livingVolumeCategory(label)).toBeNull();
     expect(foodVolumeCategory("ice cream")).toBe("ice-cream");
   });
   it("builds a closed true sphere and fits it into the gameplay size", () => {
@@ -54,5 +129,181 @@ describe("game drawing volumes", () => {
   });
   it("rejects blank artwork without throwing", () => {
     expect(reconstructPixels(raster(() => null), "apple")).toBeNull();
+  });
+
+  it.each(stationery)("reconstructs $label as closed parts within the budget and gameplay fit", ({ category }) => {
+    const result = reconstructPixels(stationeryRaster(category), category);
+    expectClosedVolume(result);
+    const volume = volumeMesh(result, { w: 0.45, h: 0.7 });
+    const box = new Box3().setFromObject(volume.mesh);
+    const size = box.getSize(new Vector3());
+    expect(size.x).toBeLessThanOrEqual(0.45001);
+    expect(size.y).toBeLessThanOrEqual(0.70001);
+    expect(Math.min(Math.abs(size.x - 0.45), Math.abs(size.y - 0.7))).toBeLessThan(0.00001);
+    expect(box.min.y).toBeCloseTo(0, 5);
+    expect(box.getCenter(new Vector3()).x).toBeCloseTo(0, 5);
+    expect(size.z).toBeGreaterThan(0);
+    volume.dispose();
+  });
+
+  it.each(stationery)("keeps blank $label artwork on the flat fallback", ({ category }) => {
+    expect(reconstructPixels(raster(() => null), category)).toBeNull();
+  });
+
+  it.each(["pencil", "marker", "crayon"])("revolves the drawn %s tip rather than making a constant cylinder", category => {
+    const result = reconstructPixels(stationeryRaster(category), category);
+    expectClosedVolume(result);
+    expect(result.method).toBe("lathe");
+    const [w, , d] = result.properties!.dimensions;
+    expect(d / w).toBeGreaterThan(0.8);
+    expect(d / w).toBeLessThan(1.2);
+    // The sampled band reaches 15% below the tip, where the drawn taper is
+    // already about two thirds of the shaft width; allow rasterized edges.
+    expect(widthAt(result, 0.94)).toBeLessThan(widthAt(result, 0.5) * 0.8);
+  });
+
+  it("revolves the drawn bat with a narrower handle than barrel", () => {
+    const result = reconstructPixels(stationeryRaster("baseball-bat"), "baseball-bat");
+    expectClosedVolume(result);
+    expect(result.method).toBe("lathe");
+    expect(widthAt(result, 0.18)).toBeLessThan(widthAt(result, 0.72) * 0.5);
+  });
+
+  it.each([
+    { category: "eraser", min: 0.2, max: 0.45, shorterSide: true },
+    { category: "ruler", min: 0.04, max: 0.16, shorterSide: false },
+    { category: "notebook", min: 0.04, max: 0.13, shorterSide: false },
+    { category: "milk-carton", min: 0.8, max: 1.2, shorterSide: false },
+    { category: "schoolbag", min: 0.35, max: 0.65, shorterSide: false },
+  ])("gives $category a plausible physical depth", ({ category, min, max, shorterSide }) => {
+    const result = reconstructPixels(stationeryRaster(category), category);
+    expectClosedVolume(result);
+    const [w, h, d] = result.properties!.dimensions;
+    const ratio = d / (shorterSide ? Math.min(w, h) : w);
+    expect(ratio).toBeGreaterThan(min);
+    expect(ratio).toBeLessThan(max);
+  });
+
+  it("raises the milk roof ridge above the body shoulders", () => {
+    const result = reconstructPixels(stationeryRaster("milk-carton"), "milk-carton");
+    expectClosedVolume(result);
+    const { bounds, dimensions: [w, h] } = result.properties!;
+    const centerX = (bounds.min[0] + bounds.max[0]) / 2;
+    let shoulderY = -Infinity, peakY = -Infinity;
+    for (const part of result.parts) for (let i = 0; i < part.positions.length; i += 3) {
+      const x = part.positions[i], y = part.positions[i + 1];
+      if (Math.abs(x - centerX) > w * 0.45) shoulderY = Math.max(shoulderY, y);
+      peakY = Math.max(peakY, y);
+    }
+    expect(Number.isFinite(shoulderY)).toBe(true);
+    expect(peakY - shoulderY).toBeGreaterThan(h * 0.12);
+  });
+
+  it.each(["eraser", "ruler", "notebook", "milk-carton", "schoolbag"])("keeps %s front details off its side and back faces", category => {
+    const result = reconstructPixels(stationeryRaster(category), category);
+    expectClosedVolume(result);
+    const texture = result.texture!;
+    let frontDetail = false, otherDetail = false;
+    for (const part of result.parts) for (const group of part.groups) {
+      for (let k = group.start; k < group.start + group.count; k += 3) {
+        const ids = [part.indices[k], part.indices[k + 1], part.indices[k + 2]];
+        // Sample inside each UV triangle as well as its corners: a large
+        // front triangle can contain the mark without a vertex on the mark.
+        for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8 - a; b++) {
+          const weights = [a / 8, b / 8, (8 - a - b) / 8];
+          const u = ids.reduce((sum, id, i) => sum + part.uvs[id * 2] * weights[i], 0);
+          const v = ids.reduce((sum, id, i) => sum + part.uvs[id * 2 + 1] * weights[i], 0);
+          const x = Math.max(0, Math.min(texture.width - 1, Math.floor(u * texture.width)));
+          const y = Math.max(0, Math.min(texture.height - 1, Math.floor(v * texture.height)));
+          const offset = (y * texture.width + x) * 4;
+          const detail = texture.data[offset] < 80 && texture.data[offset + 1] < 110 && texture.data[offset + 2] > 180 && texture.data[offset + 3] > 128;
+          if (group.group === "front") frontDetail ||= detail;
+          else otherDetail ||= detail;
+        }
+      }
+    }
+    expect(frontDetail).toBe(true);
+    expect(otherDetail).toBe(false);
+  });
+
+  it("applies the structured volume material's transparency and sidedness options", () => {
+    const result = reconstructPixels(stationeryRaster("eraser"), "eraser");
+    expectClosedVolume(result);
+    const defaults = volumeMesh(result, { w: 1, h: 1 });
+    expect(defaults.mesh.material.alphaTest).toBe(0);
+    expect(defaults.mesh.material.side).toBe(FrontSide);
+    const cutout = volumeMesh(result, { w: 1, h: 1 }, false, { alphaTest: 0.5, doubleSided: true });
+    expect(cutout.mesh.material.alphaTest).toBe(0.5);
+    expect(cutout.mesh.material.side).toBe(DoubleSide);
+    defaults.dispose();
+    cutout.dispose();
+  });
+
+  it("shares duplicate geometry and atlas until the last display releases them", () => {
+    const result = reconstructPixels(stationeryRaster("notebook"), "notebook");
+    expectClosedVolume(result);
+    const first = volumeMesh(result, { w: 0.45, h: 0.7 });
+    const second = volumeMesh(result, { w: 0.45, h: 0.7 });
+    expect(first.mesh.geometry).toBe(second.mesh.geometry);
+    expect(first.mesh.material.map).toBe(second.mesh.material.map);
+    expect(first.mesh.material).not.toBe(second.mesh.material);
+    const geometry = second.mesh.geometry;
+    const atlas = second.mesh.material.map!;
+    let geometryDisposals = 0, textureDisposals = 0;
+    geometry.addEventListener("dispose", () => { geometryDisposals++; });
+    atlas.addEventListener("dispose", () => { textureDisposals++; });
+    first.dispose();
+    expect(second.mesh.geometry).toBe(geometry);
+    expect(second.mesh.material.map).toBe(atlas);
+    expect(geometryDisposals).toBe(0);
+    expect(textureDisposals).toBe(0);
+    second.dispose();
+    expect(geometryDisposals).toBe(1);
+    expect(textureDisposals).toBe(1);
+  });
+
+  it.each(["chair", "desk", "racket", "hoop"])("sends raw and filled %s artwork to the frozen structured interface and keeps its null fallback", category => {
+    const raw = raster((x, y) => x < 8 || y < 8 ? red : null, 128, 128);
+    const filled = raster(() => red, 128, 128);
+    const render = vi.spyOn(artRendering, "renderArt").mockImplementation((_art, _resolution, options) => {
+      const image = options?.autoFill === false ? raw : filled;
+      const canvas = {
+        width: image.width, height: image.height,
+        getContext: () => ({ getImageData: () => image }),
+      } as unknown as HTMLCanvasElement;
+      return { canvas, aspect: 1 };
+    });
+    const reconstruct = vi.spyOn(structured, "reconstructStructured").mockReturnValue(null);
+    try {
+      const art: artRendering.Art = { w: 96, h: 96, lw: 4, strokes: [] };
+      expect(artVolume(art, category, { w: 1, h: 1 })).toBeNull();
+      expect(render).toHaveBeenCalledWith(art, 128, { autoFill: false });
+      expect(render).toHaveBeenCalledWith(art, 128, { autoFill: true });
+      expect(reconstruct).toHaveBeenCalledExactlyOnceWith({ raw, filled }, category, DRAWN_TRIANGLE_LIMIT);
+      // Failed structured results are cached too; revisiting an anchor does
+      // not rerasterize or dispatch a second reconstruction for the same art.
+      expect(artVolume(art, category, { w: 0.5, h: 0.5 })).toBeNull();
+      expect(reconstruct).toHaveBeenCalledTimes(1);
+      expect(render).toHaveBeenCalledTimes(2);
+    } finally {
+      render.mockRestore();
+      reconstruct.mockRestore();
+    }
+  });
+
+  it("passes the raw hoop raster twice when automatic fill is disabled", () => {
+    const raw = raster((x, y) => x < 8 || y < 8 ? red : null, 128, 128);
+    const canvas = { width: 128, height: 128, getContext: () => ({ getImageData: () => raw }) } as unknown as HTMLCanvasElement;
+    const render = vi.spyOn(artRendering, "renderArt").mockReturnValue({ canvas, aspect: 1 });
+    const reconstruct = vi.spyOn(structured, "reconstructStructured").mockReturnValue(null);
+    try {
+      const art: artRendering.Art = { w: 96, h: 96, lw: 4, strokes: [] };
+      expect(artVolume(art, "hoop", { w: 1, h: 1 }, false, undefined, false)).toBeNull();
+      expect(render).toHaveBeenCalledExactlyOnceWith(art, 128, { autoFill: false });
+      expect(reconstruct).toHaveBeenCalledExactlyOnceWith({ raw, filled: raw }, "hoop", DRAWN_TRIANGLE_LIMIT);
+    } finally {
+      render.mockRestore();
+      reconstruct.mockRestore();
+    }
   });
 });

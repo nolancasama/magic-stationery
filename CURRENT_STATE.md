@@ -1,5 +1,14 @@
 # Current State
 
+## Drawn stationery volumes — 2026-12-19
+Implemented drawing-derived pencil/pen/crayon/bat lathes, beveled eraser, thin ruler/notebook,
+peaked milk carton and closed rounded schoolbag, with front-only artwork and inferred side/back
+colours. Wired the frozen chair/desk/racket/hoop interface; its current null stub keeps flat art.
+Added category/topology/depth/texture/dispatch tests and the controller-run `scripts/volume-shots.mjs`
+(documented in AGENTS.md). Typecheck and unit validation were attempted but fail to resolve the
+already-declared `earcut` dependency (unit run: 135 files / 1,364 tests passed, 26 suites cannot load).
+No browser checks or screenshots run; rendered acceptance is pending with the controller.
+
 ## Summer expansion: larger lake, swimming, interactive matsuri — 2026-12-16 (main, branch fs11)
 User plan (13 sections; DESIGN_DECISIONS "Plan review: summer expansion — larger lake, swimming and an interactive
 matsuri"). Claude: geography, lake zone and landscape tool, terrain/vegetation, grounds and station props, lighting,

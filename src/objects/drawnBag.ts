@@ -1,6 +1,6 @@
 /**
  * The models-mode schoolbag: a body with depth and a flap on a real hinge (Taro's packing opens it).
- * Drawing mode uses the child's flat drawing instead (the 3D drawn bag was reverted 2026-11-29).
+ * Drawing mode uses the child's closed reconstructed volume, without a hinge.
  */
 import * as THREE from "three";
 import type { Art } from "../draw/art.ts";
