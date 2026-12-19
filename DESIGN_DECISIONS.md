@@ -3292,3 +3292,29 @@ yukata, foods, fireworks, goldfish) in the sandboxed save and placing the player
   and uses one shared atlas/draw call per reconstructed object. Counter duplicates
   and tank fish share geometry. Saved drawings, model mode, buildings, bridges,
   buses, bicycle, kites, books, scissors, clothing and animated pets are untouched.
+
+## 2026-12-19 — Plan review: 2D-to-3D for school, sport, furniture and plant drawings
+User plan (14 objects; extend `drawnVolume.ts`; exclusions; Chromebook budget). Accepted with these changes:
+- **Drawing mode only.** Models mode keeps its procedural `build*` models. Reconstruction always starts from
+  the child's saved artwork (no stand-in models, no save migration): old saves get the volumes on load.
+- **Reuse before invention.** Pencil, crayon, baseball bat (lathe about the long axis), eraser (bevel), ruler
+  (thin extrusion) and notebook (bevel) already exist as engine categories; they only need wiring, depth tuning
+  and logical detail placement. Pen is added (same display/grip as the pencil). New structure is built only where
+  the physical form demands it: milk carton (box + folded gable top), schoolbag (rounded body with depth),
+  chair/desk (frame reconstruction: wide regions — seat, top — span the depth; thin strokes — legs, rails —
+  become rods repeated front and back), racket (frame ring + handle, string bed kept open/cut-out), hoop (true
+  horizontal rim, net hanging below with real openings).
+- **Schoolbag reversal is deliberate.** The 2026-11-29 corrective pass returned the drawn bag to a flat card; this
+  user plan supersedes that for display, packing and Taro's back, as a closed rounded volume (no hinge in drawing
+  mode; the flap stays models-mode only).
+- **Plants share geometry.** Flower beds and the sakura grove draw many copies of one drawing; each gets one
+  shared reconstructed geometry (instanced), with a lower per-copy triangle cap, so draw calls do not grow.
+  The grove keeps its seasonal recolour, time-lapse dissolve, sway, snow and see-through; seasons with a
+  different silhouette (bare winter) get their own cached geometry.
+- **Interface frozen before parallel work:** `structuredVolume.ts` (`reconstructStructured({raw, filled},
+  category, maxTriangles)`), dispatched from `drawnVolume.ts`. Failure anywhere keeps the flat drawing.
+- **Acceptance:** unit tests per category (closed/manifold, triangle cap, openings kept, legs separated) and a
+  shots script viewing each object front, side, rear and elevated; existing store/school/gym/market/town/spring
+  specs must still pass. Visuals judged from rendered frames.
+- Rejected: one uniform inflate for everything (loses openings and structure); replacing drawings with standard
+  models (the plan forbids it); per-copy reconstruction for flowers/trees (Chromebook cost).
