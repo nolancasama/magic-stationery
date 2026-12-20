@@ -1,5 +1,33 @@
 # Current State
 
+## Timing meter, bonus-shop Pet Shop, white fill, school front, big pandas, World Restored, pet recall — 2026-12-20 (dv3 → main)
+User plan, 12 sections (DESIGN_DECISIONS "Plan review: timing meter, bonus-shop Pet Shop…" and the 2026-12-20 entries before it).
+Claude: school label + clock, review, fixes. Codex via the router: sports, progress, white fill, crosshair, pets, pandas.
+- **Timing meter** (`ui/timingMeter.ts`, `TIMING_CONFIG`): badminton + baseball, one sweep per ball with contact at
+  the midpoint, widening perfect zone, forced success after repeated misses, anti-spam, interruptible by leaving.
+- **Pet Shop** unlocks with the Toy Store and Graphics Shop after the festival (`petShopOpen = postGameOpen`); the
+  festival lines and objective list all three ("…the Toy Store, Graphics Shop and Pet Shop…", `listEn`).
+- **White auto-fill** (`draw/autoFillColour.ts`) for naturally white categories drawn in a dark neutral ink (chroma rule).
+- **School:** label centred on the entrance (`labelOnDoor`, screen x from the projected entrance; measured dx 0 at
+  6 spots × 3 sizes); tower hands read `schoolClockTime(save)` like the classroom (hidden → 8:00 → 8:30).
+- **Pandas 2×** (`PANDA_FIT`, model s 3.0); garden props moved to the edges, two lanes, walk bob removed.
+- **Alphabet Book** counts in the Book Store n / 4.
+- **World Restored** bar (`game/progress.ts`, 60 units incl. town spots, Four Seasons excluded), top centre, hidden in
+  activities; toasts sit below the objective so they never collide with it.
+- **Pet recall** (`game/petFollow.ts`): "Come here!" follow (town ↔ shop), find star, return at the cage, one
+  context cage action + pencil redraw.
+- **Crosshair:** drawPanel refits on paper resize / pointer-down. The user's offset was **not reproduced** on desktop.
+- Verified (GTX 1080, 1 worker): typecheck; unit 1678; Tier 1 111/114 (leaving + petShop: stale text, fixed and
+  rerun green; bike "Hana's town ride": known intermittent, passes alone). Evidence judged by Claude:
+  `.ai/dv3-shots2` (bar, toast, Pet Shop locked/open), `.ai/school-front-v3`, `.ai/panda-fix`, `.ai/dv3-gym2`
+  (meter), `.ai/pet-trace` (dog following on the street and into the shop), white-fill shots.
+- Intermittents that also fail on the previous main b67f1c8 (measured 2026-12-20, ×3 each): petShop "released
+  pets… interact in town" (`catStalksBird plays`, 2/3 on main), town "middle choices…" (the Taro click lands on
+  Ms. Penny standing in front of him), afterTalk "Penny stays…" (Ken talk). Not caused by dv3; worth fixing.
+- Limits / next: reproduce the crosshair offset on a real Chromebook (mouse, touchpad, touch); the milk carton's 3D
+  gable renders in ink colour; at 1024 and narrower the school label grazes the bottom of the clock face from the
+  gate/door spots; play the meter by touch on a Chromebook and judge forgiveness with real children.
+
 ## Hoop clear of the backboard, soccer ball on the schoolyard — 2026-12-19 (dv2 → main)
 User plan (DESIGN_DECISIONS "Plan review: hoop clear of the backboard, soccer ball on the schoolyard").
 - Hoop: `RINGS.z` = board front + `HOOP_BOARD_BEHIND_ROOT` (0.30); each hoop (drawn 3D, models mode) has a steel

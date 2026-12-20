@@ -104,6 +104,7 @@ import {
   placeProgress,
   saveFlowerBook,
   schoolUnits,
+  listEn,
   store as persist,
   unlockReward,
   type GlyphKey,
@@ -2179,7 +2180,7 @@ export class Game {
     if (mainStoryDone(this.save)) {
       const shops = newShops(this.save);
       if (!shops.length) return null;
-      return { place: shops.length === 1 ? shops[0].id : null, en: `Visit the ${shops.map((s) => s.en).join(" and the ")}!`, ja: `${shops.map((s) => s.ja).join("と ")}に いってみよう！` };
+      return { place: shops.length === 1 ? shops[0].id : null, en: `Visit the ${listEn(shops.map((s) => s.en))}!`, ja: `${shops.map((s) => s.ja).join("と ")}に いってみよう！` };
     }
     if (festivalOpen(this.save)) return { place: "gym", en: "Go to the Gym for the sports festival!", ja: "たいいくかんで うんどうかい！" };
     return { place: null, en: "Choose a place to help!", ja: "どこを たすける？ えらぼう！" };

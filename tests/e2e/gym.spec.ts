@@ -298,6 +298,7 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     const timing = await page.evaluate(() => (window as unknown as TestWindow).__ms.timing());
     const ball = `${timing.sport}:${timing.pitchCount}`;
     if (timing.active && ball !== swungBall) {
+      if (process.env.MS_SHOTS && timing.pitchCount <= 1) await shot(page, `meter-${timing.sport}-${timing.pitchCount}`);
       await page.evaluate(() => (window as unknown as TestWindow).__ms.forceTimingOutcome("perfect"));
       if (!spamChecked) {
         // Ten real key presses in the same incoming shot must only count one swing.

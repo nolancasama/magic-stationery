@@ -1,6 +1,6 @@
 import type { PlaceId } from "../world/areas/town.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
-import { festivalOpen, gymUnits, mainStoryDone, middleOpen, newShops, placeProgress, type SaveData } from "./save.ts";
+import { festivalOpen, gymUnits, mainStoryDone, middleOpen, listEn, newShops, placeProgress, type SaveData } from "./save.ts";
 
 export interface TownGuideLine {
   en: string;
@@ -30,7 +30,7 @@ export function townGuide(save: SaveData): TownGuide {
     const shops = newShops(save);
     const lines: TownGuideLine[] = [{ en: "We did it! The town is back!", ja: "やったね！ まちが もどったよ！" }];
     if (shops.length) lines.push({
-      en: `Let's visit the ${shops.map((s) => `**${s.en.toLowerCase()}**`).join(" and the ")}!`,
+      en: `Let's visit the ${listEn(shops.map((s) => `**${s.en.toLowerCase()}**`))}!`,
       ja: `${shops.map((s) => s.ja).join("と ")}に いってみよう！`
     });
     return { stage: "DONE", lines, places: [] };

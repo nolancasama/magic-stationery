@@ -225,7 +225,7 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   expect((await pet(page, "dog")).doorOpen).toBe(1);
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(1);
   await stand(page, petShopLayout.plots.bird.outside);
-  await expect(page.locator("[data-test=town-spot]")).toContainText("ケージをあける");
+  await expect(page.locator("[data-test=town-spot]")).toContainText("ケージを あける");
   await page.locator("[data-test=town-spot]").click();
   await expect.poll(async () => (await pet(page, "bird")).walking).toBe(true);
   // Leave mid-walk: the release still completes.

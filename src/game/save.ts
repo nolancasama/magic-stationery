@@ -602,6 +602,11 @@ export function newShops(data: SaveData) {
   return POSTGAME_SHOPS.filter(({ id }) => placeProgress(data, id) < 1);
 }
 
+/** An English list: "A", "A and B", "A, B and C". */
+export function listEn(items: readonly string[]): string {
+  return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items[0] ?? "";
+}
+
 /** Toy Store restoration units: one per toy order (the first successful play completes it). */
 export function toyUnits(data: SaveData): { done: number; total: number } {
   return { done: TOY_KINDS.filter((k) => data.toys.steps.includes(k)).length, total: TOY_KINDS.length };

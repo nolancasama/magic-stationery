@@ -275,7 +275,7 @@ test("the classroom keeps its desks and chairs when the child leaves, and a draw
   expect(errors).toEqual([]);
 });
 
-test("the festival is the ending, then the Toy Store and the Graphics Shop open", async ({ page }) => {
+test("the festival is the ending, then the Toy Store, the Graphics Shop and the Pet Shop open", async ({ page }) => {
   test.setTimeout(300_000);
   const errors = await start(page, presetSave("festival", SETTINGS));
   const travel = (id: PlaceId) => page.evaluate((place) => (window as unknown as Harness).__ms.game.travelTo(place), id);
@@ -287,10 +287,11 @@ test("the festival is the ending, then the Toy Store and the Graphics Shop open"
   const card = page.locator("[data-test=unlock-card]");
   const lines = await playUntil(page, "the new shops", () => card.isVisible());
   expect(lines.filter((l) => l)).toEqual(expect.arrayContaining([
-    "Wonderful! You saved Magic Town!", "But wait! Two more shops need your help!", "The Toy Store and Graphics Shop are now open!"
+    "Wonderful! You saved Magic Town!", "But wait! Three more shops need your help!", "The Toy Store, Graphics Shop and Pet Shop are now open!"
   ]));
   await expect(card).toContainText("Toy Store");
   await expect(card).toContainText("Graphics Shop");
+  await expect(card).toContainText("Pet Shop");
   await page.waitForTimeout(600); // the map camera glides into place behind the card
   await shot(page, "unlock-card");
   expect((await read(page)).area, "the child is not taken anywhere").toBe("town");

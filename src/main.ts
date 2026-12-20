@@ -17,7 +17,7 @@ import { Game, ROOM_PLACES, takeAutoStart } from "./game/game.ts";
 import { seasonsDebugEnabled } from "./game/debug.ts";
 import { LEVELS } from "./game/levels/index.ts";
 import { startZooLife } from "./game/levels/zooLife.ts";
-import { defaults, festivalOpen, mainStoryDone, newShops, placeProgress, postGameOpen } from "./game/save.ts";
+import { defaults, festivalOpen, mainStoryDone, listEn, newShops, placeProgress, postGameOpen } from "./game/save.ts";
 import { exampleFor } from "./recognition/examples.ts";
 import { glyphExample } from "./recognition/glyphs.ts";
 import { Recognizer } from "./recognition/recognizer.ts";
@@ -202,9 +202,11 @@ async function announceRestored(game: Game, picked: PlaceId) {
     await game.say("narrator", "Wonderful! You saved **Magic Town**!", "すばらしい！ まほうの まちを すくったね！");
     const shops = newShops(game.save);
     if (shops.length) {
-      const names = shops.map((s) => `**${s.en}**`).join(" and ");
+      const names = listEn(shops.map((s) => `**${s.en}**`));
       const namesJa = shops.map((s) => s.ja).join("と ");
-      const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"] : ["Two more shops need", "あと ふたつの おみせ"];
+      const [two, twoJa] = shops.length === 1 ? ["One more shop needs", "もう ひとつの おみせ"]
+        : shops.length === 2 ? ["Two more shops need", "あと ふたつの おみせ"]
+        : ["Three more shops need", "あと みっつの おみせ"];
       await game.say("narrator", `But wait! ${two} your help!`, `でも まって！ ${twoJa}が たすけを まっているよ！`);
       await game.say("narrator", `The ${names} ${shops.length === 1 ? "is" : "are"} now **open**!`, `${namesJa}が ひらいたよ！`);
     } else {
