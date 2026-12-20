@@ -6,6 +6,7 @@
  */
 import * as THREE from "three";
 import { Parts, shade } from "../world/parts.ts";
+import { blobShadow } from "../world/materials.ts";
 import { addMesh, made, type Made } from "./made.ts";
 
 const col = (tint: THREE.Color | null, fallback: string) => (tint ? "#" + tint.getHexString() : fallback);
@@ -58,7 +59,8 @@ export function buildPanda(tint: THREE.Color | null): Made {
     p.sphere(0.09, black, { p: [sx * 0.15, 0.07, 0.14], s: [1, 0.7, 1.2] }, 8, 6);
   }
   p.sphere(0.035, black, { p: [0, 0.56, 0.2] }, 8, 6);
-  addMesh(m, p);
+  addMesh(m, p).position.y = -0.007;
+  m.root.add(blobShadow(0.3));
   return m;
 }
 

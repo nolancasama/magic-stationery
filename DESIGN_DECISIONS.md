@@ -3498,3 +3498,9 @@ For dark neutral outlines, empty enclosed regions of naturally white objects use
   scene ownership. The Pet Shop functional spec covers both mic-off and fake-recognizer call/return cycles,
   pencil replacement/cancellation, reload and releasing again. Browser and frame acceptance remains owned
   by the controller; this entry does not record it as passed.
+
+
+## 2026-12-20 — Larger zoo pandas
+- Doubled the aspect-preserving panda drawing fit to 2.12 m square and the zoo's model anchor scale from 1.5 to 3.0. Shadows follow the new scale.
+- Kept the enclosure boundary, moved its rocks, tree, log and bamboo towards the edges, and gave the two pandas separate short walking lanes and feeding spots. The larger navigation radius protects their footprint; upright walking and sitting keep the bottom grounded.
+- Other animals, story, save data, the town mini zoo, book and shirt artwork remain unchanged. Visual acceptance is controller-owned.

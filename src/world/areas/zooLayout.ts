@@ -37,6 +37,7 @@ export interface Cam {
 
 export type PenId = "elephants" | "monkeys" | "pandas" | "penguins";
 export type ZooSlotId = "elephants" | "monkeys" | "bananas" | "pandas" | "bamboo" | "penguins";
+export const PANDA_FIT = { w: 2.12, h: 2.12 };
 
 // ---------------------------------------------------------------- the grounds
 /** The slab the zoo stands on (a little bigger than the walkable room). */
@@ -159,7 +160,7 @@ export const HABITATS: Record<PenId, Habitat> = {
     color: "#66bb6a",
     rect: { minX: 4.4, maxX: 11.75, minZ: -8.75, maxZ: -2.4 },
     roam: { minX: 4.7, maxX: 11.45, minZ: -8.45, maxZ: -2.7 },
-    radius: 0.45,
+    radius: 1.1,
     view: { pos: [8.0, 4.8, 4.2], look: [8.0, 0.6, -5.2] },
     stand: { x: 7.6, z: -1.3 },
     oka: { x: 8.9, z: -1.05 },
@@ -353,29 +354,29 @@ export const CLIMB_EDGES: ClimbEdge[] = [
 // (there is no other bamboo: the level asks the child to draw it). A big shade tree,
 // a boulder pile, a log, open lawn.
 export const PANDA = {
-  trees: [{ x: 9.9, z: -7.4, trunk: 0.25, h: 3.0, canopyY: 3.4, canopy: 1.6 }] as Tree[],
+  trees: [{ x: 11.45, z: -8.45, trunk: 0.25, h: 3.0, canopyY: 3.4, canopy: 1.6 }] as Tree[],
   rocks: [
-    { x: 6.6, z: -7.85, rx: 0.95, rz: 0.6, h: 0.85 },
-    { x: 8.3, z: -4.3, rx: 0.5, rz: 0.4, h: 0.4 },
-    { x: 11.0, z: -3.3, rx: 0.55, rz: 0.45, h: 0.5 }
+    { x: 4.85, z: -2.75, rx: 0.4, rz: 0.3, h: 0.5 },
+    { x: 8.1, z: -3.05, rx: 0.5, rz: 0.3, h: 0.4 },
+    { x: 11.35, z: -2.75, rx: 0.35, rz: 0.3, h: 0.5 }
   ] as Rock[],
-  logs: [{ x: 6.9, z: -5.4, len: 1.5, r: 0.2, axis: "x" }] as Log[],
+  logs: [{ x: 4.6, z: -8.5, len: 0.9, r: 0.2, axis: "z" }] as Log[],
   /** Bamboo stalk footprint (each bamboo anchor is an obstacle for the pandas). */
   bambooR: 0.15,
   poi: {
-    eatA: { x: 5.3, z: -7.3 },
-    eatB: { x: 8.0, z: -7.4 },
-    eatC: { x: 10.35, z: -5.45 },
-    rock: { x: 6.6, z: -6.75 },
-    shade: { x: 9.6, z: -6.3 },
-    log: { x: 6.9, z: -4.7 },
-    lawn1: { x: 8.9, z: -5.7 },
-    lawn2: { x: 5.5, z: -3.9 },
-    lawn3: { x: 9.9, z: -3.5 },
-    front: { x: 7.6, z: -3.35 }
+    eatA: { x: 6.0, z: -6.7 },
+    eatB: { x: 10.15, z: -6.7 },
+    eatC: { x: 8.1, z: -6.6 },
+    rock: { x: 6.0, z: -4.0 },
+    shade: { x: 10.15, z: -5.3 },
+    log: { x: 6.0, z: -5.3 },
+    lawn1: { x: 10.15, z: -4.0 },
+    lawn2: { x: 6.0, z: -4.6 },
+    lawn3: { x: 10.15, z: -4.6 }
   } as Record<string, P2>,
   /** Eating place in front of each bamboo clump, and the clump's bamboo anchor indices. */
-  eats: { eatA: [0, 1], eatB: [2, 3], eatC: [4, 5] } as Record<string, number[]>
+  eats: { eatA: [0, 1], eatB: [2, 3], eatC: [4, 5] } as Record<string, number[]>,
+  lanes: [["rock", "log", "lawn2", "eatA"], ["shade", "lawn1", "lawn3", "eatB"]] as string[][]
 };
 
 // Penguins: a big oval pool with ice land around it on the west and back, rocks,
@@ -450,16 +451,16 @@ export const ANCHORS: Record<ZooSlotId, ZooAnchor[]> = {
     { p: [1.2, 0.62, -4.14], yaw: 1.8 }
   ],
   pandas: [
-    { p: [6.3, 0, -3.5], s: 1.5 },
-    { p: [9.4, 0, -3.8], s: 1.5 }
+    { p: [6.0, 0, -4.0], s: 3.0 },
+    { p: [10.15, 0, -4.0], s: 3.0 }
   ],
   bamboo: [
-    { p: [5.15, 0, -8.05] },
-    { p: [5.45, 0, -8.3] },
-    { p: [7.85, 0, -8.25] },
-    { p: [8.2, 0, -8.05] },
-    { p: [11.2, 0, -5.3] },
-    { p: [11.0, 0, -5.7] }
+    { p: [5.85, 0, -8.25] },
+    { p: [6.15, 0, -8.3] },
+    { p: [10.0, 0, -8.25] },
+    { p: [10.3, 0, -8.3] },
+    { p: [7.9, 0, -8.3] },
+    { p: [8.3, 0, -8.3] }
   ],
   penguins: PENGUIN.rests.slice(0, 5).map((r) => ({ p: [r.x, PENGUIN.landY, r.z] as V3 }))
 };
@@ -469,7 +470,7 @@ export const HOTSPOTS: Record<ZooSlotId, Rect & { minY: number; maxY: number }> 
   elephants: { ...HABITATS.elephants.rect, minY: 0, maxY: 2.8 },
   monkeys: { ...HABITATS.monkeys.rect, minY: 0, maxY: 4.2 },
   bananas: { minX: 0.2, maxX: 1.6, minZ: -4.45, maxZ: -3.4, minY: 0, maxY: 1.2 },
-  pandas: { ...HABITATS.pandas.rect, minY: 0, maxY: 1.7 },
+  pandas: { ...HABITATS.pandas.rect, minY: 0, maxY: 3.4 },
   bamboo: { ...HABITATS.pandas.rect, minY: 0, maxY: 1.8 },
   penguins: { ...HABITATS.penguins.rect, minY: 0, maxY: 1.0 }
 };
