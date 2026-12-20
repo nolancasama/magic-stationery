@@ -17,6 +17,7 @@ import { Parts, shade, type V3 } from "../parts.ts";
 import { signTexture } from "../signs.ts";
 import { buildProduct, type Product } from "../../objects/products.ts";
 import type { Design, ProductKind } from "../../game/save.ts";
+import { clockHandAngles, type ClockTime } from "../../game/schoolClock.ts";
 import { SPOT_IDS, type SpotId } from "../../game/postgame.ts";
 import * as L from "./townLayout.ts";
 import { buildPetShopDisplays, buildPetShopDisplayBackdrops, buildPetShopWindowFrames, petShopDisplayGlass } from "../petShopDisplays.ts";
@@ -35,6 +36,8 @@ export interface Place {
   uniforms: RestoreUniforms;
   door: { x: number; z: number };
   label: THREE.Vector3;
+  /** Centre of the entrance (door plane, door height): a door-anchored label takes its screen x from it. */
+  entrance: THREE.Vector3 | null;
   hotspot: THREE.Mesh;
 }
 
@@ -56,6 +59,11 @@ interface PlaceSpec {
   label: number;
   /** Anchor offset from the building's centre (default: the centre). */
   labelAt?: { dx: number; dz: number };
+  /**
+   * Anchor the label on the entrance instead: centred on the door's x and on the entrance's
+   * front plane plus `front` metres, so its centre stays over the door from any camera.
+   */
+  labelOnDoor?: { front: number };
   /** Height of the click hotspot (default: label - 0.6). */
   hotHeight?: number;
   build: (p: Parts) => Facade;
@@ -376,10 +384,11 @@ const SPECS: PlaceSpec[] = [
     id: "school",
     name: "Classroom",
     ja: "きょうしつ",
-    // Over the left wing's roof, clear of the clock tower (it used to sit on the tower top at 6.6,
-    // above the follow camera's view near the school) and away from the gym's label.
-    label: 5.0,
-    labelAt: { dx: -3.4, dz: 1.6 },
+    // Centred over the entrance (2026-12-20; it sat over the left wing at dx -3.4 before), in
+    // front of the facade at the canopy's edge. Its bottom sits on the roof line (4.7) so the
+    // label stays below the tower clock's face (5.05-6.05) even from the doorstep.
+    label: 4.7,
+    labelOnDoor: { front: 0.5 },
     hotHeight: 6.0,
     signText: "SCHOOL",
     signColor: "#64b5f6",
@@ -409,8 +418,7 @@ const SPECS: PlaceSpec[] = [
       p.box(1.6, 1.8, 1.6, "#f5f5f0", { p: [0, 5.5, 0] });
       p.cone(1.25, 1.0, "#64b5f6", { p: [0, 6.9, 0] }, 4);
       p.cyl(0.5, 0.5, 0.08, "#ffffff", { p: [0, 5.55, 0.81], r: [Math.PI / 2, 0, 0] }, 20);
-      p.box(0.05, 0.34, 0.02, "#37474f", { p: [0, 5.66, 0.86] });
-      p.box(0.24, 0.05, 0.02, "#37474f", { p: [0.1, 5.55, 0.86] });
+      // The hands are their own meshes (buildSchoolClockHands): they show the classroom's time.
       // The SCHOOL sign fills the clear wall between the canopy and the banner (upper windows
       // start 2.1 m either side of centre; the banner's bottom edge is at 3.59).
       return { width: 3.6, bottom: 2.4, top: 3.35, frontZ: d / 2 + 0.01 };
@@ -539,6 +547,9 @@ export class TownArea {
   private lamps: THREE.Mesh;
   /** The breakable school window: whole glass, and the broken pane shown instead. */
   private windowWhole!: THREE.Mesh;
+  private clockHands!: THREE.Group;
+  private clockMinute!: THREE.Group;
+  private clockHour!: THREE.Group;
   private windowCracked!: THREE.Mesh;
   private onlooker: Character | null = null;
   private lastUpdate = 0;
@@ -596,7 +607,7 @@ export class TownArea {
       const facade = s.build(p);
       group.add(p.mesh(worldMaterial({}, uniforms)));
       if (s.id === "pets") group.add(petShopDisplayGlass(uniforms));
-      if (s.id === "school") group.add(this.buildSchoolWindow(uniforms));
+      if (s.id === "school") group.add(this.buildSchoolWindow(uniforms), this.buildSchoolClockHands(uniforms));
       if (s.id === "toys") {
         group.add(toyStoreGlass(uniforms));
         const wheel = new Parts();
@@ -631,8 +642,11 @@ export class TownArea {
       this.scene.add(hot);
       const label = s.id === "books"
         ? new THREE.Vector3(L.BOOKSTORE.label.x, L.BOOKSTORE.label.y, L.BOOKSTORE.label.z)
-        : new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
-      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, sign, uniforms, door: { ...lay.door }, label, hotspot: hot };
+        : s.labelOnDoor
+          ? new THREE.Vector3(lay.door.x, s.label, lay.at.z + lay.d / 2 + s.labelOnDoor.front)
+          : new THREE.Vector3(lay.at.x + (s.labelAt?.dx ?? 0), s.label, lay.at.z + (s.labelAt?.dz ?? 0));
+      places[s.id] = { id: s.id, name: s.name, ja: s.ja, group, sign, uniforms, door: { ...lay.door }, label,
+        entrance: s.labelOnDoor ? new THREE.Vector3(lay.door.x, 1.0, lay.at.z + lay.d / 2) : null, hotspot: hot };
     }
     this.places = places;
     this.spotMeshes.bookstore = places.books.group;
@@ -801,6 +815,43 @@ export class TownArea {
     addSchoolyardGoal(p, L.GOAL.x, L.GOAL.z);
     // Flag poles for sports day stand all year.
     for (const [a, c] of L.BUNTING) for (const e of [a, c]) p.cyl(0.05, 0.05, L.BUNTING_Y + 0.3, "#b0bec5", { p: [e.x, (L.BUNTING_Y + 0.3) / 2, e.z] }, 6);
+  }
+
+  /**
+   * The tower clock's hands (local to the school group), turning about the face's centre.
+   * They show the classroom clock's time (game/schoolClock.ts) via setSchoolClock.
+   */
+  private buildSchoolClockHands(uniforms: RestoreUniforms): THREE.Group {
+    const g = new THREE.Group();
+    g.position.set(0, 5.55, 0.86);
+    const hand = (width: number, length: number, z: number) => {
+      const p = new Parts();
+      // Built pointing at 12, with a short tail past the centre.
+      p.box(width, length, 0.02, "#37474f", { p: [0, length / 2 - 0.06, z] });
+      const pivot = new THREE.Group();
+      pivot.add(p.mesh(worldMaterial({}, uniforms)));
+      g.add(pivot);
+      return pivot;
+    };
+    this.clockMinute = hand(0.045, 0.4, 0);
+    this.clockHour = hand(0.06, 0.28, 0.015);
+    g.visible = false;
+    this.clockHands = g;
+    return g;
+  }
+
+  /** Show the classroom's time on the tower clock; null hides the hands (the clock has no numbers yet). */
+  setSchoolClock(t: ClockTime | null) {
+    this.clockHands.visible = !!t;
+    if (!t) return;
+    const a = clockHandAngles(t);
+    this.clockMinute.rotation.z = a.minute;
+    this.clockHour.rotation.z = a.hour;
+  }
+
+  /** Tower clock hands, for tests: visible and the angles shown. */
+  get schoolClockState() {
+    return { visible: this.clockHands.visible, minute: this.clockMinute.rotation.z, hour: this.clockHour.rotation.z };
   }
 
   /** The glass of SCHOOL_WINDOW, whole and broken (local to the school group). */

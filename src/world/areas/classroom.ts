@@ -15,6 +15,7 @@ import { WORD_KINDS } from "../../objects/registry.ts";
 import { PRINT_ASPECTS } from "../../objects/products.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import { GLYPH_CHARS, type GlyphKey } from "../../game/save.ts";
+import { clockHandAngles } from "../../game/schoolClock.ts";
 import { ghostMaterial, lampMat, worldBasicMaterial, worldMat } from "../materials.ts";
 import { NavMap, type Rect } from "../nav.ts";
 import { Parts, mix } from "../parts.ts";
@@ -400,8 +401,9 @@ export class ClassroomArea implements RoomArea {
   /** Show the hands at a time (hidden until the clock has its numbers). */
   setTime(h: number, m: number, visible = true) {
     this.hands.visible = visible;
-    this.minuteHand.rotation.z = -(m / 60) * Math.PI * 2;
-    this.hourHand.rotation.z = -(((h % 12) + m / 60) / 12) * Math.PI * 2;
+    const a = clockHandAngles({ h, m });
+    this.minuteHand.rotation.z = a.minute;
+    this.hourHand.rotation.z = a.hour;
   }
 
   /** The hands spin round to a time (for the magic moment). */

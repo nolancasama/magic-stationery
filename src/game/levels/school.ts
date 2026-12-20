@@ -22,6 +22,7 @@ import { completionCard, type AlbumItem } from "../../ui/screens.ts";
 import { CLASS_APPROACHES, CLASS_CHAIRS, CLASS_GREETING, CLASS_PLAYER, CLASS_ROUTES, CLOCK, VIEWS } from "../../world/areas/classroom.ts";
 import { animate, ease, wait } from "../../world/tween.ts";
 import { CLOCK_KEYS, GLYPH_CHARS, LETTER_KEYS, placeProgress, type GlyphKey } from "../save.ts";
+import { schoolClockTime } from "../schoolClock.ts";
 import type { Game, NpcId } from "../game.ts";
 import { stageWalk } from "../staging.ts";
 import { choosePlace, placeNext, type PlaceGroup } from "./placeOrder.ts";
@@ -72,8 +73,10 @@ export async function runSchool(g: Game) {
       c.place(s.x, s.z, Math.PI);
       c.setBase("sit");
     });
-    room.setTime(8, 30);
   }
+  // The clock shows the saved time (shared with the tower clock outside, game/schoolClock.ts).
+  const time = schoolClockTime(g.save);
+  if (time) room.setTime(time.h, time.m);
   await g.player.go(2.9, 2.0);
   g.player.faceTo(-3.0, -2.3);
   if (!g.stepDone("arrive")) await stepArrive(g);

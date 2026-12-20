@@ -59,6 +59,7 @@ import { CAST, syncTaroBag, type CastId } from "./cast.ts";
 import { canUseDoorShortcut, DOOR_CLICK_DISTANCE, movingTowardDoor, TOWN_DOOR_APPROACH, TOWN_DOOR_RESET, updateDoorExit, type DoorExitState } from "./doorExit.ts";
 import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
+import { schoolClockTime } from "./schoolClock.ts";
 import { discoveries } from "./discovery.ts";
 import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
 import { PET_IDS, petsDrawn } from "./pets.ts";
@@ -700,7 +701,8 @@ export class Game {
     // Labels would float over a dialogue box or the drawing panel: hide them meanwhile.
     const covered = this.draw.isOpen || !this.dialogue.el.classList.contains("hidden");
     for (const [id, el] of this.labels) {
-      const anchor = this.town.places[id].label;
+      const place = this.town.places[id];
+      const anchor = place.label;
       const p = this.engine.toScreen(anchor);
       const wall = this.engine.toScreen(this.labelWall.copy(anchor).setY(1.6));
       const h = el.offsetHeight || 60;
@@ -710,7 +712,10 @@ export class Game {
       if (!p || !wall) continue;
       // The label's bottom edge: at the anchor, pushed below the HUD, never below the wall point.
       const y = Math.min(Math.max(p.y, hudBottom + h), Math.max(wall.y, p.y));
-      el.style.left = p.x + "px";
+      // A door-anchored label follows the entrance's own screen x: perspective tilts the vertical
+      // line from the door up to the roof, so the roof anchor alone drifts off the door at an angle.
+      const door = place.entrance && this.engine.toScreen(place.entrance);
+      el.style.left = (door ? door.x : p.x) + "px";
       el.style.top = y + "px";
     }
   }
@@ -2029,6 +2034,8 @@ export class Game {
     const baseball = this.save.gym.steps.includes("baseball");
     this.town.setWindowBroken(baseball);
     this.town.setOnlooker(baseball);
+    // The tower clock shows the classroom clock's time (one source: the save).
+    this.town.setSchoolClock(schoolClockTime(this.save));
     this.engine.setScene(this.town.scene);
     this.town.scene.add(this.effects.points);
     this.ambient.clear();
