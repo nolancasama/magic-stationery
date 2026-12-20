@@ -283,6 +283,13 @@ export class DrawPanel {
     parent.appendChild(this.veil);
     this.bindPointer();
     window.addEventListener("resize", () => this.fit());
+    new ResizeObserver(() => {
+      if (!this.isOpen) return;
+      const r = this.wrap.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (this.dpr !== dpr || this.ink.width !== Math.max(1, Math.round(r.width * dpr)) ||
+          this.ink.height !== Math.max(1, Math.round(r.height * dpr))) this.fit();
+    }).observe(this.wrap);
   }
 
   private padMode = false;
@@ -508,6 +515,11 @@ export class DrawPanel {
     };
     this.ink.addEventListener("pointerdown", (e) => {
       if (!this.resolve) return;
+      // Layout can change before ResizeObserver delivers its notification.
+      const r = this.wrap.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (this.dpr !== dpr || this.ink.width !== Math.max(1, Math.round(r.width * dpr)) ||
+          this.ink.height !== Math.max(1, Math.round(r.height * dpr))) this.fit();
       e.preventDefault();
       audio.unlock();
       // A second finger (or a resting palm) never hijacks the line being drawn.
