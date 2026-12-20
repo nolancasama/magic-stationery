@@ -115,7 +115,7 @@ async function leaveByDoor(page: Page) {
   await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("town");
 }
 
-/** The room card's counter: finished stories out of three (2026-12-07). */
+/** The room card counts finished stories and the completed alphabet book. */
 const hudCount = (page: Page) => page.locator(".hud-place .pips .count");
 
 test("illustrate, leave and resume, Reading Time restores once, browse and redraw after reload", async ({ page }) => {
@@ -240,28 +240,28 @@ test("choose either new story independently; two Reading Times leave two books a
       { message: precondition(`${id} is displayed after Reading Time`) }).toContain(id);
   }
 
-  await start(page, false, "0 / 3");
+  await start(page, false, "0 / 4");
   expect((await bookstore(page)).restored, precondition("the Bookstore starts grey")).toBe(false);
-  await expect(hudCount(page)).toHaveText("0 / 3");
+  await expect(hudCount(page)).toHaveText("0 / 4");
   await countRestorations();
   await finish("hungryPanda.v1");
-  await expect(hudCount(page)).toHaveText("1 / 3");
+  await expect(hudCount(page)).toHaveText("1 / 4");
   expect(Object.keys((await bs(page, "hungryPanda.v1")).art).sort()).toEqual(["banana", "monkey", "panda"]);
   expect(await restoreCalls()).toBe(1);
   await expect.poll(() => page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
 
   // Re-enter independently: the second story is available despite the first book being complete.
-  await start(page, true, "1 / 3");
+  await start(page, true, "1 / 4");
   expect((await bookstore(page)).restored, precondition("the first Reading Time's restoration survived reload")).toBe(true);
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
-  await expect(hudCount(page), "1 / 3 straight after reload").toHaveText("1 / 3");
+  await expect(hudCount(page), "1 / 4 straight after reload").toHaveText("1 / 4");
   await countRestorations();
   await play(page, () => page.locator('[data-test="book-story-hungryPanda.v1"]').isVisible(), { timeout: 30_000 });
   await expect(page.locator('[data-test="book-story-hungryPanda.v1"]')).toContainText(/finished/i);
   await finish("catAndBird.v1");
   expect(Object.keys((await bs(page, "catAndBird.v1")).art).sort()).toEqual(["bird", "cat", "tree"]);
   expect(await restoreCalls()).toBe(1);
-  await expect(hudCount(page)).toHaveText("2 / 3");
+  await expect(hudCount(page)).toHaveText("2 / 4");
   expect((await bookState(page)).shelfStories.slice().sort()).toEqual(["catAndBird.v1", "hungryPanda.v1"]);
   if (process.env.MS_SHOTS) await page.screenshot({ path: `${process.env.MS_SHOTS}/book-shelf-two.png` });
   const saved = await bookstore(page);
@@ -280,8 +280,8 @@ test("all three stories in one visit: Make another book after each Reading Time,
   const scripting = () => page.evaluate(() => (window.__ms as unknown as Api).game.scripting);
   const area = () => page.evaluate(() => window.__ms.state().area);
   await page.addInitScript(() => localStorage.removeItem("book-test-restore-calls"));
-  await start(page, false, "0 / 3");
-  await expect(hudCount(page)).toHaveText("0 / 3");
+  await start(page, false, "0 / 4");
+  await expect(hudCount(page)).toHaveText("0 / 4");
   await page.evaluate(() => {
     const room = (window.__ms as unknown as Api).game.bookstore;
     const restore = room.restore.bind(room);
@@ -316,7 +316,7 @@ test("all three stories in one visit: Make another book after each Reading Time,
   }
 
   // 1. The first story; the Bookstore is restored by its Reading Time.
-  await finishHere("lostBalloon.v1", "1 / 3");
+  await finishHere("lostBalloon.v1", "1 / 4");
   expect(await restoreCalls()).toBe(1);
   if (shots) await page.screenshot({ path: `${shots}/book-next-menu.png` });
   await makeAnother();
@@ -335,7 +335,7 @@ test("all three stories in one visit: Make another book after each Reading Time,
   expect(await area()).toBe("books");
 
   // 3. Another story straight away; no second restoration.
-  await finishHere("hungryPanda.v1", "2 / 3");
+  await finishHere("hungryPanda.v1", "2 / 4");
   expect(await restoreCalls()).toBe(1);
   await makeAnother();
   await expect(card("hungryPanda.v1")).toContainText(/finished/i);
@@ -345,7 +345,7 @@ test("all three stories in one visit: Make another book after each Reading Time,
   const resumed = await bs(page, "catAndBird.v1");
   expect(resumed.pages[0].done, "resuming keeps the finished page").toBe(true);
   expect(resumed.art).toEqual(partial.art);
-  await finishHere("catAndBird.v1", "3 / 3", true);
+  await finishHere("catAndBird.v1", "3 / 4", true);
   expect(await restoreCalls(), "the Bookstore was restored exactly once").toBe(1);
 
   // All three books stand on the shelf without overlapping.
@@ -393,8 +393,8 @@ test("all three stories in one visit: Make another book after each Reading Time,
   expect(errors).toEqual([]);
 
   // 7. Reload: all three stay finished.
-  await start(page, true, "3 / 3");
-  await expect(hudCount(page)).toHaveText("3 / 3");
+  await start(page, true, "3 / 4");
+  await expect(hudCount(page)).toHaveText("3 / 4");
   const saved = await bookstore(page);
   for (const [id] of STORIES) expect(saved.stories[id]?.finished, `${id} saved finished`).toBe(true);
   expect(saved.restored).toBe(true);
@@ -423,13 +423,13 @@ test("a legacy finished Lost Balloon save migrates to one finished, readable she
       sessionStorage.setItem("legacy-book-seeded", "1");
     }
   }, raw);
-  await start(page, true, "1 / 3");
+  await start(page, true, "1 / 4");
   const migrated = await bookstore(page);
   expect(migrated.restored).toBe(true);
   expect(Object.keys(migrated.stories)).toEqual(["lostBalloon.v1"]);
   expect(migrated.stories["lostBalloon.v1"]?.finished).toBe(true);
   expect(migrated.stories["lostBalloon.v1"]?.art).toEqual(art);
-  await expect(hudCount(page), "a legacy finished book counts as 1 / 3").toHaveText("1 / 3");
+  await expect(hudCount(page), "a legacy finished book counts as 1 / 4").toHaveText("1 / 4");
   await chooseStory(page, "lostBalloon.v1");
   await play(page, () => page.locator("[data-test=book-read]").isVisible(), { timeout: 30_000 });
   expect((await bookState(page)).shelfStories, precondition("the migrated book is on the shelf")).toEqual(["lostBalloon.v1"]);
@@ -438,6 +438,6 @@ test("a legacy finished Lost Balloon save migrates to one finished, readable she
   await play(page, async () => !(await bookState(page)).reading, { timeout: 120_000 });
   expect((await bookstore(page)).restored).toBe(true);
   expect((await bookState(page)).shelfStories).toEqual(["lostBalloon.v1"]);
-  await expect(hudCount(page), "re-reading never adds to the count").toHaveText("1 / 3");
+  await expect(hudCount(page), "re-reading never adds to the count").toHaveText("1 / 4");
   expect(await page.evaluate(() => (window.__ms as unknown as Api).game.bookstore.restoreLevel)).toBe(1);
 });

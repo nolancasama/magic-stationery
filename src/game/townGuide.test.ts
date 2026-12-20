@@ -85,12 +85,14 @@ describe("town guide", () => {
     save.gym.steps.push("festival");
     const back = { en: "We did it! The town is back!", ja: "やったね！ まちが もどったよ！" };
     expect(townGuide(save)).toEqual({ stage: "DONE", places: [], lines: [
-      back, { en: "Let's visit the **toy store** and the **graphics shop**!", ja: "おもちゃやと グラフィックショップに いってみよう！" }
+      back, { en: "Let's visit the **toy store** and the **graphics shop** and the **pet shop**!", ja: "おもちゃやと グラフィックショップと ペットショップに いってみよう！" }
     ] });
-    // Only the shop that still needs help is named, and neither once both are restored.
+    // Only shops that still need help are named.
     completePlace(save, "toys");
-    expect(townGuide(save).lines[1].en).toBe("Let's visit the **graphics shop**!");
+    expect(townGuide(save).lines[1].en).toBe("Let's visit the **graphics shop** and the **pet shop**!");
     completePlace(save, "graphics");
+    expect(townGuide(save).lines[1].en).toBe("Let's visit the **pet shop**!");
+    completePlace(save, "pets");
     expect(townGuide(save).lines).toEqual([back]);
   });
 

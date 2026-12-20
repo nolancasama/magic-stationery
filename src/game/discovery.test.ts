@@ -16,11 +16,11 @@ describe("postgame discoveries", () => {
     expect(discoveries(save)).toEqual([]);
   });
 
-  it("lists six available activities after the festival", () => {
+  it("lists seven available activities after the festival", () => {
     const save = defaults();
     save.gym.steps.push("festival");
     expect(states(save)).toEqual({
-      toys: "not-started", graphics: "not-started", books: "not-started", flowers: "not-started",
+      toys: "not-started", graphics: "not-started", pets: "not-started", books: "not-started", flowers: "not-started",
       bus: "not-started", bike: "not-started"
     });
   });
@@ -37,7 +37,7 @@ describe("postgame discoveries", () => {
     save.postgame.flowers = { beds: [0, null, null, null, null, null], designs: [art] };
     save.postgame.bus.art = art;
     expect(states(save)).toEqual({
-      toys: "started", graphics: "done", books: "started", flowers: "started",
+      toys: "started", graphics: "done", pets: "not-started", books: "started", flowers: "started",
       bus: "started", bike: "not-started"
     });
     expect(discoveries(save).find(({ id }) => id === "flowers")?.at).not.toEqual(firstFlower);
@@ -49,6 +49,7 @@ describe("postgame discoveries", () => {
     save.toys.steps.push(...TOY_KINDS);
     save.graphics.steps.push("sign", ...PRODUCT_KINDS);
     const pg = save.postgame;
+    for (const pet of Object.values(pg.pets)) pet.art = art;
     pg.flowers = { beds: [0, 0, 0, 0, 0, 0], designs: [art] };
     pg.bus = { art, restored: true, passenger: "bench" };
     const wheel = { art, hub: { x: 20, y: 20 } };
@@ -57,6 +58,6 @@ describe("postgame discoveries", () => {
     book.pages.forEach((page) => { page.done = true; });
     book.finished = pg.bookstore.restored = true;
     pg.bookstore.stories[STORY_ID] = book;
-    expect(Object.values(states(save))).toEqual(Array(6).fill("done"));
+    expect(Object.values(states(save))).toEqual(Array(7).fill("done"));
   });
 });

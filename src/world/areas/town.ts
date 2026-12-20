@@ -589,8 +589,8 @@ export class TownArea {
     const places = {} as Record<PlaceId, Place>;
     for (const s of SPECS) {
       const lay = L.PLACES[s.id];
-      // The Pet Shop takes the cat house's colour: grey until the missing-cat quest restores it (2026-12-15).
-      const uniforms = s.id === "books" ? this.spots.bookstore : s.id === "pets" ? this.spots.catHouse : makeRestoreUniforms(0.08);
+      // The bonus shops gain colour as their own activities are completed.
+      const uniforms = s.id === "books" ? this.spots.bookstore : makeRestoreUniforms(0.08);
       const group = new THREE.Group();
       const p = new Parts();
       const facade = s.build(p);
@@ -1041,7 +1041,7 @@ export class TownArea {
   }
 
   setPlaceLevel(id: PlaceId, level: number) {
-    if (id !== "books" && id !== "pets") this.places[id].uniforms.uRestore.value = level;
+    if (id !== "books") this.places[id].uniforms.uRestore.value = level;
   }
 
   /** Snapshot of the spot uniforms for the debug harness. */
@@ -1078,11 +1078,7 @@ export class TownArea {
     return this.bikeParked ? this.parkedNav : (this.unparkedNav ??= L.townNav(false));
   }
 
-  /**
-   * Whether the Pet Shop can be entered (2026-12-15: access only). The building itself always stands in place of
-   * the bakery and Mrs. Neko's house, in the cat house's colour until the missing-cat quest restores it; it is
-   * never swapped at unlock. Called from the save on every town visit and when the quest finishes.
-   */
+  /** Whether the Pet Shop can be entered; the building remains in place while locked. */
   setPetShop(open: boolean) {
     this.petOpen = open;
   }

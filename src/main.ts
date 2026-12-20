@@ -10,6 +10,7 @@ import { busDebug } from "./game/town/bus.ts";
 import { petsState, petsForce } from "./game/town/pets.ts";
 import { flowerState } from "./game/town/flowers.ts";
 import { discoveries } from "./game/discovery.ts";
+import { worldRestoration } from "./game/progress.ts";
 import { audio } from "./audio/audio.ts";
 import { music } from "./audio/music.ts";
 import { Game, ROOM_PLACES, takeAutoStart } from "./game/game.ts";
@@ -227,6 +228,7 @@ function exposeHooks(game: Game) {
     ttsMuted: (on: boolean) => tts.setMuted(on),
     speechSummary: () => summarizeSpeechAttempts(game.asker.speechAttempts()),
     state: () => ({
+      worldRestored: worldRestoration(game.save),
       area: game.seasons?.active ? game.seasons.area : game.area,
       seasons: game.seasons?.state() ?? null,
       waiting: game.waitingFor,

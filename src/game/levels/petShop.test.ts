@@ -7,9 +7,9 @@ describe("Pet Shop level registry", () => {
   afterEach(() => { debugUnlock.all = false; });
 
   it.each([
-    [false, false, true],
+    [false, false, false],
     [true, false, true],
-    [false, true, true],
+    [false, true, false],
     [true, true, true]
   ])("festival=%s, cat restored=%s opens=%s", (festival, catRestored, open) => {
     const save = defaults();

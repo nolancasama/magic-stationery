@@ -37,6 +37,11 @@ export class Hud {
   private placeName: HTMLDivElement;
   private pips: HTMLDivElement;
   readonly objective: HTMLDivElement;
+  private readonly worldBar: HTMLDivElement;
+  private readonly worldFill: HTMLSpanElement;
+  private readonly worldPercent: HTMLSpanElement;
+  private hudVisible = true;
+  private worldAllowed = false;
   readonly marker: HTMLDivElement;
   readonly pen: HTMLDivElement;
   readonly buttons: HTMLDivElement;
@@ -65,6 +70,11 @@ export class Hud {
     this.pips = h("div", { class: "pips" });
     this.place = h("div", { class: "hud-place" }, this.placeName, this.pips);
     this.objective = h("div", { class: "objective hidden", "data-test": "objective" });
+    this.worldFill = h("span", { class: "world-restored-fill" });
+    this.worldPercent = h("span", { class: "world-restored-percent" }, "0%");
+    this.worldBar = h("div", { class: "world-restored passthrough", "data-test": "world-restored", hidden: true },
+      h("span", { class: "world-restored-label" }, "World Restored", h("span", { class: "ja" }, "まちの ふっかつ")),
+      h("span", { class: "world-restored-track" }, this.worldFill), this.worldPercent);
     this.marker = h("div", { class: "marker hidden passthrough" }, "★");
     this.pen = h("div", { class: "pen-badge", html: `${PEN_ICON}<span>Magic Pen</span>` });
     this.pen.style.display = "none";
@@ -104,7 +114,7 @@ export class Hud {
     this.secretList = h("ul");
     this.secrets = h("section", { class: "map-secrets passthrough", "aria-labelledby": "map-secrets-title", "data-test": "map-secrets", hidden: true },
       h("h2", { id: "map-secrets-title" }, "Secrets", h("span", { class: "ja" }, "ひみつ")), this.secretList);
-    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
+    parent.append(this.place, this.worldBar, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
       this.approachBubble, this.townDoorPrompt, this.townSpotPrompt, this.secrets, h("style", {}, DISCOVERY_STYLES));
   }
 
@@ -239,6 +249,25 @@ export class Hud {
   }
 
   setVisible(on: boolean) {
+    this.hudVisible = on;
     for (const el of [this.place, this.buttons]) el.style.display = on ? "" : "none";
+    this.syncWorldVisibility();
+  }
+
+  setWorldRestoration(percent: number) {
+    this.worldFill.style.width = `${percent}%`;
+    this.worldPercent.textContent = `${percent}%`;
+  }
+
+  showWorldRestoration(on: boolean) {
+    if (this.worldAllowed === on) return;
+    this.worldAllowed = on;
+    this.syncWorldVisibility();
+  }
+
+  private syncWorldVisibility() {
+    const visible = this.hudVisible && this.worldAllowed;
+    this.worldBar.hidden = !visible;
+    this.objective.classList.toggle("below-world-restored", visible);
   }
 }

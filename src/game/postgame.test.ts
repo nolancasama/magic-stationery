@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Art } from "../draw/art.ts";
-import { bookstoreStories, FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID, storyProgressDefaults } from "./postgame.ts";
+import { bookstoreStories, bookstoreUnits, FLOWER_BOOK_CAPACITY, postgameDefaults, removeFlowerDesign, sanitizePostgame, spotRestored, SPOT_IDS, STORY_ID, storyProgressDefaults } from "./postgame.ts";
+import { ALPHABET_LETTERS } from "./alphabet/letters.ts";
 import { defaults, load, sanitize, saveFlowerBook } from "./save.ts";
 
 const art: Art = { w: 100, h: 100, lw: 9, strokes: [{ c: "#222222", p: [10, 10, 90, 90] }] };
@@ -205,6 +206,21 @@ describe("Bookstore story counter (2026-12-07)", () => {
     const legacy = { story: STORY_ID, ...book, finished: true, restored: true };
     const pg = sanitizePostgame({ bookstore: legacy });
     expect(bookstoreStories(pg)).toEqual({ done: 1, total: 3 });
+  });
+});
+
+describe("Bookstore units", () => {
+  it("counts the complete alphabet once alongside finished stories", () => {
+    const save = defaults();
+    expect(bookstoreUnits(save)).toEqual({ done: 0, total: 4 });
+    save.postgame.bookstore.stories[STORY_ID] = { ...storyProgressDefaults(), finished: true };
+    for (const letter of ALPHABET_LETTERS) {
+      save.postgame.bookstore.alphabet.pages[letter.id] = { word: letter.choices[0].word, art };
+    }
+    expect(bookstoreUnits(save)).toEqual({ done: 2, total: 4 });
+    save.postgame.bookstore.alphabet.completeCelebrated = true;
+    save.postgame.bookstore.alphabet.pages.A = { word: ALPHABET_LETTERS[0].choices[0].word, art };
+    expect(bookstoreUnits(save)).toEqual({ done: 2, total: 4 });
   });
 });
 

@@ -15,7 +15,7 @@ const FIX = JSON.parse(fs.readFileSync(new URL("../fixtures/drawings.json", impo
 declare global {
   interface Window {
     __ms: {
-      state(): { area: string | null; waiting: string; steps: string[]; slots: string[]; model: number; events: string[]; dialogue: string | null; stats: { calls: number } };
+      state(): { area: string | null; waiting: string; steps: string[]; slots: string[]; model: number; events: string[]; dialogue: string | null; worldRestored: { done: number; total: number; percent: number }; stats: { calls: number } };
       say(text: string): boolean;
       clickSlot(id: string): boolean;
       clickPlace(): boolean;
@@ -115,8 +115,12 @@ async function start(page: Page, query = "") {
 
 test("Level 1 can be completed by speaking, with a funny surprise on the way", async ({ page }) => {
   const errors = await start(page);
+  const initialWorld = (await state(page)).worldRestored;
+  expect(initialWorld.done, "HARNESS_PRECONDITION_FAILED - store play starts with no completed objectives").toBe(0);
   await playStore(page, { surpriseFirst: true });
   const s = await state(page);
+  expect(s.worldRestored.percent).toBeGreaterThan(initialWorld.percent);
+  await expect(page.locator("[data-test=world-restored] .world-restored-percent")).toHaveText(`${s.worldRestored.percent}%`);
   expect(s.steps).toEqual(["pen", "pencils", "shelf", "ken", "crayons", "books", "taro"]);
   expect(s.slots.sort()).toEqual(["books", "crayons", "erasers", "notebooks", "pencilCup", "rulers", "schoolbags", "scissors"]);
   // 2026-11-23: +7 calls since the player character is really in the shop (before the
@@ -131,6 +135,8 @@ test("Level 1 can be completed by speaking, with a funny surprise on the way", a
   await page.waitForSelector("[data-test=continue]");
   const after = await state(page);
   expect(after.steps.length).toBe(7);
+  expect(after.worldRestored).toEqual(s.worldRestored);
+  await expect(page.locator("[data-test=world-restored] .world-restored-percent")).toHaveText(`${s.worldRestored.percent}%`);
   // The player's own drawings were saved, and the shop is rebuilt from them (not from premade models).
   await page.click("[data-test=continue]");
   const shown = await page.evaluate(() => {
