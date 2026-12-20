@@ -25,6 +25,7 @@ import type { TargetId } from "./recognition/vocab.ts";
 import { tts } from "./speech/tts.ts";
 import { summarizeSpeechAttempts } from "./ui/ask.ts";
 import { installDebugPanel, loadDebugUnlock } from "./ui/debugPanel.ts";
+import { timingState, forceNextTimingOutcome } from "./ui/timingMeter.ts";
 import { titleScreen, unlockCard } from "./ui/screens.ts";
 import type { PlaceId } from "./world/areas/town.ts";
 import { setAnimSpeed, wait } from "./world/tween.ts";
@@ -219,6 +220,8 @@ async function announceRestored(game: Game, picked: PlaceId) {
 function exposeHooks(game: Game) {
   const api = {
     game,
+    timing: timingState,
+    forceTimingOutcome: forceNextTimingOutcome,
     ...(params.get("debug") === "1" ? {
       listCheckpoints: () => CHECKPOINTS.map(({ id, season, label, stage, data, month, weather }) => ({ id, season, label, stage, data, month, weather })),
       jumpToCheckpoint

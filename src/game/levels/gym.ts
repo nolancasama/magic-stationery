@@ -32,6 +32,7 @@ import type { Made } from "../../objects/made.ts";
 import type { WordId } from "../../recognition/vocab.ts";
 import type { PhraseId } from "../../speech/phrases.ts";
 import { completionCard, type AlbumItem } from "../../ui/screens.ts";
+import { TimingMeter, ballFlightProgress, timingLayout, type TimingBallOptions, type TimingOutcome } from "../../ui/timingMeter.ts";
 import { FESTIVAL_AISLE, FESTIVAL_COACH, FESTIVAL_GUESTS, FESTIVAL_STUDENTS, KATO_SPOT, RINGS, VIEWS, type GymSlotId } from "../../world/areas/gym.ts";
 import { CUTAWAY, GOAL as TOWN_GOAL, groundTopAt } from "../../world/areas/townLayout.ts";
 import type { Character } from "../../world/characters.ts";
@@ -260,6 +261,60 @@ async function flight(ball: THREE.Object3D, from: THREE.Vector3, to: THREE.Vecto
   ball.position.copy(to);
 }
 
+/** Incoming flight and meter share a clock. A hit waits for contact; a miss continues past it. */
+async function incoming(g: Game, meter: TimingMeter, object: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3,
+  past: THREE.Vector3, apex: number, options: Omit<TimingBallOptions, "signal" | "onSwing" | "onStart">) {
+  const controller = new AbortController();
+  let started = 0;
+  const duration = timingLayout(options.nonPerfect, options.sport, options.attempt).sweepMs;
+  let frame = 0;
+  let target = Infinity;
+  let finishFlight!: () => void;
+  const flightDone = new Promise<void>((resolve) => { finishFlight = resolve; });
+  const tick = () => {
+    if (g.leavingRoom) { controller.abort(); finishFlight(); return; }
+    const elapsed = Math.min(performance.now() - started, target, duration);
+    const progress = ballFlightProgress(elapsed, duration);
+    meter.setFlight("incoming", progress);
+    if (progress <= 1) {
+      object.position.lerpVectors(from, to, progress);
+      object.position.y += arc(progress) * apex;
+    } else object.position.lerpVectors(to, past, progress - 1);
+    if (elapsed >= target) { finishFlight(); return; }
+    frame = requestAnimationFrame(tick);
+  };
+  const result = meter.beginBall({ ...options, signal: controller.signal, onStart: (time) => { started = time; }, onSwing: (outcome) => {
+    g.player.emote(outcome === "miss" ? "shake" : "give", 0.5);
+    swingSound(outcome);
+  } });
+  frame = requestAnimationFrame(tick);
+  try {
+    const value = await result;
+    g.checkVisit();
+    if (!value) throw new Error("Timing meter cancelled unexpectedly");
+    // Early hits stay on their incoming path until contact. Late hits start
+    // from the last rendered position; misses continue all the way past.
+    if (value.outcome === "miss" || !value.swung || value.elapsedMs < duration / 2) {
+      target = value.outcome === "miss" || !value.swung ? duration : duration / 2;
+      await flightDone;
+      g.checkVisit();
+    }
+    if (!value.swung) swingSound("miss");
+    meter.setFlight(value.outcome === "miss" ? "passed" : "outgoing", meter.state.flightProgress ?? 0);
+    if (value.outcome === "perfect") g.effects.burst(object.position, 20, { colors: ["#ffffff", "#fdd835"], speed: 1.4, size: 0.05 });
+    return value;
+  } finally {
+    cancelAnimationFrame(frame);
+    controller.abort();
+  }
+}
+
+function swingSound(outcome: TimingOutcome) {
+  if (outcome === "perfect") audio.sparkle(4);
+  else if (outcome === "weak") audio.pop(1.5);
+  else audio.hmm();
+}
+
 /**
  * Bounce and roll on the floor from where it is, losing height each bounce, rolling as it moves.
  * `floor(x, z)` is the ground's top there (the gym floor is y 0; the schoolyard is higher).
@@ -440,7 +495,7 @@ async function stepBadminton(g: Game, clicked: boolean) {
   await visit(g, "taro", -1.6, 0.4);
   await g.say("taro", "Hello! I want to play **badminton**!", "こんにちは！ バドミントンが したい！");
   await letsPlay(g, "taro", "badminton", "バドミントン");
-  await g.hold(() => rally(g, g.cast.taro));
+  await rally(g, g.cast.taro);
   g.startAmbient("taro");
   g.completeStep("tennis");
 }
@@ -488,38 +543,45 @@ async function rally(g: Game, taro: Character) {
   shuttle.scale.setScalar(1.6);
   g.room.scene.add(shuttle);
   const hit = (c: Character) => c.position.clone().add(v(c === me ? 0.4 : -0.4, 1.05, 0));
-  const down = new THREE.Vector3(0, -1, 0);
-  const dir = new THREE.Vector3();
-  let from = hit(me);
-  shuttle.position.copy(from);
-  for (let i = 0; i < 6; i++) {
-    const hitter = i % 2 === 0 ? me : taro;
-    const other = i % 2 === 0 ? taro : me;
-    hitter.emote("give", 0.4);
-    audio.pop(1.9 + (i % 2) * 0.2);
-    const to = hit(other);
-    const start = from.clone();
-    const prev = start.clone();
-    // High and floaty: up fast, a slow drop (the feathers brake it).
-    await animate(1.05, (k) => {
-      const t = ease.out(k);
-      shuttle.position.lerpVectors(start, to, t);
-      shuttle.position.y += arc(t) * 1.2;
-      dir.subVectors(shuttle.position, prev);
-      if (dir.lengthSq() > 1e-8) shuttle.quaternion.setFromUnitVectors(down, dir.normalize());
-      prev.copy(shuttle.position);
-    });
-    from = to;
+  const meter = new TimingMeter();
+  let attempt = 0, nonPerfect = 0, failedReturns = 0, idleBalls = 0, returns = 0;
+  try {
+    while (returns < 3) {
+      g.checkVisit();
+      taro.emote("give", 0.4);
+      audio.pop(1.9);
+      const from = hit(taro), to = hit(me);
+      const past = to.clone().add(v(-0.7, 0, 0)); past.y = 0.08;
+      shuttle.position.copy(from);
+      const result = await incoming(g, meter, shuttle, from, to, past, 1.2,
+        { sport: "badminton", attempt: ++attempt, nonPerfect, failedReturns, idleBalls });
+      idleBalls = result.swung ? 0 : idleBalls + 1;
+      if (result.swung && result.outcome !== "perfect") nonPerfect++;
+      if (result.outcome === "miss") {
+        failedReturns++;
+        g.checkVisit();
+        await g.say("taro", "Oops! Again!", "おしい！ もういっかい！");
+      } else {
+        failedReturns = 0;
+        returns++;
+        await flight(shuttle, shuttle.position.clone(), from, result.outcome === "perfect" ? 0.25 : 1.2,
+          result.outcome === "perfect" ? 0.45 : 1.05);
+      }
+    }
+    g.checkVisit();
+    audio.sparkle(4);
+    for (const c of [me, taro]) c.emote("cheer", 1.4);
+    shuttle.removeFromParent();
+    g.log("badminton:rally");
+    await g.say("taro", "That was fun! **Thank you!**", "たのしかった！ ありがとう！");
+  } finally {
+    meter.dispose();
+    shuttle.removeFromParent();
+    for (const c of [me, taro]) g.dropFromHand(c);
+    for (const t of gear) t.put();
+    g.ensurePen();
+    net.removeFromParent();
   }
-  audio.sparkle(4);
-  for (const c of [me, taro]) c.emote("cheer", 1.4);
-  shuttle.removeFromParent();
-  g.log("badminton:rally");
-  await g.say("taro", "That was fun! **Thank you!**", "たのしかった！ ありがとう！");
-  for (const c of [me, taro]) g.dropFromHand(c);
-  for (const t of gear) t.put();
-  g.ensurePen();
-  net.removeFromParent();
 }
 
 // ---------------------------------------------------------------- 5. baseball
@@ -570,7 +632,7 @@ async function homeRun(g: Game, pitcher: Character) {
   const me = g.player;
   const view = { pos: v(B.view.pos.x, B.view.pos.y, B.view.pos.z), look: v(B.view.look.x, B.view.look.y, B.view.look.z) };
   const bat = takeGear(g, "bats");
-  await cutaway(g, [
+  try { await cutaway(g, [
     { c: pitcher, at: B.pitcher, face: B.batter },
     { c: me, at: B.batter, face: B.pitcher }
   ], view, async () => {
@@ -582,6 +644,8 @@ async function homeRun(g: Game, pitcher: Character) {
     g.holdItem(me, "bat", bat.m, 0.75);
     const ball = buildPlayBall("#fafafa", 0.045);
     ball.name = "pitch-ball";
+    const meter = new TimingMeter();
+    try {
     // The palm is the same attachment used for the other held equipment. Place
     // the ball just outside the fist, clear of both the fingers and forearm.
     pitcher.emptyHand();
@@ -595,26 +659,51 @@ async function homeRun(g: Game, pitcher: Character) {
     await wait(0.5);
     await g.say("ken", "Ready? Here it comes!", "いくよ！");
     g.dialogue.hide();
+    let attempt = 0, nonPerfect = 0, idleBalls = 0;
+    for (;;) {
+    g.checkVisit();
+    if (attempt > 0) {
+      pitcher.hold(ball, { length: 0, grip: 0 });
+      ball.position.y = 0.092;
+      ball.userData.pitchPhase = "held";
+    }
     await animate(0.4, (k) => pitcher.setPitch(ease.inOut(k)));
+    g.checkVisit();
     pitcher.root.updateMatrixWorld(true);
     const release = ball.getWorldPosition(new THREE.Vector3());
     // Preserve the exact hand transform when changing parents. Flight starts
     // at that world point, rather than an offset from Ken's feet.
     g.town.scene.attach(ball);
     pitcher.emptyHand();
-    ball.userData.pitchPhase = "release";
-    // One rendered release frame also makes the hand-to-flight handoff legible.
-    await wait(0.04);
     ball.userData.pitchPhase = "flight";
-    await flight(ball, release, swing, 0.15, 0.55, 12);
+    const backstop = swing.clone().add(v(0.5, -0.65, 1.0));
+    backstop.y = groundTopAt(backstop.x, backstop.z) + 0.045;
+    const result = await incoming(g, meter, ball, release, swing, backstop, 0.15,
+      { sport: "baseball", attempt: ++attempt, nonPerfect, failedReturns: 0, idleBalls });
     pitcher.setPitch(null);
-    me.emote("jump", 0.6);
+    idleBalls = result.swung ? 0 : idleBalls + 1;
+    if (result.outcome !== "perfect") {
+      if (result.swung) nonPerfect++;
+      if (result.outcome === "weak") {
+        const landing = swing.clone().lerp(release, 0.45); landing.y = groundTopAt(landing.x, landing.z) + 0.045;
+        await flight(ball, ball.position.clone(), landing, 0.25, 0.45, 10);
+        await bounceOut(ball, 0.045, v(0.6, 0, -0.8), 0.8, groundTopAt);
+        g.checkVisit();
+        await g.say("ken", "Nice hit! One more!", "いいね！ もういっかい！");
+      } else {
+        g.checkVisit();
+        await g.say("ken", "Strike! One more!", "ストライク！ もういっかい！");
+      }
+      g.dialogue.hide();
+      pitcher.setPitch(0);
+      continue;
+    }
     audio.tone(196, 0.06, { type: "square", gain: 0.2 });
     audio.bounce(2.2);
-    g.effects.burst(swing, 20, { colors: ["#ffffff", "#fdd835"], speed: 1.4, size: 0.05 });
     // High over Ken's head… and straight through the school window.
     const glass = g.town.schoolWindowAt;
-    await flight(ball, swing, glass, 1.2, 0.95, 16);
+    await flight(ball, ball.position.clone(), glass, 1.2, 0.95, 16);
+    g.checkVisit();
     ball.removeFromParent();
     g.town.setWindowBroken(true);
     g.log("baseball:window");
@@ -625,11 +714,22 @@ async function homeRun(g: Game, pitcher: Character) {
     audio.fanfare();
     for (const c of [me, pitcher]) c.emote("cheer", 1.8);
     await g.say("ken", "**Home run!** Yay!", "ホームラン！ やったー！");
+    break;
+    }
+    } finally {
+    meter.dispose();
+    ball.removeFromParent();
+    pitcher.emptyHand();
+    pitcher.setPitch(null);
     g.dropFromHand(me);
     plate.removeFromParent();
-  });
+    }
+  }, { interruptible: true });
+  } finally {
   bat.put();
   g.ensurePen();
+  }
+  g.checkVisit();
   void g.cast.kato.go(KATO_SPOT.x, KATO_SPOT.z);
 }
 

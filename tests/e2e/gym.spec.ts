@@ -17,6 +17,8 @@ interface TestWindow {
     clickPlace(id: "gym" | "market" | "school"): boolean;
     clickSlot(id: string): boolean;
     drawExample(word: WordId): boolean;
+    timing(): { active: boolean; sport: string | null; pitchCount: number; swingCount: number };
+    forceTimingOutcome(outcome: "perfect" | "weak" | "miss"): void;
   };
   gymSpeech: string;
   gymEntrances: { who: NpcId; line: string; framing: Framing }[];
@@ -168,6 +170,38 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
     };
     requestAnimationFrame(sample);
   });
+  // Capture the ball immediately before the input handler and at the swing
+  // emote, as well as its closest approach during the incoming flight.
+  await page.evaluate(() => {
+    const w = window as unknown as TestWindow & { baseballContact?: number[]; baseballJumps?: number[] };
+    const g = w.__ms.game;
+    w.baseballContact = [];
+    w.baseballJumps = [];
+    let beforeSwing: { x: number; y: number; z: number } | null = null;
+    window.addEventListener("keydown", (event) => {
+      if (event.code !== "Space") return;
+      const ball = g.town.scene.getObjectByName("pitch-ball");
+      beforeSwing = g.cutaway && ball?.userData.pitchPhase === "flight" ? ball.position.clone() : null;
+    }, true);
+    const emote = g.player.emote.bind(g.player);
+    g.player.emote = (...args: Parameters<typeof emote>) => {
+      const ball = g.town.scene.getObjectByName("pitch-ball");
+      if (g.cutaway && ball?.userData.pitchPhase === "flight" && args[0] === "give" && beforeSwing) {
+        w.baseballJumps!.push(Math.hypot(ball.position.x - beforeSwing.x, ball.position.y - beforeSwing.y, ball.position.z - beforeSwing.z));
+        beforeSwing = null;
+      }
+      return emote(...args);
+    };
+    const sample = () => {
+      const ball = g.town.scene.getObjectByName("pitch-ball");
+      if (g.cutaway && ball?.userData.pitchPhase === "flight") {
+        const p = g.player.position;
+        w.baseballContact!.push(Math.hypot(ball.position.x - p.x - 0.3, ball.position.y - p.y - 0.8, ball.position.z - p.z + 0.3));
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   // 2026-12-19: the drawn soccer ball's lowest vertex, every frame of the schoolyard cutaway
   // (pass, shot, bounce and rest), to compare with the ground there afterwards.
   await page.evaluate(() => {
@@ -243,6 +277,8 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
   const shotsTaken = new Set<string>();
   const deadline = Date.now() + 400_000;
   let answered = 0;
+  let swungBall = "";
+  let spamChecked = false;
   for (;;) {
     const s = await state(page);
     if (Date.now() > deadline) throw new Error("HARNESS_PRECONDITION_FAILED - gym playthrough did not reach completion: " + JSON.stringify(s));
@@ -259,7 +295,20 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       await complete.click();
       break;
     }
-    if (s.waiting === "ask") {
+    const timing = await page.evaluate(() => (window as unknown as TestWindow).__ms.timing());
+    const ball = `${timing.sport}:${timing.pitchCount}`;
+    if (timing.active && ball !== swungBall) {
+      await page.evaluate(() => (window as unknown as TestWindow).__ms.forceTimingOutcome("perfect"));
+      if (!spamChecked) {
+        // Ten real key presses in the same incoming shot must only count one swing.
+        for (let i = 0; i < 10; i++) await page.keyboard.press("Space");
+        const after = await page.evaluate(() => (window as unknown as TestWindow).__ms.timing());
+        expect(after.pitchCount, "HARNESS_PRECONDITION_FAILED - spam must occur during one shot").toBe(timing.pitchCount);
+        expect(after.swingCount - timing.swingCount).toBe(1);
+        spamChecked = true;
+      } else await page.keyboard.press("Space");
+      swungBall = ball;
+    } else if (s.waiting === "ask") {
       const answer = answers[answered++];
       expect(answer).toBeDefined();
       const [id, transcript] = answer;
@@ -320,18 +369,27 @@ test("Level 5 restores the gym and starts the sports festival", async ({ page })
       }
       await next.click();
     } else {
-      await page.waitForFunction(({ previous, observeKen }) => {
+      await page.waitForFunction(({ previous, observeKen, swungBall }) => {
         const { game } = (window as unknown as TestWindow).__ms;
+        const timing = (window as unknown as TestWindow).__ms.timing();
         const ken = game.cast.ken;
         return game.waitingFor !== previous ||
+          (timing.active && `${timing.sport}:${timing.pitchCount}` !== swungBall) ||
           !!document.querySelector(".dialogue:not(.hidden) [data-test=next]:not(.ghost), [data-test=complete-next]") ||
           (observeKen && !game.cutaway && ken.root.parent === game.gym.scene && ken.moving && ken.position.x < game.gym.door.x);
-      }, { previous: s.waiting, observeKen: !shotsTaken.has("npc-walk") }, { timeout: 25_000 })
+      }, { previous: s.waiting, observeKen: !shotsTaken.has("npc-walk"), swungBall }, { timeout: 25_000 })
         .catch((cause: unknown) => { throw new Error("HARNESS_PRECONDITION_FAILED - the next gym interaction was not ready", { cause }); });
     }
   }
 
   expect(shotsTaken.has("npc-walk"), "HARNESS_PRECONDITION_FAILED - Ken must be observed walking into the gym").toBe(true);
+  expect(spamChecked, "HARNESS_PRECONDITION_FAILED - a timing shot must be observed").toBe(true);
+  const contacts = await page.evaluate(() => (window as unknown as { baseballContact: number[] }).baseballContact);
+  expect(contacts.length, "HARNESS_PRECONDITION_FAILED - the incoming baseball must be sampled").toBeGreaterThan(0);
+  expect(Math.min(...contacts), "the pitch passes through the contact point").toBeLessThan(0.15);
+  const jumps = await page.evaluate(() => (window as unknown as { baseballJumps: number[] }).baseballJumps);
+  expect(jumps.length, "HARNESS_PRECONDITION_FAILED - a baseball swing must be sampled").toBeGreaterThan(0);
+  expect(Math.max(...jumps), "the swing input must not teleport the ball").toBeLessThan(0.001);
   await expect.poll(() => page.evaluate(() => (window as unknown as TestWindow).__ms.game.scripting)).toBe(false);
   const result = await page.evaluate(() => {
     const w = window as unknown as TestWindow;

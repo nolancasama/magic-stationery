@@ -17,6 +17,7 @@ interface Api {
   game: Game;
   clickSlot(id: string): boolean;
   drawExample(word: WordId): boolean;
+  timing(): { active: boolean; sport: string | null };
 }
 type Harness = { __ms: Api };
 const SETTINGS = { ...defaults().settings, mic: false, music: false, sfx: false };
@@ -205,6 +206,28 @@ test("the gym can be left after soccer, asks while Ken is being helped, and goes
   expect((await read(page)).waiting).not.toContain("soccerBalls");
   await expect(page.locator("[data-test=door-exit]"), "no leave question before the child walks to the door").toBeHidden();
   await shot(page, "gym-returned");
+  expect(errors).toEqual([]);
+});
+
+test("leaving during a baseball pitch cancels the cutaway without completing baseball", async ({ page }) => {
+  test.setTimeout(180_000);
+  const save = openSave("store");
+  save.gym.steps = ["coach", "soccer", "basketball", "tennis"];
+  const errors = await start(page, save);
+  await enter(page, "gym");
+  await playUntil(page, "an incoming baseball pitch", () => page.evaluate(() => {
+    const timing = (window as unknown as Harness).__ms.timing();
+    return timing.active && timing.sport === "baseball";
+  }));
+  await page.evaluate(() => { void (window as unknown as Harness).__ms.game.requestLeave(); });
+  const go = page.locator("[data-test=leave-go]");
+  await expect(go, "HARNESS_PRECONDITION_FAILED - the unfinished baseball visit asks before leaving").toBeVisible();
+  await go.click();
+  await inTown(page);
+  await expectClean(page);
+  expect((await read(page)).gym).not.toContain("baseball");
+  expect(await page.evaluate(() => (window as unknown as Harness).__ms.timing().active)).toBe(false);
+  await expect(page.locator(".timing-meter")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
