@@ -7,6 +7,7 @@ import { defaults } from "../save.ts";
 import { PET_IDS, pendingExits } from "../pets.ts";
 import type { PetId } from "../pets.ts";
 import { PET_SHOP, townNav } from "../../world/areas/townLayout.ts";
+import { NavMap } from "../../world/nav.ts";
 
 const cards = vi.hoisted(() => ({ created: [] as { id: PetId; art: Art; root: THREE.Group }[], disposed: [] as Art[] }));
 vi.mock("../../world/town/petCard.ts", () => ({
@@ -24,8 +25,9 @@ vi.mock("../../world/town/petCard.ts", () => ({
   }
 }));
 vi.mock("../../audio/audio.ts", () => ({ audio: { animal: vi.fn(), flap: vi.fn() } }));
+vi.mock("./sparkles.ts", () => ({ starTexture: () => new THREE.Texture() }));
 
-import { enterTown, leaveTown, townUpdate, petsState, petsForce } from "./pets.ts";
+import { callable, enterTown, leaveTown, petCount, takePet, townUpdate, petsState, petsForce } from "./pets.ts";
 
 function art(color = "#123456"): Art {
   return { w: 100, h: 80, lw: 4, strokes: [{ c: color, p: [0, 0, 40, 60, 100, 0] }] };
@@ -42,7 +44,8 @@ function game() {
     save, town: { scene: new THREE.Scene(), nav: townNav(true) },
     seasons: null, player: { position: new THREE.Vector3(0, 0, 12) },
     engine: { camera }, petYield: new Set(), bikeYield: new Set(), townPetResidents: () => {}, seasonsBusReady: false,
-    ui: { appendChild: vi.fn() }
+    ui: { appendChild: vi.fn() },
+    petFollow: { following: null, finding: null, assertInstances: vi.fn(), state: () => ({ following: null, finding: null }) }
   } as unknown as Game;
 }
 
@@ -118,6 +121,70 @@ describe("town pet lifecycle", () => {
     expect(old.root.parent).toBeNull();
     expect(g.town.scene.children).toHaveLength(1);
     expect({ x: after.x, y: after.y, z: after.z }).toEqual({ x: before.x, y: before.y, z: before.z });
+  });
+
+  it.each(["cat", "bird"] as const)("brings a found %s down and keeps it available until called", (id) => {
+    release(g, id);
+    g.player.position.set(PET_SHOP.door.x, 0.07, PET_SHOP.door.z + 0.9);
+    enterTown(g);
+    expect(petsState().pets[0].y).toBeGreaterThan(0.5);
+    expect(callable(g, id)).toBe(false);
+    Object.assign(g.petFollow, { finding: id });
+    for (let i = 0; i < 150 && !callable(g, id); i++) townUpdate(g, 0.1);
+    expect(callable(g, id)).toBe(true);
+    const landed = cards.created[0].root.position.clone();
+    expect(landed.y).toBeLessThan(0.3);
+    expect(g.town.nav.collides(landed.x, landed.z, 0.12)).toBe(false);
+    expect(g.town.scene.getObjectByName("pet-finder-star")?.visible).toBe(true);
+    advance(g, 12);
+    expect(callable(g, id)).toBe(true);
+    expect(cards.created[0].root.position.distanceTo(landed)).toBeLessThan(0.01);
+    expect(petCount(id)).toBe(1);
+    expect(cards.created).toHaveLength(1);
+  });
+
+  it("transfers the same pet root and excludes a follower from later town reconciliation", () => {
+    for (const id of PET_IDS) release(g, id);
+    enterTown(g);
+    const original = cards.created.find((pet) => pet.id === "dog")!;
+    const actor = takePet(g, "dog");
+    expect(actor?.root).toBe(original.root);
+    expect(petCount("dog")).toBe(0);
+    expect(takePet(g, "dog")).toBeNull();
+    expect(cards.disposed).not.toContain(original.art);
+    const followerScene = new THREE.Scene();
+    followerScene.add(actor!.root);
+    Object.assign(g.petFollow, { following: "dog" });
+    enterTown(g);
+    expect(petsState().pets.map((pet) => pet.id)).toEqual(["cat", "bird", "snake"]);
+    expect(petCount("dog")).toBe(0);
+    expect(cards.created).toHaveLength(4);
+    expect(original.root.parent).toBe(followerScene);
+    leaveTown(g);
+    expect(original.root.parent).toBe(followerScene);
+    expect(cards.disposed).not.toContain(original.art);
+  });
+
+  it("offers calling only at ground level within a clear reachable distance", () => {
+    release(g, "dog");
+    enterTown(g);
+    Object.assign(g.town, { nav: new NavMap(
+      { minX: -10, maxX: 10, minZ: -10, maxZ: 10 },
+      [{ minX: -0.1, maxX: 0.1, minZ: -2, maxZ: 2 }]
+    ) });
+    const at = cards.created[0].root.position;
+    at.set(-1, 0.07, 0);
+    g.player.position.set(-1, 0.07, 1);
+    expect(callable(g, "dog")).toBe(true);
+    at.y = 3;
+    expect(callable(g, "dog")).toBe(false);
+    at.y = 0.07;
+    g.player.position.set(1, 0.07, 0);
+    expect(at.distanceTo(g.player.position)).toBeLessThan(2.2);
+    expect(callable(g, "dog")).toBe(false);
+    g.player.position.set(-1, 0.07, 3);
+    expect(g.town.nav.clearLine(at.x, at.z, g.player.position.x, g.player.position.z, 0.12)).toBe(true);
+    expect(callable(g, "dog")).toBe(false);
   });
 
   it.each(PET_IDS)("keeps %s pending until its continuous door exit reaches the pavement", (id) => {
@@ -237,6 +304,6 @@ describe("town pet lifecycle", () => {
     for (let i = 0; i < 1800 && petsState().interactions.filter((entry) => entry.kind === "dogChasesCat").length === before; i++) {
       townUpdate(g, 0.1);
     }
-    expect(petsState().interactions.filter((entry) => entry.kind === "dogChasesCat")).toHaveLength(before + 1);
+    expect(petsState().interactions.filter((entry) => entry.kind === "dogChasesCat"), JSON.stringify(petsState())).toHaveLength(before + 1);
   });
 });

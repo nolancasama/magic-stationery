@@ -6,7 +6,7 @@ import { h } from "../ui/dom.ts";
 import { enclosurePetHeight, petShopLayout } from "../world/areas/petShop.ts";
 import type { Game } from "./game.ts";
 import { buildPetExitRoute, finishPetRelease, PetCards } from "./petShopWalk.ts";
-import { PET_IDS, PETS, pendingExits, type PetId } from "./pets.ts";
+import { cageAction, petState, PET_IDS, PETS, pendingExits, replacePetArt, type PetId } from "./pets.ts";
 import { petActivitiesOpen } from "./save.ts";
 import { PetShopNeko } from "./petShopNeko.ts";
 
@@ -19,7 +19,6 @@ interface RoomPet {
   baseY: number;
   exitDistance: number;
 }
-const OPEN = { en: "Open cage", ja: "ケージをあける" };
 
 /** One visit owns one card per kind; leaving finishes any release in progress. */
 export class PetShopActivity {
@@ -39,17 +38,30 @@ export class PetShopActivity {
   private busy = false;
   private generation = 0;
   private prompt: PetId | null = null;
-  private cancelMenu: (() => void) | null = null;
+  private readonly pencil = h("button", {
+    type: "button", "data-test": "pet-redraw", "aria-label": "Redraw animal / どうぶつを かきなおす", title: "Redraw animal / どうぶつを かきなおす", hidden: true,
+    style: { position: "absolute", left: "calc(100% + 8px)", top: "8px", width: "44px", minWidth: "44px", height: "44px", minHeight: "44px", padding: "0", borderRadius: "14px", fontSize: "23px", background: "var(--panel)" }
+  }, "✎");
   private roomDoor = 0;
   private readonly projected = new THREE.Vector3();
   private readonly screen = { x: 0, y: 0 };
 
   readonly neko: PetShopNeko;
-  constructor(private readonly g: Game) { this.neko = new PetShopNeko(g); }
+  constructor(private readonly g: Game) {
+    this.neko = new PetShopNeko(g);
+    this.pencil.addEventListener("pointerdown", (event) => event.stopPropagation());
+    this.pencil.addEventListener("keydown", (event) => event.stopPropagation());
+    this.pencil.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (this.prompt) this.click(this.prompt, true);
+    });
+  }
 
   enter() {
     this.leave();
     this.active = true;
+    this.roomDoor = this.g.petFollow.nearShopDoor() ? 1 : 0;
+    this.g.ui.querySelector('[data-test="town-spot"]')?.append(this.pencil);
     this.neko.enter();
     for (const id of PET_IDS) {
       const saved = this.g.save.postgame.pets[id];
@@ -58,7 +70,7 @@ export class PetShopActivity {
     }
   }
 
-  private show(id: PetId) {
+  private show(id: PetId, door = 0) {
     const art = this.g.save.postgame.pets[id].art;
     if (!art || this.g.save.postgame.pets[id].released) return;
     const card = buildLiving(art, { w: id === "snake" ? 1 : 0.72, h: id === "bird" ? 0.5 : 0.65 }, { label: id });
@@ -67,8 +79,18 @@ export class PetShopActivity {
     card.fx.uFlap.value = id === "bird" ? 0.45 : 0;
     card.fx.uWave.value = id === "snake" ? 0.65 : 0;
     card.fx.uSway.value = id === "snake" ? 0.8 : 0.25;
-    this.cards.set(id, { card, route: null, next: 1, pause: 0, door: 0, baseY: enclosurePetHeight[id], exitDistance: 1 });
+    this.cards.set(id, { card, route: null, next: 1, pause: 0, door, baseY: enclosurePetHeight[id], exitDistance: 1 });
     this.g.petShop.scene.add(card.root);
+    this.g.petFollow.assertInstances();
+  }
+
+  hasPet(id: PetId) { return !!this.cards.get(id); }
+  petBlocked(x: number, z: number) {
+    for (const id of PET_IDS) {
+      const pet = this.cards.get(id);
+      if (pet && Math.hypot(pet.card.root.position.x - x, pet.card.root.position.z - z) < 0.65) return true;
+    }
+    return false;
   }
 
   leave() {
@@ -76,7 +98,8 @@ export class PetShopActivity {
     this.active = false;
     this.neko.leave();
     this.generation++;
-    this.cancelMenu?.();
+    this.pencil.hidden = true;
+    this.pencil.remove();
     this.busy = false;
     for (const id of PET_IDS) if (this.cards.get(id)?.route) this.finish(id);
     this.cards.clear();
@@ -139,9 +162,10 @@ export class PetShopActivity {
     const out = await this.g.drawFor(pet.word, this.g.petShop.enclosureSpots[id], { strict: true, allowCancel: true });
     if (!out) return;
     this.g.checkVisit();
-    this.g.save.postgame.pets[id].art = artFromDrawing(out.drawing);
+    replacePetArt(this.g.save.postgame.pets, id, artFromDrawing(out.drawing));
     this.save(true);
-    this.show(id);
+    if (this.g.save.postgame.pets[id].released) this.g.petFollow.redraw(id);
+    else this.show(id);
     this.g.focus(this.g.petShop.views[id]);
     await this.g.say("neko", `What a nice ${pet.en}!`, `すてきな ${pet.ja}だね！`);
   }
@@ -155,7 +179,7 @@ export class PetShopActivity {
   }
 
   /** Hotspots are active only during free walk; repeated taps cannot start another flow. */
-  click(id: PetId) {
+  click(id: PetId, redraw = false) {
     if (!this.ready || this.cards.get(id)?.route) return;
     if (!petActivitiesOpen(this.g.save)) {
       this.g.hud.say("Come back after the sports festival!", "うんどうかいの あとで また きてね！");
@@ -164,10 +188,11 @@ export class PetShopActivity {
     this.busy = true;
     this.g.scripting = true;
     this.prompt = null;
+    this.pencil.hidden = true;
     this.g.hud.setTownSpotPrompt(null);
     this.g.player.stop();
     const generation = this.generation;
-    void this.interact(id).catch((error: unknown) => {
+    void (redraw ? this.drawPet(id) : this.interact(id)).catch((error: unknown) => {
       if (this.g.leavingRoom || generation !== this.generation) return;
       console.error("Pet Shop activity", error);
       this.g.hud.say("Please try again!", "もういちど やってみよう！");
@@ -181,36 +206,19 @@ export class PetShopActivity {
 
   private async interact(id: PetId) {
     const saved = this.g.save.postgame.pets[id];
-    if (saved.released) {
-      this.faceNeko();
-      await this.g.say("neko", `The ${PETS[id].en} is in the town!`, `${PETS[id].ja}は まちに いるよ！`);
-    } else if (!saved.art || await this.redrawQuestion()) {
-      this.g.checkVisit();
-      if (this.active) await this.drawPet(id);
-    }
-  }
-
-  private redrawQuestion(): Promise<boolean> {
-    this.g.dialogue.hide();
-    return new Promise((resolve) => {
-      const dialog = h("dialog", { class: "toy-menu", "aria-label": "Draw again?" }, h("h2", {}, "Draw again?", h("span", { class: "ja" }, "もういちど かく？")));
-      const finish = (yes: boolean) => {
-        this.cancelMenu = null;
-        dialog.close();
-        dialog.remove();
-        resolve(yes);
-      };
-      for (const [yes, en, ja] of [[true, "Yes", "はい"], [false, "No", "いいえ"]] as const) {
-        const button = h("button", { type: "button", "data-test": yes ? "pet-redraw-yes" : "pet-redraw-no" }, en, h("span", { class: "ja" }, ja));
-        button.addEventListener("click", () => finish(yes));
-        dialog.append(button);
+    if (!saved.art) await this.drawPet(id);
+    else if (this.g.petFollow.inShop(id)) {
+      this.g.petShop.setEnclosureDoor(id, 1);
+      if (await this.g.petFollow.returnToCage(id)) {
+        if (!this.active) return;
+        this.show(id, 1);
+        this.g.updateRoomHud();
       }
-      dialog.addEventListener("keydown", (e) => e.stopPropagation());
-      dialog.addEventListener("cancel", (e) => { e.preventDefault(); finish(false); });
-      this.cancelMenu = () => finish(false);
-      this.g.ui.append(dialog);
-      dialog.showModal();
-    });
+    } else if (saved.released) {
+      this.g.petFollow.find(id);
+      this.faceNeko();
+      await this.g.say("neko", `Your ${PETS[id].en} is in town! Let's find it.`, `${PETS[id].ja}は まちに いるよ！ さがしに いこう。`);
+    } else this.release(id);
   }
 
   private get ready() {
@@ -236,9 +244,13 @@ export class PetShopActivity {
 
   openPrompt(): boolean {
     if (!petActivitiesOpen(this.g.save) || !this.ready || !this.prompt) return false;
-    const id = this.prompt;
+    this.click(this.prompt);
+    return true;
+  }
+
+  private release(id: PetId) {
     const pet = this.cards.get(id);
-    if (!pet || pet.route) return false;
+    if (!pet || pet.route) return;
     pet.route = buildPetExitRoute(id, petShopLayout.plots, this.g.petShop.nav, this.g.petShop.door).points;
     pet.next = 1;
     const a = pet.route[0], b = pet.route[1];
@@ -247,7 +259,6 @@ export class PetShopActivity {
     this.neko.release(id);
     this.prompt = null;
     this.g.hud.setTownSpotPrompt(null);
-    return true;
   }
 
   private finish(id: PetId) {
@@ -261,9 +272,14 @@ export class PetShopActivity {
     if (!this.active) return;
     let nearest: PetId | null = null;
     let distance = 1.25;
-    let atRoomDoor = false;
+    let atRoomDoor = this.g.petFollow.nearShopDoor();
     for (const id of PET_IDS) {
       const pet = this.cards.get(id);
+      if (!pet?.route && this.ready && petActivitiesOpen(this.g.save)) {
+        const at = petShopLayout.cages[id].front;
+        const d = Math.hypot(this.g.player.position.x - at.x, this.g.player.position.z - at.z);
+        if (d < distance) { nearest = id; distance = d; }
+      }
       if (!pet) continue;
       const card = pet.card;
       if (pet.route) {
@@ -288,10 +304,9 @@ export class PetShopActivity {
             if (pet.next >= pet.route.length) { this.finish(id); continue; }
           }
         }
-      } else if (this.ready && petActivitiesOpen(this.g.save)) {
-        const at = petShopLayout.cages[id].front;
-        const d = Math.hypot(this.g.player.position.x - at.x, this.g.player.position.z - at.z);
-        if (d < distance) { nearest = id; distance = d; }
+      } else if (pet.door > 0) {
+        pet.door = Math.max(0, pet.door - dt * 1.8);
+        this.g.petShop.setEnclosureDoor(id, pet.door);
       }
       const p = card.root.position;
       card.root.rotation.y = Math.atan2(this.g.engine.camPos.x - p.x, this.g.engine.camPos.z - p.z);
@@ -306,8 +321,15 @@ export class PetShopActivity {
       this.projected.set(at.x, 1.2, at.z).project(this.g.engine.camera);
       this.screen.x = (this.projected.x + 1) * 0.5 * window.innerWidth;
       this.screen.y = (1 - this.projected.y) * 0.5 * window.innerHeight;
-      this.g.hud.setTownSpotPrompt(this.projected.z <= 1 ? this.screen : null, OPEN);
-    } else this.g.hud.setTownSpotPrompt(null);
+      const saved = this.g.save.postgame.pets[nearest];
+      const action = cageAction(this.g.save.postgame.pets, this.g.petFollow.inShop(nearest) ? nearest : null, nearest);
+      this.g.hud.setTownSpotPrompt(this.projected.z <= 1 ? this.screen : null, action);
+      this.pencil.hidden = this.projected.z > 1 || !saved.art;
+      this.pencil.dataset.pet = nearest;
+    } else {
+      this.g.hud.setTownSpotPrompt(null);
+      this.pencil.hidden = true;
+    }
     let exiting = false;
     for (const id of PET_IDS) if (this.cards.get(id)?.route) { exiting = true; break; }
     this.neko.update(dt, exiting);
@@ -317,9 +339,12 @@ export class PetShopActivity {
     return {
       pets: Object.fromEntries(PET_IDS.map((id) => {
         const saved = this.g.save.postgame.pets[id], pet = this.cards.get(id);
-        return [id, { drawn: !!saved.art, released: saved.released, inRoom: !!pet, walking: !!pet?.route, doorOpen: pet?.door ?? (saved.released ? 1 : 0) }];
+        return [id, { state: petState(this.g.save.postgame.pets, this.g.petFollow.following, id), drawn: !!saved.art,
+          released: saved.released, inRoom: !!pet || this.g.petFollow.inShop(id), walking: !!pet?.route,
+          doorOpen: pet?.door ?? (saved.released ? 1 : 0) }];
       })),
       prompt: this.prompt,
+      following: this.g.petFollow.following,
       neko: this.neko.state()
     };
   }

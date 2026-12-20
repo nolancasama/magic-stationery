@@ -41,6 +41,7 @@ import { GraphicsArea } from "../world/areas/graphics.ts";
 import { BookstoreArea } from "../world/areas/bookstore.ts";
 import { PetShopArea } from "../world/areas/petShop.ts";
 import { PetShopActivity } from "./petShopActivity.ts";
+import { PetFollow } from "./petFollow.ts";
 import { TownArea, type PlaceId } from "../world/areas/town.ts";
 import { FOLLOW as TOWN_FOLLOW, MAP_VIEW as TOWN_MAP, SPAWN as TOWN_SPAWN, STROLL as TOWN_STROLL, OWNER_STATIONS, SHRINE, type P2 } from "../world/areas/townLayout.ts";
 import { freeSeats, releaseSeat, reserveSeat, seatById, sitPoint } from "../world/town/seats.ts";
@@ -313,6 +314,7 @@ export class Game {
   private bookstoreArea: BookstoreArea | null = null;
   private petShopArea: PetShopArea | null = null;
   readonly petShopActivity = new PetShopActivity(this);
+  readonly petFollow = new PetFollow(this);
   private marker: THREE.Vector3 | null = null;
   /**
    * `idle`: a restored optional shop waiting for a display click in free roam (2026-12-02): people,
@@ -638,6 +640,7 @@ export class Game {
     this.effects.update(dt);
     this.updateDrive();
     if (this.seasons?.active) {
+      this.petFollow.end();
       this.seasons.update(dt);
       return;
     }
@@ -680,6 +683,7 @@ export class Game {
       }
     }
     this.updateApproachBubble();
+    this.petFollow.update(dt);
     this.obstruction.update(dt,this.engine.camPos, this.cutaway || !this.inLevelRoom ? this.town.scene : this.room.scene,
       this.room.slots, this.inLevelRoom && !this.cutaway && this.slotWait?.pick ? this.slotWait.ids : undefined,
       this.inLevelRoom && !this.cutaway ? this.pickFlight : null);
@@ -814,6 +818,7 @@ export class Game {
       const { x, z } = spot.anchor();
       this.hud.setTownSpotPrompt(this.engine.toScreen(this.townSpotPoint.set(x, spot.promptHeight, z)), spot.prompt);
     } else this.hud.setTownSpotPrompt(null);
+    townPets.updateCallPrompt(this);
   }
 
   /** Read-only door interaction state for browser coverage via __ms.game. */
@@ -826,6 +831,11 @@ export class Game {
     if (this.seasons?.active) return;
     if (this.area === "pets" && !e.repeat && this.petShopActivity.openPrompt()) {
       e.preventDefault();
+      return;
+    }
+    if (this.area === "town" && townPets.callPrompt()) {
+      e.preventDefault();
+      if (!e.repeat) void this.petFollow.call(townPets.callPrompt()!);
       return;
     }
     if (this.area === "town" && this.placeWait) {
@@ -985,6 +995,7 @@ export class Game {
     this.hud.onTalkAmbient = () => { if (this.nearbyTalker) void this.talkToAmbient(this.nearbyTalker); };
     this.hud.onTownSpot = () => {
       if (this.area === "pets") this.petShopActivity.openPrompt();
+      else if (townPets.callPrompt()) void this.petFollow.call(townPets.callPrompt()!);
       else if (this.townSpotPrompt) void this.runTownActivity(this.townSpotPrompt);
     };
     this.hud.onDoorExit = (yes) => {
@@ -1219,6 +1230,7 @@ export class Game {
 
   /** Park Magic Town while the same renderer and player are used by the expansion. */
   suspendTownForSeasons() {
+    this.petFollow.end();
     this.stopStrollers();
     this.area = null;
     this.objective(null);
@@ -1998,8 +2010,9 @@ export class Game {
     add(this.player);
     if (!this.hostAway) add(this.host);
     this.ensurePen();
-    const entry = doorInside(room.door, 0.6);
+    const entry = doorInside(room.door, place === "pets" && this.petFollow.following ? 1.25 : 0.6);
     this.player.place(entry.x, entry.z, doorHeading(room.door));
+    this.petFollow.enterRoom(place);
     // Just arrived: do not ask about leaving until they have stepped away.
     this.doorRest.copy(this.player.position);
     if (!this.hostAway) this.host.place(room.hostSpot.x, room.hostSpot.z, room.hostSpot.facing);
@@ -2068,6 +2081,8 @@ export class Game {
     this.startStrollers();
     this.syncShops();
     for (const activity of TOWN_ACTIVITY_MODULES) activity.enterTown(this);
+    this.petFollow.enterTown(from);
+    this.petFollow.assertInstances();
     if (newlyComplete && from) {
       const owner = this.cast[HOSTS[from]];
       owner.faceTo(this.player.position.x, this.player.position.z);

@@ -233,6 +233,7 @@ function exposeHooks(game: Game) {
       townGuide: game.townGuideState,
       town: { petShopOpen: game.town.petShopOpen },
       petShop: game.petShopActivity.state(),
+      petFollow: game.petFollow.state(),
       steps: game.save.store.steps.slice(),
       slots: Object.keys(game.save.store.slots),
       school: { steps: game.save.school.steps.slice(), slots: Object.keys(game.save.school.slots), glyphs: Object.keys(game.save.school.glyphs) },
