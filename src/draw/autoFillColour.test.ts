@@ -32,11 +32,14 @@ function canvasDocument() {
 
 describe("category-aware automatic fill", () => {
   it("uses white only for dark neutral ink on white-default categories", () => {
-    for (const colour of ["#000000", "#383a39"]) {
+    // #263238 is the drawing palette's black crayon (src/draw/drawing.ts).
+    for (const colour of ["#000000", "#383a39", "#263238"]) {
       expect(autoFillColour(drawing(colour), "egg")).toBe("#fbfaf6");
       expect(autoFillColour(drawing(colour), "apple")).not.toBe("#fbfaf6");
     }
     expect(autoFillColour(drawing("#0000cc"), "egg")).toBe(autoFillColour(drawing("#0000cc"), "apple"));
+    // The default magic ink is a deliberate navy, and brown is a colour: both keep their tint.
+    for (const colour of ["#2f3a75", "#8d6e63"]) expect(autoFillColour(drawing(colour), "milk")).not.toBe("#fbfaf6");
     expect(autoFillColour(drawing("#000000"), "soccer-ball")).toBe("#fbfaf6");
   });
 
