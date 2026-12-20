@@ -3437,3 +3437,8 @@ User plan (two visual faults, root causes not offsets). Claude implemented it di
   the pass, the shot start and `bounceOut` use it (the gym floor keeps y 0). Rejected: lifting the ball by a
   constant.
 - Not changed (noticed): the baseball cutaway's home plate is placed at y 0.02, under the 0.04 schoolyard.
+
+## 2026-12-20 — Gym swing timing
+
+- Badminton and baseball share a timing meter: the initial bar has 15% miss at each end, 20% weak on each side and a central 30% perfect zone. Each ball takes one alternating-direction sweep, with contact at its midpoint: initially 1.4 seconds for baseball and 2 seconds for badminton. Each non-perfect swing widens the perfect zone by five percentage points (up to 60%) and adds 150 ms to the sweep (up to 2.2 and 2.8 seconds respectively). After three unattended balls a bilingual hint pulses.
+- For Japanese fourth-graders the controls and progression are forgiving: from baseball pitch four a non-miss swing is perfect, and from pitch six every swing is perfect; the fourth consecutive badminton miss becomes a weak return. Three returns finish the rally. Baseball still finishes with the existing home-run window gag so its saved step and persistent window agree. Both activities can be interrupted by leaving, with their temporary equipment and interface cleaned up.

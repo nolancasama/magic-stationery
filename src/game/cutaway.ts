@@ -4,7 +4,8 @@
  * with everyone where they were. The level stays the current area throughout: no
  * town strollers are active while the player is in a room. The camera is fixed, and the
  * broken school window stays visible after the baseball cutaway. A cutaway is never cut in
- * half: a wish to leave the room waits until everyone is back (`Game.hold`).
+ * half by default: a wish to leave the room waits until everyone is back (`Game.hold`).
+ * Longer interactive cutaways may opt out of the hold and unwind on leaving instead.
  */
 import type { View } from "../world/areas/room.ts";
 import type { Character } from "../world/characters.ts";
@@ -22,8 +23,9 @@ export interface Actor {
   face: P2;
 }
 
-export function cutaway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>): Promise<T> {
-  return g.hold(() => cutAway(g, actors, view, play));
+export function cutaway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>, options?: { interruptible?: boolean }): Promise<T> {
+  const scene = () => cutAway(g, actors, view, play);
+  return options?.interruptible ? scene() : g.hold(scene);
 }
 
 async function cutAway<T>(g: Game, actors: Actor[], view: View, play: () => Promise<T>): Promise<T> {
@@ -50,6 +52,8 @@ async function cutAway<T>(g: Game, actors: Actor[], view: View, play: () => Prom
     g.log("cutaway:start");
   });
   try {
+    // A leave request during the opening fade must still restore the staged scene.
+    g.checkVisit();
     return await play();
   } finally {
     g.dialogue.hide();
