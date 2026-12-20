@@ -121,9 +121,9 @@ export function elephantActivity(from: P2, random: Random, reserved: readonly P2
   return null;
 }
 
-export function pandaDestination(from: P2, random: Random, eating: boolean, reserved: ReadonlySet<string> = new Set(), nearest = false) {
+export function pandaDestination(from: P2, random: Random, eating: boolean, reserved: ReadonlySet<string> = new Set(), nearest = false, lane?: number) {
   const names = (eating ? Object.keys(PANDA.eats) : ["rock", "log", "shade", "rock", "log", "shade", "lawn1", "lawn2", "lawn3"])
-    .filter((name) => !reserved.has(name));
+    .filter((name) => !reserved.has(name) && (lane === undefined || PANDA.lanes[lane]?.includes(name)));
   if (nearest) names.sort((left, right) => distance(from, PANDA.poi[left]) - distance(from, PANDA.poi[right]));
   while (names.length) {
     const name = nearest ? names[0] : choose(names, random);

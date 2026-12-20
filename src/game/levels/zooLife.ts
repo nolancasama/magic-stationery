@@ -208,8 +208,8 @@ async function walk(life: Life, animal: Animal, route: P2[], speed: number, inte
         }
         item.root.position.copy(sample);
         const stride = (walked + length * progress) * Math.PI * (pen === "elephants" ? 2.5 : pen === "pandas" ? 4 : 8);
-        item.inner.position.y = Math.abs(Math.sin(stride)) * (pen === "elephants" ? 0.055 : 0.025);
-        item.inner.rotation.z = Math.sin(stride) * (pen === "penguins" ? 0.19 : pen === "pandas" ? 0.075 : 0.045);
+        item.inner.position.y = pen === "pandas" ? 0 : Math.abs(Math.sin(stride)) * (pen === "elephants" ? 0.055 : 0.025);
+        item.inner.rotation.z = Math.sin(stride) * (pen === "penguins" ? 0.19 : pen === "pandas" ? 0 : 0.045);
       }, interruptible)) return false;
       walked += length;
     }
@@ -496,7 +496,6 @@ async function sitPanda(life: Life, animal: Animal, time: number, clump?: string
       const sitting = ease.out(Math.min(1, progress * time / 0.45));
       const wobble = Math.sin(progress * time * (bamboo.length ? 22 : 2));
       animal.item.inner.scale.y = 1 - sitting * (0.15 + 0.025 * wobble);
-      animal.item.inner.rotation.z = wobble * (bamboo.length ? 0.06 : 0.035);
       for (const [index, item] of bamboo.entries()) {
         item.inner.rotation.z = Math.sin(progress * time * 14 + index) * 0.14;
         const uniforms = fx(item);
@@ -517,7 +516,7 @@ async function pandaLife(life: Life, animal: Animal, beat = false) {
   const eating = !!foodAt(life, "bamboo", 0) && (beat || random() < 0.48);
   const reserved = new Set(peers(life, "pandas").flatMap((peer) => peer !== animal && peer.clump ? [peer.clump] : []));
   const from = animal.item.root.position;
-  const destination = pandaDestination(from, random, eating, reserved, beat);
+  const destination = pandaDestination(from, random, eating, reserved, beat, animal.index);
   if (!destination) return;
   animal.clump = eating ? destination.name : undefined;
   try {

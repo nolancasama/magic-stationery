@@ -5,6 +5,8 @@ import { NavMap } from "../nav.ts";
 import * as L from "./zooLayout.ts";
 import { ZOO_ENTRANCE } from "../zooEntrance.ts";
 import { ZOO_MINI_GROUND_PATCHES } from "../town/zooMini.ts";
+import { fitSize } from "../../objects/living.ts";
+import { landRoute, segmentClear } from "../../game/levels/zooLifePlans.ts";
 
 /** Routes end within a grid cell of the target, through free space. */
 function reaches(nav: NavMap, a: L.P2, b: L.P2): boolean {
@@ -33,6 +35,35 @@ describe("zoo layout: animals", () => {
   it("elephants start far enough apart not to overlap", () => {
     const [a, b] = L.ANCHORS.elephants;
     expect(Math.hypot(a.p[0] - b.p[0], a.p[2] - b.p[2])).toBeGreaterThan(2 * L.HABITATS.elephants.radius + 0.4);
+  });
+
+  it("doubles panda sizes and keeps both lanes clear for their larger footprints", () => {
+    expect(L.PANDA_FIT).toEqual({ w: 1.06 * 2, h: 1.06 * 2 });
+    expect(L.ANCHORS.pandas.map((anchor) => anchor.s)).toEqual([1.5 * 2, 1.5 * 2]);
+    const art = { w: 200, h: 100, lw: 1, strokes: [] };
+    expect(fitSize(art, L.PANDA_FIT)).toEqual({ w: 2.12, h: 1.06 });
+    const nav = L.habitatNav("pandas");
+    const lanes = L.PANDA.lanes.map((names, index) => [
+      { x: L.ANCHORS.pandas[index].p[0], z: L.ANCHORS.pandas[index].p[2] },
+      ...names.map((name) => L.PANDA.poi[name])
+    ]);
+    for (const lane of lanes) for (const from of lane) for (const to of lane) {
+      const route = landRoute("pandas", from, to);
+      expect(route).not.toBeNull();
+      for (const [index, point] of (route ?? []).entries()) {
+        const start = index ? route![index - 1] : from;
+        expect(nav.clearLine(start.x, start.z, point.x, point.z, nav.agentRadius)).toBe(true);
+        for (const other of lanes[lane === lanes[0] ? 1 : 0]) {
+          expect(segmentClear(start, point, other, 2 * nav.agentRadius)).toBe(true);
+        }
+      }
+    }
+    for (const [lane, name] of [[0, "eatA"], [1, "eatB"]] as const) {
+      const spot = L.PANDA.poi[name];
+      const bamboo = L.ANCHORS.bamboo[L.PANDA.eats[name][0]].p;
+      expect(Math.hypot(spot.x - bamboo[0], spot.z - bamboo[2])).toBeLessThan(1.7);
+      expect(L.PANDA.lanes[lane]).toContain(name);
+    }
   });
 
   it("penguins enter, swim and dive only inside the pool", () => {

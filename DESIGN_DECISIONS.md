@@ -3437,3 +3437,8 @@ User plan (two visual faults, root causes not offsets). Claude implemented it di
   the pass, the shot start and `bounceOut` use it (the gym floor keeps y 0). Rejected: lifting the ball by a
   constant.
 - Not changed (noticed): the baseball cutaway's home plate is placed at y 0.02, under the 0.04 schoolyard.
+
+## 2026-12-20 — Larger zoo pandas
+- Doubled the aspect-preserving panda drawing fit to 2.12 m square and the zoo's model anchor scale from 1.5 to 3.0. Shadows follow the new scale.
+- Kept the enclosure boundary, moved its rocks, tree, log and bamboo towards the edges, and gave the two pandas separate short walking lanes and feeding spots. The larger navigation radius protects their footprint; upright walking and sitting keep the bottom grounded.
+- Other animals, story, save data, the town mini zoo, book and shirt artwork remain unchanged. Visual acceptance is controller-owned.

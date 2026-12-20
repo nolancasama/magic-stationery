@@ -34,6 +34,7 @@ import { PENNY_SPOT, StoreArea } from "../world/areas/store.ts";
 import { createDoorHotspot, doorHeading, doorInside, doorOutside, positionDoorHotspot, type RoomArea, type Slot, type Spot, type View } from "../world/areas/room.ts";
 import { ClassroomArea } from "../world/areas/classroom.ts";
 import { ZooArea } from "../world/areas/zoo.ts";
+import { PANDA_FIT } from "../world/areas/zooLayout.ts";
 import { MarketArea } from "../world/areas/market.ts";
 import { GymArea } from "../world/areas/gym.ts";
 import { ToyStoreArea } from "../world/areas/toyStore.ts";
@@ -226,7 +227,7 @@ const DISPLAY: Record<WordId, { fit: Fit; upright?: boolean; hinge?: boolean; en
   desk: { fit: { w: 0.85, h: 0.68 }, entrance: "bounce", tilt: 0 },
   elephant: { fit: { w: 2.55, h: 2.0 }, entrance: "hop", tilt: 0 },
   monkey: { fit: { w: 0.6, h: 0.66 }, entrance: "hop", tilt: 0 },
-  panda: { fit: { w: 1.06, h: 1.06 }, entrance: "hop", tilt: 0 },
+  panda: { fit: PANDA_FIT, entrance: "hop", tilt: 0 },
   penguin: { fit: { w: 0.42, h: 0.58 }, entrance: "hop", tilt: 0 },
   banana: { fit: { w: 0.26, h: 0.22 }, entrance: "drop", tilt: 0 },
   bamboo: { fit: { w: 0.34, h: 1.5 }, upright: true, entrance: "spin", tilt: 0 },
