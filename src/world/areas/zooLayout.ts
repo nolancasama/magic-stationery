@@ -357,7 +357,7 @@ export const PANDA = {
   trees: [{ x: 11.45, z: -8.45, trunk: 0.25, h: 3.0, canopyY: 3.4, canopy: 1.6 }] as Tree[],
   rocks: [
     { x: 4.85, z: -2.75, rx: 0.4, rz: 0.3, h: 0.5 },
-    { x: 8.1, z: -2.65, rx: 0.5, rz: 0.3, h: 0.4 },
+    { x: 8.1, z: -3.05, rx: 0.5, rz: 0.3, h: 0.4 },
     { x: 11.35, z: -2.75, rx: 0.35, rz: 0.3, h: 0.5 }
   ] as Rock[],
   logs: [{ x: 4.6, z: -8.5, len: 0.9, r: 0.2, axis: "z" }] as Log[],
