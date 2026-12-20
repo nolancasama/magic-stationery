@@ -1,11 +1,12 @@
 import { BED_SPOTS, SPOT_GEOMETRY, PLACES, type P2 } from "../world/areas/townLayout.ts";
-import { bookstoreStories, spotRestored } from "./postgame.ts";
+import { bookstoreUnits, spotRestored } from "./postgame.ts";
 import { newShops, POSTGAME_SHOPS, postGameOpen, type SaveData } from "./save.ts";
+import { petsDrawn } from "./pets.ts";
 
 export type DiscoveryState = "not-started" | "started" | "done";
 
 export interface Discovery {
-  id: "toys" | "graphics" | "books" | "flowers" | "bus" | "bike";
+  id: "toys" | "graphics" | "pets" | "books" | "flowers" | "bus" | "bike";
   en: string;
   ja: string;
   state: DiscoveryState;
@@ -26,13 +27,13 @@ export function discoveries(save: SaveData): Discovery[] {
   const [bikeX, bikeZ] = SPOT_GEOMETRY.bike;
   return [
     ...POSTGAME_SHOPS.map(({ id, en, ja }) => {
-      const shop = save[id];
-      const started = shop.steps.length > 0 || Object.keys(shop.designs).length > 0 ||
-        Object.keys(shop.slots).length > 0 || (id === "graphics" && !!save.graphics.sign);
+      const started = id === "pets" ? petsDrawn(pg.pets).length > 0 :
+        save[id].steps.length > 0 || Object.keys(save[id].designs).length > 0 ||
+        Object.keys(save[id].slots).length > 0 || (id === "graphics" && !!save.graphics.sign);
       return { id, en, ja, state: status(!unfinishedShops.some((s) => s.id === id), started), at: PLACES[id].door };
     }),
     { id: "books", en: "Bookstore", ja: "ほんや", at: PLACES.books.door,
-      count: `${bookstoreStories(pg).done}/${bookstoreStories(pg).total}`,
+      count: `${bookstoreUnits(save).done}/${bookstoreUnits(save).total}`,
       state: status(spotRestored(save, "bookstore"), Object.values(pg.bookstore.stories).some((story) =>
         story.finished || Object.keys(story.art).length > 0 || story.pages.some((page) => page.done || page.items.length > 0 || !!page.deco))) },
     { id: "flowers", en: "Flowerbeds", ja: "かだん", at: { x: flowerX, z: flowerZ },

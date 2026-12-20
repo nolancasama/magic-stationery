@@ -61,7 +61,8 @@ import { isBuilt, isOpen } from "./levels/index.ts";
 import { townGuide, townGuideSuggestion } from "./townGuide.ts";
 import { schoolClockTime } from "./schoolClock.ts";
 import { discoveries } from "./discovery.ts";
-import { SPOT_IDS, bookstoreStories, spotRestored, type FlowerBook } from "./postgame.ts";
+import { worldRestoration } from "./progress.ts";
+import { SPOT_IDS, bookstoreUnits, spotRestored, type FlowerBook } from "./postgame.ts";
 import { PET_IDS, petsDrawn } from "./pets.ts";
 import { createTownSpots, type TownSpot, type TownSpotId } from "./townSpots.ts";
 import { TOWN_ACTIVITIES, TOWN_ACTIVITY_MODULES, TOWN_ACTIVITY_NAMES } from "./town/activities.ts";
@@ -377,6 +378,7 @@ export class Game {
     container.appendChild(this.ui);
     this.applySettings();
     this.hud = new Hud(this.ui, () => this.save.settings.japanese);
+    this.hud.setWorldRestoration(worldRestoration(this.save).percent);
     const changeClothes = () => {
       this.player.setAccessories(rewardExtras(this.save.rewards?.worn ?? []), SHOP_APRON_COLOR);
       dressPlayer(this.save, this.player);
@@ -484,11 +486,14 @@ export class Game {
   }
 
   persist() {
+    this.hud.setWorldRestoration(worldRestoration(this.save).percent);
     return persist(this.storage, this.save);
   }
 
   persistFlowerBook(flowers: FlowerBook) {
-    return saveFlowerBook(this.storage, this.save, flowers);
+    const saved = saveFlowerBook(this.storage, this.save, flowers);
+    this.hud.setWorldRestoration(worldRestoration(this.save).percent);
+    return saved;
   }
 
   /** Extra people a scene brings in (the Reading Time children): updated like the cast while added. */
@@ -636,6 +641,8 @@ export class Game {
   }
 
   private update(dt: number, t: number) {
+    this.hud.showWorldRestoration(!!this.area && !this.seasons?.active && !this.scripting && !this.cutaway &&
+      !this.townActivity && !this.draw.isOpen && !this.asker.open && this.dialogue.el.classList.contains("hidden"));
     this.effects.update(dt);
     this.updateDrive();
     if (this.seasons?.active) {
@@ -2097,7 +2104,7 @@ export class Game {
     for (const l of this.labels.values()) l.remove();
     this.labels.clear();
     for (const id of Object.keys(this.town.places) as PlaceId[]) {
-      if (isFreeRoomPlace(id) && !isOpen(id, this.save)) continue;
+      if (id === "books" && !isOpen(id, this.save)) continue;
       const p = this.town.places[id];
       const el = placeLabel(this.ui);
       if (isOpen(id, this.save)) {
@@ -2134,8 +2141,8 @@ export class Game {
     if (place === "zoo") return zooUnits(this.save);
     if (place === "toys") return toyUnits(this.save);
     if (place === "graphics") return graphicsUnits(this.save);
-    // Finished stories out of three (2026-12-07); restoration itself is placeProgress("books").
-    if (place === "books") return bookstoreStories(this.save.postgame);
+    // The counter includes the alphabet book; restoration itself is placeProgress("books").
+    if (place === "books") return bookstoreUnits(this.save);
     if (place === "pets") return { done: petsDrawn(this.save.postgame.pets).length, total: PET_IDS.length };
     return place === "market" ? marketUnits(this.save) : gymUnits(this.save);
   }
@@ -2200,8 +2207,8 @@ export class Game {
       const u = graphicsUnits(this.save);
       this.hud.setPlace("Graphics Shop", "グラフィックショップ", u.done, u.total);
     } else if (this.place === "books") {
-      // Finished stories (0 / 3 .. 3 / 3); the room's colour still follows restoration (placeProgress).
-      const u = bookstoreStories(this.save.postgame);
+      // The room's colour still follows restoration (placeProgress).
+      const u = bookstoreUnits(this.save);
       this.hud.setPlace("Bookstore", "ほんや", u.done, u.total);
     } else if (this.place === "pets") {
       const u = this.unitsOf("pets");
@@ -3790,7 +3797,7 @@ export function capital(s: string): string {
 
 /** Why a built place is still closed: the shop comes first; the new shops open after the festival. */
 export function lockedWhy(id: PlaceId, _save?: SaveData): { en: string; ja: string } {
-  if (id === "toys" || id === "graphics" || id === "books") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
+  if (id === "toys" || id === "graphics" || id === "books" || id === "pets") return { en: "After the sports festival", ja: "うんどうかいの あとで ひらくよ！" };
   return id === "store" ? { en: "Not yet", ja: "まだ だよ" } : { en: "Help the shop first", ja: "まず ぶんぼうぐやを たすけよう！" };
 }
 

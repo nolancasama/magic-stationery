@@ -7,7 +7,7 @@
  * textures, contours and physics are derived on load.
  */
 import { sanitizeArt, type Art } from "../draw/art.ts";
-import { alphabetDefaults, sanitizeAlphabet, type AlphabetProgress } from "./alphabet/progress.ts";
+import { alphabetCompleteUnlocked, alphabetDefaults, sanitizeAlphabet, type AlphabetProgress } from "./alphabet/progress.ts";
 import { petsDefaults, sanitizePets, type PetsSave } from "./pets.ts";
 import { petActivitiesOpen, type SaveData } from "./save.ts";
 
@@ -244,6 +244,12 @@ export const SPOT_IDS: SpotId[] = ["bed0", "bed1", "bed2", "bed3", "bed4", "bed5
  * (`bookstore.restored`, set by the first Reading Time). Each story counts once, whatever is re-read or redrawn. */
 export function bookstoreStories(pg: PostgameSave): { done: number; total: number } {
   return { done: STORY_IDS.filter((id) => pg.bookstore.stories[id]?.finished).length, total: STORY_IDS.length };
+}
+
+/** Each finished story and the completed alphabet book count once. */
+export function bookstoreUnits(save: SaveData): { done: number; total: number } {
+  const stories = bookstoreStories(save.postgame);
+  return { done: stories.done + Number(alphabetCompleteUnlocked(save.postgame.bookstore.alphabet)), total: stories.total + 1 };
 }
 
 export function spotRestored(save: SaveData, id: SpotId): boolean {

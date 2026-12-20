@@ -585,15 +585,16 @@ export function postGameOpen(data: SaveData): boolean {
   return debugUnlock.all || mainStoryDone(data);
 }
 
-/** Access to the Pet Shop is available from the start of every game. */
-export function petShopOpen(_data: SaveData): boolean { return true; }
+/** Pet Shop access follows the shared bonus-shop unlock. */
+export function petShopOpen(data: SaveData): boolean { return postGameOpen(data); }
 
 /** Animal activities open after the main story and sports festival. */
 export function petActivitiesOpen(data: SaveData): boolean { return postGameOpen(data); }
 
 export const POSTGAME_SHOPS = [
   { id: "toys", en: "Toy Store", ja: "おもちゃや" },
-  { id: "graphics", en: "Graphics Shop", ja: "グラフィックショップ" }
+  { id: "graphics", en: "Graphics Shop", ja: "グラフィックショップ" },
+  { id: "pets", en: "Pet Shop", ja: "ペットショップ" }
 ] as const;
 
 /** The optional shops that still need help (an older save may have finished one before they moved here). */

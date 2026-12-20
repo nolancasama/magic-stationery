@@ -56,12 +56,27 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 }
 .pen-badge svg { width: 30px; height: 30px; }
 
+.world-restored {
+  position: absolute; left: 50%; top: 2px; transform: translateX(-50%); width: 280px; height: 28px;
+  display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 14px;
+  background: var(--panel); box-shadow: var(--shadow); font-size: 11px; font-weight: 800;
+}
+.world-restored[hidden] { display: none; }
+#ui:has(dialog[open], .modal-veil:not([hidden]), [aria-modal="true"]:not([hidden])) > .world-restored { display: none; }
+#ui:has(dialog[open], .modal-veil:not([hidden]), [aria-modal="true"]:not([hidden])) > .objective.below-world-restored { top: 14px; }
+.world-restored-label { white-space: nowrap; line-height: 1; }
+.world-restored-label .ja { display: block; font-size: 9px; color: var(--ink-soft); }
+.world-restored-track { flex: 1; height: 8px; border-radius: 5px; background: #dfe3ee; overflow: hidden; }
+.world-restored-fill { display: block; height: 100%; background: linear-gradient(90deg, #ff7aa8, #ffc93c); }
+.world-restored-percent { min-width: 29px; text-align: right; }
+
 .objective {
   position: absolute; left: 50%; top: 14px; transform: translateX(-50%); padding: 8px 20px; border-radius: 24px;
   background: var(--panel); box-shadow: var(--shadow); font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 10px;
   max-width: 560px; transition: opacity .3s;
 }
 .objective .text { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; }
+.objective.below-world-restored { top: 42px; }
 .objective .ja { font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
 .objective.hidden { opacity: 0; pointer-events: none; }
 .objective .star { color: var(--gold); font-size: 22px; }

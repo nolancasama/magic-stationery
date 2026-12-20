@@ -93,32 +93,29 @@ const cards = (page: Page, id: PetId) => page.evaluate((id) => {
 }, id);
 const idle = (page: Page) => page.evaluate(() => !(window.__ms as Api).game.scripting);
 
-test("a fresh game can enter the Pet Shop through its door", async ({ page }) => {
+test("the Pet Shop door is locked until the festival", async ({ page }) => {
   await startTown(page, { fresh: true });
+  expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(false);
+  await stand(page, PET_SHOP.door);
+  await expect(page.locator("[data-test=door-enter]")).toBeHidden();
+  await expect(page.locator(".place-label", { hasText: "Pet Shop" })).toContainText("After the sports festival");
+  await page.keyboard.press("Space");
+  expect(await page.evaluate(() => (window.__ms as Api).clickPlace("pets"))).toBe(false);
+  expect(await page.evaluate(() => window.__ms.state().area)).toBe("town");
+  for (const id of PET_IDS) expect(await saved(page, id)).toMatchObject({ art: null, released: false });
+  await page.evaluate(() => {
+    const save = (window.__ms as Api).game.save;
+    save.gym.steps.push("festival");
+    localStorage.setItem("ms.save.v1", JSON.stringify(save));
+  });
+  await startTown(page, { keep: true });
   expect(await page.evaluate(() => (window.__ms as Api).game.town.petShopOpen)).toBe(true);
-  expect(await page.evaluate(() => (window.__ms as Api).game.town.places.pets.uniforms.uRestore.value)).toBeCloseTo(0.1);
   await enter(page, true);
   expect(await page.evaluate(() => {
     const g = (window.__ms as Api).game;
     return g.cast.neko.root.parent === g.petShop.scene;
   })).toBe(true);
   await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("Welcome to the Pet Shop!") ?? false);
-  await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("Come back later!") ?? false);
-  await expect(page.locator(".dialogue:not(.hidden)")).toContainText("うんどうかいの あとで また きてね！");
-  await play(page, () => idle(page));
-  for (const id of PET_IDS) {
-    await clickEnclosure(page, id);
-    expect(await page.evaluate(() => {
-      const g = (window.__ms as Api).game;
-      return { draw: g.draw.isOpen, ask: g.asker.open };
-    })).toEqual({ draw: false, ask: false });
-    expect(await saved(page, id)).toMatchObject({ art: null, released: false });
-    expect(await pet(page, id)).toMatchObject({ inRoom: false, doorOpen: 0, walking: false });
-  }
-  await stand(page, petShopLayout.plots.dog.outside);
-  await page.keyboard.press("Space");
-  expect(await saved(page, "dog")).toMatchObject({ art: null, released: false });
-  expect(await page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(0);
 });
 
 test("draw pets, reject a scribble, and restore both enclosures after reload", async ({ page }) => {
