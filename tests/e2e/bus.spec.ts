@@ -24,6 +24,58 @@ function rectangle(top: number, bottom: number, color = "#1565c0", width = 9): D
 const short = rectangle(160, 224);
 const tall = rectangle(55, 282);
 
+test.describe("bus ink alignment", () => {
+  test.use({ hasTouch: true });
+
+  test("mouse and touch ink stays under the pointer after layout and viewport changes", async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await seed(page);
+    await continueTown(page);
+    await standAtStop(page);
+    await page.keyboard.press("Space");
+    await expect(canvas(page), ready("the bus drawing canvas is open").message).toBeVisible();
+    await expect.poll(async () => (await drawing(page)).strokes.length, ready("the bus paper is empty")).toBe(0);
+
+    const check = async (input: "mouse" | "touch") => {
+      const box = await canvas(page).boundingBox();
+      if (!box || box.width < 100 || box.height < 100) throw new Error(ready("the bus paper has drawable dimensions").message);
+      const x = Math.round(box.x + box.width * 0.63), y = Math.round(box.y + box.height * 0.65);
+      if (input === "mouse") await page.mouse.click(x, y);
+      else await page.touchscreen.tap(x, y);
+      await expect.poll(async () => (await drawing(page)).strokes.length, ready(`${input} created a stroke`)).toBe(1);
+      const centroid = await canvas(page).evaluate((element) => {
+        const c = element as HTMLCanvasElement, rect = c.getBoundingClientRect();
+        const pixels = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+        let weight = 0, x = 0, y = 0;
+        for (let i = 0; i < c.width * c.height; i++) {
+          const alpha = pixels[i * 4 + 3];
+          weight += alpha;
+          x += (i % c.width + 0.5) * alpha;
+          y += (Math.floor(i / c.width) + 0.5) * alpha;
+        }
+        return weight ? { x: rect.left + x / weight * rect.width / c.width, y: rect.top + y / weight * rect.height / c.height } : null;
+      });
+      expect(centroid, ready(`${input} produced visible ink`).message).not.toBeNull();
+      expect(Math.abs(centroid!.x - x)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(centroid!.y - y)).toBeLessThanOrEqual(1.5);
+      await page.locator(".draw-veil:not(.hidden) [data-test=draw-undo]").click();
+      await expect.poll(async () => (await drawing(page)).strokes.length, ready("undo clears the test stroke")).toBe(0);
+    };
+
+    await check("mouse");
+    // Simulate a late layout change without a window resize, as can happen after open.
+    const before = await canvas(page).boundingBox();
+    if (!before) throw new Error(ready("the bus paper is visible before layout change").message);
+    await canvas(page).evaluate((element) => { (element.parentElement as HTMLElement).style.height = "calc(100% - 40px)"; });
+    await expect.poll(async () => (await canvas(page).boundingBox())?.height, ready("the paper changed height without a window resize")).toBeLessThan(before.height - 20);
+    await check("mouse");
+    await page.setViewportSize({ width: 1024, height: 640 });
+    await expect(canvas(page), ready("the bus paper remains open after resizing").message).toBeVisible();
+    await check("mouse");
+    await check("touch");
+  });
+});
+
 async function seed(page: Page, art?: Art, chassis?: Art) {
   const save = presetSave("done", { ...defaults().settings, mic: false, music: false, sfx: false });
   if (art) save.postgame.bus = { art, chassis, restored: true, passenger: chassis ? "bench" : "away" };

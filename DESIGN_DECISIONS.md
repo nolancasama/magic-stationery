@@ -3437,3 +3437,7 @@ User plan (two visual faults, root causes not offsets). Claude implemented it di
   the pass, the shot start and `bounceOut` use it (the gym floor keeps y 0). Rejected: lifting the ball by a
   constant.
 - Not changed (noticed): the baseball cutaway's home plate is placed at y 0.02, under the 0.04 schoolyard.
+
+## 2026-12-20 — Drawing canvas alignment
+- The ink and stencil bitmaps were fitted on opening and window resize only, while the paper's grid layout can change independently after fitting. CSS then stretches the bitmap, scaling a CSS-pixel pointer coordinate away from the crosshair; the dot itself is centred on that coordinate. The bus guide is drawn on the separate stencil and adds no input offset. The size mismatch is established from the code; browser offset measurements are pending controller acceptance.
+- Observe the shared paper size and refit/redraw both layers when it changes. Also check synchronously on pointer-down, before the observer can run. Existing CSS-pixel strokes, fill seeds and undo history are retained.
