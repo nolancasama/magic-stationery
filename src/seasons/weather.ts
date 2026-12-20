@@ -655,7 +655,7 @@ export class TownWeather {
   }
 
   private makeCard(id: SkyDrawing, art: Art) {
-    const { canvas, aspect } = renderArt(art, 384, { autoFill: id === "cloud" || id === "sun" });
+    const { canvas, aspect } = renderArt(art, 384, { autoFill: id === "cloud" || id === "sun", category: id });
     if (id === "cloud") {
       // Keep the shape and pen lines while giving every cloud a pale base for the weather tint.
       const context = canvas.getContext("2d")!;

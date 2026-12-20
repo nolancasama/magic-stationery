@@ -10,6 +10,7 @@
 import * as THREE from "three";
 import { audio } from "../audio/audio.ts";
 import { renderArt, type Art } from "../draw/art.ts";
+import { autoFillColour, WHITE_AUTO_FILL, WHITE_DEFAULT_CATEGORIES } from "../draw/autoFillColour.ts";
 import type { Effects } from "../world/effects.ts";
 import type { Engine } from "../world/engine.ts";
 import { blobShadow, timeUniform, vividMat } from "../world/materials.ts";
@@ -46,6 +47,7 @@ export interface Living extends Made {
 // a solid object's automatically filled texture (or the other way round).
 const texCache = {
   filled: new WeakMap<Art, THREE.CanvasTexture>(),
+  white: new WeakMap<Art, THREE.CanvasTexture>(),
   open: new WeakMap<Art, THREE.CanvasTexture>()
 };
 
@@ -59,11 +61,11 @@ export function autoFillForObject(label?: string): boolean {
   return label !== "hoop";
 }
 
-export function textureOf(art: Art, autoFill = true): THREE.CanvasTexture {
-  const cache = autoFill ? texCache.filled : texCache.open;
+export function textureOf(art: Art, autoFill = true, category?: string): THREE.CanvasTexture {
+  const cache = !autoFill ? texCache.open : category && WHITE_DEFAULT_CATEGORIES.has(category) && autoFillColour(art, category) === WHITE_AUTO_FILL ? texCache.white : texCache.filled;
   let t = cache.get(art);
   if (!t) {
-    t = new THREE.CanvasTexture(renderArt(art, 256, { autoFill }).canvas);
+    t = new THREE.CanvasTexture(renderArt(art, 256, { autoFill, category }).canvas);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     cache.set(art, t);
@@ -87,7 +89,7 @@ export function fitSize(art: Art, fit: Fit): { w: number; h: number } {
 export function buildLiving(art: Art, fit: Fit, opts: { shadow?: boolean; glow?: boolean; label?: string; hinge?: boolean } = {}): Living {
   const category = !opts.hinge && livingVolumeCategory(opts.label);
   const autoFill = autoFillForObject(opts.label);
-  const texture = textureOf(art, autoFill);
+  const texture = textureOf(art, autoFill, opts.label);
   const volume = category ? artVolume(art, category, fit, false, texture.image as HTMLCanvasElement, autoFill) : null;
   const { w, h } = volume ?? fitSize(art, fit);
   const scissors = opts.label === "scissors" && opts.hinge;

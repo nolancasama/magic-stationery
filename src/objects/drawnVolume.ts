@@ -202,7 +202,7 @@ export function artVolume(art: Art, category: string, fit: { w: number; h: numbe
       } else {
         // Living objects already have the exact fallback texture. Resample it
         // instead of repeating the expensive automatic fill pass.
-        const canvas = rendered ? smallCanvas(rendered) : renderArt(art, RESOLUTION, { autoFill: category !== "swim-ring" }).canvas;
+        const canvas = rendered ? smallCanvas(rendered) : renderArt(art, RESOLUTION, { autoFill: category !== "swim-ring", category }).canvas;
         const ctx = canvas.getContext("2d");
         if (ctx) {
           let raster: RasterImage = ctx.getImageData(0,0,canvas.width,canvas.height);

@@ -13,7 +13,8 @@
  */
 import { rdp, type Point } from "../recognition/strokes.ts";
 import type { Drawing } from "./drawing.ts";
-import { floodRegion, growIntoLines, interior, softTint } from "./fill.ts";
+import { floodRegion, growIntoLines, interior } from "./fill.ts";
+import { autoFillColour } from "./autoFillColour.ts";
 
 export interface ArtStroke {
   /** Colour (#rrggbb). */
@@ -185,7 +186,7 @@ function strokePaths(g: CanvasRenderingContext2D, a: Art, scale: number, off: nu
  * side `maxPx`). `glowOnly` draws just a soft halo (transformation effect).
  * `autoFill` (default on) softly fills closed areas the child left empty.
  */
-export function renderArt(a: Art, maxPx = 256, opts: { glowOnly?: string; autoFill?: boolean } = {}): ArtRender {
+export function renderArt(a: Art, maxPx = 256, opts: { glowOnly?: string; autoFill?: boolean; category?: string } = {}): ArtRender {
   const scale = Math.min(4, maxPx / Math.max(a.w, a.h));
   const glowPad = opts.glowOnly ? Math.ceil(maxPx * 0.08) : 0;
   const W = Math.max(2, Math.ceil(a.w * scale) + glowPad * 2);
@@ -204,13 +205,13 @@ export function renderArt(a: Art, maxPx = 256, opts: { glowOnly?: string; autoFi
     strokePaths(g, a, scale, glowPad, opts.glowOnly, 1.6);
     return { canvas, aspect: W / H };
   }
-  if (opts.autoFill !== false || a.fills?.length) paintFills(g, a, scale, W, H, lw, opts.autoFill !== false);
+  if (opts.autoFill !== false || a.fills?.length) paintFills(g, a, scale, W, H, lw, opts.autoFill !== false, opts.category);
   strokePaths(g, a, scale, 0, null);
   return { canvas, aspect: W / H };
 }
 
 /** The child's fills, then the automatic fill of closed areas left empty. */
-function paintFills(g: CanvasRenderingContext2D, a: Art, scale: number, W: number, H: number, lw: number, auto: boolean) {
+function paintFills(g: CanvasRenderingContext2D, a: Art, scale: number, W: number, H: number, lw: number, auto: boolean, category?: string) {
   const mc = document.createElement("canvas");
   mc.width = W;
   mc.height = H;
@@ -230,7 +231,7 @@ function paintFills(g: CanvasRenderingContext2D, a: Art, scale: number, W: numbe
   }
   if (auto) {
     const inside = interior(line, W, H);
-    const tint = softTint(mainColour(a));
+    const tint = autoFillColour(a, category);
     for (let i = 0; i < W * H; i++) if (inside[i] && !colour[i]) colour[i] = tint;
   }
   // Tuck the fill under the lines so no gap shows between fill and stroke.

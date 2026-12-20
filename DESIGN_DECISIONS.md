@@ -3437,3 +3437,7 @@ User plan (two visual faults, root causes not offsets). Claude implemented it di
   the pass, the shot start and `bounceOut` use it (the gym floor keeps y 0). Rejected: lifting the ball by a
   constant.
 - Not changed (noticed): the baseball cutaway's home plate is placed at y 0.02, under the 0.04 schoolyard.
+# 2026-12-20: Category-aware automatic fill
+
+For dark neutral outlines, empty enclosed regions of naturally white objects use warm white `#fbfaf6`; deliberate bucket fills and strokes remain unchanged. Dark neutral means sRGB weighted luminance (0.2126 R + 0.7152 G + 0.0722 B) at most 0.25 and HSV saturation at most 0.18, with channels normalized to 0–1. Other ink and categories keep the existing soft tint. The selected game targets and recognition labels are milk, egg, soccerBall / soccer ball, panda, cloud, snowflake, sheep and baseball; `milk-carton` and `soccer-ball` are their reconstruction IDs. Penguin is excluded because much of its body is naturally dark. Saved artwork is unchanged.
+
