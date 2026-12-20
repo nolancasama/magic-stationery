@@ -10,6 +10,46 @@ import { PET_SHOP } from "../../src/world/areas/townLayout.ts";
 import { answerSentence } from "./englishHelpers.ts";
 
 type Api = typeof window.__ms & { game: Game; clickPlace(id: string): boolean; postgame: { pets(): { pets: { id: string; x: number; y: number; z: number; mode: string }[] } } };
+type FollowState = {
+  following: PetId | null; finding: PetId | null; area: "town" | "pets" | null;
+  position: { x: number; y: number; z: number } | null; returning: boolean; prompt: PetId | null;
+};
+const precondition = (message: string) => `HARNESS_PRECONDITION_FAILED - ${message}`;
+const follow = (page: Page) => page.evaluate(() => (window.__ms.state() as unknown as { petFollow: FollowState }).petFollow);
+
+/** Exercise the real speech wrapper while supplying a deterministic final recognition result. */
+async function installComeHereRecognizer(page: Page) {
+  await page.addInitScript(() => {
+    const state = window as unknown as { __petSpeechStarts: number; __petSpeechResults: number };
+    state.__petSpeechStarts = state.__petSpeechResults = 0;
+    class FakeRec {
+      lang = ""; interimResults = true; continuous = false; maxAlternatives = 1;
+      onstart: (() => void) | null = null;
+      onaudiostart: (() => void) | null = null;
+      onsoundstart: (() => void) | null = null;
+      onspeechstart: (() => void) | null = null;
+      onresult: ((event: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      private timer = 0;
+      private ended = false;
+      start() {
+        state.__petSpeechStarts++;
+        this.onstart?.(); this.onaudiostart?.();
+        // Scripted recognition timing: deliver after the recognizer's start callbacks.
+        this.timer = window.setTimeout(() => {
+          if (this.ended) return;
+          this.onsoundstart?.(); this.onspeechstart?.();
+          state.__petSpeechResults++;
+          this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "Come here!", confidence: 1 }], { isFinal: true })] });
+        }, 100);
+      }
+      stop() { window.setTimeout(() => this.abort(), 30); }
+      abort() { if (!this.ended) { this.ended = true; clearTimeout(this.timer); this.onend?.(); } }
+    }
+    const w = window as unknown as { SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
+    w.SpeechRecognition = FakeRec; w.webkitSpeechRecognition = FakeRec;
+  });
+}
 
 async function startTown(page: Page, options: { cat?: boolean; pets?: PetId[]; keep?: boolean; fresh?: boolean } = {}) {
   if (!options.keep) {
@@ -30,7 +70,7 @@ async function startTown(page: Page, options: { cat?: boolean; pets?: PetId[]; k
   }
   await page.goto("/?e2e=1&speed=3");
   await page.locator("[data-test=continue]").click();
-  await expect.poll(() => page.evaluate(() => window.__ms?.state().area === "town" && window.__ms.state().waiting === "place" && !(window.__ms as Api).game.scripting), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__ms?.state().area === "town" && window.__ms.state().waiting === "place" && !(window.__ms as Api).game.scripting), { timeout: 30_000, message: precondition("the town is ready for the Pet Shop visit") }).toBe(true);
 }
 
 async function stand(page: Page, point: { x: number; z: number }) {
@@ -44,7 +84,7 @@ async function stand(page: Page, point: { x: number; z: number }) {
 async function enter(page: Page, space = false) {
   if (space) {
     await stand(page, PET_SHOP.door);
-    await expect(page.locator("[data-test=door-enter]")).toBeVisible();
+    await expect(page.locator("[data-test=door-enter]"), precondition("the Pet Shop door offers entry")).toBeVisible();
     await page.keyboard.press("Space");
   } else expect(await page.evaluate(() => (window.__ms as Api).clickPlace("pets"))).toBe(true);
   await expect.poll(() => page.evaluate(() => window.__ms.state().area), { timeout: 20_000 }).toBe("pets");
@@ -72,7 +112,7 @@ async function clickEnclosure(page: Page, id: PetId) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function play(page: Page, until: () => Promise<boolean>, options: { answer?: "iLikeDogs" | "yesICan"; draw?: PetId; colour?: string } = {}) {
+async function play(page: Page, until: () => Promise<boolean>, options: { answer?: "iLikeDogs" | "yesICan"; draw?: PetId; colour?: string; ready?: string } = {}) {
   await expect.poll(async () => {
     if (await until()) return true;
     const state = await page.evaluate(() => ({ ask: (window.__ms as Api).game.asker.open, draw: (window.__ms as Api).game.draw.isOpen }));
@@ -81,7 +121,7 @@ async function play(page: Page, until: () => Promise<boolean>, options: { answer
     const next = page.locator(".dialogue:not(.hidden) [data-test=next]:not(.ghost)");
     if (await next.isVisible()) await next.click({ timeout: 800 }).catch(() => {});
     return false;
-  }, { timeout: 60_000, intervals: [200, 300] }).toBe(true);
+  }, { timeout: 60_000, intervals: [200, 300], message: options.ready ? precondition(options.ready) : undefined }).toBe(true);
 }
 
 const pet = (page: Page, id: PetId) => page.evaluate((id) => (window.__ms as Api).game.petShopActivity.state().pets[id], id);
@@ -92,6 +132,21 @@ const cards = (page: Page, id: PetId) => page.evaluate((id) => {
   return count;
 }, id);
 const idle = (page: Page) => page.evaluate(() => !(window.__ms as Api).game.scripting);
+
+/** Count actual scene roots, including the follower, so a hidden second instance also fails. */
+async function expectOnePet(page: Page, id: PetId) {
+  const counts = await page.evaluate((id) => {
+    const g = (window.__ms as Api).game;
+    const count = (scene: typeof g.town.scene) => {
+      let n = 0;
+      scene.traverse((o) => { if (o.name === id || o.name === `pet-${id}-root`) n++; });
+      return n;
+    };
+    return { town: count(g.town.scene), shop: count(g.petShop.scene) };
+  }, id);
+  expect(counts.town + counts.shop, `one physical ${id}, never one in town and another in the shop`).toBe(1);
+  expect(counts.town === 0 || counts.shop === 0, `the ${id} has only one scene owner`).toBe(true);
+}
 
 test("the Pet Shop door is locked until the festival", async ({ page }) => {
   await startTown(page, { fresh: true });
@@ -153,6 +208,8 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   await expect(page.locator("[data-test=town-spot]")).toContainText("Open cage");
   await page.keyboard.press("Space");
   await expect.poll(async () => (await pet(page, "dog")).walking).toBe(true);
+  expect(await page.evaluate(() => ({ draw: (window.__ms as Api).game.draw.isOpen, ask: (window.__ms as Api).game.asker.open }))).toEqual({ draw: false, ask: false });
+  await expect(page.locator("[data-test=pet-redraw-yes]")).toHaveCount(0);
   const positions: { x: number; z: number }[] = [];
   await expect.poll(async () => {
     const p = await page.evaluate(() => {
@@ -181,7 +238,8 @@ test("release by Space and click, including leaving mid-walk", async ({ page }) 
   for (const id of ["dog", "bird"] as const) expect(await pet(page, id)).toMatchObject({ inRoom: false, doorOpen: 1 });
   await play(page, () => idle(page));
   await clickEnclosure(page, "dog");
-  await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("in the town") ?? false);
+  await play(page, async () => (await page.locator(".dialogue:not(.hidden) .en").textContent())?.includes("in town") ?? false);
+  expect((await follow(page)).finding).toBe("dog");
   await startTown(page, { keep: true });
   await enter(page);
   await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(2);
@@ -192,10 +250,132 @@ test("redrawing replaces the unreleased pet", async ({ page }) => {
   await enter(page);
   await play(page, () => idle(page));
   const before = (await saved(page, "dog")).art;
-  await clickEnclosure(page, "dog");
-  await page.locator("[data-test=pet-redraw-yes]").click();
+  await stand(page, petShopLayout.plots.dog.outside);
+  await expect(page.locator("[data-test=town-spot]"), precondition("the occupied dog cage offers Open cage")).toContainText("Open cage");
+  const pencil = page.locator("[data-test=pet-redraw][data-pet=dog]");
+  await expect(pencil, precondition("the occupied dog cage has its separate pencil button")).toBeVisible();
+  const bounds = await pencil.boundingBox();
+  expect(bounds, precondition("the pencil has a touch target")).not.toBeNull();
+  expect(bounds!.width).toBeGreaterThanOrEqual(44); expect(bounds!.height).toBeGreaterThanOrEqual(44);
+  await pencil.click();
   await play(page, async () => JSON.stringify((await saved(page, "dog")).art) !== JSON.stringify(before), { draw: "dog", colour: "#e53935" });
   expect(await cards(page, "dog")).toBe(1);
+  await expectOnePet(page, "dog");
+  await play(page, () => idle(page));
+  await stand(page, petShopLayout.plots.dog.outside);
+  const replacement = JSON.stringify((await saved(page, "dog")).art);
+  await expect(pencil, precondition("the pencil is available for a second redraw")).toBeVisible();
+  await pencil.click();
+  await play(page, () => page.evaluate(() => (window.__ms as Api).game.draw.isOpen), { ready: "the redraw canvas opened before cancellation" });
+  await page.evaluate(() => (window.__ms as Api).game.draw.cancel());
+  await play(page, () => idle(page));
+  expect(JSON.stringify((await saved(page, "dog")).art)).toBe(replacement);
+  await expectOnePet(page, "dog");
+});
+
+for (const speech of ["tap", "recognizer"] as const) test(`a released dog follows Come here by ${speech}, returns, reloads and releases again`, async ({ page }) => {
+  test.setTimeout(240_000);
+  if (speech === "recognizer") await installComeHereRecognizer(page);
+  await startTown(page, { pets: [...PET_IDS] });
+  await enter(page);
+  await play(page, () => idle(page));
+  await stand(page, petShopLayout.plots.dog.outside);
+  await expect(page.locator("[data-test=town-spot]"), precondition("the saved dog is in its cage")).toContainText("Open cage");
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await saved(page, "dog")).released, { timeout: 60_000 }).toBe(true);
+  expect(await page.evaluate(() => (window.__ms as Api).game.draw.isOpen)).toBe(false);
+
+  await expect(page.locator("[data-test=town-spot]"), precondition("the released dog's cage offers Find animal")).toContainText("Find animal");
+  await page.locator("[data-test=town-spot]").click();
+  await play(page, () => idle(page));
+  expect((await follow(page)).finding).toBe("dog");
+  await leave(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "dog").length), {
+    message: precondition("the released dog has entered town"), timeout: 30_000
+  }).toBe(1);
+  await expectOnePet(page, "dog");
+
+  // Use the real proximity action; positioning only establishes its reachable precondition.
+  await page.evaluate(() => {
+    const api = window.__ms as Api;
+    const dog = api.postgame.pets().pets.find((p) => p.id === "dog")!;
+    const [x, z] = api.game.town.nav.nearestFree(dog.x + 1.1, dog.z);
+    api.game.player.stop(); api.game.player.place(x, z);
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
+  await expect.poll(async () => (await follow(page)).prompt, {
+    message: precondition("the dog is reachable and close enough to call"), timeout: 30_000
+  }).toBe("dog");
+  await expect(page.locator("[data-test=town-spot]"), precondition("the dog's call prompt is visible")).toContainText("Call the dog");
+  await page.evaluate((mic) => { (window.__ms as Api).game.save.settings.mic = mic; }, speech === "recognizer");
+  await page.locator("[data-test=town-spot]").click();
+  await play(page, () => page.evaluate(() => (window.__ms as Api).game.asker.open), { ready: "the call opened the Come here command ask" });
+  if (speech === "tap") {
+    await expect(page.locator("[data-test=mic]")).toBeHidden();
+    await answerSentence(page, "comeHere");
+  } else {
+    const mic = page.locator("[data-test=mic]");
+    await expect(mic, precondition("the command prompt offers the microphone")).toBeEnabled();
+    await mic.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __petSpeechStarts: number }).__petSpeechStarts), {
+      message: precondition("the fake recognizer started")
+    }).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __petSpeechResults: number }).__petSpeechResults), {
+      message: precondition("the fake recognizer delivered Come here")
+    }).toBeGreaterThan(0);
+  }
+  await expect.poll(async () => (await follow(page)).following, { timeout: 30_000 }).toBe("dog");
+  expect((await follow(page)).finding).toBeNull();
+  expect((await saved(page, "dog")).released).toBe(true);
+  await expectOnePet(page, "dog");
+  const start = (await follow(page)).position;
+  expect(start, precondition("the following dog has a navigable position")).not.toBeNull();
+  await stand(page, { x: start!.x + 3, z: start!.z + 2 });
+  await expect.poll(async () => {
+    const p = (await follow(page)).position;
+    return p ? Math.hypot(p.x - start!.x, p.z - start!.z) : 0;
+  }, { timeout: 20_000 }).toBeGreaterThan(0.5);
+
+  await enter(page, true);
+  await play(page, () => idle(page));
+  await expect.poll(async () => (await follow(page)).area).toBe("pets");
+  expect((await follow(page)).following).toBe("dog");
+  await expectOnePet(page, "dog");
+  await stand(page, petShopLayout.plots.dog.outside);
+  await expect(page.locator("[data-test=town-spot]"), precondition("the following dog can be returned at its cage")).toContainText("Return animal");
+  if (speech === "tap") {
+    const before = JSON.stringify((await saved(page, "dog")).art);
+    await page.locator("[data-test=pet-redraw][data-pet=dog]").click();
+    await play(page, async () => JSON.stringify((await saved(page, "dog")).art) !== before, { draw: "dog", colour: "#1e88e5" });
+    await play(page, () => idle(page));
+    expect((await follow(page)).following).toBe("dog");
+    await expectOnePet(page, "dog");
+    await stand(page, petShopLayout.plots.dog.outside);
+    await expect(page.locator("[data-test=town-spot]"), precondition("redrawing preserves the Return animal action")).toContainText("Return animal");
+  }
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await saved(page, "dog")).released, { timeout: 30_000 }).toBe(false);
+  await expect.poll(async () => (await follow(page)).following).toBeNull();
+  await expect.poll(async () => (await pet(page, "dog")).doorOpen).toBe(0);
+  expect((await pet(page, "dog")).inRoom).toBe(true);
+  await expectOnePet(page, "dog");
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).game.petShopActivity.state().neko.level)).toBe(0);
+
+  await startTown(page, { keep: true });
+  expect((await follow(page)).following).toBeNull();
+  expect((await saved(page, "dog")).released).toBe(false);
+  expect(await page.evaluate(() => (window.__ms as Api).postgame.pets().pets.some((p) => p.id === "dog"))).toBe(false);
+  await enter(page);
+  await play(page, () => idle(page));
+  expect(await pet(page, "dog")).toMatchObject({ inRoom: true, doorOpen: 0 });
+  await expectOnePet(page, "dog");
+  await stand(page, petShopLayout.plots.dog.outside);
+  await expect(page.locator("[data-test=town-spot]"), precondition("the returned dog can be released again after reload")).toContainText("Open cage");
+  await page.keyboard.press("Space");
+  await expect.poll(async () => (await saved(page, "dog")).released, { timeout: 60_000 }).toBe(true);
+  await leave(page);
+  await expect.poll(() => page.evaluate(() => (window.__ms as Api).postgame.pets().pets.filter((p) => p.id === "dog").length)).toBe(1);
+  await expectOnePet(page, "dog");
 });
 
 test("released pets step out, live and interact in town", async ({ page }) => {

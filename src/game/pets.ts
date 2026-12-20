@@ -16,7 +16,7 @@ export type PetId = typeof PET_IDS[number];
 export interface PetSave {
   /** The child's drawing; null = the enclosure is still empty. */
   art: Art | null;
-  /** Let out of its enclosure: from then on it lives in town. Needs `art`. */
+  /** Outside its enclosure (including transient following). Needs `art`. */
   released: boolean;
 }
 
@@ -60,6 +60,84 @@ export function sanitizePets(raw: unknown): PetsSave {
 
 export const petsDrawn = (pets: PetsSave): PetId[] => PET_IDS.filter((id) => !!pets[id].art);
 export const petsInTown = (pets: PetsSave): PetId[] => PET_IDS.filter((id) => pets[id].released && !!pets[id].art);
+
+export type PetState = "EMPTY" | "IN_CAGE" | "IN_TOWN" | "FOLLOWING";
+
+/** Following is visit state only; a newly loaded session restores released pets to town. */
+export function petState(pets: PetsSave, following: PetId | null, id: PetId): PetState {
+  if (!pets[id].art) return "EMPTY";
+  if (!pets[id].released) return "IN_CAGE";
+  return following === id ? "FOLLOWING" : "IN_TOWN";
+}
+
+export const PET_ACTIONS: Readonly<Record<PetState, { readonly en: string; readonly ja: string }>> = {
+  EMPTY: { en: "Draw animal", ja: "どうぶつを かく" },
+  IN_CAGE: { en: "Open cage", ja: "ケージを あける" },
+  IN_TOWN: { en: "Find animal", ja: "どうぶつを さがす" },
+  FOLLOWING: { en: "Return animal", ja: "どうぶつを もどす" }
+};
+
+export const cageAction = (pets: PetsSave, following: PetId | null, id: PetId) => PET_ACTIONS[petState(pets, following, id)];
+
+/** Pure state transitions. Callers persist successful release/return/redraw immediately. */
+export class PetSession {
+  private follower: PetId | null = null;
+  private finder: PetId | null = null;
+
+  get following(): PetId | null { return this.follower; }
+  get finding(): PetId | null { return this.finder; }
+
+  state(pets: PetsSave, id: PetId): PetState { return petState(pets, this.follower, id); }
+
+  release(pets: PetsSave, id: PetId): boolean {
+    if (this.state(pets, id) !== "IN_CAGE") return false;
+    pets[id].released = true;
+    return true;
+  }
+
+  find(pets: PetsSave, id: PetId): boolean {
+    if (this.state(pets, id) !== "IN_TOWN") return false;
+    this.finder = id;
+    return true;
+  }
+
+  /** Invoke only after the speech command succeeds; cancelling never changes this session. */
+  call(pets: PetsSave, id: PetId): boolean {
+    if (this.state(pets, id) !== "IN_TOWN" || this.follower !== null) return false;
+    this.follower = id;
+    if (this.finder === id) this.finder = null;
+    return true;
+  }
+
+  /** Invoke after the pet has walked through its enclosure door. */
+  returnPet(pets: PetsSave, id: PetId): boolean {
+    if (this.state(pets, id) !== "FOLLOWING") return false;
+    pets[id].released = false;
+    this.follower = null;
+    if (this.finder === id) this.finder = null;
+    return true;
+  }
+
+  /** Bus, Four Seasons and title transitions stop following without changing the save. */
+  endFollowing(): void { this.follower = null; this.finder = null; }
+}
+
+/** null is a cancelled canvas. Replacement preserves release status and session identity. */
+export function replacePetArt(pets: PetsSave, id: PetId, art: Art | null): boolean {
+  if (!art) return false;
+  pets[id].art = art;
+  return true;
+}
+
+/** Recovery checks use elapsed seconds and planar metres; no per-frame allocation. */
+export const shouldRecoverPet = (distance: number, stuckSeconds: number): boolean => distance > 12 || stuckSeconds >= 3;
+
+/** Count render owners, including a follower, rather than independent saved pet records. */
+export function petInstanceInvariant(id: PetId, townCount: number, shopCount: number): boolean {
+  const valid = townCount >= 0 && shopCount >= 0 && townCount + shopCount <= 1;
+  if (import.meta.env.DEV) console.assert(valid, `Duplicate ${id}: town=${townCount}, shop=${shopCount}`);
+  return valid;
+}
 
 /**
  * Pets let out during this visit that have not yet stepped out of the shop's street door.

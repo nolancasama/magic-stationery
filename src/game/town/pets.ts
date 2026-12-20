@@ -5,8 +5,9 @@ import { PetCard } from "../../world/town/petCard.ts";
 import type { Character } from "../../world/characters.ts";
 import { PLACES } from "../../world/areas/townLayout.ts";
 import type { Game } from "../game.ts";
-import { PET_IDS, pendingExits, petsInTown, type PetId } from "../pets.ts";
-import { petShopOpen } from "../save.ts";
+import { PET_IDS, PETS, pendingExits, petsInTown, type PetId } from "../pets.ts";
+import { petActivitiesOpen } from "../save.ts";
+import { starTexture } from "./sparkles.ts";
 import {
   PET_GROUND, PET_ROOFS, PET_PERCHES, PET_LOW_LANDING, PET_EXIT_START, PET_EXIT_END,
   interactionReady, chooseEncounter, PET_INTERACTIONS, type PetInteraction, type PetPoint
@@ -50,6 +51,13 @@ let residentVisit: { who: Character; until: number; pat: boolean } | null = null
 interface Staging { kind: PetInteraction; started: number; next: number; forced: boolean; who: Character | null; a: Pet; b: Pet | null }
 let staging: Staging | null = null;
 let active: Game | null = null;
+let sessionOwner: Game | null = null;
+let heldForCall: PetId | null = null;
+let prompt: PetId | null = null;
+let finder: THREE.Sprite | null = null;
+const callScreen = { x: 0, y: 0 };
+const callLabels = Object.fromEntries(PET_IDS.map((id) => [id,
+  { en: `Call the ${PETS[id].en}`, ja: `${PETS[id].ja}を よぶ` }])) as Record<PetId, { en: string; ja: string }>;
 const get = (id: PetId) => pets.find((p) => p.actor.id === id);
 const distance = (a: PetPoint, b: PetPoint) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -75,16 +83,24 @@ export function leaveTown(g: Game): void {
   for (const p of pets) { p.bubble?.remove(); p.actor.dispose(); }
   pets.length = cards.length = residents.length = 0;
   active = null;
+  prompt = null; heldForCall = null;
+  finder?.removeFromParent();
 }
 
 /** Also used for redraws: replace the mesh in place, keeping its route and current position. */
 export function enterTown(g: Game): void {
   if (active && active !== g) leaveTown(active);
-  if (!petShopOpen(g.save) || g.seasons?.active) { leaveTown(g); return; }
+  // Visits share a director; independent games must not inherit its clock or encounter history.
+  if (sessionOwner !== g) {
+    sessionOwner = g;
+    time = 0; checkIn = 40 + Math.random() * 40; recent.length = 0;
+    for (const kind of PET_INTERACTIONS) last[kind] = -30;
+  }
+  if (!petActivitiesOpen(g.save) || g.seasons?.active) { leaveTown(g); return; }
   active = g;
   abortStage(g);
   clearResident(g);
-  const released = petsInTown(g.save.postgame.pets);
+  const released = petsInTown(g.save.postgame.pets).filter((id) => g.petFollow.following !== id);
   for (let i = pets.length - 1; i >= 0; i--) {
     const p = pets[i];
     if (!released.includes(p.actor.id)) {
@@ -98,6 +114,8 @@ export function enterTown(g: Game): void {
       if (old.actor.art !== art) {
         const actor = new PetCard(id, art);
         actor.root.position.copy(old.actor.root.position);
+        actor.root.quaternion.copy(old.actor.root.quaternion);
+        actor.root.scale.copy(old.actor.root.scale);
         old.actor.dispose(); old.actor = actor;
       }
       g.town.scene.add(old.actor.root);
@@ -120,6 +138,60 @@ export function enterTown(g: Game): void {
   }
   cards.length = 0;
   for (const p of pets) cards.push(p.actor.card);
+  g.petFollow.assertInstances();
+}
+
+export function petCount(id: PetId): number {
+  let count = 0;
+  for (const p of pets) if (p.actor.id === id) count++;
+  return count;
+}
+
+/** Transfer ownership without building another mesh. Director participants cannot retain the pet. */
+export function takePet(g: Game, id: PetId): PetCard | null {
+  const p = get(id);
+  if (!p) return null;
+  abortStage(g); clearResident(g);
+  p.bubble?.remove();
+  pets.splice(pets.indexOf(p), 1);
+  cards.splice(cards.indexOf(p.actor.card), 1);
+  pendingExits.delete(id);
+  return p.actor;
+}
+
+export function petBlocked(x: number, z: number): boolean {
+  for (const p of pets) {
+    const at = p.actor.root.position;
+    if (at.y < 0.5 && Math.hypot(at.x - x, at.z - z) < 0.65) return true;
+  }
+  return false;
+}
+
+export function callable(g: Game, id: PetId): boolean {
+  const p = get(id), player = g.player.position;
+  if (!p || p.actor.root.position.y > 0.5 || p.mode === "exit" || p.mode === "jump" || p.mode === "fly") return false;
+  const at = p.actor.root.position;
+  return distance(at, player) <= 2.2 && g.town.nav.clearLine(at.x, at.z, player.x, player.z, 0.12);
+}
+export function holdForCall(id: PetId, hold: boolean) { heldForCall = hold ? id : heldForCall === id ? null : heldForCall; }
+export function callPrompt() { return prompt; }
+
+/** Shares the existing primary bubble, after ordinary town prompts have been placed. */
+export function updateCallPrompt(g: Game) {
+  prompt = null;
+  if (!petActivitiesOpen(g.save) || !g.seasonsBusReady || g.petFollow.following) return;
+  let best = 2.2;
+  for (const p of pets) {
+    const d = distance(p.actor.root.position, g.player.position);
+    if (d <= best && callable(g, p.actor.id)) { prompt = p.actor.id; best = d; }
+  }
+  const p = prompt && get(prompt);
+  if (!p || !prompt) return;
+  projected.copy(p.actor.root.position).setY(1.15).project(g.engine.camera);
+  if (projected.z < -1 || projected.z > 1) { prompt = null; return; }
+  callScreen.x = (projected.x + 1) * window.innerWidth / 2;
+  callScreen.y = (1 - projected.y) * window.innerHeight / 2;
+  g.hud.setTownSpotPrompt(callScreen, callLabels[prompt]);
 }
 
 function air(p: Pet, to: PetPoint, mode: Mode, arc: number, speed: number): void {
@@ -240,7 +312,11 @@ function speak(g: Game, p: Pet): void {
 
 export function townPickables(_g: Game): THREE.Object3D[] { return cards; }
 export async function townClick(g: Game, object: THREE.Object3D): Promise<void> {
-  for (const p of pets) if (p.actor.card === object) { speak(g, p); return; }
+  for (const p of pets) if (p.actor.card === object) {
+    if (!g.petFollow.following && callable(g, p.actor.id)) await g.petFollow.call(p.actor.id);
+    else speak(g, p);
+    return;
+  }
 }
 
 /** Ground pets yield without joining the player's collision system or reserving a doorway. */
@@ -404,6 +480,8 @@ function startStage(g: Game, kind: PetInteraction, forced: boolean): boolean {
   const [a, b] = actors(kind);
   const needsTwo = kind === "dogChasesCat" || kind === "catStalksBird";
   if (!a || (needsTwo && !b)) return false;
+  if (a.actor.id === g.petFollow.finding || b?.actor.id === g.petFollow.finding ||
+    a.actor.id === heldForCall || b?.actor.id === heldForCall) return false;
   if (!forced && (busy(a) || (b && busy(b)) || !nearCamera(g, a) || (b && !nearCamera(g, b)))) return false;
   let who: Character | null = null;
   if (!needsTwo) {
@@ -485,12 +563,28 @@ export function townUpdate(g: Game, dt: number): void {
   updateStage(g);
   for (let i = 0; i < pets.length; i++) {
     const p = pets[i];
+    const finding = g.petFollow.finding === p.actor.id;
+    const at = p.actor.root.position;
+    // A pet the child is finding ("Find animal") comes down from a roof or perch to the ground near them.
+    // Only then: bringing every roof pet down whenever the player passed by cancelled the natural roof
+    // encounters (cat stalks bird), so they stay intact otherwise.
+    if (finding && p.mode !== "exit") {
+      if (isStaged(p)) abortStage(g);
+      if (at.y > 0.3 && !((p.mode === "jump" || p.mode === "fly") && p.target.y < 0.3)) {
+        const [x, z] = g.town.nav.nearestFree(finding ? g.player.position.x + 1.3 : at.x, finding ? g.player.position.z : 5.5);
+        air(p, { x, y: 0.07, z }, p.actor.id === "bird" ? "fly" : "jump", 0.6, 2.5);
+      } else if (at.y <= 0.3 && p.mode !== "jump" && p.mode !== "fly") {
+        p.path.length = 0; p.mode = "rest"; p.rest = 8;
+      }
+    }
     p.visible = visible(g, p.actor.root.position);
     p.tick += dt;
     if (!p.visible || g.engine.camera.position.distanceToSquared(p.actor.root.position) > 42 * 42) {
       if (p.tick < 0.1) continue;
     }
-    step(g, p, p.tick); p.tick = 0;
+    if (heldForCall !== p.actor.id && !(finding && at.y <= 0.3 && p.mode === "rest")) step(g, p, p.tick);
+    else p.actor.update(p.tick, "rest", false);
+    p.tick = 0;
     if (p.bubble) {
       projected.copy(p.actor.root.position).setY(p.actor.root.position.y + (p.actor.id === "dog" ? 0.95 : 0.8)).project(g.engine.camera);
       p.bubble.hidden = time > p.bubbleUntil || !p.visible;
@@ -500,6 +594,19 @@ export function townUpdate(g: Game, dt: number): void {
       }
     }
   }
+  const found = g.petFollow.finding && get(g.petFollow.finding);
+  if (found) {
+    if (!finder) {
+      finder = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTexture(), transparent: true, depthWrite: false }));
+      finder.name = "pet-finder-star"; finder.renderOrder = 5;
+    }
+    if (!finder.parent) g.town.scene.add(finder);
+    finder.visible = true;
+    const p = found.actor.root.position;
+    finder.position.set(p.x, p.y + 1.05 + Math.sin(time * 2.2) * 0.06, p.z);
+    const scale = 0.42 * (0.85 + 0.15 * Math.sin(time * 5.3));
+    finder.scale.set(scale, scale, 1);
+  } else if (finder) finder.visible = false;
   checkIn -= dt;
   if (checkIn <= 0 && g.seasonsBusReady && !staging && !residentVisit) {
     checkIn = 40 + Math.random() * 40;
@@ -524,9 +631,15 @@ export function petsForce(kind: PetInteraction): boolean {
 }
 
 export function petsState() {
+  const follow = active?.petFollow.state();
+  const entries = pets.map((p) => ({ id: p.actor.id, x: p.actor.root.position.x, y: p.actor.root.position.y,
+    z: p.actor.root.position.z, mode: p.mode, target: { x: p.target.x, y: p.target.y, z: p.target.z } }));
+  if (follow?.following && follow.area === "town" && follow.position) entries.push({ id: follow.following,
+    ...follow.position, mode: "follow", target: { ...follow.position } });
   return {
-    pets: pets.map((p) => ({ id: p.actor.id, x: p.actor.root.position.x, y: p.actor.root.position.y,
-      z: p.actor.root.position.z, mode: p.mode, target: { x: p.target.x, y: p.target.y, z: p.target.z } })),
+    pets: entries,
+    following: follow?.following ?? null,
+    finding: follow?.finding ?? null,
     interactions: recent.map((entry) => ({ ...entry })),
     staging: staging ? { kind: staging.kind, elapsed: time - staging.started } : null
   };

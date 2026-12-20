@@ -3457,3 +3457,43 @@ For dark neutral outlines, empty enclosed regions of naturally white objects use
 ## 2026-12-20 — Drawing canvas alignment
 - The ink and stencil bitmaps were fitted on opening and window resize only, while the paper's grid layout can change independently after fitting. CSS then stretches the bitmap, scaling a CSS-pixel pointer coordinate away from the crosshair; the dot itself is centred on that coordinate. The bus guide is drawn on the separate stencil and adds no input offset. The size mismatch is established from the code; browser offset measurements are pending controller acceptance.
 - Observe the shared paper size and refit/redraw both layers when it changes. Also check synchronously on pointer-down, before the observer can run. Existing CSS-pixel strokes, fill seeds and undo history are retained.
+
+## 2026-12-20 — Pet Shop: Come here, return pets, and one cage action
+
+- **State and save contract:** each `PetId` derives `EMPTY` from no art, `IN_CAGE` from art with
+  `released: false`, and `IN_TOWN` from art with `released: true`. `FOLLOWING` is transient. The saved
+  shape remains `{ art, released }`; returning through the enclosure door sets `released: false` and
+  saves immediately. Reloading while a pet is following restores it as `IN_TOWN` at its ordinary town
+  home and routine, with no follower or finder state restored. A release and return can repeat indefinitely.
+- **One pet:** scene ownership transfers between town life, following and the enclosure. Redrawing replaces
+  the same pet's art in place, including a pet in town or following; cancellation preserves the old art and
+  state. Development assertions and functional checks reject simultaneous town/shop instances of one pet.
+- **One primary action:** Space, clicking and tapping use the same action for the enclosure's current state.
+  A separate pencil button beside the prompt has a minimum 44 px touch target and opens the existing drawing
+  flow whenever art exists. Opening an occupied cage never asks whether to redraw or opens the canvas.
+
+| Pet state | Primary action | Japanese | Result |
+| --- | --- | --- | --- |
+| `EMPTY` | Draw animal | どうぶつを かく | Existing recognised drawing flow |
+| `IN_CAGE` | Open cage | ケージをあける | Existing walk-out release flow |
+| `IN_TOWN` | Find animal | どうぶつを さがす | Neko names the town location; a town finder star stays until called |
+| `FOLLOWING`, in the shop | Return animal | どうぶつを もどす | Walk through the open enclosure door, close it and save |
+
+- **Call and reachability:** a reachable town pet within about 2 m offers “Call the dog” (or its kind).
+  The existing command speech ask teaches “Come here!” / “ここに おいで！”; microphone, mic-off tap rescue
+  and sentence builder retain their existing paths. A successful answer starts following with a happy hop;
+  cancelling leaves the pet in its prior state. A pet being found comes down from a roof or perch to a
+  reachable ground point; other pets retain the encounter director, roof stages and existing home range.
+- **Following and transitions:** the pet uses navigation and its existing locomotion, keeps about 1–1.5 m
+  behind the child and avoids obstacles and actors. After about 3 s without progress, or over about 12 m
+  behind, it recovers to a free reachable point behind the player. It follows through the Pet Shop doorway
+  in either direction. At another building it waits outside that door and resumes on exit. Leaving town
+  by bus, Four Seasons or the title screen ends following and leaves the saved pet `IN_TOWN`.
+- **Gating and Neko:** all activities use `petActivitiesOpen`. Neko's panic continues to derive from the
+  saved released count, so it calms as pets return. Access predicates and the save/unlock functions are
+  outside this change.
+- **Controller acceptance:** `window.__ms.state().petFollow` exposes read-only following/finding identity,
+  scene, position, return progress, door waiting and the call prompt; `petShop` and `postgame.pets()` show
+  scene ownership. The Pet Shop functional spec covers both mic-off and fake-recognizer call/return cycles,
+  pencil replacement/cancellation, reload and releasing again. Browser and frame acceptance remains owned
+  by the controller; this entry does not record it as passed.

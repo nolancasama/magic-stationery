@@ -1,4 +1,4 @@
-import { NavMap } from "../world/nav.ts";
+import { NavMap, type Rect } from "../world/nav.ts";
 import type { PetShopPlot } from "../world/areas/petShop.ts";
 import { type PetId, type PetsSave } from "./pets.ts";
 
@@ -25,6 +25,27 @@ export function buildPetExitRoute(
 /** A route is complete only at the room doorway, never at an intermediate floor stop. */
 export function petReachedDoor(position: PetFloorPoint, door: PetFloorPoint): boolean {
   return Math.hypot(position.x - door.x, position.z - door.z) <= 0.08;
+}
+
+/** Route around the child/NPCs to the gate's outside lip, then cross only the open doorway. */
+export function buildPetReturnRoute(id: PetId, plots: Record<PetId, PetShopPlot>, roomNav: NavMap,
+  from: PetFloorPoint, people: Rect[]): { points: [number, number][]; nav: NavMap } {
+  const plot = plots[id];
+  const obstacles = roomNav.obstacles.filter((r) => r !== plot.doorSweep);
+  const actors = people.map((r) => ({ x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2,
+    rx: (r.maxX - r.minX) / 2, rz: (r.maxZ - r.minZ) / 2 }));
+  const approach = new NavMap(roomNav.bounds, obstacles, 0.18, roomNav.ovals.concat(actors));
+  const gate = { x: plot.inside.x, z: plot.hinge.z + 0.22 };
+  const points = approach.route(from.x, from.z, gate.x, gate.z);
+  const own = plot.footprint;
+  const nav = new NavMap(roomNav.bounds, obstacles.filter((r) => r !== own), 0.18, roomNav.ovals);
+  let x = from.x, z = from.z;
+  for (const point of points) {
+    if (!approach.clearLine(x, z, point[0], point[1], 0.18)) return { points: [], nav };
+    [x, z] = point;
+  }
+  points.push([plot.inside.x, plot.inside.z]);
+  return { points, nav };
 }
 
 /** Called on reaching the door, or when leaving while a release is in progress. */

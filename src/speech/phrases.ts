@@ -23,7 +23,8 @@ type ToyPhraseId =
   | "jump"
   | "walk"
   | "turn"
-  | "stop";
+  | "stop"
+  | "comeHere";
 /** Graphics shop phrase ids (2026-12-02): the graphics-shop work adds its ids here only. */
 type GraphicsPhraseId = "whatColourDoYouWant" | "youreWelcome";
 /** My Alphabet Book: one phrase per word choice ("apple"), whole words only. */
@@ -386,6 +387,7 @@ export const PHRASES: Record<PhraseId, Phrase> = {
   walk: { id: "walk", en: "Walk!", ja: "あるいて！", keys: [WALK], distractors: ["jump", "turn"] },
   turn: { id: "turn", en: "Turn!", ja: "まわって！", keys: [TURN], distractors: ["walk", "stop"] },
   stop: { id: "stop", en: "Stop!", ja: "とまって！", keys: [STOP], distractors: ["jump", "turn"] },
+  comeHere: { id: "comeHere", en: "Come here!", ja: "ここに おいで！", keys: [["come", "kom", "cum"], ["here", "hear"]], distractors: ["stop", "walk"] },
   // ---- end toy store
   // ---- Graphics shop (2026-12-02): add graphics-shop phrases below this line only.
   // (whatColourDoYouWant and youreWelcome are shared: defined in the toy-store block.)

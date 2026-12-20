@@ -60,7 +60,7 @@ export function hitStar<Id extends string>(stars: readonly { id: Id; x: number; 
 }
 
 let texture: THREE.CanvasTexture | null = null;
-function starTexture(): THREE.CanvasTexture {
+export function starTexture(): THREE.CanvasTexture {
   if (texture) return texture;
   const size = 64;
   const canvas = document.createElement("canvas");
