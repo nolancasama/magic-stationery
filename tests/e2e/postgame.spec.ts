@@ -79,8 +79,9 @@ test("the festival opens town activities and Space enters and leaves the grey Bo
   await startTown(page, true);
   await page.locator(mapButton).click();
   await expect(page.locator(journal), precondition("the post-festival map is open")).toBeVisible();
-  // Six since 2026-12-15: the missing-cat spot was removed (the Pet Shop cat is the only cat).
-  await expect(page.locator(markers)).toHaveCount(6);
+  // Six since 2026-12-15 (the missing-cat spot was removed); seven since 2026-12-20: the Pet Shop is
+  // one of the shared bonus shops (Toy Store, Graphics Shop, Pet Shop) and is listed with them.
+  await expect(page.locator(markers)).toHaveCount(7);
   await expect(page.locator("[data-test=secret-books]")).toHaveAttribute("data-state", "not-started");
   await expect(page.locator(hint)).toHaveCount(0);
   await page.locator(mapButton).click();
