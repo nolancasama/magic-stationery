@@ -3444,3 +3444,7 @@ Pet Shop access now follows the shared bonus-shop unlock after the sports festiv
 World Restored derives 60 unique units from saved progress: eight Stationery Store displays; five School units; seven Zoo units; seven Market units; six Gym units; five Toy Store orders; six Graphics Shop units; four Book Store units (three stories and the alphabet book); four pet drawings; six flowerbeds; the bus; and the bicycle. Redesigns, releases and replays do not add units. Four Seasons is excluded.
 
 The compact bar sits at the top centre above the objective during free exploration. It is hidden on the title screen, in Four Seasons, during dialogue, speech, drawing, designers and other full-screen activities, scripted scenes, cutaways and timing or sports overlays. The objective moves down only while the bar is visible.
+# 2026-12-20: Category-aware automatic fill
+
+For dark neutral outlines, empty enclosed regions of naturally white objects use warm white `#fbfaf6`; deliberate bucket fills and strokes remain unchanged. Dark neutral means sRGB weighted luminance (0.2126 R + 0.7152 G + 0.0722 B) at most 0.25 and HSV saturation at most 0.18, with channels normalized to 0–1. Other ink and categories keep the existing soft tint. The selected game targets and recognition labels are milk, egg, soccerBall / soccer ball, panda, cloud, snowflake, sheep and baseball; `milk-carton` and `soccer-ball` are their reconstruction IDs. Penguin is excluded because much of its body is naturally dark. Saved artwork is unchanged.
+
