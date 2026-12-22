@@ -40,6 +40,7 @@ export class Hud {
   private readonly worldBar: HTMLDivElement;
   private readonly worldFill: HTMLSpanElement;
   private readonly worldPercent: HTMLSpanElement;
+  private readonly worldJa: HTMLSpanElement;
   private hudVisible = true;
   private worldAllowed = false;
   readonly marker: HTMLDivElement;
@@ -68,13 +69,16 @@ export class Hud {
   constructor(parent: HTMLElement, private japanese: () => boolean) {
     this.placeName = h("div", { class: "name" });
     this.pips = h("div", { class: "pips" });
-    this.place = h("div", { class: "hud-place" }, this.placeName, this.pips);
     this.objective = h("div", { class: "objective hidden", "data-test": "objective" });
     this.worldFill = h("span", { class: "world-restored-fill" });
     this.worldPercent = h("span", { class: "world-restored-percent" }, "0%");
-    this.worldBar = h("div", { class: "world-restored passthrough", "data-test": "world-restored", hidden: true },
-      h("span", { class: "world-restored-label" }, "World Restored", h("span", { class: "ja" }, "まちの ふっかつ")),
+    this.worldJa = h("span", { class: "ja" }, "まちの ふっかつ");
+    // Whole-town progress lives in the place card, under this place's pips, so top centre is
+    // left to the objective (what to do now).
+    this.worldBar = h("div", { class: "world-restored", "data-test": "world-restored", hidden: true },
+      h("span", { class: "world-restored-label" }, "World Restored", this.worldJa),
       h("span", { class: "world-restored-track" }, this.worldFill), this.worldPercent);
+    this.place = h("div", { class: "hud-place" }, this.placeName, this.pips, this.worldBar);
     this.marker = h("div", { class: "marker hidden passthrough" }, "★");
     this.pen = h("div", { class: "pen-badge", html: `${PEN_ICON}<span>Magic Pen</span>` });
     this.pen.style.display = "none";
@@ -114,7 +118,7 @@ export class Hud {
     this.secretList = h("ul");
     this.secrets = h("section", { class: "map-secrets passthrough", "aria-labelledby": "map-secrets-title", "data-test": "map-secrets", hidden: true },
       h("h2", { id: "map-secrets-title" }, "Secrets", h("span", { class: "ja" }, "ひみつ")), this.secretList);
-    parent.append(this.place, this.worldBar, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
+    parent.append(this.place, this.objective, this.marker, this.pen, this.buttons, this.toast, this.doorBubble, this.talkBubble,
       this.approachBubble, this.townDoorPrompt, this.townSpotPrompt, this.secrets, h("style", {}, DISCOVERY_STYLES));
   }
 
@@ -210,6 +214,7 @@ export class Hud {
 
   setPlace(en: string, ja: string, done: number, total: number) {
     this.placeName.innerHTML = `${en}${this.japanese() ? `<span class="ja">${ja}</span>` : ""}`;
+    this.worldJa.hidden = !this.japanese();
     this.pips.innerHTML = "";
     for (let i = 0; i < total; i++) this.pips.appendChild(h("div", { class: "pip" + (i < done ? " on" : "") }));
     this.pips.appendChild(h("span", { class: "count" }, `${done} / ${total}`));
@@ -268,6 +273,6 @@ export class Hud {
   private syncWorldVisibility() {
     const visible = this.hudVisible && this.worldAllowed;
     this.worldBar.hidden = !visible;
-    this.objective.classList.toggle("below-world-restored", visible);
+    this.place.classList.toggle("has-world", visible);
   }
 }

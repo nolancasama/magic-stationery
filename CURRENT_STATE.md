@@ -1,5 +1,20 @@
 # Current State
 
+## Drawn backs, outline eggs, always-🔊, faster sports, World Restored in the place card — 2026-12-22 (main)
+User plan, 5 sections (DESIGN_DECISIONS "Plan review: drawn-object backs, outline eggs, always-🔊…"). Claude directly.
+- **Pen/pencil/crayon/bat backs** show the drawing (`manufacturedVolume.ts`, `revolved`); flat solids keep row colours.
+- **Nearly closed outlines** fill: `outlineBridges` (`draw/fill.ts`) joins free stroke ends across small gaps in the
+  automatic-fill mask only (2D sprite and 3D volume both solid); U/C/smile/line stay open; rings keep their hole.
+- **🔊** beside any say-card whose text holds the whole target sentence (`showsWholeSentence`, `speech/support.ts`).
+- **Sports:** baseball 1200 ms, badminton 1700 ms base sweep; growth and ceilings unchanged.
+- **World Restored** is a row in the upper-left place card; objective back at top 14 px; pen badge 130 px under it.
+- Verified (MacBook, ANGLE Metal Apple A18 Pro): typecheck; unit 1691; Tier 1 (2 workers, 29 min) 113/116, and the
+  3 failures (bike "Hana's town ride", petShop "released pets…", seasons "non-debug load… bus visit" precondition)
+  pass alone. Evidence: `.ai/hud-world` (`scripts/hud-world-shots.mjs`, 1366/1024/800), `.ai/pen-back` (volume-shots).
+- Limits / next: judge the outline-fill thresholds on real children's eggs (a "6"-shaped loop that ends on its own
+  line is not joined; two parallel strokes are joined); food/plush/fish backs use the converter's interior colour;
+  at ≤1024 px a long objective can reach under the place card (pre-existing); play the faster meter on a Chromebook.
+
 ## Timing meter, bonus-shop Pet Shop, white fill, school front, big pandas, World Restored, pet recall — 2026-12-20 (dv3 → main)
 User plan, 12 sections (DESIGN_DECISIONS "Plan review: timing meter, bonus-shop Pet Shop…" and the 2026-12-20 entries before it).
 Claude: school label + clock, review, fixes. Codex via the router: sports, progress, white fill, crosshair, pets, pandas.

@@ -3515,3 +3515,38 @@ User plan, 12 sections; implemented on branch `dv3` (Claude: items 4 and 8 and r
 - **§5 Pandas:** a 2× panda does not fit the old garden without clipping, so the props moved to the edges and each panda got its own lane. The plan's "don't redesign environments" was traded for its "no clipping" requirement in this one pen. The walk bob was removed so the larger bottom stays on the ground.
 - **§7 Crosshair:** not reproduced on desktop (see "Drawing canvas alignment"). The fix guards the one mechanism found; still open until it is seen on a Chromebook.
 - **Review fixes (Claude):** the festival lines and the post-festival objective now name three shops as an English list ("the Toy Store, Graphics Shop and Pet Shop"; `listEn`) instead of "X and the Y and the Z". A visible objective now pushes toasts down (112 px, or 150 px under World Restored), because a two-line objective under the bar covered "Come here!". In the panda pen, the front rock moved back inside the fence.
+
+## 2026-12-22 — Plan review: drawn-object backs, outline eggs, always-🔊, faster sports, World Restored in the place card
+User plan, 5 sections; Claude directly (each item small and understood once inspected). Decisions taken in review:
+- **§1 Drawn pen/pencil/crayon/bat backs:** the converter was not at fault: the lathe already gives these a
+  textured "back" half (the drawing seen through). The host's `manufacturedSurfaces` then remapped every
+  non-front triangle to one colour per row, sampled from the outer 22% of the row. On a narrow pen that band
+  is almost all outline ink, so the rear went dark grey. Revolved categories now keep the drawing on the back
+  (`revolved` in `manufacturedVolume.ts`). The flat solids (eraser, ruler, notebook, milk, schoolbag) keep the
+  row-colour policy on purpose: it stops a bag's pocket or a ruler's ticks being stamped onto its back.
+  Rejected: forcing `backFace: "through"` globally or changing the vendor converter. Not changed: heightfield
+  and multipart families (food, plush, fish) use the converter's "representative interior colour" back by design.
+- **§2 Outline eggs:** the gap is closed in the game's own automatic fill (`outlineBridges` in `draw/fill.ts`,
+  used by `paintFills`), not in the 3D converter's repairs. That fill is what makes an outline solid before
+  either the 2D sprite or the 3D volume is built, so both stay consistent and the child's line colours remain
+  over the usual soft fill. Rule: join free stroke ends (one stroke's two ends, or ends of two strokes) when the gap
+  is ≤ 30% of the outline's larger extent and ≤ 15% of its drawn length; nearest gaps first, each end once.
+  The joins exist only in the fill mask; visible lines are unchanged. A circle closes with an opening up to about
+  35°. A U, a C with a 60°+ mouth, a smile or a line never qualifies. Closed loops are untouched, so a ring's
+  opening still comes from `ringRaster`. Rejected: turning on the converter's `fillEnclosedRegions` (it fills
+  every hole and paints them paper-white) or a larger `closeGapsRadius` (it grows every shape and still can't
+  tell a gap from a mouth). Known limit: an outline that ends against the middle of its own line (a "6") is not
+  joined; two parallel strokes with short gaps at both ends (a pencil drawn as two lines) are joined and filled.
+- **§3 🔊:** one shared rule, `showsWholeSentence(shown, target)` in `speech/support.ts`. A say-card gets
+  one 🔊 whenever its visible text contains the whole target sentence: the model at any level or hint step,
+  tap mode's hint 2, and goal lines that quote it ("Say: This is for you."). Frames and starters
+  ("Do you have a ___?") don't. The existing guard (a second 🔊 replaces the first) and the mic are unchanged.
+- **§4 Sports tempo:** baseball 1400 → 1200 ms and badminton 2000 → 1700 ms per sweep. Growth (+150 ms per
+  non-perfect) and the ceilings (2200 / 2800 ms) stay, so assistance now has more room to slow the ball. The
+  forced-success thresholds are unchanged. Flight and meter already share `timingLayout().sweepMs`.
+- **§5 World Restored:** a quiet row inside the upper-left place card (label + Japanese, thin bar, %),
+  under the place pips. The objective is back at top 14 px; the `below-world-restored` classes and modal
+  overrides are removed. The Magic Pen badge moves to 130 px when the row shows (`.hud-place.has-world`).
+  The label stays "World Restored" (the plan's "Town Restored" was illustrative; the measure and tests use the
+  existing name). Pre-existing, unchanged: at ≤1024 px wide a long objective can reach under the place card's
+  right edge (neither width changed).

@@ -58,4 +58,17 @@ describe("gym timing", () => {
     expect(acceptSwing(true, true, false)).toBe(false);
     expect(acceptSwing(false, false, false)).toBe(false);
   });
+  // 2026-12-22: a little faster to start (was 1400 / 2000 ms); misses still slow it to the same ceilings.
+  it("starts brisker and still slows down after misses, up to the same easier ceiling", () => {
+    expect(TIMING_CONFIG.baseballSweepMs).toBe(1200);
+    expect(TIMING_CONFIG.badmintonSweepMs).toBe(1700);
+    for (const sport of ["baseball", "badminton"] as const) {
+      const sweeps = [0, 1, 2, 3, 5, 8, 20].map((n) => timingLayout(n, sport, n + 1).sweepMs);
+      for (let i = 1; i < sweeps.length; i++) expect(sweeps[i]).toBeGreaterThanOrEqual(sweeps[i - 1]);
+      expect(sweeps[1]).toBeGreaterThan(sweeps[0]);
+      expect(sweeps.at(-1)).toBe(sport === "baseball" ? TIMING_CONFIG.baseballMaxSweepMs : TIMING_CONFIG.badmintonMaxSweepMs);
+      // The ball meets the bat/racket exactly when the cursor crosses the middle, at every tempo.
+      for (const l of sweeps) expect(ballFlightProgress(l / 2, l)).toBe(1);
+    }
+  });
 });

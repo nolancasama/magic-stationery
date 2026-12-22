@@ -13,7 +13,7 @@
  */
 import { rdp, type Point } from "../recognition/strokes.ts";
 import type { Drawing } from "./drawing.ts";
-import { floodRegion, growIntoLines, interior } from "./fill.ts";
+import { floodRegion, growIntoLines, interior, outlineBridges } from "./fill.ts";
 import { autoFillColour } from "./autoFillColour.ts";
 
 export interface ArtStroke {
@@ -220,6 +220,19 @@ function paintFills(g: CanvasRenderingContext2D, a: Art, scale: number, W: numbe
   m.lineJoin = "round";
   // Thicker than the real line so small gaps in an outline still close.
   strokePaths(m, a, scale, 0, "#000", 1.8, 3);
+  if (auto) {
+    // A nearly closed outline (an egg whose ends don't quite meet) still has an inside.
+    // The joins exist only in this mask: the child's visible lines are not changed.
+    m.strokeStyle = "#000";
+    for (const b of outlineBridges(a.strokes)) {
+      const [s, t] = b.strokes.map((i) => a.strokes[i].w ?? a.lw);
+      m.lineWidth = Math.max(3, Math.max(s, t) * scale * 1.8);
+      m.beginPath();
+      m.moveTo(b.x1 * scale, b.y1 * scale);
+      m.lineTo(b.x2 * scale, b.y2 * scale);
+      m.stroke();
+    }
+  }
   const px = m.getImageData(0, 0, W, H).data;
   const line = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) line[i] = px[i * 4 + 3] > 40 ? 1 : 0;

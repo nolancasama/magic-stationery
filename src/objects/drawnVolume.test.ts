@@ -307,3 +307,54 @@ describe("game drawing volumes", () => {
     }
   });
 });
+
+// 2026-12-22: a coloured pen drawn with a dark outline looked right from the front but dark
+// grey from behind (the rear half used one edge colour per row, mostly outline ink).
+describe("player drawing colours from both sides", () => {
+  const ink = [30, 30, 40], body = [30, 110, 235], cap = [230, 50, 60];
+  /** A pen: dark 2 px outline, red cap on top, blue barrel, tapered tip at the bottom. */
+  const pen = raster((x, y) => {
+    const half = y < 8 || y > 88 ? -1 : y > 70 ? (88 - y) * 8 / 18 : 8;
+    const d = Math.abs(x - 48);
+    if (d > half) return null;
+    if (half - d < 2 || y < 10) return ink;
+    return y < 30 ? cap : body;
+  });
+  /** Texture colour at each triangle's UV centroid in the given face group. */
+  function sampled(result: ConversionResult, group: "front" | "back") {
+    const tex = result.texture!, out: number[][] = [];
+    for (const part of result.parts) for (const g of part.groups) if (g.group === group) {
+      for (let k = g.start; k < g.start + g.count; k += 3) {
+        let u = 0, v = 0;
+        for (let j = 0; j < 3; j++) { const i = part.indices[k + j]; u += part.uvs[i * 2] / 3; v += part.uvs[i * 2 + 1] / 3; }
+        const x = Math.min(tex.width - 1, Math.floor(u * tex.width)), y = Math.min(tex.height - 1, Math.floor(v * tex.height));
+        out.push(Array.from(tex.data.slice((y * tex.width + x) * 4, (y * tex.width + x) * 4 + 3)));
+      }
+    }
+    return out;
+  }
+  const near = (c: number[], t: number[]) => Math.hypot(c[0] - t[0], c[1] - t[1], c[2] - t[2]) < 60;
+  const share = (cs: number[][], t: number[]) => cs.filter((c) => near(c, t)).length / cs.length;
+
+  it.each(["marker", "pencil", "crayon"])("shows the drawn %s colours on the back as on the front", (category) => {
+    const result = reconstructPixels(pen, category);
+    expectClosedVolume(result);
+    expect(result.method).toBe("lathe");
+    const front = sampled(result, "front"), back = sampled(result, "back");
+    expect(front.length).toBeGreaterThan(20);
+    expect(back.length).toBeGreaterThan(20);
+    // Mostly the barrel's blue on both sides, the cap's red on both, and not outline ink.
+    expect(share(back, body)).toBeGreaterThan(0.4);
+    expect(share(back, body)).toBeCloseTo(share(front, body), 1);
+    expect(share(back, cap)).toBeCloseTo(share(front, cap), 1);
+    expect(share(back, ink)).toBeLessThan(0.15);
+  });
+
+  it("keeps the flat solids' rear colour policy (an eraser's back is its body colour, not its front detail)", () => {
+    const result = reconstructPixels(stationeryRaster("eraser"), "eraser");
+    expectClosedVolume(result);
+    const back = sampled(result, "back");
+    expect(back.length).toBeGreaterThan(0);
+    expect(share(back, red)).toBeGreaterThan(0.9);
+  });
+});

@@ -84,6 +84,59 @@ export function growIntoLines(region: Uint8Array, line: Mask, w: number, h: numb
   return cur;
 }
 
+/**
+ * Gap limits for closing a nearly closed outline, as fractions of the outline it would close:
+ * the gap may be at most 30% of the outline's larger extent and 15% of its drawn length.
+ * A circle with an opening of up to ~35° closes; a U, a C with a 60°+ mouth, a smile or a
+ * straight line never qualifies, because their free ends are as far apart as the shape is wide.
+ */
+export const OUTLINE_GAP = { ofSize: 0.3, ofLength: 0.15 } as const;
+
+/** A straight segment joining two free stroke ends (art units), and the strokes it joins. */
+export interface OutlineBridge { x1: number; y1: number; x2: number; y2: number; strokes: [number, number] }
+
+/**
+ * Children often draw an egg or a ball as an outline that doesn't quite meet. These
+ * segments join free stroke ends across such small gaps (one stroke's start and end, or
+ * the ends of two strokes, e.g. an egg drawn as two arcs), so the automatic fill can find
+ * the inside. Closed loops are untouched (their holes stay holes), and every end is joined
+ * at most once, nearest gaps first.
+ */
+export function outlineBridges(strokes: readonly { p: readonly number[] }[]): OutlineBridge[] {
+  const info = strokes.map((s) => {
+    let length = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i + 1 < s.p.length; i += 2) {
+      const x = s.p[i], y = s.p[i + 1];
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      if (i >= 2) length += Math.hypot(x - s.p[i - 2], y - s.p[i - 1]);
+    }
+    return { length, minX, minY, maxX, maxY };
+  });
+  const ends: { s: number; x: number; y: number }[] = [];
+  strokes.forEach((s, i) => {
+    if (s.p.length < 6 || !(info[i].length > 0)) return;
+    ends.push({ s: i, x: s.p[0], y: s.p[1] }, { s: i, x: s.p[s.p.length - 2], y: s.p[s.p.length - 1] });
+  });
+  const candidates: { a: number; b: number; gap: number }[] = [];
+  for (let a = 0; a < ends.length; a++) for (let b = a + 1; b < ends.length; b++) {
+    const A = ends[a], B = ends[b], I = info[A.s], J = info[B.s];
+    const gap = Math.hypot(A.x - B.x, A.y - B.y);
+    const size = Math.max(Math.max(I.maxX, J.maxX) - Math.min(I.minX, J.minX), Math.max(I.maxY, J.maxY) - Math.min(I.minY, J.minY));
+    const length = A.s === B.s ? I.length : I.length + J.length;
+    if (gap <= OUTLINE_GAP.ofSize * size && gap <= OUTLINE_GAP.ofLength * length) candidates.push({ a, b, gap });
+  }
+  candidates.sort((p, q) => p.gap - q.gap);
+  const used = new Set<number>();
+  const out: OutlineBridge[] = [];
+  for (const { a, b } of candidates) {
+    if (used.has(a) || used.has(b)) continue;
+    used.add(a); used.add(b);
+    const A = ends[a], B = ends[b];
+    out.push({ x1: A.x, y1: A.y, x2: B.x, y2: B.y, strokes: [A.s, B.s] });
+  }
+  return out;
+}
+
 /** A soft, light version of a colour for automatic fills. */
 export function softTint(hex: string, amount = 0.6): string {
   const n = parseInt(hex.slice(1), 16);

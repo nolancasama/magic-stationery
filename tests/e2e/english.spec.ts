@@ -12,7 +12,8 @@ const roomReady = (page: Page) => expect.poll(() => page.evaluate(() =>
   (window as EnglishWindow).__ms?.game.area ?? null
 ), { timeout: 15_000, message: precondition("the store scene has loaded") }).toBe("store");
 
-async function openStore(page: Page, mic: boolean, practice?: { full: number; partial: number; none: number }) {
+type Practice = { full: number; partial: number; none: number };
+async function openStore(page: Page, mic: boolean, practice?: Practice, phrases: Partial<Record<PhraseId, Practice>> = {}) {
   const save = defaults();
   Object.assign(save.settings, { mic, music: false, sfx: false });
   await page.addInitScript((seed) => {
@@ -21,7 +22,7 @@ async function openStore(page: Page, mic: boolean, practice?: { full: number; pa
     if (sessionStorage.getItem("english-fixture")) return;
     localStorage.setItem("ms.save.v1", JSON.stringify(seed));
     sessionStorage.setItem("english-fixture", "1");
-  }, { ...save, english: { phrases: practice ? { doYouHavePen: practice } : {} } });
+  }, { ...save, english: { phrases: { ...phrases, ...(practice ? { doYouHavePen: practice } : {}) } } });
   await page.goto("/?e2e=1&scene=store");
   await roomReady(page);
   expect(await page.evaluate(() => (window as EnglishWindow).__ms.game.save.settings.mic),
@@ -183,4 +184,45 @@ test("Remember starts with the goal, offers three hints, and saves the support u
   expect(await page.evaluate(() => window.__ms.say("Do you have a pen?"))).toBe(true);
   await expect.poll(() => answer(page)).toBe("doYouHavePen");
   await expect.poll(() => penPractice(page)).toEqual({ full: 2, partial: 1, none: 1 });
+});
+
+// 2026-12-22: whenever the whole sentence to say is on screen, it has exactly one 🔊 beside it
+// (the model at any level or hint step, a goal line that quotes it, tap mode's hints).
+test("a complete target sentence on screen always has one listen button", async ({ page }) => {
+  const seen: Practice = { full: 1, partial: 0, none: 0 };
+  await openStore(page, true, seen, { thisIsForYou: { full: 1, partial: 1, none: 1 } });
+  const card = page.locator(".ask .say-card");
+  const hint = page.locator("[data-test=speaking-hint]");
+
+  // Practice level: a starter frame (no whole sentence) has no 🔊; hint 2 shows the sentence with one.
+  await ask(page, askForPen);
+  await expect(card).toHaveCount(1);
+  await expect(card).not.toContainText("Do you have a pen?");
+  await expect(card.locator(".listen")).toHaveCount(0);
+  await hint.click();
+  await hint.click();
+  await expect(card).toContainText("Do you have a pen?");
+  await expect(card.locator(".listen")).toHaveCount(1);
+  await shot(page, "listen-practice-hint2");
+
+  // Remember level: the goal "Say: This is for you." quotes the whole sentence, so it can be heard.
+  await page.reload();
+  await roomReady(page);
+  await ask(page, { kind: "command", options: ["thisIsForYou"], question: { who: "penny", en: "Thank you!" } });
+  await expect(card).toContainText("This is for you.");
+  await expect(card.locator(".listen")).toHaveCount(1);
+  await shot(page, "listen-remember-goal");
+});
+
+test("tap mode's full-sentence hint has one listen button", async ({ page }) => {
+  await openStore(page, false);
+  await ask(page, askForPen);
+  await expect.poll(() => promptState(page)).toMatchObject({ mode: "tap" });
+  const card = page.locator(".ask .say-card");
+  const hint = page.locator("[data-test=speaking-hint]");
+  await hint.click();
+  await hint.click();
+  await expect(card).toContainText("Do you have a pen?");
+  await expect(card.locator(".listen")).toHaveCount(1);
+  await shot(page, "listen-tap-hint2");
 });

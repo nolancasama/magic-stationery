@@ -17,7 +17,7 @@ import { choiceLabels, sentenceWords, type BuildContext, type CorrectionCategory
 import { PHRASES, type PhraseId } from "../speech/phrases.ts";
 import { endsWithPlease, isCredibleSpeech, isSpeechPrefix, judgeSpeech } from "../speech/match.ts";
 import { HARD_ERRORS, recognition, type ListenHandle, type RecognitionTiming } from "../speech/recognition.ts";
-import { PHRASE_SUPPORT, speakingLevel, starter, type PhrasePractice, type SupportUsed } from "../speech/support.ts";
+import { PHRASE_SUPPORT, showsWholeSentence, speakingLevel, starter, type PhrasePractice, type SupportUsed } from "../speech/support.ts";
 import { tts } from "../speech/tts.ts";
 import { audioKey, audioReplayGuard, guardAudioButton } from "../speech/audioGuard.ts";
 import { portraitOf, voiceOf, type Speaker } from "./dialogue.ts";
@@ -334,7 +334,9 @@ export class AskPrompt {
       this.noteSupport(id, shown);
       const text = shown === "full" ? p.en : shown === "partial" ? starter(p.en, support) : support.goal?.en;
       const ja = this.env.japanese() ? shown === "none" ? support.goal?.ja : shown === "full" ? p.ja : undefined : undefined;
-      const listen = (shown === "full" && ((!tap && level === "learn") || this.hintStep >= 3)) || this.choiceModelHelp;
+      // Whenever the whole sentence the child should say is on screen (the model itself, or a goal
+      // such as "Say: This is for you."), it can be heard: one 🔊 per card, at every level and hint step.
+      const listen = showsWholeSentence(text, p.en) || this.choiceModelHelp;
       const choice = shown === "partial" && ids.length > 1 ? labels[index] : undefined;
       this.cards.appendChild(h("div", { class: "say-card", "data-phrase": tap ? undefined : id, "data-level": level },
         h("span", {}, choice ? h("span", { class: "ask-choice-word" }, choice) : null, text, ja ? h("span", { class: "ja" }, ja) : null),

@@ -74,19 +74,20 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
 }
 .pen-badge svg { width: 30px; height: 30px; }
 
+/* Whole-town progress: a quiet row in the place card, under this place's pips. */
 .world-restored {
-  position: absolute; left: 50%; top: 2px; transform: translateX(-50%); width: 280px; height: 28px;
-  display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 14px;
-  background: var(--panel); box-shadow: var(--shadow); font-size: 11px; font-weight: 800;
+  display: flex; align-items: center; gap: 7px; margin-top: 9px; padding-top: 7px; border-top: 1px solid #e6e8f1;
+  font-size: 12px; font-weight: 800; color: var(--ink-soft);
 }
 .world-restored[hidden] { display: none; }
-#ui:has(dialog[open], .modal-veil:not([hidden]), [aria-modal="true"]:not([hidden])) > .world-restored { display: none; }
-#ui:has(dialog[open], .modal-veil:not([hidden]), [aria-modal="true"]:not([hidden])) > .objective.below-world-restored { top: 14px; }
-.world-restored-label { white-space: nowrap; line-height: 1; }
-.world-restored-label .ja { display: block; font-size: 9px; color: var(--ink-soft); }
-.world-restored-track { flex: 1; height: 8px; border-radius: 5px; background: #dfe3ee; overflow: hidden; }
+.world-restored-label { white-space: nowrap; line-height: 1.05; }
+.world-restored-label .ja { display: block; font-size: 9px; font-weight: 700; }
+.world-restored-label .ja[hidden] { display: none; }
+.world-restored-track { flex: 1; min-width: 60px; height: 7px; border-radius: 5px; background: #dfe3ee; overflow: hidden; }
 .world-restored-fill { display: block; height: 100%; background: linear-gradient(90deg, #ff7aa8, #ffc93c); }
-.world-restored-percent { min-width: 29px; text-align: right; }
+.world-restored-percent { min-width: 31px; text-align: right; color: var(--ink); font-size: 13px; }
+/* The Magic Pen badge sits under the place card, which is taller with the progress row. */
+.hud-place.has-world ~ .pen-badge { top: 130px; }
 
 .objective {
   position: absolute; left: 50%; top: 14px; transform: translateX(-50%); padding: 8px 20px; border-radius: 24px;
@@ -94,7 +95,6 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   max-width: 560px; transition: opacity .3s;
 }
 .objective .text { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.25; }
-.objective.below-world-restored { top: 42px; }
 .objective .ja { font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
 .objective.hidden { opacity: 0; pointer-events: none; }
 .objective .star { color: var(--gold); font-size: 22px; }
@@ -390,9 +390,10 @@ button { font-family: inherit; color: inherit; cursor: pointer; }
   position: absolute; left: 50%; top: 84px; transform: translateX(-50%); padding: 10px 22px; border-radius: 16px; background: #2f3a75; color: #fff;
   font-size: 20px; font-weight: 800; box-shadow: var(--shadow); transition: opacity .3s; pointer-events: none;
 }
-/* Below a visible objective (two lines tall at most widths, lower still under World Restored). */
+/* Below a visible objective (two lines tall at most widths). */
 .objective:not(.hidden) ~ .toast { top: 112px; }
-.objective.below-world-restored:not(.hidden) ~ .toast { top: 150px; }
+/* Narrow windows wrap a long objective to three lines. */
+@media (max-width: 900px) { .objective:not(.hidden) ~ .toast { top: 126px; } }
 .toast .ja { font-size: 13px; opacity: .85; margin-left: 8px; }
 .toast.hidden { opacity: 0; }
 .modal-veil { position: absolute; inset: 0; background: rgba(28, 20, 52, 0.55); display: grid; place-items: center; }

@@ -169,6 +169,11 @@ export function manufacturedSurfaces(r: ConversionResult, im: RasterImage, categ
     }
   }
   const depth = r.properties.dimensions[2], minZ = r.properties.bounds.min[2];
+  // A revolved pen/pencil/crayon/bat has no sides: its rear half is the drawing seen through
+  // (the lathe already insets those UVs past the outline). The row-colour strip is only for the
+  // sides and backs of flat solids; on a narrow pen its edge bands are mostly outline ink,
+  // which turned the whole rear dark grey.
+  const revolved = !solids.has(category);
   for (const part of r.parts) {
     const positions: number[] = [], normals: number[] = [], uvs: number[] = [];
     const indices: number[] = [];
@@ -176,7 +181,7 @@ export function manufacturedSurfaces(r: ConversionResult, im: RasterImage, categ
       const i = part.indices[k];
       positions.push(...part.positions.subarray(i*3,i*3+3));
       normals.push(...part.normals.subarray(i*3,i*3+3));
-      if (group.group === "front") {
+      if (group.group === "front" || (revolved && group.group === "back")) {
         uvs.push(part.uvs[i*2] * old.width / width,part.uvs[i*2+1]);
       } else if (category === "notebook" && group.group === "side") {
         uvs.push((old.width+12) / width, Math.max(0.5/old.height, Math.min(1-0.5/old.height,(part.positions[i*3+2]-minZ)/depth)));

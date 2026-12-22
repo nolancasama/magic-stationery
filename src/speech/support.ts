@@ -69,3 +69,14 @@ export function starter(model: string, support: SpeakingSupport): string {
   if (words.length === 1) return words[0][0] + "___";
   return words.slice(0, words.length > 3 ? 2 : 1).join(" ") + " ___";
 }
+
+/**
+ * True when `shown` contains the whole of `sentence` (word for word, ignoring case and
+ * punctuation): the rule for offering 🔊 beside text the child can read and then say.
+ */
+export function showsWholeSentence(shown: string | undefined, sentence: string): boolean {
+  if (!shown) return false;
+  const words = (text: string) => ` ${sentenceWords(text).join(" ").toLowerCase()} `;
+  const target = words(sentence);
+  return target.trim().length > 0 && words(shown).includes(target);
+}
