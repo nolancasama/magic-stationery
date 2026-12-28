@@ -3608,3 +3608,10 @@ User plan, 15 sections. Accepted overall as the last chapter of year one; change
 - **Legacy winter saves:** Kai's old `winter-ski` story (mountain + snow) folds into the new `winter` story: a saved
   mountain is reused without drawing; a finished `winter-ski` skips to the resort.
 - Rejected from the plan: nothing else. Four Seasons stays debug-only.
+
+### Winter lodge implementation
+
+The 14 × 10 m cutaway room has four tables and 12 chairs. Each chair blocks walking and has a separate
+approach point. The child carries the tray to the nearest free chair, takes three bites and says “It's hot!”
+once per visit. The five dishes share a steam texture. The hearth uses emissive coals and seven flame sprites.
+Full-depth ceiling beams were rejected because they cross the follow camera's view of the counter.
