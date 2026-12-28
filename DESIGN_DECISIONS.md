@@ -3616,3 +3616,9 @@ previous radius for each upper ball, with a 0.22 m minimum. Stacking takes 0.8 s
 and shared model parts keep rolling and saved snowmen light. The bilingual picker previews the autumn scarf.
 The festival carving uses 8% ink tint and a 0.3 m plinth for 2.4 m total height. Lanterns, the kamakura and
 resident figures use emissive materials and candle sprites. Rejected individual scene lights and shadows.
+### Winter lodge implementation
+
+The 14 × 10 m cutaway room has four tables and 12 chairs. Each chair blocks walking and has a separate
+approach point. The child carries the tray to the nearest free chair, takes three bites and says “It's hot!”
+once per visit. The five dishes share a steam texture. The hearth uses emissive coals and seven flame sprites.
+Full-depth ceiling beams were rejected because they cross the follow camera's view of the counter.
