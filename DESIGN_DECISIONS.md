@@ -3629,3 +3629,9 @@ courses have 6, 9 and 12 gates and speed limits of 9, 12 and 15 m/s. The 120 m s
 Physics runs at 60 Hz, a fall lasts 1.2 s and the lift takes 12 s including dismount. The scene owns a 400-segment
 track buffer and 300 snow particles. Rejected a second copy of the town for the lift view. The chair travels over
 the first 90 m of the ski course.
+### Winter resort scenery implementation
+The west district uses eight construction beats, three lift towers, eight chairs on a roughly 60 m loop
+and shared chair artwork. The lift runs at 1.6 m/s. The unit budget is 40 draws and 60,000 triangles
+with two riders and two sledders. The frozen path bends through the lodge reserve and the sled start
+lies inside it. The walls are inset to leave the path clear. Navigation still receives the full
+rotated footprint bounds. Moving the anchors was ruled out because the story uses the same positions.
