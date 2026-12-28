@@ -3608,3 +3608,11 @@ User plan, 15 sections. Accepted overall as the last chapter of year one; change
 - **Legacy winter saves:** Kai's old `winter-ski` story (mountain + snow) folds into the new `winter` story: a saved
   mountain is reused without drawing; a finished `winter-ski` skips to the resort.
 - Rejected from the plan: nothing else. Four Seasons stays debug-only.
+
+### Winter snow crafts implementation
+
+Snowballs start at 0.22 m radius and grow by 0.05 m per metre walked, up to 0.9 m for the base and 85% of the
+previous radius for each upper ball, with a 0.22 m minimum. Stacking takes 0.8 seconds. A 200-segment track
+and shared model parts keep rolling and saved snowmen light. The bilingual picker previews the autumn scarf.
+The festival carving uses 8% ink tint and a 0.3 m plinth for 2.4 m total height. Lanterns, the kamakura and
+resident figures use emissive materials and candle sprites. Rejected individual scene lights and shadows.
