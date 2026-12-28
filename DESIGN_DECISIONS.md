@@ -3622,3 +3622,10 @@ The 14 × 10 m cutaway room has four tables and 12 chairs. Each chair blocks wal
 approach point. The child carries the tray to the nearest free chair, takes three bites and says “It's hot!”
 once per visit. The five dishes share a steam texture. The hearth uses emissive coals and seven flame sprites.
 Full-depth ceiling beams were rejected because they cross the follow camera's view of the counter.
+### Winter implementation notes — slope runs (slice A)
+
+The cutaway samples the mountain crest at one-metre intervals for the downhill grade. The 260, 360 and 460 m ski
+courses have 6, 9 and 12 gates and speed limits of 9, 12 and 15 m/s. The 120 m sled race takes up to two companions.
+Physics runs at 60 Hz, a fall lasts 1.2 s and the lift takes 12 s including dismount. The scene owns a 400-segment
+track buffer and 300 snow particles. Rejected a second copy of the town for the lift view. The chair travels over
+the first 90 m of the ski course.
