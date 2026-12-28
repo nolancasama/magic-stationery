@@ -352,3 +352,38 @@ export function scarfPatternDrawing(): Drawing {
   strokes.push({ color: "#ffffff", points: line([10, 30], [550, 30], 12) }, { color: "#ffffff", points: line([10, 170], [550, 170], 12) });
   return { strokes };
 }
+
+// ───────────── Winter (2026-12-28) ─────────────
+
+/** A lift chair from the side: seat, back and the hanger bar. */
+export function liftChairDrawing(): Drawing {
+  return { strokes: [
+    { color: "#e53935", points: [...line([60, 150], [200, 150]), ...line([200, 150], [200, 60]), ...line([200, 60], [180, 60]), ...line([180, 60], [180, 130]), ...line([180, 130], [60, 130]), ...line([60, 130], [60, 150])] },
+    { color: "#455a64", points: [...line([190, 60], [190, 10]), ...line([150, 10], [230, 10])] }
+  ] };
+}
+
+/** Two skis seen from above with a stripe. */
+export function skisDrawing(): Drawing {
+  return { strokes: [
+    { color: "#1e88e5", points: [...line([80, 30], [80, 230]), ...line([80, 230], [110, 230]), ...line([110, 230], [110, 30]), ...line([110, 30], [95, 10]), ...line([95, 10], [80, 30])] },
+    { color: "#1e88e5", points: [...line([150, 30], [150, 230]), ...line([150, 230], [180, 230]), ...line([180, 230], [180, 30]), ...line([180, 30], [165, 10]), ...line([165, 10], [150, 30])] },
+    { color: "#fdd835", points: [...line([82, 120], [108, 120]), ...line([152, 120], [178, 120])] }
+  ] };
+}
+
+/** A round-nosed sled from above. */
+export function sledDrawing(): Drawing {
+  return { strokes: [
+    { color: "#e53935", points: [...line([70, 60], [70, 220]), ...line([70, 220], [190, 220]), ...line([190, 220], [190, 60]), ...line([190, 60], [130, 20]), ...line([130, 20], [70, 60])] },
+    { color: "#fb8c00", points: [...line([90, 120], [170, 120]), ...line([90, 170], [170, 170])] }
+  ] };
+}
+
+/** A sitting rabbit for the snow sculpture. */
+export function snowRabbitDrawing(): Drawing {
+  return { strokes: [
+    { color: "#5c6bc0", points: [...line([60, 220], [200, 220]), ...line([200, 220], [210, 150]), ...line([210, 150], [170, 110]), ...line([170, 110], [110, 110]), ...line([110, 110], [60, 160]), ...line([60, 160], [60, 220])] },
+    { color: "#5c6bc0", points: [...line([150, 110], [140, 20]), ...line([140, 20], [165, 105]), ...line([175, 110], [190, 25]), ...line([190, 25], [195, 115])] }
+  ] };
+}

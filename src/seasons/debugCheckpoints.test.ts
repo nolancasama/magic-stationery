@@ -1,3 +1,4 @@
+import { WINTER_STAGES } from "./stories/winter/progress.ts";
 import { describe, expect, it } from "vitest";
 import { CHECKPOINTS, createCheckpointSave } from "./debugCheckpoints.ts";
 import { sanitizeSeasonsSave, seasonsDefaults } from "./save.ts";
@@ -37,9 +38,12 @@ describe("seasonal debug checkpoint saves", () => {
     for (const entry of CHECKPOINTS) {
       const save = sanitizeSeasonsSave(createCheckpointSave(entry, seasonsDefaults(4)));
       expect(save.stories[entry.season].stage, entry.id).toBe(entry.stage);
-      expect(save.month, entry.id).toBe(entry.season === "spring" ? 4 : entry.season === "autumn" ? 10 : 8);
-      expect(save.weather).toBe("sun");
-      if (entry.season === "autumn") expect(save.stories.summer.done, entry.id).toBe(true);
+      expect(save.month, entry.id).toBe(entry.month);
+      expect(entry.month, entry.id).toBe(entry.season === "spring" ? 4 : entry.season === "autumn" ? 10 : entry.season === "winter"
+        ? (entry.stage === "complete" ? 1 : 12) : 8);
+      expect(save.weather).toBe(entry.season === "winter" ? entry.weather : "sun");
+      if (entry.season === "autumn" || entry.season === "winter") expect(save.stories.summer.done, entry.id).toBe(true);
+      if (entry.season === "winter") expect(save.stories.autumn.done, entry.id).toBe(true);
       if (entry.season === "summer" || entry.season === "autumn") {
         expect(save.stories.spring.done).toBe(true);
         expect(save.geography.river?.v).toBe(2);
@@ -47,6 +51,9 @@ describe("seasonal debug checkpoint saves", () => {
       }
     }
     for (const stage of SUMMER_STAGES) expect(CHECKPOINTS.some((entry) => entry.season === "summer" && entry.stage === stage)).toBe(true);
+    // Winter (2026-12-28): every stage has a checkpoint, twelve in all.
+    for (const stage of WINTER_STAGES) expect(CHECKPOINTS.some((entry) => entry.season === "winter" && entry.stage === stage), stage).toBe(true);
+    expect(CHECKPOINTS.filter((entry) => entry.season === "winter")).toHaveLength(12);
   });
 
   it("projects only prerequisites, preserves original art, and leaves the source untouched", () => {

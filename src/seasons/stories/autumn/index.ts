@@ -28,6 +28,7 @@ import { AutumnLife, currentOrder, pickedCount, savedScarf } from "./life.ts";
 import { autumnAvailable, autumnStage, delivered, EMI, HARU, HARVEST_ORDERS, MOMO, PRODUCE_WORDS, produceKey, REN,
   valleyOpen } from "./progress.ts";
 import { autumnFinale, restoreWaterfall } from "./scenes.ts";
+import { offerWinter } from "../winter/scenes.ts";
 
 const ren = `guest:${REN}` as const;
 const emi = `guest:${EMI}` as const;
@@ -342,6 +343,8 @@ export const autumn: Story = {
     }
     if (id !== required(ctx)) {
       if (stage === "harvest") await harvestTalk(ctx, id, life);
+      // 2026-12-28: after autumn, Ren offers winter (until the winter story is finished).
+      else if (stage === "complete" && id === REN && !ctx.save.stories.winter?.done) await offerWinter(ctx);
       else await chat(ctx, id);
       return;
     }
@@ -375,5 +378,7 @@ async function finale(ctx: StoryContext, life: AutumnLife) {
   await autumnFinale(ctx, valley, people);
   ctx.complete();
   life.sync();
+  // Winter follows (2026-12-28): Ren offers it; yes walks everyone down to the town for the lapse to December.
+  if (await offerWinter(ctx, async () => { await ctx.g.seasons?.leaveValley(); })) return;
   ctx.g.hud.say("Explore the valley! Can you find the five beautiful leaves?", "たにを たんけんしよう！ きれいな はっぱを いつつ みつけられるかな？", 4200);
 }

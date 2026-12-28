@@ -35,6 +35,9 @@ export const WINTER_ART = {
   sculpture: "winter-sculpture"
 } as const;
 
+/** Snow lanterns along the path (LANTERN_SPOTS in winter/layout.ts has this many). */
+export const LANTERN_COUNT = 8;
+
 /** Festival preparations (story data `prepared`): the sculpture, a snowman, the lanterns. */
 export const FESTIVAL_TASKS = ["sculpture", "snowman", "lanterns"] as const;
 export type FestivalTask = typeof FESTIVAL_TASKS[number];
@@ -81,4 +84,10 @@ export function prepared(progress?: StoryProgress): FestivalTask[] {
 export function litLanterns(progress?: StoryProgress): number[] {
   const raw = progress?.data?.lanterns;
   return Array.isArray(raw) ? [...new Set(raw.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 32))] : [];
+}
+
+/** Spring's residents keep their winter routines through this story while it is available (as in autumn). */
+export function winterBorrowedResident(season: Season, save: { stories: Record<string, StoryProgress | undefined>; houses: unknown[] }, id: string) {
+  return winterAvailable(season, save) && (id === HARU || id === EMI || id === REN
+    || (id === "house-lot-3" && !!save.houses[2]) || (id === "house-lot-4" && !!save.houses[3]));
 }

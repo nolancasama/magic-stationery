@@ -8,8 +8,9 @@ import { HOUSE_STORY_IDS } from "./stories/ids.ts";
 import { atLeastSummer, type SummerStage } from "./stories/summer/progress.ts";
 import { atLeastAutumn, HARVEST_ORDERS, PRODUCE, produceKey, type AutumnStage } from "./stories/autumn/progress.ts";
 import { defaultWaterfallParams } from "./autumn/waterfall.ts";
+import { atLeastWinter, FESTIVAL_TASKS, LANTERN_COUNT, WINTER_ART, type WinterStage } from "./stories/winter/progress.ts";
 import {
-  appleDrawing, goldfishDrawing, houseFixture, pumpkinDrawing, scarfPatternDrawing, sweetPotatoDrawing, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
+  appleDrawing, goldfishDrawing, liftChairDrawing, mountainDrawing, skisDrawing, sledDrawing, snowflakeDrawing, snowRabbitDrawing, houseFixture, pumpkinDrawing, scarfPatternDrawing, sweetPotatoDrawing, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
   springFoodDrawing, springRiverFixture, springStrawberryDrawing, sunDrawing, swimmingRingDrawing
 } from "./testArt.ts";
 
@@ -70,7 +71,7 @@ function springPrerequisites(save: SeasonsSave, needs: Prerequisites) {
 
 function checkpoint(id: string, season: Season, label: string, stage: string,
   data: Record<string, unknown>, needs: Prerequisites, extra?: (save: SeasonsSave) => Record<string, unknown>): DebugCheckpoint {
-  const month = season === "spring" ? 4 : season === "autumn" ? 10 : 8;
+  const month = season === "spring" ? 4 : season === "autumn" ? 10 : season === "winter" ? 12 : 8;
   recipes.set(id, needs);
   return { id, season, label, stage, data, month, weather: "sun", seed(save) {
     const foodLabel = save.stories.spring?.data?.foodLabel;
@@ -239,9 +240,74 @@ export const AUTUMN_CHECKPOINTS: readonly DebugCheckpoint[] = [
   placedAutumnCheckpoint("complete", "autumn-free", "Autumn free play (valley)")
 ];
 
+const winterLabels: Record<WinterStage, string> = {
+  arrival: "Winter arrival (Kai)", mountain: "Mountain creation", snow: "Snowfall on the mountain", resort: "Resort opening (lift chair)",
+  ski: "Ski lift and skis", sled: "Sledding with Emi and Ren", lodge: "Mountain lodge", festival: "Snow festival preparations",
+  finale: "Year finale", complete: "Completed winter"
+};
+
+/** An autumn-complete December town plus the winter work done before `stage` (2026-12-28). */
+function winterCheckpoint(stage: WinterStage, id = `winter-${stage}`, label = winterLabels[stage], data: Record<string, unknown> = {},
+  month: Month = 12) {
+  const stageData: Record<string, unknown> = {
+    ...(atLeastWinter(stage, "mountain") && { kaiAsked: true }),
+    ...(atLeastWinter(stage, "sled") && { skied: true, runs: 1 }),
+    ...(atLeastWinter(stage, "lodge") && { sledRaces: 1 }),
+    ...(atLeastWinter(stage, "festival") && { lodgeVisited: true }),
+    ...(atLeastWinter(stage, "finale") && { prepared: [...FESTIVAL_TASKS], lanterns: Array.from({ length: LANTERN_COUNT }, (_, i) => i), evening: true }),
+    ...data
+  };
+  const base = checkpoint(id, "winter", label, stage, stageData, picnic, (save) => {
+    const summer = seedSummerStage(save, "complete");
+    save.stories.summer = { stage: "complete", done: true, data: { ...summer, fireworksDone: true, finaleSeen: true } };
+    save.geography.waterfall ??= defaultWaterfallParams();
+    save.creations["autumn-waterfall"] ??= artFromDrawing(sunDrawing("#2f78b7"));
+    const produce = { apple: appleDrawing, sweetPotato: sweetPotatoDrawing, pumpkin: pumpkinDrawing };
+    for (const id of PRODUCE) save.creations[produceKey(id)] ??= artFromDrawing(produce[id]());
+    save.creations["autumn-scarf"] ??= artFromDrawing(scarfPatternDrawing());
+    save.stories.autumn = { stage: "complete", done: true, data: { scarfColour: "#c0392b", delivered: [...PRODUCE] } };
+    if (atLeastWinter(stage, "snow")) save.creations[WINTER_ART.mountain] ??= artFromDrawing(mountainDrawing());
+    if (atLeastWinter(stage, "resort")) save.weatherDrawings.snowflake ??= artFromDrawing(snowflakeDrawing());
+    if (atLeastWinter(stage, "ski")) save.creations[WINTER_ART.liftChair] ??= artFromDrawing(liftChairDrawing());
+    if (atLeastWinter(stage, "sled") || id === "winter-skiing") save.creations[WINTER_ART.skis] ??= artFromDrawing(skisDrawing());
+    if (atLeastWinter(stage, "lodge")) save.creations[WINTER_ART.sled] ??= artFromDrawing(sledDrawing());
+    if (atLeastWinter(stage, "finale") || id === "winter-snowman") save.creations[WINTER_ART.sculpture] ??= artFromDrawing(snowRabbitDrawing());
+    return {};
+  });
+  const weather: Weather = atLeastWinter(stage, "resort") ? "snowflake" : "cloud";
+  return { ...base, month, weather, seed(save: SeasonsSave) {
+    base.seed(save);
+    save.month = month;
+    save.weather = weather;
+    save.seasonal.winter = { ...save.seasonal.winter, visited: true, weather };
+    // Snow lies on the ground once winter has begun (the lapse); the mountain's own snow comes with the story.
+    save.seasonal.winter.data = { ...save.seasonal.winter.data, snow: atLeastWinter(stage, "resort") ? 1 : 0.6 };
+  } } satisfies DebugCheckpoint;
+}
+
+const placedWinterCheckpoint = (stage: WinterStage, id: string, label: string, data?: Record<string, unknown>, month?: Month) =>
+  winterCheckpoint(stage, id, label, { ...data, debugPlacement: id }, month);
+
+/** The twelve winter beats the plan asks for (2026-12-28). */
+export const WINTER_CHECKPOINTS: readonly DebugCheckpoint[] = [
+  placedWinterCheckpoint("arrival", "winter-arrival", winterLabels.arrival),
+  placedWinterCheckpoint("mountain", "winter-mountain", winterLabels.mountain),
+  placedWinterCheckpoint("snow", "winter-snowfall", winterLabels.snow),
+  placedWinterCheckpoint("resort", "winter-resort", winterLabels.resort),
+  placedWinterCheckpoint("ski", "winter-lift", "Ski lift (skis drawn)", { skisAsked: true }),
+  placedWinterCheckpoint("ski", "winter-skiing", "Skiing (first run)", { skisAsked: true, canSki: true }),
+  placedWinterCheckpoint("sled", "winter-sledding", winterLabels.sled),
+  placedWinterCheckpoint("lodge", "winter-lodge", winterLabels.lodge),
+  placedWinterCheckpoint("festival", "winter-snowman", "Snowman construction (festival)", { prepared: ["sculpture"] }),
+  placedWinterCheckpoint("festival", "winter-festival", "Snow festival evening", { prepared: [...FESTIVAL_TASKS],
+    lanterns: Array.from({ length: LANTERN_COUNT }, (_, i) => i) }),
+  placedWinterCheckpoint("finale", "winter-finale", winterLabels.finale),
+  placedWinterCheckpoint("complete", "winter-free", "Four seasons free play", {}, 1)
+];
+
 /** Additional seasons can supply ordered groups without changing the selector or storage workflow. */
 export const CHECKPOINTS_BY_SEASON: Partial<Record<Season, readonly DebugCheckpoint[]>> = {
-  spring: SPRING_CHECKPOINTS, summer: SUMMER_CHECKPOINTS, autumn: AUTUMN_CHECKPOINTS
+  spring: SPRING_CHECKPOINTS, summer: SUMMER_CHECKPOINTS, autumn: AUTUMN_CHECKPOINTS, winter: WINTER_CHECKPOINTS
 };
 export const DEBUG_CHECKPOINTS: readonly DebugCheckpoint[] = Object.values(CHECKPOINTS_BY_SEASON).flat();
 export const CHECKPOINTS = DEBUG_CHECKPOINTS;
@@ -307,6 +373,18 @@ export function createCheckpointSave(target: DebugCheckpoint, source: SeasonsSav
     const data: Record<string, unknown> = {};
     for (const key of ["leaves", ...(atLeastAutumn(stage, "finale") ? ["scarfColour"] : [])]) if (old?.[key] !== undefined) data[key] = old[key];
     save.stories.autumn = { stage, done: false, data };
+  }
+  if (target.season === "winter") {
+    // Earlier seasons' drawings and the winter work before this beat come from the backed-up save when present.
+    const stage = target.stage as WinterStage;
+    for (const key of ["autumn-waterfall", "autumn-scarf", ...PRODUCE.map(produceKey)]) copy(key, true);
+    if (source.geography.waterfall) save.geography.waterfall = structuredClone(source.geography.waterfall);
+    copy(WINTER_ART.mountain, atLeastWinter(stage, "snow"));
+    copy(WINTER_ART.liftChair, atLeastWinter(stage, "ski"));
+    copy(WINTER_ART.skis, atLeastWinter(stage, "sled") || target.id === "winter-skiing");
+    copy(WINTER_ART.sled, atLeastWinter(stage, "lodge"));
+    copy(WINTER_ART.sculpture, atLeastWinter(stage, "finale") || target.id === "winter-snowman");
+    if (atLeastWinter(stage, "festival")) save.snowmen = structuredClone(source.snowmen);
   }
   target.seed(save);
   return save;

@@ -4,6 +4,7 @@ import { Character } from "../../world/characters.ts";
 import type { ResidentInstance, Story, StoryContext, StoryEngineOptions, StoryMarker, StoryProgress } from "./types.ts";
 import { summerAvailable, summerBorrowedResident } from "./summer/progress.ts";
 import { autumnAvailable, autumnBorrowedResident } from "./autumn/progress.ts";
+import { winterAvailable, winterBorrowedResident } from "./winter/progress.ts";
 
 /** Handles resident lifecycle and story progress; the expansion owns the activity/input lock. */
 export class StoryEngine {
@@ -80,12 +81,14 @@ export class StoryEngine {
 
   private borrowed(id: string) {
     return summerBorrowedResident(this.options.season(), this.options.save(), id)
-      || autumnBorrowedResident(this.options.season(), this.options.save(), id);
+      || autumnBorrowedResident(this.options.season(), this.options.save(), id)
+      || winterBorrowedResident(this.options.season(), this.options.save(), id);
   }
 
   /** Which seasonal story drives a borrowed resident now. */
   private borrower(id: string) {
-    return autumnBorrowedResident(this.options.season(), this.options.save(), id) ? "autumn" : "summer";
+    const season = this.options.season(), save = this.options.save();
+    return winterBorrowedResident(season, save, id) ? "winter" : autumnBorrowedResident(season, save, id) ? "autumn" : "summer";
   }
 
   private fromScenery(resident: ResidentInstance) {
@@ -117,7 +120,7 @@ export class StoryEngine {
       // Release summer swimmers and clothes (and autumn scarves) before other routines take over their characters.
       const season = this.options.season(), save = this.options.save();
       const leaving = this.stories.filter((story) => (story.id === "summer" && !summerAvailable(season, save))
-        || (story.id === "autumn" && !autumnAvailable(season, save)));
+        || (story.id === "autumn" && !autumnAvailable(season, save)) || (story.id === "winter" && !winterAvailable(season, save)));
       for (const story of leaving) story.sync?.(this.contexts.get(story.id)!);
       // A sync hook may initialize its stage. Refresh residents after all hooks have run.
       for (const story of this.stories) {

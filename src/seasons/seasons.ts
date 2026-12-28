@@ -894,9 +894,6 @@ export class SeasonsExpansion {
     }
     await g.say("guest:cal", `That's right! Let's go to ${monthName(month)}!`, `せいかい！ ${month}がつへ いこう！`);
     await this.changeMonth(month, true);
-    if (season === "winter") {
-      await g.say("guest:cal", `${seasonName(season)} stories are coming soon!`, `${seasonJapanese(season)}の おはなしは もうすぐだよ！`);
-    }
     this.updateObjective();
   }
 
