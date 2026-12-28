@@ -1442,8 +1442,11 @@ export class SeasonsExpansion {
       return;
     }
     if (!this.canWalk) return;
-    const floor = g.engine.pick(x, y, [lodge.floor]);
-    if (floor) void g.player.go(floor.point.x, floor.point.z);
+    const floor = g.engine.pick(x, y, [lodge.scene]);
+    if (floor) {
+      const [tx, tz] = lodge.nav.nearestFree(floor.point.x, floor.point.z);
+      void g.player.go(tx, tz);
+    }
   }
 
   /** The lodge keeper's resident id (the winter story registers Yuki). */
@@ -1565,7 +1568,7 @@ export class SeasonsExpansion {
   /** Bring residents into the valley at the given spots (they return to the town when the child leaves). */
   bringToValley(people: readonly { person: Character; at: { x: number; z: number; look?: { x: number; z: number } } }[]) {
     // 2026-12-28: also the lodge interior (any SubPlace shown instead of the town).
-    const valley: SubPlace | null = this.valley ?? this.lodge;
+    const valley: Pick<SubPlace, "scene" | "nav" | "heightAt"> | null = this.valley ?? this.lodge;
     if (!valley) return;
     for (const { person, at } of people) {
       if (!this.valleyGuests.has(person)) {

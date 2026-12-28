@@ -10,7 +10,7 @@ import { cedarGeometry } from "../autumn/valley.ts";
 import { RESORT_PARTS, type ResortHost, type ResortPart, type ResortSledder, type WinterResortApi } from "./api.ts";
 import {
   DISTRICT_PATH, ROAD_PATH, LODGE, RENTAL, LIFT_BASE, LIFT_GATE, LIFT_TOP, PLAZA, PINE_BELTS,
-  RESORT_FOOTPRINTS, SLED_LANE, SLED_START, SNOW_FIELD, type XZ
+  RESORT_FOOTPRINTS, SLED_LANE, SLED_START, SLED_TOP, SNOW_FIELD, type XZ
 } from "./layout.ts";
 import { ResortLift, station } from "./resortLift.ts";
 import { beam, board, figure, gear, iron, lodge, rental, sled, timber, wood } from "./resortModels.ts";
@@ -61,6 +61,8 @@ export class WinterResort implements WinterResortApi {
   private readonly glow = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#ffad54" });
   private readonly lights = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: "#ffbd62" });
   private readonly lift: ResortLift;
+  /** Its slopes are too steep for the snow-cover shader, so the shoulder is painted per season instead. */
+  private readonly shoulderPaint = new THREE.MeshLambertMaterial({ color: "#93ad72" });
   private readonly shutters: THREE.Mesh;
   private readonly meshFence: THREE.Mesh;
   private readonly plaza: THREE.Mesh;
@@ -101,7 +103,7 @@ export class WinterResort implements WinterResortApi {
     const top = this.place("liftTop", LIFT_TOP);
     top.position.y = LIFT_TOP.y;
     top.rotation.y = Math.atan2(LIFT_BASE.x - LIFT_TOP.x, LIFT_BASE.z - LIFT_TOP.z);
-    top.add(station(true).mesh(this.surface));
+    top.add(station(true).mesh(this.surface), this.shoulder(LIFT_TOP.y - host.groundAt(LIFT_TOP.x, LIFT_TOP.z)));
     const gate = this.place("liftBase", LIFT_GATE);
     const posts = new Parts();
     for (const x of [-1.1, 1.1]) posts.box(.14, 2.55, .14, iron, { p: [x, 1.275, 0] });
@@ -110,7 +112,7 @@ export class WinterResort implements WinterResortApi {
     gate.add(liftGate);
     const postsForSigns = new Parts();
     const sledStart = this.sign(postsForSigns, SLED_START, "SLED", "そり", 1.6);
-    sledStart.rotation.y = LODGE.heading;
+    sledStart.rotation.y = Math.atan2(SLED_TOP.x - SLED_START.x, SLED_TOP.z - SLED_START.z);
     const rack = new Parts();
     for (let i = 0; i < 3; i++) sled(rack, -i * .72, 0, -.45, gear[i]);
     sledStart.add(rack.mesh(this.surface));
@@ -142,6 +144,20 @@ export class WinterResort implements WinterResortApi {
 
   private part(part: ResortPart) {
     return this.parts.get(part)!;
+  }
+
+  /** 2026-12-28 integration: a grassy (snow-covered in winter) shoulder of the mountain under the top station, so the
+   * station stands on ground whatever shape the child drew; flat on top, its foot sinks below the ground. */
+  private shoulder(height: number) {
+    const flat = 2.6, reach = 3 + height * 2, profile: THREE.Vector2[] = [];
+    for (let i = 0; i <= 14; i++) {
+      const r = flat + (reach - flat) * i / 14;
+      profile.push(new THREE.Vector2(r, -(height + .6) * (1 - Math.cos(Math.PI * i / 14)) / 2 - .02));
+    }
+    profile.unshift(new THREE.Vector2(0, -.02));
+    const mesh = new THREE.Mesh(new THREE.LatheGeometry(profile, 28), this.shoulderPaint);
+    mesh.name = "lift-shoulder";
+    return mesh;
   }
 
   private place(part: ResortPart, point: XZ & { heading?: number }) {
@@ -243,6 +259,8 @@ export class WinterResort implements WinterResortApi {
   setSeason(season: Season, snow: number) {
     this.season = season;
     this.snow.value = snow;
+    this.shoulderPaint.color.set(season === "winter" ? "#eef1f0" : season === "autumn" ? "#aaa06a" : "#93ad72")
+      .lerp(new THREE.Color("#eef1f0"), season === "winter" ? 0 : snow);
     this.meshFence.visible = season === "winter";
     this.shutters.visible = season !== "winter";
     if (season !== "winter") this.running = false;

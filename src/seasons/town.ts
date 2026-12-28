@@ -13,6 +13,9 @@ import { applySeeThrough, SeeThroughDiscs, type Subject } from "./gen/seeThrough
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
 import { SLED_HILL } from "./winter/layout.ts";
+import { WinterScenery } from "./winter/world.ts";
+import { DISTRICT_PATHS } from "./winter/resort.ts";
+import type { ScarfLook } from "./winter/api.ts";
 import { HouseLots } from "./lots.ts";
 import type { SeasonsSave } from "./save.ts";
 import { addDistantHills, addSky, countryScene, SceneAssets } from "./scenery.ts";
@@ -65,6 +68,8 @@ export class SeasonsTown {
   readonly summer: SummerScenery;
   /** The mountain trail into Waterfall Valley and its creek (2026-12-28 autumn). */
   readonly trail: TownTrail;
+  /** The winter district: ski resort, snowmen and the snow festival (2026-12-28 winter). */
+  readonly winter: WinterScenery;
   private readonly assets = new SceneAssets();
   private readonly shadows: ContactShadows;
   private readonly lighting = seasonLighting(this.scene);
@@ -111,7 +116,7 @@ export class SeasonsTown {
       windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav(),
       nav: () => this.nav,
       pathNav: () => this.makeNav(true),
-      extraPaths: () => [...(this.summer?.currentPaths ?? []), ...TRAIL_PATHS],
+      extraPaths: () => [...(this.summer?.currentPaths ?? []), ...TRAIL_PATHS, ...DISTRICT_PATHS],
       pathsChanged: () => this.pathsChanged(),
       setPlantOverrides: (overrides) => this.decor?.setPlantOverrides(overrides),
       holdCamera: (view, snap) => {
@@ -131,6 +136,7 @@ export class SeasonsTown {
     });
     this.trail = new TownTrail(this.assets, outerHillHeight, trailShapes(this.assets));
     this.root.add(this.trail.root);
+    this.winter = new WinterScenery(this.root);
     this.nav = this.makeNav();
     this.groundDecor = addGroundDecor(this.root, this.assets);
     this.pathsChanged();
@@ -155,6 +161,7 @@ export class SeasonsTown {
     this.spring.setSeason(season);
     this.summer.setSeason(season);
     this.trail.setSeason(season);
+    this.winter.setSeason(season, snowUniform.value);
     this.updateGeneratorSeason(snowUniform.value);
   }
 
@@ -232,11 +239,13 @@ export class SeasonsTown {
     for (const ridge of this.ridges) ridge?.model.setSeason(this.season, snow);
     this.winterMountain?.model.setSeason(this.season, snow);
     this.lots.setSeason(this.season, snow);
+    this.winter?.resort.setSeason(this.season, snow);
   }
 
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
     this.trail.update(dt);
+    this.winter.update(dt);
     this.lighting.applyWeather();
     this.decor.update();
     const mountain = this.winterMountain;
@@ -272,6 +281,7 @@ export class SeasonsTown {
     this.lots.sync(save.houses, preview);
     this.spring.sync(save, this.season, !!preview);
     this.summer.sync(save, this.season);
+    this.winter.sync(save, this.season, savedScarfLook(save));
     this.rebuildNav();
     this.weather.setSeasonalTrees([]);
   }
@@ -285,7 +295,7 @@ export class SeasonsTown {
     // Spring branches terminate on their own banks and at the farm gate. Their reconstruction must not
     // depend on whether later summer scenery or temporary sale signs have been restored yet.
     const spring = this.spring.navExtras(forPaths), summer = forPaths ? [] : this.summer?.navExtras(!swimming).capsules ?? [];
-    return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : [...this.lots.obstacles(), ...this.storyObstacles])], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
+    return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : [...this.lots.obstacles(), ...this.storyObstacles, ...(this.winter?.obstacles() ?? [])])], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
   }
 
   /** Seasonal story furniture that blocks walking (the autumn clothes stall, 2026-12-28); call rebuildNav after. */
@@ -366,7 +376,8 @@ export class SeasonsTown {
       ridges: L.RIDGES.map((_, index) => ({ built: !!this.ridges[index], season: this.season, palette: palette.mountainLow })),
       houses: this.lots.state(),
       spring: this.spring.state(),
-      summer: this.summer.state()
+      summer: this.summer.state(),
+      winter: this.winter.state()
     };
   }
 
@@ -377,6 +388,7 @@ export class SeasonsTown {
     this.lots.dispose();
     this.spring.dispose();
     this.summer.dispose();
+    this.winter.dispose();
     this.root.removeFromParent();
     this.root.clear();
     this.assets.dispose();
@@ -456,4 +468,11 @@ export class SeasonsTown {
     this.parts(this.root, verge, this.foliagePaint).name = "seasons-arrival-verge";
   }
 
+}
+
+/** The child's autumn scarf as the winter pieces wear it (colour + drawn pattern), or null before autumn's scarf. */
+export function savedScarfLook(save: SeasonsSave): ScarfLook | null {
+  const art = save.creations["autumn-scarf"];
+  const colour = save.stories.autumn?.data?.scarfColour;
+  return art ? { colour: typeof colour === "string" && /^#[0-9a-f]{6}$/i.test(colour) ? colour : "#c0392b", art } : null;
 }
