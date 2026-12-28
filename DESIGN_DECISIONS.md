@@ -3608,3 +3608,11 @@ User plan, 15 sections. Accepted overall as the last chapter of year one; change
 - **Legacy winter saves:** Kai's old `winter-ski` story (mountain + snow) folds into the new `winter` story: a saved
   mountain is reused without drawing; a finished `winter-ski` skips to the resort.
 - Rejected from the plan: nothing else. Four Seasons stays debug-only.
+
+### Winter implementation notes — slope runs (slice A)
+
+The cutaway samples the mountain crest at one-metre intervals for the downhill grade. The 260, 360 and 460 m ski
+courses have 6, 9 and 12 gates and speed limits of 9, 12 and 15 m/s. The 120 m sled race takes up to two companions.
+Physics runs at 60 Hz, a fall lasts 1.2 s and the lift takes 12 s including dismount. The scene owns a 400-segment
+track buffer and 300 snow particles. Rejected a second copy of the town for the lift view. The chair travels over
+the first 90 m of the ski course.
