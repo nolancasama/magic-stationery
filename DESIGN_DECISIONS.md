@@ -3570,3 +3570,41 @@ User plan, 9 sections; Claude directly at the user's request (no Codex). Accepte
 - **Finale in the valley** introduces winter with first snow and "Winter is coming!"; winter itself stays
   "coming soon" in the calendar. Free exploration follows, with residents at valley viewpoints.
 - Rejected from the plan: nothing.
+
+## 2026-12-28 — Plan review: Four Seasons winter (mountain, ski resort, snow activities, snow festival, year finale)
+User plan, 15 sections. Accepted overall as the last chapter of year one; changes made in review:
+- **West district (§1):** the walkable land grows west from x -26 to x -64 (z -30…3) and the winter mountain moves
+  from the north-west skyline (x -24, z -52) to stand behind it (x -50, z -50). The mountain is rebuilt from its
+  saved drawing, so a legacy mountain simply appears in the new place; nothing else moves. The resort (lodge,
+  rental hut, lift base, plaza, sledding hill, snow field) sits on flat land at its foot, reached by a countryside
+  path from the houses and by the main road, which already runs that far. The west outer hills flatten there like
+  the summer grounds did. Rejected: keeping the mountain north (its foot is beyond the north edge, not west).
+- **Skiing and sledding are cutaway runs (§5–6),** not walkable slopes in the town: one self-contained run scene
+  (`winter/slope/`) built on entry and disposed on exit, used for the long ski course (chairlift ride first, three
+  levels) and the short sled course (race two residents). The town only shows the mountain, the lift with moving
+  chairs and residents sledding on the hill. This keeps the town's triangle budget and gives a proper downhill
+  camera. The course backdrop is the child's own mountain and its drawn profile sets the steep sections.
+- **Resort construction (§4):** one drawing, the lift chair (it becomes every chair on the lift), then a
+  construction cinematic raises the lodge, rental hut, lift stations, signs, fences and benches one by one. Rejected:
+  a drawing for every building (six drawings in a row is fatigue, not play). Skis and sled are drawn as planned.
+- **Snowmen (§7):** rolled in the snow field (the ball grows with the distance rolled and leaves a grass track),
+  2 or 3 balls (two is the Japanese yukidaruma), stacked with one button, decorated from a parts picker (eyes,
+  nose, mouth, hat, arms, scarf = the autumn scarf or a colour). Up to 6 stay in the save and appear every winter.
+  Rejected: drawing every face part (the picker keeps it quick; the drawing budget goes to skis, sled, sculpture).
+- **Lodge (§8):** its own small interior scene like Waterfall Valley (built on entry, disposed on exit), open all
+  year. Menu: hot chocolate, soup, curry rice, stew, roasted sweet potato (the autumn sweet potato drawing when
+  there is one). Foods are modelled, not drawn: the lodge is about ordering and eating, not another drawing.
+- **Snow festival (§10):** the child draws one snow sculpture (built as a large snow volume from the drawing),
+  makes a snowman for the festival and lights snow lanterns (yukidōrō) along the path by tapping them; residents
+  add their own snow rabbits and a kamakura. Evening: candlelit lanterns, glowing sculptures, warm drinks, scarves.
+  No fireworks: candlelight and snow keep it apart from the summer matsuri.
+- **Year finale (§11):** a memory album of the child's own drawings (river, bridge, house, lake, firework,
+  waterfall, scarf, mountain, skis, snowman…) over a camera tour while the town itself blends winter → spring and
+  the cherry blossoms return; Cal and everyone thank the child; then every season is open. Rejected: re-building
+  each season's scenery for the montage (Waterfall Valley and the night festival are separate heavy scenes).
+- **Off-season (§13):** mountain, lodge, lift stations and plaza stay all year; the lift stops; the lodge stays
+  open; the sledding hill is grass; skiing, sledding and snowmen wait for winter ("Let's come back in winter!");
+  snowmen return each winter.
+- **Legacy winter saves:** Kai's old `winter-ski` story (mountain + snow) folds into the new `winter` story: a saved
+  mountain is reused without drawing; a finished `winter-ski` skips to the resort.
+- Rejected from the plan: nothing else. Four Seasons stays debug-only.

@@ -2,18 +2,23 @@ import * as THREE from "three";
 import type { View } from "../world/areas/room.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
 import { northEdgeBlocks } from "./autumn/trail.ts";
+import * as W from "./winter/layout.ts";
 
 /**
  * Walkable land (2026-12-12: the countryside; was the grid town x ±19.8, z -17.5…). Summer (2026-12-13) widened it
  * east to x 36 for the lake and festival; the summer expansion (2026-12-16) to x 59 for the larger lake and the east
  * festival grounds. `LAND` (which the river and bridge fitting use) keeps x ≤ 26.
  */
-export const BOUNDS: Rect = { minX: -26, maxX: 59, minZ: -34, maxZ: 10.3 };
+export const BOUNDS: Rect = { minX: W.DISTRICT.minX, maxX: 59, minZ: -34, maxZ: 10.3 };
 /**
  * 2026-12-28 autumn: the walkable land reaches north of the old edge (z -24) only along the lake's north shore and
  * up the mountain trail into Waterfall Valley (`autumn/trail.ts`); everything else north of -24 is blocked.
  */
-export const NORTH_EDGE_BLOCKS: Rect[] = northEdgeBlocks(BOUNDS.minX, BOUNDS.maxX, BOUNDS.minZ);
+export const NORTH_EDGE_BLOCKS: Rect[] = [
+  // 2026-12-28 winter: the west district reaches z -30 (the lift base); the old west edge keeps z -24.
+  { minX: BOUNDS.minX, maxX: W.DISTRICT.maxX, minZ: BOUNDS.minZ, maxZ: W.DISTRICT.minZ },
+  ...northEdgeBlocks(W.DISTRICT.maxX, BOUNDS.maxX, BOUNDS.minZ)
+];
 export const MAIN_ROAD: Rect = { minX: -66, maxX: 66, minZ: 3.65, maxZ: 7.45 };
 export const HIGH_ROAD: Rect = { minX: -19.8, maxX: 19.8, minZ: -6.65, maxZ: -4.3 };
 export const CROSS_ROAD: Rect = { minX: -1.35, maxX: 1.35, minZ: -17.5, maxZ: MAIN_ROAD.minZ };
@@ -97,11 +102,19 @@ export const TOWN_VIEW_SUMMER: View = {
   look: new THREE.Vector3(20, 0, -24)
 };
 
-/** One permanent story landform, in front of the legacy distant ridges. */
-export const WINTER_MOUNTAIN = { x: -24, z: -52, width: 40, height: 19, depth: 22 };
+/**
+ * One permanent story landform, in front of the legacy distant ridges. 2026-12-28 winter: moved from x -24, z -52 to
+ * stand behind the west district, with the ski resort at its foot (`winter/layout.ts`).
+ */
+export const WINTER_MOUNTAIN = W.MOUNTAIN;
 export const MOUNTAIN_VIEW: View = {
-  pos: new THREE.Vector3(-6, 12, 30),
-  look: new THREE.Vector3(-20, 8, -46)
+  pos: new THREE.Vector3(...W.MOUNTAIN_RISE_VIEW.pos),
+  look: new THREE.Vector3(...W.MOUNTAIN_RISE_VIEW.look)
+};
+/** Winter Town View (2026-12-28): the lots, the farm and the whole west district with the mountain. */
+export const TOWN_VIEW_WINTER: View = {
+  pos: new THREE.Vector3(...W.TOWN_VIEW_WINTER.pos),
+  look: new THREE.Vector3(...W.TOWN_VIEW_WINTER.look)
 };
 
 /** Keep the opening composition for central streets, and pan in the outer districts. */
@@ -194,8 +207,8 @@ export const RESERVES = {
   clothingStore: rect(-20.5, 0.2, 6, 4.5),
   /** Beyond the north edge where the river comes from: autumn valley and waterfall. */
   valley: rect(4.5, -38, 22, 18),
-  /** North-west skyline: the winter mountain (moved from z -35 so it never covers the valley). */
-  mountain: { x: -26, z: -52, width: 42, height: 20, depth: 24 }
+  /** The winter mountain (2026-12-28: behind the west district; was the north-west skyline at x -26). */
+  mountain: W.MOUNTAIN
 } as const;
 
 /** Bus-stop panorama: on when the player is south of `enter`, off north of `leave` (hysteresis). */

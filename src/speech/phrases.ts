@@ -92,7 +92,26 @@ type SeasonsPhraseId =
   | "iLikeDogs"
   | "iLikeCats"
   | "iLikeBirds"
-  | "iLikeSnakes";
+  | "iLikeSnakes"
+  // ---- Four Seasons winter (2026-12-28)
+  | "itsCold"
+  | "iLikeWinter"
+  | "iLikeSpring"
+  | "iLikeSummer"
+  | "iLikeAutumn"
+  | "letsMakeAMountain"
+  | "letsMakeASkiLift"
+  | "letsGoSkiing"
+  | "imReady"
+  | "letsGoSledding"
+  | "letsMakeASnowman"
+  | "letsLightTheLanterns"
+  | "itsHot"
+  | "iWantHotChocolate"
+  | "iWantSoup"
+  | "iWantCurryRice"
+  | "iWantStew"
+  | "iWantASweetPotato";
 
 export interface Phrase {
   id: PhraseId;
@@ -492,6 +511,49 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     forbid: ["can't", "cant", "cannot", "not", "summer", "spring", "autumn", "fall"],
     distractors: ["itsWinter", "iWantSnow"]
   },
+  // ---- Four Seasons winter (2026-12-28, DESIGN_DECISIONS "Plan review: Four Seasons winter")
+  itsCold: { id: "itsCold", en: "It's cold!", ja: "さむい！", keys: [["cold", "colds", "coal", "code", "called", "cool", "freezing", "chilly"]],
+    forbid: ["hot", "warm"], distractors: ["itsHot", "itsWinter"] },
+  iLikeWinter: { id: "iLikeWinter", en: "I like winter.", ja: "ふゆが すきです。", keys: [LIKE, ["winter", "wintertime", "winner", "winters"]],
+    distractors: ["iLikeSummer", "iLikeSpring"] },
+  iLikeSpring: { id: "iLikeSpring", en: "I like spring.", ja: "はるが すきです。", keys: [LIKE, ["spring", "springtime", "springs"]],
+    distractors: ["iLikeWinter", "iLikeAutumn"] },
+  iLikeSummer: { id: "iLikeSummer", en: "I like summer.", ja: "なつが すきです。", keys: [LIKE, ["summer", "summertime", "sumer", "summers"]],
+    distractors: ["iLikeWinter", "iLikeAutumn"] },
+  iLikeAutumn: { id: "iLikeAutumn", en: "I like autumn.", ja: "あきが すきです。", keys: [LIKE, ["autumn", "autum", "fall", "autumns"]],
+    distractors: ["iLikeSpring", "iLikeSummer"] },
+  letsMakeAMountain: { id: "letsMakeAMountain", en: "Let's make a mountain!", ja: "やまを つくろう！",
+    keys: [["make", "made", "build", "draw"], ["mountain", "mountains", "mountin", "mounten", "mount"]],
+    distractors: ["letsMakeARiver", "letsMakeASnowman"] },
+  letsMakeASkiLift: { id: "letsMakeASkiLift", en: "Let's make a ski lift!", ja: "リフトを つくろう！",
+    keys: [["make", "made", "build", "draw"], ["lift", "lifts", "left", "lif", "ski lift", "chair"]],
+    distractors: ["letsGoSkiing", "letsMakeAMountain"] },
+  letsGoSkiing: { id: "letsGoSkiing", en: "Let's go skiing!", ja: "スキーに いこう！",
+    keys: [["go", "goes", "going"], ["skiing", "ski", "skis", "skee", "skiing.", "sky", "skiin"]],
+    forbid: ["sled", "sledding"], distractors: ["letsGoSledding", "letsMakeASnowman"] },
+  imReady: { id: "imReady", en: "Yes! I'm ready!", ja: "うん！ じゅんび できたよ！",
+    keys: [[...YES, "ready", "reddy", "redy", "already", "i'm ready", "im ready"]], forbid: NO, distractors: ["itsCold", "letsGo"] },
+  letsGoSledding: { id: "letsGoSledding", en: "Let's go sledding!", ja: "そりに いこう！",
+    keys: [["go", "goes", "going"], ["sledding", "sled", "sleds", "sledging", "sledge", "slide", "sliding", "sleigh"]],
+    forbid: ["ski", "skiing"], distractors: ["letsGoSkiing", "letsMakeASnowman"] },
+  letsMakeASnowman: { id: "letsMakeASnowman", en: "Let's make a snowman!", ja: "ゆきだるまを つくろう！",
+    keys: [["make", "made", "build", "draw", "roll"], ["snowman", "snowmen", "snow man", "snow men", "snowmans", "snoman"]],
+    distractors: ["letsGoSledding", "letsMakeAMountain"] },
+  letsLightTheLanterns: { id: "letsLightTheLanterns", en: "Let's light the lanterns!", ja: "とうろうに ひを つけよう！",
+    keys: [["light", "lights", "lite", "turn on"], ["lantern", "lanterns", "lanton", "lantan", "lamp", "lamps"]],
+    distractors: ["letsMakeASnowman", "letsGo"] },
+  itsHot: { id: "itsHot", en: "It's hot!", ja: "あつい！", keys: [["hot", "hut", "hat", "hots", "warm"]], forbid: ["cold"],
+    distractors: ["itsCold", "thankYou"] },
+  iWantHotChocolate: { id: "iWantHotChocolate", en: "I want hot chocolate, please.", ja: "ホットチョコレートが ほしいです。",
+    keys: [WANT, ["chocolate", "chocolates", "choco", "cocoa", "coco", "chocolat"]], distractors: ["iWantSoup", "iWantStew"] },
+  iWantSoup: { id: "iWantSoup", en: "I want soup, please.", ja: "スープが ほしいです。", keys: [WANT, ["soup", "soups", "soop", "super", "sup"]],
+    distractors: ["iWantStew", "iWantHotChocolate"] },
+  iWantCurryRice: { id: "iWantCurryRice", en: "I want curry rice, please.", ja: "カレーライスが ほしいです。",
+    keys: [WANT, ["curry", "curry rice", "kare", "carry", "kari", "currie", "curries"]], distractors: ["iWantStew", "iWantSoup"] },
+  iWantStew: { id: "iWantStew", en: "I want stew, please.", ja: "シチューが ほしいです。", keys: [WANT, ["stew", "stews", "stu", "stool", "shichu", "stu."]],
+    distractors: ["iWantSoup", "iWantCurryRice"] },
+  iWantASweetPotato: { id: "iWantASweetPotato", en: "I want a sweet potato, please.", ja: "やきいもが ほしいです。",
+    keys: [WANT, ["potato", "potatoes", "sweet potato", "yakiimo", "potata", "tomato"]], distractors: ["iWantSoup", "iWantHotChocolate"] },
   // ---- Pet Shop (postgame): "What animal do you like?" answered with one of its four pets.
   iLikeDogs: { id: "iLikeDogs", en: "I like dogs.", ja: "いぬが すきです。", keys: [LIKE, ["dog", "dogs", "doggy", "doggie", "dug", "doug", "dock", "dawg"]], distractors: ["iLikeCats", "iLikeBirds"] },
   iLikeCats: { id: "iLikeCats", en: "I like cats.", ja: "ねこが すきです。", keys: [LIKE, ["cat", "cats", "kat", "kats", "kitty", "kitten", "kittens", "cut"]], distractors: ["iLikeDogs", "iLikeSnakes"] },

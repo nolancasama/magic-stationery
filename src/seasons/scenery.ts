@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { seasonPalette, type Season } from "./gen/season.ts";
 import { RIDGES, RIVER_SPINE } from "./layout.ts";
 import { trailClearing } from "./autumn/trail.ts";
+import { DISTRICT_FLAT, SLED_HILL } from "./winter/layout.ts";
 
 export { addSky } from "./gen/sky.ts";
 
@@ -49,7 +50,22 @@ export function outerHillHeight(x: number, z: number) {
   }
   // 2026-12-28 autumn: the north hills part for the mountain trail into Waterfall Valley.
   if (height > 0 && z < -22) height *= trailClearing(x, z);
+  // 2026-12-28 winter: the west hills are levelled for the district (they rise again beyond it), and the gentle
+  // sledding hill stands in its far west. The hill is not walkable (a nav obstacle); only the sledders ride it.
+  if (x < -20) {
+    if (height > 0) {
+      const dx = Math.max(DISTRICT_FLAT.minX - x, 0, x - DISTRICT_FLAT.maxX), dz = Math.max(DISTRICT_FLAT.minZ - z, 0, z - DISTRICT_FLAT.maxZ);
+      height *= THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 0, 9);
+    }
+    height += sledHillHeight(x, z);
+  }
   return height;
+}
+
+/** The sledding hill's rise above the level district (a smooth rounded mound; 0 outside it). */
+export function sledHillHeight(x: number, z: number) {
+  const inside = 1 - ((x - SLED_HILL.x) / SLED_HILL.radiusX) ** 2 - ((z - SLED_HILL.z) / SLED_HILL.radiusZ) ** 2;
+  return inside > 0 ? SLED_HILL.height * inside * inside * (3 - 2 * inside) : 0;
 }
 
 // 2026-12-16 summer expansion: level out to the east grounds (x 59) as well; the hills rise again beyond them.

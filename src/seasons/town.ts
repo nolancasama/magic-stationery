@@ -12,6 +12,7 @@ import { SEASON_PALETTE } from "./gen/season.ts";
 import { applySeeThrough, SeeThroughDiscs, type Subject } from "./gen/seeThrough.ts";
 import { applySnowCover, snowUniform } from "./gen/snowCover.ts";
 import * as L from "./layout.ts";
+import { SLED_HILL } from "./winter/layout.ts";
 import { HouseLots } from "./lots.ts";
 import type { SeasonsSave } from "./save.ts";
 import { addDistantHills, addSky, countryScene, SceneAssets } from "./scenery.ts";
@@ -277,7 +278,9 @@ export class SeasonsTown {
 
   /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
   private makeNav(forPaths = false, swimming = false) {
-    const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles(), ...L.NORTH_EDGE_BLOCKS];
+    const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles(), ...L.NORTH_EDGE_BLOCKS,
+      // 2026-12-28 winter: the sledding hill is ridden in the sled run, not walked on.
+      L.rect(SLED_HILL.x, SLED_HILL.z, SLED_HILL.radiusX * 1.3, SLED_HILL.radiusZ * 1.3)];
     // The summer scenery exists only after the spring scenery's first nav build (constructor order).
     // Spring branches terminate on their own banks and at the farm gate. Their reconstruction must not
     // depend on whether later summer scenery or temporary sale signs have been restored yet.

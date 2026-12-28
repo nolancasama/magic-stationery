@@ -51,6 +51,8 @@ function sampleAxis(min: number, nearMin: number, nearMax: number, max: number, 
 /** Fine grid includes the source behind the northern hill, not just the visible valley mouth. */
 // 2026-12-16: the fine grid reaches past the east festival grounds (paths, light pools and the lane are painted there).
 export const FINE = { minX: L.LAND.minX - 4, maxX: L.BOUNDS.maxX + 2, minZ: -74, maxZ: L.LAND.maxZ + 1.5 };
+/** The winter district's medium grid, west of FINE (2026-12-28). */
+export const WEST = { minX: L.BOUNDS.minX - 4, maxX: FINE.minX - 0.3 } as const;
 
 /**
  * One indexed surface. `aCarve` (metres down, scaled by the uCarve uniform) sinks the river channel and `aBank`
@@ -58,7 +60,10 @@ export const FINE = { minX: L.LAND.minX - 4, maxX: L.BOUNDS.maxX + 2, minZ: -74,
  */
 export function buildGroundGeometry(seed: number) {
   const { minX, maxX, minZ, maxZ } = L.TERRAIN;
-  const xs = sampleAxis(minX, FINE.minX, FINE.maxX, maxX, 0.3);
+  // 2026-12-28 winter: the west district (x -66…-30) gets a medium grid (0.75 m): flat snow, paths and the sledding
+  // hill read well at that size, and it adds about a tenth of the town grid instead of a quarter.
+  const west = sampleAxis(minX, WEST.minX, WEST.maxX, WEST.maxX, 0.75);
+  const xs = [...west, ...sampleAxis(WEST.maxX, FINE.minX, FINE.maxX, maxX, 0.3).slice(1)];
   // The distant source needs enough longitudinal samples for a smooth channel, but not the town's 0.3 m grid.
   const zs = [...sampleAxis(minZ, FINE.minZ, L.LAND.minZ - 16, L.LAND.minZ - 16, 0.65),
     ...sampleAxis(L.LAND.minZ - 16, L.LAND.minZ - 16, FINE.maxZ, maxZ, 0.3).slice(1)];

@@ -21,7 +21,7 @@ import { DrawnBus } from "../world/town/bus.ts";
 import { animate, ease, wait } from "../world/tween.ts";
 import { currentMonth, isMonth, MONTHS, monthsInSeasons, monthName, SEASON_PHRASES, seasonJapanese, seasonMonthNames, seasonName, seasonOfMonth, seasonPhrase, travelMonthPhrase, type Month, type Season } from "./calendar.ts";
 import { isTimeOfDay } from "./gen/timeOfDay.ts";
-import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW, TOWN_VIEW_SUMMER } from "./layout.ts";
+import { ARRIVAL, arrivalRoadRightEdge, BOUNDS, BUS_SIGN, BUS_STOP, conversationView, PANORAMA_VIEW, PANORAMA_ZONE, TOWN_VIEW, TOWN_VIEW_SUMMER, TOWN_VIEW_WINTER } from "./layout.ts";
 import { allowedTravelSeasons, firstVisitMonth, isTeacherOverride, loadSeasonsSave, rememberSeasonWeather, sanitizeCalendarSettings, seasonsDefaults, WEATHER_KINDS, weatherForMonth, writeSeasonsSave, type CalendarSettings, type SeasonsSave, type Weather } from "./save.ts";
 import { SeasonsTown } from "./town.ts";
 import { acceptRainDrawing, acceptWindDrawing, weatherAllowed } from "./weather.ts";
@@ -929,7 +929,10 @@ export class SeasonsExpansion {
   private atBusStop = true;
   private restingView(): View {
     if (this.valley) return this.valleyHold ?? this.valley.follow(this.g.player.position, this.followView);
-    if (this.viewingTown) return seasonOfMonth(this.save.month) === "summer" ? TOWN_VIEW_SUMMER : TOWN_VIEW;
+    if (this.viewingTown) {
+      const season = seasonOfMonth(this.save.month);
+      return season === "summer" ? TOWN_VIEW_SUMMER : season === "winter" ? TOWN_VIEW_WINTER : TOWN_VIEW;
+    }
     const z = this.g.player.position.z;
     if (this.atBusStop ? z < PANORAMA_ZONE.leave : z > PANORAMA_ZONE.enter) this.atBusStop = !this.atBusStop;
     return this.atBusStop ? PANORAMA_VIEW : this.follow();

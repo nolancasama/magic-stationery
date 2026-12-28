@@ -51,7 +51,7 @@ describe("Four Seasons save", () => {
       v: 1, visited: false, firstJourneyDone: false, month: new Date().getMonth() + 1,
       weather: "sun", seasonal: {}, monthly: {}, teacher: { allowedSeasons: ["spring", "summer", "autumn", "winter"] },
       calendarUnlocked: false, missions: [], houses: [null, null, null, null],
-      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, creations: {}, crops: [], fireworks: [], festival: {}, geography: {}
+      mountains: [null, null, null], trees: [{}, {}, {}, {}], weatherDrawings: {}, stories: {}, creations: {}, crops: [], fireworks: [], festival: {}, geography: {}, snowmen: []
     });
     expect(state.trees[0]).not.toBe(state.trees[1]);
     state.trees[0].spring = ART;

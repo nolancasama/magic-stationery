@@ -5,6 +5,9 @@ import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.t
 import { springStage } from "./stories/spring/progress.ts";
 import { summerStage } from "./stories/summer/progress.ts";
 import { autumnStage } from "./stories/autumn/progress.ts";
+import { winterStage } from "./stories/winter/progress.ts";
+import type { SnowmanDesign } from "./winter/api.ts";
+import { sanitizeSnowmen } from "./winter/snowmanSave.ts";
 import type { StoryProgress } from "./stories/types.ts";
 import type { BridgeParams, RiverParams } from "./spring/api.ts";
 import type { LakeParams } from "./summer/api.ts";
@@ -66,6 +69,8 @@ export interface SeasonsSave {
   festival: Partial<Record<Season, Art>>;
   /** Permanent landforms the child made (2026-12-12 spring redesign). Art lives in `creations`. */
   geography: { river?: RiverParams; bridge?: BridgeParams; lake?: LakeParams; waterfall?: WaterfallParams };
+  /** Snowmen the child built (2026-12-28 winter); shown every winter. */
+  snowmen: SnowmanDesign[];
 }
 
 export function seasonsDefaults(month = currentMonth()): SeasonsSave {
@@ -89,7 +94,8 @@ export function seasonsDefaults(month = currentMonth()): SeasonsSave {
     crops: [],
     fireworks: [],
     festival: {},
-    geography: {}
+    geography: {},
+    snowmen: []
   };
 }
 
@@ -222,6 +228,11 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
       stories[id].stage = stage;
       stories[id].done = stage === "complete";
     }
+    if (id === "winter") {
+      const stage = winterStage(stories[id]);
+      stories[id].stage = stage;
+      stories[id].done = stage === "complete";
+    }
   }
   return stories;
 }
@@ -272,6 +283,7 @@ export function sanitizeSeasonsSave(raw: unknown, month = currentMonth()): Seaso
   state.fireworks = drawingList(saved.fireworks);
   state.festival = drawingsById(saved.festival, SEASONS);
   state.geography = sanitizeGeography(saved.geography);
+  state.snowmen = sanitizeSnowmen(saved.snowmen);
   migrateSpringStory(state);
   return state;
 }
