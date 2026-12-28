@@ -108,6 +108,12 @@ export interface Story {
   leaveValley?(ctx: StoryContext): void;
   /** Per frame while the child is in the valley (the town's `update` does not run there). */
   valleyUpdate?(ctx: StoryContext, dt: number): void;
+  /** The lodge interior was just built (winter, 2026-12-28): bring residents in (`g.seasons.bringToValley`). */
+  enterLodge?(ctx: StoryContext): void;
+  leaveLodge?(ctx: StoryContext): void;
+  lodgeUpdate?(ctx: StoryContext, dt: number): void;
+  /** A resident to talk to at once on entering the lodge, or null. */
+  lodgeArrival?(ctx: StoryContext): string | null;
   /** Tappable story scenery in the town (autumn crops, 2026-12-28). */
   sceneryTargets?(ctx: StoryContext): Object3D[];
   /** A tap on one of `sceneryTargets` (inside the shared activity lock). */

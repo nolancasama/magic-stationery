@@ -222,6 +222,21 @@ export class StoryEngine {
     this.busy = busy;
     for (const { story, ctx } of this.availableStories()) story.valleyUpdate?.(ctx, dt);
   }
+  /** The winter lodge (2026-12-28): the same hooks as the valley, for the lodge interior. */
+  enterLodge() { for (const { story, ctx } of this.availableStories()) story.enterLodge?.(ctx); }
+  leaveLodge() { for (const { story, ctx } of this.availableStories()) story.leaveLodge?.(ctx); }
+  lodgeUpdate(dt: number, busy: boolean) {
+    this.busy = busy;
+    for (const { story, ctx } of this.availableStories()) story.lodgeUpdate?.(ctx, dt);
+  }
+  /** The first story with a resident to greet the child on entering the lodge. */
+  lodgeArrival(): { residentId: string; storyId: string } | null {
+    for (const { story, ctx } of this.availableStories()) {
+      const id = story.lodgeArrival?.(ctx);
+      if (id) return { residentId: id, storyId: story.id };
+    }
+    return null;
+  }
   /** The first story with a resident to greet the child on arrival in the valley. */
   valleyArrival(): { residentId: string; storyId: string } | null {
     for (const { story, ctx } of this.availableStories()) {

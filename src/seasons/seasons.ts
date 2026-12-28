@@ -46,6 +46,9 @@ import { SnowTracks } from "./gen/tracks.ts";
 import { snowUniform } from "./gen/snowCover.ts";
 import type { Seat } from "./spring/api.ts";
 import { WaterfallValley, LEAF_SPOTS } from "./autumn/valley.ts";
+import { LodgeInterior } from "./winter/lodge/interior.ts";
+import type { SubPlace } from "./winter/api.ts";
+import { LODGE_DOOR } from "./winter/layout.ts";
 import { ENTRANCE, EXIT_Z, walkHeight } from "./autumn/valleyLayout.ts";
 import { defaultWaterfallParams } from "./autumn/waterfall.ts";
 import { TRAIL_CORRIDOR, TRAIL_RETURN, TRAIL_TRIGGER_Z } from "./autumn/trail.ts";
@@ -147,6 +150,8 @@ export class SeasonsExpansion {
     x: number; z: number; heading: number; visible: boolean }>();
   /** A story or activity holds the valley camera here (the waterfall drawing, its cinematic). */
   valleyHold: View | null = null;
+  /** The mountain lodge interior (2026-12-28 winter): its own scene like the valley; the town waits, not drawn. */
+  private lodge: LodgeInterior | null = null;
   private trailNotice = 0;
 
   constructor(private readonly g: Game) {
@@ -784,6 +789,7 @@ export class SeasonsExpansion {
   async returnToOriginal() {
     if (!this.g.canInteractInSeasons) return;
     if (this.valley) { await this.runActivity("valley-exit", () => this.leaveValley()); return; }
+    if (this.lodge) { await this.runActivity("lodge-exit", () => this.leaveLodge()); return; }
     const { g } = this;
     this.setBusy(true);
     const at = this.originalBus;
@@ -926,6 +932,7 @@ export class SeasonsExpansion {
   private atBusStop = true;
   private restingView(): View {
     if (this.valley) return this.valleyHold ?? this.valley.follow(this.g.player.position, this.followView);
+    if (this.lodge) return this.valleyHold ?? this.lodge.follow(this.g.player.position, this.followView);
     if (this.viewingTown) {
       const season = seasonOfMonth(this.save.month);
       return season === "summer" ? TOWN_VIEW_SUMMER : season === "winter" ? TOWN_VIEW_WINTER : TOWN_VIEW;
@@ -1015,6 +1022,8 @@ export class SeasonsExpansion {
   update(dt: number) {
     if (!this.town) return;
     if (this.valley) { this.updateValley(dt, this.valley); return; }
+    if (this.lodge) { this.updateLodge(dt, this.lodge); return; }
+    if (this.cutawayActive) return;
     const { g, town } = this;
     const progress = this.save.stories.summer;
     const art = this.save.creations["summer-ring"];
@@ -1063,6 +1072,7 @@ export class SeasonsExpansion {
     if (!this.active) return this.hitsOriginalBus(x, y);
     if (!this.g.canInteractInSeasons || !this.town) return false;
     if (this.valley) return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y, [...this.valleyRoots(), ...this.valley.leafSprites.filter((s) => s.visible)]);
+    if (this.lodge) return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y, this.valleyRoots());
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
       [this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
   }
@@ -1071,6 +1081,7 @@ export class SeasonsExpansion {
     const { g, town } = this;
     if (!town || !g.canInteractInSeasons) return;
     if (this.valley) { this.clickValley(x, y, this.valley); return; }
+    if (this.lodge) { this.clickLodge(x, y, this.lodge); return; }
     if (g.engine.pick(x, y, [town.busStop])) { void this.returnToOriginal(); return; }
     const star = this.requestAt(x, y);
     const picked = star ? null : g.engine.pick(x, y, [...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
@@ -1302,6 +1313,147 @@ export class SeasonsExpansion {
     }
   }
 
+  // ───────────── Mountain lodge (2026-12-28 winter) ─────────────
+
+  get inLodge() { return !!this.lodge; }
+  get lodgeWorld() { return this.lodge; }
+
+  /** Build the lodge interior and walk the child in through its door (the town stays, unseen). Open all year. */
+  async enterLodge() {
+    const { g, town } = this;
+    if (!town || this.lodge || this.valley) return;
+    await g.fadeTo(() => {
+      const lodge = this.lodge = new LodgeInterior();
+      lodge.setEvening(this.town?.winter.evening ?? 0);
+      this.swim?.disable();
+      this.setTownView(false);
+      this.talkView = null;
+      lodge.scene.add(g.player.root);
+      g.player.place(lodge.entrance.x, lodge.entrance.z + 1, lodge.entrance.heading);
+      g.player.position.y = 0;
+      g.player.collide = (x, z, r) => lodge.nav.collides(x, z, r);
+      g.player.router = (ax, az, x, z) => lodge.nav.route(ax, az, x, z);
+      g.engine.setScene(lodge.scene);
+      this.requests.group.removeFromParent();
+      lodge.scene.add(this.requests.group);
+      this.pill.hidden = true;
+      this.weatherButton.hidden = true;
+      this.viewButton.hidden = true;
+      g.hud.townBtn.title = "Go outside";
+      g.hud.townBtn.setAttribute("aria-label", "Go outside");
+      g.hud.setPlace("Mountain Lodge", "やまの ロッジ", 0, 0);
+      this.stories?.enterLodge();
+      g.focus(lodge.follow(g.player.position, this.followView), true);
+    });
+    await g.player.go(this.lodge!.entrance.x, this.lodge!.entrance.z);
+    const greet = this.stories?.lodgeArrival();
+    if (greet) await this.stories?.run(greet.residentId, greet.storyId);
+  }
+
+  /** Back out through the door to the plaza; the interior is disposed. */
+  async leaveLodge() {
+    const { g, town } = this;
+    if (!town || !this.lodge) return;
+    await g.fadeTo(() => {
+      this.disposeLodge();
+      town.scene.add(g.player.root);
+      g.player.place(LODGE_DOOR.x, LODGE_DOOR.z, Math.atan2(LODGE_DOOR.x - LODGE_DOOR.look.x, LODGE_DOOR.z - LODGE_DOOR.look.z));
+      g.player.position.y = 0;
+      g.player.collide = (x, z, r) => town.nav.collides(x, z, r);
+      g.player.router = (ax, az, x, z) => town.nav.route(ax, az, x, z);
+      g.engine.setScene(town.scene);
+      this.requests.group.removeFromParent();
+      town.scene.add(this.requests.group);
+      this.pill.hidden = false;
+      this.weatherButton.hidden = false;
+      this.viewButton.hidden = false;
+      g.hud.townBtn.title = "Return by bus";
+      g.hud.townBtn.setAttribute("aria-label", "Return by bus");
+      g.hud.setPlace("Four Seasons Town", "しきの まち", 0, 0);
+      g.focus(this.follow(), true);
+    });
+  }
+
+  private disposeLodge() {
+    const lodge = this.lodge;
+    if (!lodge) return;
+    this.stories?.leaveLodge();
+    this.releaseValleyGuests();
+    this.valleyHold = null;
+    this.g.player.root.removeFromParent();
+    this.requests.group.removeFromParent();
+    this.lodge = null;
+    lodge.dispose();
+  }
+
+  /** A story or tap at the lodge door takes the child inside. */
+  storyEnterLodge(): boolean {
+    if (!this.town || this.lodge || this.valley || this.busy || !this.g.canInteractInSeasons) return false;
+    void this.runActivity("lodge", () => this.enterLodge());
+    return true;
+  }
+
+  private updateLodge(dt: number, lodge: LodgeInterior) {
+    const { g } = this;
+    g.player.update(dt);
+    lodge.update(dt, g.player.position);
+    for (const person of this.valleyGuests.keys()) person.update(dt);
+    this.stories?.lodgeUpdate(dt, this.busy);
+    if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? this.valleyHold ?? this.talkView ?? lodge.follow(g.player.position, this.followView));
+    if (!this.busy) {
+      const requests = this.visibleRequests().map((request) => ({
+        id: request.residentId, x: request.character.position.x, z: request.character.position.z,
+        height: request.character.position.y + 2.35
+      }));
+      this.requests.update(dt, requests, g.player.position);
+      this.updateObjective();
+      if (this.canWalk && lodge.isExit(g.player.position.x, g.player.position.z)) {
+        void this.runActivity("lodge-exit", () => this.leaveLodge());
+      }
+    } else this.requests.hideAll();
+  }
+
+  private clickLodge(x: number, y: number, lodge: LodgeInterior) {
+    const { g } = this;
+    const star = this.requestAt(x, y);
+    const picked = star ? null : g.engine.pick(x, y, this.valleyRoots());
+    const id = star ?? (picked ? this.stories?.hit(picked.object) : null);
+    if (id && this.stories) {
+      const request = this.stories.markerRequests().find((entry) => entry.residentId === id);
+      this.requests.pulse(id);
+      void this.runActivity(id, async () => {
+        const resident = this.stories!.resident(id);
+        resident.stop();
+        const p = resident.position, from = g.player.position;
+        if (Math.hypot(from.x - p.x, from.z - p.z) > 2.2) {
+          const target = id === this.lodgeKeeper ? lodge.counterFront : { x: p.x + 0.9, z: p.z + 0.9 };
+          const [tx, tz] = lodge.nav.nearestFree(target.x, target.z);
+          if (!await g.player.go(tx, tz) || Math.hypot(g.player.position.x - p.x, g.player.position.z - p.z) > 2.8) {
+            g.player.stop();
+            g.player.place(tx, tz);
+          }
+        }
+        g.player.faceTo(p.x, p.z);
+        if (!resident.seated) resident.faceTo(g.player.position.x, g.player.position.z);
+        this.talkView = id === this.lodgeKeeper ? lodge.views.counter
+          : { pos: new THREE.Vector3(p.x + 0.65, 2.55, p.z + 4.2), look: new THREE.Vector3(p.x + 0.15, 1.05, p.z) };
+        await this.stories!.run(id, request?.storyId);
+      });
+      return;
+    }
+    if (!this.canWalk) return;
+    const floor = g.engine.pick(x, y, [lodge.floor]);
+    if (floor) void g.player.go(floor.point.x, floor.point.z);
+  }
+
+  /** The lodge keeper's resident id (the winter story registers Yuki). */
+  lodgeKeeper = "winter-yuki";
+
+  /**
+   * A cutaway activity (the ski and sled runs, 2026-12-28) owns the screen: the town's update, camera and input wait.
+   */
+  cutawayActive = false;
+
   // ───────────── Waterfall Valley (2026-12-28) ─────────────
 
   get inValley() { return !!this.valley; }
@@ -1312,12 +1464,12 @@ export class SeasonsExpansion {
   /** Requests whose resident is in the scene being shown (town stars never float over the valley). */
   private visibleRequests() {
     const all = this.stories?.markerRequests() ?? [];
-    const scene = this.valley?.scene ?? this.town?.scene;
+    const scene = this.valley?.scene ?? this.lodge?.scene ?? this.town?.scene;
     return all.filter((request) => request.character.root.parent === scene);
   }
 
   private valleyRoots() {
-    const scene = this.valley?.scene;
+    const scene = this.valley?.scene ?? this.lodge?.scene;
     return (this.stories?.roots() ?? []).filter((root) => root.parent === scene);
   }
 
@@ -1412,7 +1564,8 @@ export class SeasonsExpansion {
 
   /** Bring residents into the valley at the given spots (they return to the town when the child leaves). */
   bringToValley(people: readonly { person: Character; at: { x: number; z: number; look?: { x: number; z: number } } }[]) {
-    const valley = this.valley;
+    // 2026-12-28: also the lodge interior (any SubPlace shown instead of the town).
+    const valley: SubPlace | null = this.valley ?? this.lodge;
     if (!valley) return;
     for (const { person, at } of people) {
       if (!this.valleyGuests.has(person)) {
@@ -1427,7 +1580,7 @@ export class SeasonsExpansion {
       person.router = (ax, az, bx, bz) => valley.nav.route(ax, az, bx, bz);
       const look = at.look ?? { x: 0, z: -24 };
       person.place(at.x, at.z, Math.atan2(look.x - at.x, look.z - at.z));
-      person.position.y = walkHeight(at.x, at.z);
+      person.position.y = valley.heightAt(at.x, at.z);
       person.holdPosition = true;
     }
   }
