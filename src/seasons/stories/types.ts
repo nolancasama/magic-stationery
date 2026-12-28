@@ -98,6 +98,20 @@ export interface Story {
   update?(ctx: StoryContext, dt: number): void;
   sync?(ctx: StoryContext): void;
   dispose?(ctx: StoryContext): void;
+  /** Waterfall Valley (2026-12-28): may the child walk up the trail now? */
+  valleyOpen?(ctx: StoryContext): boolean;
+  /** The valley scene was just built: bring residents in (`g.seasons.bringToValley`). */
+  enterValley?(ctx: StoryContext): void;
+  /** The child has walked in: a resident to talk to at once (first visits), or null. */
+  valleyArrival?(ctx: StoryContext): string | null;
+  /** The valley is about to be disposed (residents return to the town on their own). */
+  leaveValley?(ctx: StoryContext): void;
+  /** Per frame while the child is in the valley (the town's `update` does not run there). */
+  valleyUpdate?(ctx: StoryContext, dt: number): void;
+  /** Tappable story scenery in the town (autumn crops, 2026-12-28). */
+  sceneryTargets?(ctx: StoryContext): Object3D[];
+  /** A tap on one of `sceneryTargets` (inside the shared activity lock). */
+  clickScenery?(ctx: StoryContext, object: Object3D): Promise<void>;
 }
 
 export interface StoryMarker {

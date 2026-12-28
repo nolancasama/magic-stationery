@@ -102,6 +102,9 @@ export class SpringScenery implements SpringWorld {
     host.root.add(this.farm.root);
   }
 
+  /** Autumn crops replace the strawberry plants in the beds (2026-12-28). */
+  setFarmPlantsVisible(on: boolean) { this.farm.setPlantsVisible(on); }
+
   get riverBuilt() { return !!this.shape; }
   get bridgeBuilt() { return !!this.bridge; }
   get groveBuilt() { return !!this.grove; }

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { seasonPalette, type Season } from "./gen/season.ts";
 import { RIDGES, RIVER_SPINE } from "./layout.ts";
+import { trailClearing } from "./autumn/trail.ts";
 
 export { addSky } from "./gen/sky.ts";
 
@@ -46,6 +47,8 @@ export function outerHillHeight(x: number, z: number) {
     const dx = Math.max(SUMMER_FLAT.minX - x, 0, x - SUMMER_FLAT.maxX), dz = Math.max(SUMMER_FLAT.minZ - z, 0, z - SUMMER_FLAT.maxZ);
     height *= THREE.MathUtils.smoothstep(Math.hypot(dx, dz), 0, 9);
   }
+  // 2026-12-28 autumn: the north hills part for the mountain trail into Waterfall Valley.
+  if (height > 0 && z < -22) height *= trailClearing(x, z);
   return height;
 }
 

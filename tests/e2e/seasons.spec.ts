@@ -1627,7 +1627,10 @@ test("the whole August story makes a lake, opens the matsuri and ends with the c
   await expect.poll(() => summer(page), ready("Ren starts the finale after free play")).toMatchObject({ stage: "finale" });
   await expect(page.locator("body"), ready("the finale switches to the clean panorama").message).toHaveClass(/(?:^|\s)ms-scenic(?:\s|$)/, { timeout: READY_TIMEOUT });
   await shot(page, "summer-fireworks");
-  await nextLine(page, "Autumn stories are coming soon!");
+  // 2026-12-28: autumn follows the festival; "Not yet." keeps the child in the summer town.
+  await nextLine(page, "The leaves are changing. Autumn is coming!");
+  await page.locator("[data-test=seasons-autumn-no]").click();
+  await nextLine(page, "OK! Tap the calendar to go to autumn.");
   await idle(page);
   expect(await summer(page)).toMatchObject({ stage: "complete", done: true, marker: null });
   expect((await summerWorld(page))!.fireworks).toBeGreaterThanOrEqual(6);

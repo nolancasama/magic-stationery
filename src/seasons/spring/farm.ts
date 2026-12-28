@@ -25,6 +25,9 @@ function plantAt(i: number) {
   return { x: BED_X0 + 0.35 + (BED_X1 - BED_X0 - 0.7) * k / (PER_BED - 1), z: BEDS[bed] + (k % 2 ? 0.14 : -0.14), bed };
 }
 
+/** The raised beds (2026-12-28: autumn crops stand in them): bed centre lines and the planted x range. */
+export const FARM_BEDS = { z: BEDS as readonly number[], x0: BED_X0, x1: BED_X1, aisle: AISLE } as const;
+
 export function farmSeats(): { field: Seat; harvest: Seat[] } {
   const mid = (BED_X0 + BED_X1) / 2;
   return {
@@ -36,6 +39,8 @@ export function farmSeats(): { field: Seat; harvest: Seat[] } {
 /** Raised beds, plants that suffer until the river comes, the child's strawberries, baskets, irrigation, a shed. */
 export class Farm {
   readonly root = new THREE.Group();
+  /** Strawberry plants, flowers and berries: hidden while autumn crops stand in the beds (2026-12-28). */
+  private readonly plants = new THREE.Group();
   private readonly leaves: THREE.InstancedMesh;
   private readonly flowers: THREE.InstancedMesh;
   private berries?: THREE.InstancedMesh;
@@ -98,7 +103,9 @@ export class Farm {
     const flower = new Parts().disc(0.045, "#ffffff", { r: [-Math.PI / 2, 0, 0] }, 5).disc(0.016, "#f4cf4a", { p: [0, 0.002, 0], r: [-Math.PI / 2, 0, 0] }, 6);
     this.flowers = new THREE.InstancedMesh(assets.own(flower.build()), assets.own(new THREE.MeshLambertMaterial({ vertexColors: true })), PLANTS * 2);
     this.flowers.name = "seasons-farm-flowers";
-    this.root.add(this.leaves, this.flowers);
+    this.plants.name = "seasons-farm-plants";
+    this.root.add(this.plants);
+    this.plants.add(this.leaves, this.flowers);
     this.layout();
   }
 
@@ -165,6 +172,8 @@ export class Farm {
     if (watered !== this.watered) { this.watered = watered; this.layout(); }
   }
 
+  setPlantsVisible(on: boolean) { this.plants.visible = on; }
+
   setStrawberries(art: Art | null, growth: number, picked: number) {
     this.growth = THREE.MathUtils.clamp(growth, 0, 1);
     this.picked = THREE.MathUtils.clamp(picked, 0, 1);
@@ -182,7 +191,7 @@ export class Farm {
           this.assets.own(new THREE.MeshLambertMaterial({ map, alphaTest: 0.3, side: THREE.DoubleSide })), PLANTS * BERRIES_PER_PLANT);
         this.berries.name = "seasons-farm-strawberries";
         this.berries.frustumCulled = false;
-        this.root.add(this.berries);
+        this.plants.add(this.berries);
       }
     }
     this.layout();

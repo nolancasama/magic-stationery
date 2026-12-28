@@ -6,8 +6,10 @@ import { seasonsDefaults, type SeasonsSave, type Weather } from "./save.ts";
 import { RiverShape } from "./spring/river.ts";
 import { HOUSE_STORY_IDS } from "./stories/ids.ts";
 import { atLeastSummer, type SummerStage } from "./stories/summer/progress.ts";
+import { atLeastAutumn, HARVEST_ORDERS, PRODUCE, produceKey, type AutumnStage } from "./stories/autumn/progress.ts";
+import { defaultWaterfallParams } from "./autumn/waterfall.ts";
 import {
-  goldfishDrawing, houseFixture, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
+  appleDrawing, goldfishDrawing, houseFixture, pumpkinDrawing, scarfPatternDrawing, sweetPotatoDrawing, rainDrawing, sakuraDrawing, seedSummerStage, springBridgeArt,
   springFoodDrawing, springRiverFixture, springStrawberryDrawing, sunDrawing, swimmingRingDrawing
 } from "./testArt.ts";
 
@@ -68,7 +70,7 @@ function springPrerequisites(save: SeasonsSave, needs: Prerequisites) {
 
 function checkpoint(id: string, season: Season, label: string, stage: string,
   data: Record<string, unknown>, needs: Prerequisites, extra?: (save: SeasonsSave) => Record<string, unknown>): DebugCheckpoint {
-  const month = season === "spring" ? 4 : 8;
+  const month = season === "spring" ? 4 : season === "autumn" ? 10 : 8;
   recipes.set(id, needs);
   return { id, season, label, stage, data, month, weather: "sun", seed(save) {
     const foodLabel = save.stories.spring?.data?.foodLabel;
@@ -80,7 +82,7 @@ function checkpoint(id: string, season: Season, label: string, stage: string,
     save.seasonal[season] = { ...save.seasonal[season], visited: true, weather: "sun" };
     save.stories[season] = { stage, done: stage === "complete", data: { ...generated, ...data } };
     if (season === "spring" && needs.food && typeof foodLabel === "string") save.stories.spring.data!.foodLabel = foodLabel;
-    save.calendarUnlocked = season === "summer" || stage === "complete";
+    save.calendarUnlocked = season !== "spring" || stage === "complete";
   } };
 }
 
@@ -188,9 +190,58 @@ export const SUMMER_CHECKPOINTS: readonly DebugCheckpoint[] = [
   summerCheckpoint("complete", "summer-free", "Summer free play")
 ];
 
+const autumnLabels: Record<AutumnStage, string> = {
+  arrival: "Autumn arrival", trail: "Mountain trail", waterfall: "Waterfall request", harvest: "Harvest",
+  clothes: "Scarf for Emi", finale: "Autumn finale", complete: "Completed autumn"
+};
+
+/** A summer-complete October town plus the autumn work done before `stage` (waterfall, produce, scarf). */
+function autumnCheckpoint(stage: AutumnStage, id = `autumn-${stage}`, label = autumnLabels[stage], data: Record<string, unknown> = {},
+  options: { waterfall?: boolean } = {}) {
+  const stageData: Record<string, unknown> = {
+    ...(atLeastAutumn(stage, "harvest") && { missingAsked: true, waterfallMade: true }),
+    ...(atLeastAutumn(stage, "clothes") && { delivered: HARVEST_ORDERS.map((order) => order.produce) }),
+    ...data
+  };
+  return checkpoint(id, "autumn", label, stage, stageData, picnic, (save) => {
+    const summer = seedSummerStage(save, "complete");
+    save.stories.summer = { stage: "complete", done: true, data: { ...summer, fireworksDone: true, finaleSeen: true } };
+    if (atLeastAutumn(stage, "harvest") || options.waterfall) {
+      save.geography.waterfall ??= defaultWaterfallParams();
+      save.creations["autumn-waterfall"] ??= artFromDrawing(sunDrawing("#2f78b7"));
+    }
+    if (atLeastAutumn(stage, "clothes")) {
+      const art = { apple: appleDrawing, sweetPotato: sweetPotatoDrawing, pumpkin: pumpkinDrawing };
+      for (const produce of PRODUCE) save.creations[produceKey(produce)] ??= artFromDrawing(art[produce]());
+    }
+    if (atLeastAutumn(stage, "finale")) save.creations["autumn-scarf"] ??= artFromDrawing(scarfPatternDrawing());
+    // Found leaves and a kept scarf's colour come from the projected save (createCheckpointSave).
+    const kept = save.stories.autumn?.data ?? {};
+    return { ...(Array.isArray(kept.leaves) && { leaves: kept.leaves }),
+      ...(atLeastAutumn(stage, "finale") && { scarfColour: typeof kept.scarfColour === "string" ? kept.scarfColour : "#c0392b" }) };
+  });
+}
+
+const placedAutumnCheckpoint = (stage: AutumnStage, id: string, label: string, data?: Record<string, unknown>, options?: { waterfall?: boolean }) =>
+  autumnCheckpoint(stage, id, label, { ...data, debugPlacement: id }, options);
+
+/** The eight beats the autumn plan asks for, plus the scarf and free play. Valley ones walk the child up the trail. */
+export const AUTUMN_CHECKPOINTS: readonly DebugCheckpoint[] = [
+  placedAutumnCheckpoint("arrival", "autumn-arrival", "Autumn arrival (Ren by the trail)"),
+  placedAutumnCheckpoint("trail", "autumn-valley-entrance", "Valley entrance (Ren's welcome)"),
+  placedAutumnCheckpoint("waterfall", "autumn-valley-dry", "Valley before restoration"),
+  placedAutumnCheckpoint("waterfall", "autumn-waterfall-drawing", "Waterfall drawing", { missingAsked: true }),
+  placedAutumnCheckpoint("waterfall", "autumn-waterfall-cinematic", "Waterfall restoration cinematic", { missingAsked: true }, { waterfall: true }),
+  placedAutumnCheckpoint("harvest", "autumn-valley-restored", "Completed valley"),
+  placedAutumnCheckpoint("harvest", "autumn-harvest", "Harvest at the farm"),
+  autumnCheckpoint("clothes"),
+  placedAutumnCheckpoint("finale", "autumn-finale", "Autumn finale (valley gathering)"),
+  placedAutumnCheckpoint("complete", "autumn-free", "Autumn free play (valley)")
+];
+
 /** Additional seasons can supply ordered groups without changing the selector or storage workflow. */
 export const CHECKPOINTS_BY_SEASON: Partial<Record<Season, readonly DebugCheckpoint[]>> = {
-  spring: SPRING_CHECKPOINTS, summer: SUMMER_CHECKPOINTS
+  spring: SPRING_CHECKPOINTS, summer: SUMMER_CHECKPOINTS, autumn: AUTUMN_CHECKPOINTS
 };
 export const DEBUG_CHECKPOINTS: readonly DebugCheckpoint[] = Object.values(CHECKPOINTS_BY_SEASON).flat();
 export const CHECKPOINTS = DEBUG_CHECKPOINTS;
@@ -243,6 +294,19 @@ export function createCheckpointSave(target: DebugCheckpoint, source: SeasonsSav
     const data: Record<string, unknown> = {};
     for (const key of ["food0", "food1", "yukataBase", "yukataObi"]) if (old?.[key] !== undefined) data[key] = old[key];
     save.stories.summer = { stage: target.stage, done: false, data };
+  }
+  if (target.season === "autumn") {
+    const stage = target.stage as AutumnStage;
+    if (atLeastAutumn(stage, "harvest")) {
+      if (source.geography.waterfall) save.geography.waterfall = structuredClone(source.geography.waterfall);
+      copy("autumn-waterfall", true);
+    }
+    if (atLeastAutumn(stage, "clothes")) for (const produce of PRODUCE) copy(produceKey(produce), true);
+    if (atLeastAutumn(stage, "finale")) copy("autumn-scarf", true);
+    const old = source.stories.autumn?.data;
+    const data: Record<string, unknown> = {};
+    for (const key of ["leaves", ...(atLeastAutumn(stage, "finale") ? ["scarfColour"] : [])]) if (old?.[key] !== undefined) data[key] = old[key];
+    save.stories.autumn = { stage, done: false, data };
   }
   target.seed(save);
   return save;

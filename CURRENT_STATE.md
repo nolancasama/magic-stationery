@@ -1,5 +1,32 @@
 # Current State
 
+## Four Seasons autumn: Waterfall Valley, painted waterfall, harvest, scarves, first snow — 2026-12-28 (main)
+User plan, 9 sections (DESIGN_DECISIONS "Plan review: Four Seasons autumn"). Claude directly (user: no Codex).
+Still debug-only (`?debug=1` + seasons toggle), save `ms.seasons.v1`.
+- **Handover:** the summer finale ends with Ren's offer (`offerAutumn`, `stories/autumn/scenes.ts`): Yes plays a
+  short summer→autumn lapse to 1 October; Not yet → "Tap the calendar to go to autumn."
+- **Story** `stories/autumn/` (`index.ts` flows, `life.ts` cast/crops/stall/scarves, `scenes.ts` cinematics,
+  `progress.ts` stages arrival → trail → waterfall → harvest → clothes → finale → complete).
+- **Waterfall Valley** (`seasons/autumn/valley*.ts`): its own compact 3D scene, built on entry and disposed on exit,
+  reached only by the trail on the lake's north shore (`trail.ts`, open in autumn only), returning there. Dry cliff
+  → the child paints water on the cliff in landscape mode (`drawWaterfall.ts`); the 3D falls keep the strokes'
+  positions and widths (`waterfall.ts`); a restoration cinematic fills pool and creek; it persists (saved geography)
+  and the town's creek mouth runs afterwards.
+- **Harvest** (`seasons/autumn/harvest.ts`): apples, sweet potatoes, pumpkins on Haru's farm, drawn by the child,
+  ordered with "What do you want? / I want apples. / How many? / Three, please. / Here you are. / Thank you.";
+  picked by tapping. Chestnuts are valley scenery.
+- **Clothes stall** (`seasons/autumn/clothes.ts`): Emi's yatai; scarf = colour + drawn pattern; everyone wears it
+  from the finale on. **Finale** in the valley: gust, panorama, first snow, "Winter is coming!", then free play.
+- Debug: 10 autumn checkpoints (`autumn-arrival` … `autumn-free`) in the panel.
+- Verified (MacBook, ANGLE Metal Apple A18 Pro, 1 worker): typecheck; unit 1702; `autumn.spec.ts` 4/4 (2.7 min).
+  Tier 1 (1 worker, 55.6 min): 117/120. autumn "Ren's invitation…" missed a few-pixel Ren from the bus stop
+  (talkTo now re-aims; autumn taps get the reachable approach; spec then 8/8 with --repeat-each 2); seasons "teacher
+  settings… Town View" mountain framing passes alone; petShop "released pets…" is the known intermittent. Evidence judged by Claude: `.ai/autumn-e2e6` (welcome, painted Y → two falls, restoration, harvest,
+  finale snow, scarves), `.ai/autumn-shots2` (valley views dry/wet, ~350–360k tris, 14–29 calls).
+- Limits / next: play the valley on a real 4 GB Chromebook (it has the most triangles in Four Seasons; thin the far
+  slope trees first if it is slow); the town's dry creek bed reads as a grey ribbon before restoration; winter
+  remains "coming soon" in the calendar.
+
 ## Drawn backs, outline eggs, always-🔊, faster sports, World Restored in the place card — 2026-12-22 (main)
 User plan, 5 sections (DESIGN_DECISIONS "Plan review: drawn-object backs, outline eggs, always-🔊…"). Claude directly.
 - **Pen/pencil/crayon/bat backs** show the drawing (`manufacturedVolume.ts`, `revolved`); flat solids keep row colours.

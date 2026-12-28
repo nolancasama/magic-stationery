@@ -4,9 +4,11 @@ import { currentMonth, isMonth, MONTHS, monthsInSeasons, SEASONS, seasonOfMonth,
 import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.ts";
 import { springStage } from "./stories/spring/progress.ts";
 import { summerStage } from "./stories/summer/progress.ts";
+import { autumnStage } from "./stories/autumn/progress.ts";
 import type { StoryProgress } from "./stories/types.ts";
 import type { BridgeParams, RiverParams } from "./spring/api.ts";
 import type { LakeParams } from "./summer/api.ts";
+import type { WaterfallParams } from "./autumn/waterfall.ts";
 import { defaultWeather, weatherAllowed } from "./weather.ts";
 
 // Literal kept here (not imported from layout.ts): the browser spec loads this module in Node without three.js.
@@ -63,7 +65,7 @@ export interface SeasonsSave {
   fireworks: Art[];
   festival: Partial<Record<Season, Art>>;
   /** Permanent landforms the child made (2026-12-12 spring redesign). Art lives in `creations`. */
-  geography: { river?: RiverParams; bridge?: BridgeParams; lake?: LakeParams };
+  geography: { river?: RiverParams; bridge?: BridgeParams; lake?: LakeParams; waterfall?: WaterfallParams };
 }
 
 export function seasonsDefaults(month = currentMonth()): SeasonsSave {
@@ -215,6 +217,11 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
       stories[id].stage = stage;
       stories[id].done = stage === "complete";
     }
+    if (id === "autumn") {
+      const stage = autumnStage(stories[id]);
+      stories[id].stage = stage;
+      stories[id].done = stage === "complete";
+    }
   }
   return stories;
 }
@@ -318,6 +325,13 @@ export function sanitizeGeography(raw: unknown): SeasonsSave["geography"] {
     && Array.isArray(lake.origin) && lake.origin.length === 2 && lake.origin.every((n) => typeof n === "number" && Number.isFinite(n))
     && typeof lake.mask === "string" && /^[0-9a-z.]*$/.test(lake.mask) && lake.mask.length < 20000) {
     out.lake = { v: 1, cell: lake.cell, origin: [lake.origin[0], lake.origin[1]], cols: lake.cols, rows: lake.rows, mask: lake.mask };
+  }
+  // 2026-12-28 autumn: the child's waterfall on the valley cliff (same self-describing RLE mask as the lake).
+  const fall = object(geo.waterfall);
+  if (fall.v === 1 && typeof fall.cell === "number" && fall.cell > 0.05 && fall.cell <= 1 && int(fall.cols, 200) && int(fall.rows, 200)
+    && Array.isArray(fall.origin) && fall.origin.length === 2 && fall.origin.every((n) => typeof n === "number" && Number.isFinite(n))
+    && typeof fall.mask === "string" && /^[0-9a-z.]*$/.test(fall.mask) && fall.mask.length < 20000) {
+    out.waterfall = { v: 1, cell: fall.cell, origin: [fall.origin[0], fall.origin[1]], cols: fall.cols, rows: fall.rows, mask: fall.mask };
   }
   return out;
 }

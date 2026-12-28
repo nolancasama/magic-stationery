@@ -37,9 +37,10 @@ describe("seasonal debug checkpoint saves", () => {
     for (const entry of CHECKPOINTS) {
       const save = sanitizeSeasonsSave(createCheckpointSave(entry, seasonsDefaults(4)));
       expect(save.stories[entry.season].stage, entry.id).toBe(entry.stage);
-      expect(save.month, entry.id).toBe(entry.season === "spring" ? 4 : 8);
+      expect(save.month, entry.id).toBe(entry.season === "spring" ? 4 : entry.season === "autumn" ? 10 : 8);
       expect(save.weather).toBe("sun");
-      if (entry.season === "summer") {
+      if (entry.season === "autumn") expect(save.stories.summer.done, entry.id).toBe(true);
+      if (entry.season === "summer" || entry.season === "autumn") {
         expect(save.stories.spring.done).toBe(true);
         expect(save.geography.river?.v).toBe(2);
         expect(save.houses.slice(0, 2).every(Boolean)).toBe(true);

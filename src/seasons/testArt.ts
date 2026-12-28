@@ -305,3 +305,50 @@ export function houseLayers({ openRoof = false } = {}): Record<"walls" | "roof" 
     windows: { strokes: [{ color: "#1e88e5", points: box(72, 140, 98, 166) }, { color: "#1e88e5", points: box(158, 140, 184, 166) }] }
   };
 }
+
+// ───────────── autumn fixtures (2026-12-28) ─────────────
+
+/** A red apple: round body, a stem and a leaf, filled. */
+export function appleDrawing(): Drawing {
+  return { strokes: [
+    { color: "#d32f2f", points: circle(128, 140, 80, 36) },
+    { color: "#6d4c41", points: line([128, 62], [136, 30], 4) },
+    { color: "#43a047", points: [[138, 46], [170, 30], [182, 44], [150, 58], [138, 46]] }
+  ], fills: [{ color: "#e53935", x: 128, y: 140 }, { color: "#66bb6a", x: 160, y: 44 }] };
+}
+
+/** A purple sweet potato: a long tapered body with root tips. */
+export function sweetPotatoDrawing(): Drawing {
+  const body: Pt[] = [];
+  for (let i = 0; i <= 40; i++) {
+    const a = i / 40 * Math.PI * 2;
+    const taper = 1 - 0.35 * Math.cos(a) ** 8;
+    body.push([128 + Math.cos(a) * 110, 128 + Math.sin(a) * 46 * taper]);
+  }
+  return { strokes: [
+    { color: "#7b1fa2", points: body },
+    { color: "#6d4c41", points: line([18, 128], [2, 120], 3) }, { color: "#6d4c41", points: line([238, 128], [254, 138], 3) }
+  ], fills: [{ color: "#9c4f96", x: 128, y: 128 }] };
+}
+
+/** An orange pumpkin: three lobes and a stem. */
+export function pumpkinDrawing(): Drawing {
+  return { strokes: [
+    { color: "#ef6c00", points: circle(128, 150, 92, 40).map(([x, y]): Pt => [x, 150 + (y - 150) * 0.78]) },
+    { color: "#e65100", points: line([128, 80], [128, 220], 8) },
+    { color: "#e65100", points: [[90, 84], [70, 150], [90, 216]] }, { color: "#e65100", points: [[166, 84], [186, 150], [166, 216]] },
+    { color: "#558b2f", points: [[118, 82], [122, 48], [140, 44], [138, 82]] }
+  ], fills: [{ color: "#fb8c00", x: 105, y: 150 }, { color: "#fb8c00", x: 150, y: 150 }] };
+}
+
+/** A scarf pattern: stars and stripes across a wide paper. */
+export function scarfPatternDrawing(): Drawing {
+  const strokes: Drawing["strokes"] = [];
+  for (const x of [60, 200, 340, 480]) {
+    const star: Pt[] = [];
+    for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i / 10 * Math.PI * 2, r = i % 2 ? 14 : 34; star.push([x + Math.cos(a) * r, 100 + Math.sin(a) * r]); }
+    strokes.push({ color: "#ffffff", points: star });
+  }
+  strokes.push({ color: "#ffffff", points: line([10, 30], [550, 30], 12) }, { color: "#ffffff", points: line([10, 170], [550, 170], 12) });
+  return { strokes };
+}

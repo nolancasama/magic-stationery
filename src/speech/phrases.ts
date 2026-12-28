@@ -74,6 +74,9 @@ type SeasonsPhraseId =
   | "letsMakeARiver"
   | "letsMakeALake"
   | "itsALake"
+  | "aWaterfall"
+  | "letsMakeAWaterfall"
+  | "letsMakeAScarf"
   | "iLikePizza"
   | "iLikeIceCream"
   | "iLikeHamburgers"
@@ -401,6 +404,15 @@ export const PHRASES: Record<PhraseId, Phrase> = {
     keys: [["make", "build", "draw"], ["lake", "lakes"]], distractors: ["letsMakeARiver", "letsMakeAHouse"] },
   itsALake: { id: "itsALake", en: "It's a lake.", ja: "みずうみです。",
     keys: [["lake", "lakes"]], distractors: ["itsSunny", "itsSummer"] },
+  // Autumn (2026-12-28): the waterfall in Waterfall Valley and Emi's scarf.
+  aWaterfall: { id: "aWaterfall", en: "A waterfall!", ja: "たき！",
+    keys: [["waterfall", "waterfalls", "water fall", "water falls", "waterfoll"]], distractors: ["itsALake", "letsMakeAWaterfall"] },
+  letsMakeAWaterfall: { id: "letsMakeAWaterfall", en: "Let's make a waterfall!", ja: "たきを つくろう！",
+    keys: [["make", "made", "build", "draw"], ["waterfall", "waterfalls", "water fall", "water falls"]],
+    distractors: ["letsMakeALake", "letsMakeARiver"] },
+  letsMakeAScarf: { id: "letsMakeAScarf", en: "Let's make a scarf!", ja: "マフラーを つくろう！",
+    keys: [["make", "made", "build", "draw"], ["scarf", "scarves", "scarfs", "scar", "scarp"]],
+    distractors: ["letsMakeALake", "letsMakeAWaterfall"] },
   iLikePizza: { id: "iLikePizza", en: "I like pizza.", ja: "ピザが すきです。", keys: [LIKE, ["pizza", "pizzas"]] },
   iLikeIceCream: { id: "iLikeIceCream", en: "I like ice cream.", ja: "アイスクリームが すきです。", keys: [LIKE, ["ice cream", "icecream"]] },
   iLikeHamburgers: { id: "iLikeHamburgers", en: "I like hamburgers.", ja: "ハンバーガーが すきです。", keys: [LIKE, ["hamburger", "hamburgers", "burger", "burgers"]] },

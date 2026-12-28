@@ -1,13 +1,19 @@
 import * as THREE from "three";
 import type { View } from "../world/areas/room.ts";
 import { NavMap, type Rect } from "../world/nav.ts";
+import { northEdgeBlocks } from "./autumn/trail.ts";
 
 /**
  * Walkable land (2026-12-12: the countryside; was the grid town x ±19.8, z -17.5…). Summer (2026-12-13) widened it
  * east to x 36 for the lake and festival; the summer expansion (2026-12-16) to x 59 for the larger lake and the east
  * festival grounds. `LAND` (which the river and bridge fitting use) keeps x ≤ 26.
  */
-export const BOUNDS: Rect = { minX: -26, maxX: 59, minZ: -24, maxZ: 10.3 };
+export const BOUNDS: Rect = { minX: -26, maxX: 59, minZ: -34, maxZ: 10.3 };
+/**
+ * 2026-12-28 autumn: the walkable land reaches north of the old edge (z -24) only along the lake's north shore and
+ * up the mountain trail into Waterfall Valley (`autumn/trail.ts`); everything else north of -24 is blocked.
+ */
+export const NORTH_EDGE_BLOCKS: Rect[] = northEdgeBlocks(BOUNDS.minX, BOUNDS.maxX, BOUNDS.minZ);
 export const MAIN_ROAD: Rect = { minX: -66, maxX: 66, minZ: 3.65, maxZ: 7.45 };
 export const HIGH_ROAD: Rect = { minX: -19.8, maxX: 19.8, minZ: -6.65, maxZ: -4.3 };
 export const CROSS_ROAD: Rect = { minX: -1.35, maxX: 1.35, minZ: -17.5, maxZ: MAIN_ROAD.minZ };
@@ -59,7 +65,7 @@ const RIVER_OBSTACLES: Rect[] = [
 ];
 export const FIXED_OBSTACLES = [
   ...RIVER_OBSTACLES, ...FIELDS, ORCHARD, GREENHOUSE, VENDOR,
-  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63)
+  rect(BUS_SHELTER.x, BUS_SHELTER.z + 0.47, 2.85, 0.63), ...NORTH_EDGE_BLOCKS
 ];
 
 export function seasonsNav(): NavMap {

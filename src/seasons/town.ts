@@ -26,6 +26,9 @@ import { SummerScenery } from "./summer/world.ts";
 import { addGroundDecor } from "./gen/decor.ts";
 import { applyCarve, buildGroundGeometry } from "./gen/ground.ts";
 import { farmObstacles } from "./spring/farm.ts";
+import { TownTrail, TRAIL_PATHS } from "./autumn/trail.ts";
+import { trailShapes } from "./autumn/valley.ts";
+import { outerHillHeight } from "./scenery.ts";
 
 interface LandRidge { art: Art; model: Ridge }
 
@@ -59,6 +62,8 @@ export class SeasonsTown {
   readonly spring: SpringScenery;
   /** Summer lake, matsuri and fireworks the summer story drives (`summer/api.ts`). */
   readonly summer: SummerScenery;
+  /** The mountain trail into Waterfall Valley and its creek (2026-12-28 autumn). */
+  readonly trail: TownTrail;
   private readonly assets = new SceneAssets();
   private readonly shadows: ContactShadows;
   private readonly lighting = seasonLighting(this.scene);
@@ -105,7 +110,7 @@ export class SeasonsTown {
       windTime: this.windTime, windStrength: this.windStrength, lots: this.lots, rebuildNav: () => this.rebuildNav(),
       nav: () => this.nav,
       pathNav: () => this.makeNav(true),
-      extraPaths: () => this.summer?.currentPaths ?? [],
+      extraPaths: () => [...(this.summer?.currentPaths ?? []), ...TRAIL_PATHS],
       pathsChanged: () => this.pathsChanged(),
       setPlantOverrides: (overrides) => this.decor?.setPlantOverrides(overrides),
       holdCamera: (view, snap) => {
@@ -123,6 +128,8 @@ export class SeasonsTown {
         if (view) g.focus(view, snap);
       }
     });
+    this.trail = new TownTrail(this.assets, outerHillHeight, trailShapes(this.assets));
+    this.root.add(this.trail.root);
     this.nav = this.makeNav();
     this.groundDecor = addGroundDecor(this.root, this.assets);
     this.pathsChanged();
@@ -146,6 +153,7 @@ export class SeasonsTown {
     this.decor.setSeason(season);
     this.spring.setSeason(season);
     this.summer.setSeason(season);
+    this.trail.setSeason(season);
     this.updateGeneratorSeason(snowUniform.value);
   }
 
@@ -227,6 +235,7 @@ export class SeasonsTown {
 
   update(dt: number, player: THREE.Vector3) {
     this.weather.update(dt);
+    this.trail.update(dt);
     this.lighting.applyWeather();
     this.decor.update();
     const mountain = this.winterMountain;
@@ -268,13 +277,16 @@ export class SeasonsTown {
 
   /** Walls, the bus shelter, the farm, visible signs; the river as capsules with the bridge as an opening. */
   private makeNav(forPaths = false, swimming = false) {
-    const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles()];
+    const fixed = [L.rect(L.BUS_SHELTER.x, L.BUS_SHELTER.z + 0.47, 2.85, 0.63), ...farmObstacles(), ...L.NORTH_EDGE_BLOCKS];
     // The summer scenery exists only after the spring scenery's first nav build (constructor order).
     // Spring branches terminate on their own banks and at the farm gate. Their reconstruction must not
     // depend on whether later summer scenery or temporary sale signs have been restored yet.
     const spring = this.spring.navExtras(forPaths), summer = forPaths ? [] : this.summer?.navExtras(!swimming).capsules ?? [];
-    return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : this.lots.obstacles())], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
+    return new NavMap(L.BOUNDS, [...fixed, ...(forPaths ? [] : [...this.lots.obstacles(), ...this.storyObstacles])], 0.28, [], { ...spring, capsules: [...(spring.capsules ?? []), ...summer] });
   }
+
+  /** Seasonal story furniture that blocks walking (the autumn clothes stall, 2026-12-28); call rebuildNav after. */
+  storyObstacles: Rect[] = [];
 
   /** The nav with the lake walkable, for the swimming player (2026-12-16); null without a lake. */
   swimNav: NavMap | null = null;

@@ -3550,3 +3550,23 @@ User plan, 5 sections; Claude directly (each item small and understood once insp
   The label stays "World Restored" (the plan's "Town Restored" was illustrative; the measure and tests use the
   existing name). Pre-existing, unchanged: at ≤1024 px wide a long objective can reach under the place card's
   right edge (neither width changed).
+
+## 2026-12-28 — Plan review: Four Seasons autumn (Waterfall Valley, harvest, scarves, first snow)
+User plan, 9 sections; Claude directly at the user's request (no Codex). Accepted overall; changes made in review:
+- **Handover from summer:** the summer finale's "Autumn stories are coming soon!" is replaced by Ren offering
+  autumn (Yes → a short lapse to 1 October; Not yet → the calendar). The plan began autumn "after the festival" but
+  named no transition; reusing the spring→summer pattern keeps one way of moving between seasons.
+- **Valley as its own scene:** built on entry and disposed on exit while the town stays in memory (no reload), so
+  the 4 GB Chromebook budget is one extra scene, not two towns. Reached only by the north-shore trail, open only in
+  autumn ("Let's come back in autumn!" otherwise), so the story order cannot be skipped. Rejected: extending the town
+  map (it would add the valley's triangles to every town frame).
+- **Waterfall drawn on the cliff itself** (landscape mode projected onto the curved face), like the river and lake,
+  not on paper. The child's strokes set the falls' positions, widths and branches; a stroke that reaches the top or
+  the pool is extended with a tip rather than refused.
+- **Harvest produce:** apples, sweet potatoes, pumpkins (three orders, three residents). Chestnuts moved to valley
+  scenery: a fourth order repeated the same dialogue with no new language.
+- **Scarf = colour + drawn pattern** (shop menu, then `drawFree` on coloured paper), worn by everyone from the
+  finale on. Rejected: a full garment designer like the yukata (too long for one autumn step).
+- **Finale in the valley** introduces winter with first snow and "Winter is coming!"; winter itself stays
+  "coming soon" in the calendar. Free exploration follows, with residents at valley viewpoints.
+- Rejected from the plan: nothing.

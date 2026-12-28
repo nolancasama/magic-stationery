@@ -45,6 +45,10 @@ import { SeasonsTravel } from "./travel.ts";
 import { SnowTracks } from "./gen/tracks.ts";
 import { snowUniform } from "./gen/snowCover.ts";
 import type { Seat } from "./spring/api.ts";
+import { WaterfallValley, LEAF_SPOTS } from "./autumn/valley.ts";
+import { ENTRANCE, EXIT_Z, walkHeight } from "./autumn/valleyLayout.ts";
+import { defaultWaterfallParams } from "./autumn/waterfall.ts";
+import { TRAIL_CORRIDOR, TRAIL_RETURN, TRAIL_TRIGGER_Z } from "./autumn/trail.ts";
 
 const DESTINATION = { en: "Where do you want to go?", ja: "どこに いきたい？" };
 const BUS_HINT = { en: "Take the bus to Four Seasons Town!", ja: "バスで しきの まちへ いこう！" };
@@ -137,6 +141,13 @@ export class SeasonsExpansion {
   private sceneView: View | null = null;
   private debugCamera: View | null = null;
   private objectiveText: string | null | undefined;
+  /** Waterfall Valley (2026-12-28): its own scene while the child is there; the town waits, not drawn. */
+  private valley: WaterfallValley | null = null;
+  private readonly valleyGuests = new Map<Character, { collide: Character["collide"]; router: Character["router"];
+    x: number; z: number; heading: number; visible: boolean }>();
+  /** A story or activity holds the valley camera here (the waterfall drawing, its cinematic). */
+  valleyHold: View | null = null;
+  private trailNotice = 0;
 
   constructor(private readonly g: Game) {
     this.save = loadSeasonsSave(g.storage ?? undefined, this.suggestedMonth());
@@ -267,6 +278,7 @@ export class SeasonsExpansion {
     if (changing) this.keepSeasonSnow(previous);
     this.save.month = month;
     this.town?.setSeason(season);
+    this.syncTrail();
     const stored = Number(this.save.seasonal[season]?.data?.snow ?? 0);
     this.town?.weather.restoreSnowCoverage(Number.isFinite(stored) ? stored : 0, !changing);
     const weather = this.save.weather;
@@ -771,6 +783,7 @@ export class SeasonsExpansion {
 
   async returnToOriginal() {
     if (!this.g.canInteractInSeasons) return;
+    if (this.valley) { await this.runActivity("valley-exit", () => this.leaveValley()); return; }
     const { g } = this;
     this.setBusy(true);
     const at = this.originalBus;
@@ -814,6 +827,7 @@ export class SeasonsExpansion {
   private disposeTown(saveWeather = true) {
     if (!this.town) return;
     const { g } = this;
+    this.disposeValley();
     this.swim?.disable();
     this.swim = null;
     if (saveWeather) {
@@ -880,7 +894,7 @@ export class SeasonsExpansion {
     }
     await g.say("guest:cal", `That's right! Let's go to ${monthName(month)}!`, `せいかい！ ${month}がつへ いこう！`);
     await this.changeMonth(month, true);
-    if (season === "autumn" || season === "winter") {
+    if (season === "winter") {
       await g.say("guest:cal", `${seasonName(season)} stories are coming soon!`, `${seasonJapanese(season)}の おはなしは もうすぐだよ！`);
     }
     this.updateObjective();
@@ -888,7 +902,7 @@ export class SeasonsExpansion {
 
   private updateObjective() {
     const p = this.g.player.position;
-    const requests = this.stories?.markerRequests() ?? [];
+    const requests = this.visibleRequests();
     let nearest = requests[0];
     let distance = Infinity;
     for (const request of requests) {
@@ -914,6 +928,7 @@ export class SeasonsExpansion {
   /** Bus-stop panorama (2026-12-12): automatic south of the road, with hysteresis so the edge never flickers. */
   private atBusStop = true;
   private restingView(): View {
+    if (this.valley) return this.valleyHold ?? this.valley.follow(this.g.player.position, this.followView);
     if (this.viewingTown) return seasonOfMonth(this.save.month) === "summer" ? TOWN_VIEW_SUMMER : TOWN_VIEW;
     const z = this.g.player.position.z;
     if (this.atBusStop ? z < PANORAMA_ZONE.leave : z > PANORAMA_ZONE.enter) this.atBusStop = !this.atBusStop;
@@ -999,6 +1014,7 @@ export class SeasonsExpansion {
 
   update(dt: number) {
     if (!this.town) return;
+    if (this.valley) { this.updateValley(dt, this.valley); return; }
     const { g, town } = this;
     const progress = this.save.stories.summer;
     const art = this.save.creations["summer-ring"];
@@ -1019,11 +1035,12 @@ export class SeasonsExpansion {
     if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? town.cameraHold ?? this.talkView ?? this.restingView());
     if (!this.busy) {
       if (this.requests.group.parent !== town.scene) town.scene.add(this.requests.group);
-      const requests = (this.stories?.markerRequests() ?? []).map((request) => ({
+      const requests = this.visibleRequests().map((request) => ({
         id: request.residentId, x: request.character.position.x, z: request.character.position.z, height: 2.35
       }));
       this.requests.update(dt, requests, g.player.position);
       this.updateObjective();
+      this.checkTrail();
       const view = this.follow();
       if (g.engine.camPos.distanceToSquared(view.pos) < 0.01) this.defaultDrawCalls = g.engine.stats().calls;
     } else this.requests.hideAll();
@@ -1045,6 +1062,7 @@ export class SeasonsExpansion {
   hits(x: number, y: number): boolean {
     if (!this.active) return this.hitsOriginalBus(x, y);
     if (!this.g.canInteractInSeasons || !this.town) return false;
+    if (this.valley) return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y, [...this.valleyRoots(), ...this.valley.leafSprites.filter((s) => s.visible)]);
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
       [this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
   }
@@ -1052,6 +1070,7 @@ export class SeasonsExpansion {
   click(x: number, y: number) {
     const { g, town } = this;
     if (!town || !g.canInteractInSeasons) return;
+    if (this.valley) { this.clickValley(x, y, this.valley); return; }
     if (g.engine.pick(x, y, [town.busStop])) { void this.returnToOriginal(); return; }
     const star = this.requestAt(x, y);
     const picked = star ? null : g.engine.pick(x, y, [...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
@@ -1077,7 +1096,7 @@ export class SeasonsExpansion {
         const from = g.player.position;
         if (Math.hypot(from.x - p.x, from.z - p.z) > 2) {
           const target = { x: p.x + 1.1, z: p.z + 0.8 };
-          const approach = request?.storyId === "spring" || request?.storyId === "summer" ? reachableSpot(town.nav, target, from, g.player.radius,
+          const approach = request?.storyId === "spring" || request?.storyId === "summer" || request?.storyId === "autumn" ? reachableSpot(town.nav, target, from, g.player.radius,
             undefined, (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 0.85
               && Math.hypot(p.x - spot.x, p.z - spot.z) <= 2) : target;
           if (!approach || !await g.player.go(approach.x, approach.z)) {
@@ -1106,6 +1125,12 @@ export class SeasonsExpansion {
       return;
     }
     if (!this.canWalk) return;
+    const scenery = this.stories ? g.engine.pick(x, y, this.stories.sceneryTargets()) : null;
+    if (scenery && this.stories) {
+      const stories = this.stories;
+      void this.runActivity("scenery", async () => { await stories.clickScenery(scenery.object); });
+      return;
+    }
     const ground = g.engine.pick(x, y, [town.ground]);
     if (this.swim?.enabled) {
       const ray = g.engine.raycaster.ray;
@@ -1277,6 +1302,292 @@ export class SeasonsExpansion {
     }
   }
 
+  // ───────────── Waterfall Valley (2026-12-28) ─────────────
+
+  get inValley() { return !!this.valley; }
+  get valleyWorld() { return this.valley; }
+  /** The season's saved story progress and save (read by the autumn story's valley flows). */
+  get seasonsSave() { return this.save; }
+
+  /** Requests whose resident is in the scene being shown (town stars never float over the valley). */
+  private visibleRequests() {
+    const all = this.stories?.markerRequests() ?? [];
+    const scene = this.valley?.scene ?? this.town?.scene;
+    return all.filter((request) => request.character.root.parent === scene);
+  }
+
+  private valleyRoots() {
+    const scene = this.valley?.scene;
+    return (this.stories?.roots() ?? []).filter((root) => root.parent === scene);
+  }
+
+  /** Walking up the trail from the lake's north shore opens the valley; in other seasons it waits for autumn. */
+  private checkTrail() {
+    if (!this.town || !this.canWalk || this.busy) return;
+    const p = this.g.player.position;
+    if (p.z > TRAIL_TRIGGER_Z || p.x < TRAIL_CORRIDOR.minX || p.x > TRAIL_CORRIDOR.maxX) return;
+    const open = this.stories?.valleyOpen() ?? false;
+    if (open) { void this.runActivity("valley", () => this.enterValley()); return; }
+    this.g.player.stop();
+    void this.g.player.go(TRAIL_RETURN.x, TRAIL_RETURN.z + 1.2);
+    if (performance.now() - this.trailNotice > 6000) {
+      this.trailNotice = performance.now();
+      const autumn = seasonOfMonth(this.save.month) === "autumn";
+      if (autumn) this.g.hud.say("Let's go up the mountain trail later!", "あとで やまの みちを のぼろう！", 3200);
+      else this.g.hud.say("The mountain valley is beautiful in autumn. Let's come back in autumn!", "やまの たには あきが きれいだよ。あきに また こよう！", 3800);
+    }
+  }
+
+  /** Build the valley and walk the child in at its south entrance (the town stays, unseen). */
+  async enterValley() {
+    const { g, town } = this;
+    if (!town || this.valley) return;
+    await g.fadeTo(() => {
+      const valley = this.valley = new WaterfallValley();
+      valley.setWaterfall(this.save.geography.waterfall ?? null, true);
+      const found = this.save.stories.autumn?.data?.leaves;
+      valley.setLeaves(Array.isArray(found) ? found.filter((n): n is number => typeof n === "number") : []);
+      this.swim?.disable();
+      this.setTownView(false);
+      this.talkView = null;
+      valley.scene.add(g.player.root);
+      g.player.place(ENTRANCE.x, EXIT_Z - 0.6, ENTRANCE.heading);
+      g.player.position.y = walkHeight(ENTRANCE.x, EXIT_Z - 0.6);
+      g.player.collide = (x, z, r) => valley.nav.collides(x, z, r);
+      g.player.router = (ax, az, x, z) => valley.nav.route(ax, az, x, z);
+      g.engine.setScene(valley.scene);
+      this.requests.group.removeFromParent();
+      valley.scene.add(this.requests.group);
+      this.pill.hidden = true;
+      this.weatherButton.hidden = true;
+      this.viewButton.hidden = true;
+      g.hud.townBtn.title = "Back to the lake";
+      g.hud.townBtn.setAttribute("aria-label", "Back to the lake");
+      g.hud.setPlace("Waterfall Valley", "たきの たに", 0, 0);
+      this.stories?.enterValley();
+      g.focus(valley.follow(g.player.position, this.followView), true);
+    });
+    await g.player.go(ENTRANCE.x, ENTRANCE.z);
+    const greet = this.stories?.valleyArrival();
+    if (greet) await this.stories?.run(greet.residentId, greet.storyId);
+  }
+
+  /** Return down the trail to the lake's north shore; the valley is disposed. */
+  async leaveValley() {
+    const { g, town } = this;
+    if (!town || !this.valley) return;
+    await g.fadeTo(() => {
+      this.disposeValley();
+      town.scene.add(g.player.root);
+      g.player.place(TRAIL_RETURN.x, TRAIL_RETURN.z, TRAIL_RETURN.heading);
+      g.player.position.y = 0;
+      g.player.collide = (x, z, r) => town.nav.collides(x, z, r);
+      g.player.router = (ax, az, x, z) => town.nav.route(ax, az, x, z);
+      g.engine.setScene(town.scene);
+      this.requests.group.removeFromParent();
+      town.scene.add(this.requests.group);
+      this.pill.hidden = false;
+      this.weatherButton.hidden = false;
+      this.viewButton.hidden = false;
+      g.hud.townBtn.title = "Return by bus";
+      g.hud.townBtn.setAttribute("aria-label", "Return by bus");
+      g.hud.setPlace("Four Seasons Town", "しきの まち", 0, 0);
+      this.syncTrail();
+      g.focus(this.follow(), true);
+    });
+    await g.player.go(TRAIL_RETURN.x, TRAIL_RETURN.z + 2.6);
+  }
+
+  private disposeValley() {
+    const valley = this.valley;
+    if (!valley) return;
+    this.stories?.leaveValley();
+    this.releaseValleyGuests();
+    this.valleyHold = null;
+    this.g.player.root.removeFromParent();
+    this.requests.group.removeFromParent();
+    this.valley = null;
+    valley.dispose();
+  }
+
+  /** Bring residents into the valley at the given spots (they return to the town when the child leaves). */
+  bringToValley(people: readonly { person: Character; at: { x: number; z: number; look?: { x: number; z: number } } }[]) {
+    const valley = this.valley;
+    if (!valley) return;
+    for (const { person, at } of people) {
+      if (!this.valleyGuests.has(person)) {
+        this.valleyGuests.set(person, { collide: person.collide, router: person.router, x: person.position.x, z: person.position.z,
+          heading: person.heading, visible: person.root.visible });
+      }
+      person.stop();
+      person.standUp();
+      valley.scene.add(person.root);
+      person.root.visible = true;
+      person.collide = (x, z, r) => valley.nav.collides(x, z, r);
+      person.router = (ax, az, bx, bz) => valley.nav.route(ax, az, bx, bz);
+      const look = at.look ?? { x: 0, z: -24 };
+      person.place(at.x, at.z, Math.atan2(look.x - at.x, look.z - at.z));
+      person.position.y = walkHeight(at.x, at.z);
+      person.holdPosition = true;
+    }
+  }
+
+  private releaseValleyGuests() {
+    const town = this.town;
+    for (const [person, was] of this.valleyGuests) {
+      person.stop();
+      person.standUp();
+      person.collide = was.collide;
+      person.router = was.router;
+      person.place(was.x, was.z, was.heading);
+      person.position.y = 0;
+      person.root.visible = was.visible;
+      person.holdPosition = false;
+      if (town) town.scene.add(person.root); else person.root.removeFromParent();
+    }
+    this.valleyGuests.clear();
+    this.stories?.sync();
+  }
+
+  get valleyPeople(): Character[] { return [...this.valleyGuests.keys()]; }
+
+  /** The valley's camera hold for landscape drawing on the cliff (released with null). */
+  valleyHost() {
+    const g = this.g;
+    return { g, holdCamera: (view: View | null, snap?: boolean) => { this.valleyHold = view; if (view) g.focus(view, snap); } };
+  }
+
+  /** A story sends the child up the trail (debug placement, finale invitations); false while something runs. */
+  storyEnterValley(): boolean {
+    if (!this.town || this.valley || this.busy || !this.g.canInteractInSeasons) return false;
+    void this.runActivity("valley", () => this.enterValley());
+    return true;
+  }
+
+  /** Autumn arrives after the summer finale's question (a short lapse, then October). */
+  async arriveInMonth(month: Month, onArrival: () => void) {
+    await this.changeMonth(month, false, onArrival);
+  }
+
+  /** The creek beside the trail carries water once the waterfall exists. */
+  private syncTrail() {
+    if (!this.town) return;
+    const flowing = !!this.save.geography.waterfall && seasonOfMonth(this.save.month) !== "winter";
+    this.town.trail.setCreek(flowing, null);
+  }
+
+  private updateValley(dt: number, valley: WaterfallValley) {
+    const { g } = this;
+    g.player.update(dt);
+    g.player.position.y = valley.heightAt(g.player.position.x, g.player.position.z);
+    valley.update(dt, g.player.position);
+    for (const person of this.valleyGuests.keys()) {
+      person.update(dt);
+      if (!person.seated) person.position.y = valley.heightAt(person.position.x, person.position.z);
+    }
+    this.stories?.valleyUpdate(dt, this.busy);
+    if (!this.panorama && !g.draw.isOpen) g.focus(this.debugCamera ?? this.valleyHold ?? this.talkView ?? valley.follow(g.player.position, this.followView));
+    if (!this.busy) {
+      const requests = this.visibleRequests().map((request) => ({
+        id: request.residentId, x: request.character.position.x, z: request.character.position.z,
+        height: request.character.position.y + 2.35
+      }));
+      this.requests.update(dt, requests, g.player.position);
+      this.updateObjective();
+      if (this.canWalk) {
+        if (g.player.position.z > EXIT_Z) { void this.runActivity("valley-exit", () => this.leaveValley()); return; }
+        const p = g.player.position;
+        for (const sprite of valley.leafSprites) {
+          if (!sprite.visible) continue;
+          const spot = LEAF_SPOTS[sprite.userData.leaf as number];
+          if (Math.hypot(p.x - spot.x, p.z - spot.z) < 1.05) this.collectLeaf(sprite.userData.leaf as number);
+        }
+      }
+    } else this.requests.hideAll();
+  }
+
+  private collectLeaf(index: number) {
+    const valley = this.valley;
+    if (!valley) return;
+    valley.hideLeaf(index);
+    const progress = this.save.stories.autumn ??= { stage: "arrival", done: false };
+    const data = progress.data ??= {};
+    const found = Array.isArray(data.leaves) ? data.leaves.filter((n): n is number => typeof n === "number") : [];
+    if (!found.includes(index)) found.push(index);
+    data.leaves = found;
+    this.persist();
+    audio.sparkle(6, 880);
+    const n = found.length, total = LEAF_SPOTS.length;
+    if (n >= total) this.g.hud.say(`You found all ${total} beautiful leaves!`, `きれいな はっぱを ぜんぶ みつけたね！`, 3600);
+    else this.g.hud.say(`A beautiful leaf! ${n} / ${total}`, `きれいな はっぱ！ ${n} / ${total}`, 2600);
+  }
+
+  private clickValley(x: number, y: number, valley: WaterfallValley) {
+    const { g } = this;
+    const star = this.requestAt(x, y);
+    const leaf = star ? null : g.engine.pick(x, y, valley.leafSprites.filter((s) => s.visible));
+    if (leaf) {
+      const index = leaf.object.userData.leaf as number;
+      const spot = LEAF_SPOTS[index];
+      void g.player.go(spot.x, spot.z + 0.6);
+      return;
+    }
+    const picked = star ? null : g.engine.pick(x, y, this.valleyRoots());
+    const id = star ?? (picked ? this.stories?.hit(picked.object) : null);
+    if (id && this.stories) {
+      this.requests.pulse(id);
+      void this.runActivity(id, async () => {
+        const resident = this.stories!.resident(id);
+        resident.stop();
+        const p = resident.position, from = g.player.position;
+        if (Math.hypot(from.x - p.x, from.z - p.z) > 2) {
+          const [tx, tz] = valley.nav.nearestFree(p.x + 1.1, p.z + 0.9);
+          if (!await g.player.go(tx, tz) || Math.hypot(g.player.position.x - p.x, g.player.position.z - p.z) > 2.6) {
+            g.player.stop();
+            g.player.place(tx, tz);
+          }
+        }
+        g.player.faceTo(p.x, p.z);
+        resident.faceTo(g.player.position.x, g.player.position.z);
+        const y0 = valley.heightAt(p.x, p.z);
+        this.talkView = { pos: new THREE.Vector3(p.x + 0.65, y0 + 2.55, p.z + 4.9), look: new THREE.Vector3(p.x + 0.15, y0 + 1.15, p.z) };
+        await this.stories!.run(id, "autumn");
+      });
+      return;
+    }
+    if (!this.canWalk) return;
+    const ground = g.engine.pick(x, y, [valley.ground]);
+    if (ground) void g.player.go(ground.point.x, ground.point.z);
+  }
+
+  async debugEnterValley(): Promise<boolean> {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1" || !this.town || this.busy) return false;
+    await this.runActivity("valley", () => this.enterValley());
+    return true;
+  }
+
+  /** Debug/evidence: give the valley the fixture waterfall (or none), saved like a drawn one. */
+  debugSetWaterfall(on: boolean, flowing = true) {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
+    if (on) this.save.geography.waterfall = defaultWaterfallParams();
+    else delete this.save.geography.waterfall;
+    this.persist();
+    this.valley?.setWaterfall(this.save.geography.waterfall ?? null, flowing);
+    this.syncTrail();
+  }
+
+  /** Debug/evidence: restoration progress for posed frames. */
+  debugSetFlow(flow: { fall: number; strength: number; basin: number; stream: number }) {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
+    this.valley?.setFlow(flow);
+  }
+
+  async debugLeaveValley(): Promise<boolean> {
+    if (!this.valley || this.busy) return false;
+    await this.runActivity("valley-exit", () => this.leaveValley());
+    return true;
+  }
+
   state() {
     const project = (point: THREE.Vector3) => {
       const p = this.g.engine.toScreen(point);
@@ -1329,6 +1640,11 @@ export class SeasonsExpansion {
         }))
       } : null,
       town: this.town?.state() ?? null,
+      place: this.valley ? "valley" as const : "town" as const,
+      valley: this.valley ? { ...this.valley.state(), player: { x: this.g.player.position.x, z: this.g.player.position.z, y: this.g.player.position.y },
+        guests: [...this.valleyGuests.keys()].map((c) => c.root.name.replace("seasons-resident-", "")) } : null,
+      trail: this.town ? { creek: this.town.trail.creekFlowing, open: this.stories?.valleyOpen() ?? false } : null,
+      player: { x: this.g.player.position.x, z: this.g.player.position.z },
       houseTargets: this.town?.lots.slots.map((lot) => this.canWalk ? project(lot.pickPoint()) : null) ?? [],
       houseDesigner: this.town?.lots.designer.state() ?? null,
       weatherState: this.town?.weather.state() ?? null,

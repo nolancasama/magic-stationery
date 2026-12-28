@@ -109,7 +109,7 @@ export function installDebugPanel(game: Game) {
   const checkpoint = document.createElement("select");
   checkpoint.dataset.test = "debug-checkpoint";
   checkpoint.setAttribute("aria-label", "Seasonal checkpoint");
-  for (const season of ["spring", "summer"] as const) {
+  for (const season of ["spring", "summer", "autumn"] as const) {
     const group = document.createElement("optgroup");
     group.label = season === "spring" ? "Spring" : "Summer";
     for (const entry of CHECKPOINTS.filter((entry) => entry.season === season)) group.append(new Option(entry.label, entry.id));

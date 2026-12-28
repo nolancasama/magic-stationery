@@ -4,7 +4,8 @@ import type { View } from "../../../world/areas/room.ts";
 import type { Character, Pose } from "../../../world/characters.ts";
 import { animate, ease } from "../../../world/tween.ts";
 import type { SceneCamera, StoryContext } from "../types.ts";
-import { fireworkArt, REN } from "./progress.ts";
+import { offerAutumn } from "../autumn/scenes.ts";
+import { fireworkArt } from "./progress.ts";
 
 const LAUNCHES = [5.7, 8.1, 10.4, 13.3, 15, 18.3, 20.8, 23.8, 26.2, 28.7, 31.2, 35.3, 36.6, 38];
 const REACTIONS: readonly Pose[] = ["cheer", "point", "laugh", "surprised"];
@@ -36,7 +37,8 @@ function fadeCover(ctx: StoryContext) {
   };
 }
 
-export async function summerFinale(ctx: StoryContext, gather: () => Promise<Character[]>, play = animate, cover = fadeCover(ctx)) {
+export async function summerFinale(ctx: StoryContext, gather: () => Promise<Character[]>, play = animate, cover = fadeCover(ctx),
+  offer: (ctx: StoryContext) => Promise<boolean> = offerAutumn) {
   const world = ctx.town.summer;
   const art = fireworkArt(ctx.save);
   try {
@@ -94,6 +96,7 @@ export async function summerFinale(ctx: StoryContext, gather: () => Promise<Char
     });
     await cover.fade(false);
   } finally { cover.remove(); }
-  await ctx.say(`guest:${REN}`, "Autumn stories are coming soon!", "あきの おはなしは もうすぐだよ！");
   ctx.complete();
+  // Autumn follows the festival (2026-12-28): Ren offers it; yes plays a short lapse to October.
+  await offer(ctx);
 }

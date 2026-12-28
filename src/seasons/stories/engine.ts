@@ -3,6 +3,7 @@ import { registerGuestSpeaker } from "../../ui/dialogue.ts";
 import { Character } from "../../world/characters.ts";
 import type { ResidentInstance, Story, StoryContext, StoryEngineOptions, StoryMarker, StoryProgress } from "./types.ts";
 import { summerAvailable, summerBorrowedResident } from "./summer/progress.ts";
+import { autumnAvailable, autumnBorrowedResident } from "./autumn/progress.ts";
 
 /** Handles resident lifecycle and story progress; the expansion owns the activity/input lock. */
 export class StoryEngine {
@@ -78,7 +79,13 @@ export class StoryEngine {
   }
 
   private borrowed(id: string) {
-    return summerBorrowedResident(this.options.season(), this.options.save(), id);
+    return summerBorrowedResident(this.options.season(), this.options.save(), id)
+      || autumnBorrowedResident(this.options.season(), this.options.save(), id);
+  }
+
+  /** Which seasonal story drives a borrowed resident now. */
+  private borrower(id: string) {
+    return autumnBorrowedResident(this.options.season(), this.options.save(), id) ? "autumn" : "summer";
   }
 
   private fromScenery(resident: ResidentInstance) {
@@ -107,13 +114,14 @@ export class StoryEngine {
     if (this.syncing) return;
     this.syncing = true;
     try {
-      // Release summer swimmers and clothes before spring or house routines take over their characters.
-      const summer = this.stories.find((story) => story.id === "summer");
-      const leavingSummer = !!summer && !summerAvailable(this.options.season(), this.options.save());
-      if (leavingSummer) summer.sync?.(this.contexts.get(summer.id)!);
+      // Release summer swimmers and clothes (and autumn scarves) before other routines take over their characters.
+      const season = this.options.season(), save = this.options.save();
+      const leaving = this.stories.filter((story) => (story.id === "summer" && !summerAvailable(season, save))
+        || (story.id === "autumn" && !autumnAvailable(season, save)));
+      for (const story of leaving) story.sync?.(this.contexts.get(story.id)!);
       // A sync hook may initialize its stage. Refresh residents after all hooks have run.
       for (const story of this.stories) {
-        if (story !== summer || !leavingSummer) story.sync?.(this.contexts.get(story.id)!);
+        if (!leaving.includes(story)) story.sync?.(this.contexts.get(story.id)!);
       }
       for (const story of this.stories) {
         const ctx = this.contexts.get(story.id)!;
@@ -166,7 +174,7 @@ export class StoryEngine {
       resident.character.stop();
       resident.character.holdPosition = true;
     }
-    const owner = storyId ?? (this.borrowed(residentId) ? "summer" : resident.story.id);
+    const owner = storyId ?? (this.borrowed(residentId) ? this.borrower(residentId) : resident.story.id);
     const story = this.stories.find((entry) => entry.id === owner) ?? resident.story;
     try { await story.run(this.contexts.get(story.id)!, residentId); }
     finally {
@@ -198,6 +206,45 @@ export class StoryEngine {
       const ctx = this.contexts.get(story.id)!;
       if (story.available(ctx)) story.update?.(ctx, dt);
     }
+  }
+
+  private availableStories() {
+    return this.stories.filter((story) => story.available(this.contexts.get(story.id)!)).map((story) => ({ story, ctx: this.contexts.get(story.id)! }));
+  }
+
+  valleyOpen() { return this.availableStories().some(({ story, ctx }) => story.valleyOpen?.(ctx) ?? false); }
+  enterValley() { for (const { story, ctx } of this.availableStories()) story.enterValley?.(ctx); }
+  leaveValley() { for (const { story, ctx } of this.availableStories()) story.leaveValley?.(ctx); }
+  valleyUpdate(dt: number, busy: boolean) {
+    this.busy = busy;
+    for (const { story, ctx } of this.availableStories()) story.valleyUpdate?.(ctx, dt);
+  }
+  /** The first story with a resident to greet the child on arrival in the valley. */
+  valleyArrival(): { residentId: string; storyId: string } | null {
+    for (const { story, ctx } of this.availableStories()) {
+      const id = story.valleyArrival?.(ctx);
+      if (id) return { residentId: id, storyId: story.id };
+    }
+    return null;
+  }
+
+  sceneryTargets(): Object3D[] {
+    return this.availableStories().flatMap(({ story, ctx }) => story.sceneryTargets?.(ctx) ?? []);
+  }
+
+  /** Run the story that owns a tapped scenery object; false when none does. */
+  async clickScenery(object: Object3D): Promise<boolean> {
+    for (const { story, ctx } of this.availableStories()) {
+      const targets = story.sceneryTargets?.(ctx) ?? [];
+      for (let node: Object3D | null = object; node; node = node.parent) {
+        if (!targets.includes(node)) continue;
+        this.interacting = `scenery:${story.id}`;
+        try { await story.clickScenery?.(ctx, node); }
+        finally { this.interacting = null; this.sync(); }
+        return true;
+      }
+    }
+    return false;
   }
 
   debugSetStage(storyId: string, stage: string, data?: Record<string, unknown>): boolean {
