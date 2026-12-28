@@ -3635,3 +3635,38 @@ and shared chair artwork. The lift runs at 1.6 m/s. The unit budget is 40 draws 
 with two riders and two sledders. The frozen path bends through the lodge reserve and the sled start
 lies inside it. The walls are inset to leave the path clear. Navigation still receives the full
 rotated footprint bounds. Moving the anchors was ruled out because the story uses the same positions.
+
+### Codex implementation notes — winter story
+
+Kai's old story keeps its save ID. On the first eligible winter visit, a completed winter-ski record
+starts at the resort and a saved mountain starts at snowfall. Later stages keep their own progress.
+The winter cast takes over the borrowed residents' house routines and wears the saved autumn scarf.
+The finished resort stays available for lodge visits throughout the year.
+
+The first ski and sled runs advance on a finished result, regardless of falls or place. Replays use
+the same gear and companions. The snowman activity owns decoration. Only rolling allows walking
+through the activity lock. A full field temporarily reserves the oldest slot and commits the change
+when the child accepts the new design.
+
+The third bite records the lodge meal. Walking out advances to the festival. Each lantern tap saves
+its index, and the evening requires all three preparations and eight distinct lights. A save with all
+preparations finished at the festival stage lets Kai start the evening. Dusk uses the town day clock
+and the winter lights. The finale restores night on entry and returns to daytime for spring.
+
+Debug slope runs start without changing story progress. Debug lodge entry leaves the counter ready
+for a tap. The winter layout and slice interfaces stayed as supplied.
+
+### Integration notes (Claude) — winter district layout
+- **Lodge moved** to (-51.5, -5) facing the plaza: the first footprint overlapped the district path and the sled
+  start (found by the resort slice). The district path now ends at its door.
+- **Chairlift runs west, not north.** Seen from the town's south-facing cameras a line straight up the mountain read
+  as a vertical tower with stacked chairs. The line now climbs from the plaza (-37, -26.5) west-north-west to a top
+  station at (-55, -37.5), y 6, so it reads as a diagonal across the mountain's foot. The top station stands on a
+  modelled **shoulder** (a lathe mound, painted per season because its slopes are too steep for the snow-cover
+  shader) so it never floats whatever mountain the child drew. Rejected: raycasting the drawn mountain for the top
+  height (every mountain differs; rebuilding the line on each redraw adds risk for little gain).
+- **Caption cards never take pointer events.** An invisible (opacity 0) finale caption blocked the "What season do
+  you like?" answers; `cine.ts` cards are now `pointer-events: none`.
+- The grey vertical wisps in high town views are chimney smoke particles, not an artefact.
+- The legacy January skier test in `seasons.spec.ts` now checks only what still applies (a saved mountain is
+  permanent, January snow covers town and melts in spring); the skier's flow lives in `winter.spec.ts`.

@@ -15,7 +15,9 @@ export function card(ctx: StoryContext, test: string) {
   const el = h("section", { class: "scenic-keep", "data-test": test, style: {
     position: "absolute", left: "50%", bottom: "24px", transform: "translateX(-50%)", width: "max-content",
     maxWidth: "calc(100% - 32px)", padding: "14px 22px", borderRadius: "18px", textAlign: "center",
-    background: "rgba(255, 250, 231, .9)", color: "var(--ink)", boxShadow: "var(--shadow)", opacity: "0", zIndex: "12"
+    background: "rgba(255, 250, 231, .9)", color: "var(--ink)", boxShadow: "var(--shadow)", opacity: "0", zIndex: "12",
+    // A caption: never in the way of a choice or Next under it (an invisible card blocked the finale's season answer).
+    pointerEvents: "none"
   } }, en, ja);
   ctx.g.ui.append(el);
   return {

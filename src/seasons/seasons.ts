@@ -47,7 +47,11 @@ import { snowUniform } from "./gen/snowCover.ts";
 import type { Seat } from "./spring/api.ts";
 import { WaterfallValley, LEAF_SPOTS } from "./autumn/valley.ts";
 import { LodgeInterior } from "./winter/lodge/interior.ts";
-import type { SubPlace } from "./winter/api.ts";
+import type { SlopeKind, SlopeLevel, SubPlace } from "./winter/api.ts";
+import { activeSlopeRun } from "./winter/slope/index.ts";
+import { activeSnowman, rollingSnowball } from "./winter/snowman.ts";
+import { winterRun } from "./stories/winter/runs.ts";
+import { resortBuilt, winterAvailable } from "./stories/winter/progress.ts";
 import { LODGE_DOOR } from "./winter/layout.ts";
 import { ENTRANCE, EXIT_Z, walkHeight } from "./autumn/valleyLayout.ts";
 import { defaultWaterfallParams } from "./autumn/waterfall.ts";
@@ -191,7 +195,8 @@ export class SeasonsExpansion {
   }
   get area() { return this.stage === "travel" || (this.stage === "return" && !this.town) ? "seasonsTravel" : "seasons"; }
   get canInteract() { return this.stage === "town" && !this.busy; }
-  get canWalk() { return this.canInteract && !this.viewingTown; }
+  get rollingSnowball() { return this.active && rollingSnowball(); }
+  get canWalk() { return (this.canInteract || this.rollingSnowball) && !this.viewingTown && !this.lodgeMealActive; }
   get month() { return this.save.month; }
   get calendarSettings(): CalendarSettings {
     return { ...this.save.teacher, allowedSeasons: [...this.save.teacher.allowedSeasons] };
@@ -834,6 +839,7 @@ export class SeasonsExpansion {
     if (!this.town) return;
     const { g } = this;
     this.disposeValley();
+    this.disposeLodge();
     this.swim?.disable();
     this.swim = null;
     if (saveWeather) {
@@ -1074,11 +1080,17 @@ export class SeasonsExpansion {
     if (this.valley) return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y, [...this.valleyRoots(), ...this.valley.leafSprites.filter((s) => s.visible)]);
     if (this.lodge) return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y, this.valleyRoots());
     return !!this.requestAt(x, y) || !!this.g.engine.pick(x, y,
-      [this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? [])]);
+      [this.town.busStop, ...this.interactiveLots().map((lot) => lot.target), ...(this.stories?.roots() ?? []),
+        ...(resortBuilt(this.save.stories.winter) ? this.stories?.sceneryTargets() ?? [] : [])]);
   }
 
   click(x: number, y: number) {
     const { g, town } = this;
+    if (town && this.rollingSnowball && g.canWalk) {
+      const ground = g.engine.pick(x, y, [town.ground]);
+      if (ground) void g.player.go(ground.point.x, ground.point.z);
+      return;
+    }
     if (!town || !g.canInteractInSeasons) return;
     if (this.valley) { this.clickValley(x, y, this.valley); return; }
     if (this.lodge) { this.clickLodge(x, y, this.lodge); return; }
@@ -1107,7 +1119,7 @@ export class SeasonsExpansion {
         const from = g.player.position;
         if (Math.hypot(from.x - p.x, from.z - p.z) > 2) {
           const target = { x: p.x + 1.1, z: p.z + 0.8 };
-          const approach = request?.storyId === "spring" || request?.storyId === "summer" || request?.storyId === "autumn" ? reachableSpot(town.nav, target, from, g.player.radius,
+          const approach = request?.storyId === "spring" || request?.storyId === "summer" || request?.storyId === "autumn" || request?.storyId === "winter" ? reachableSpot(town.nav, target, from, g.player.radius,
             undefined, (spot) => Math.hypot(p.x - spot.x, p.z - spot.z) >= 0.85
               && Math.hypot(p.x - spot.x, p.z - spot.z) <= 2) : target;
           if (!approach || !await g.player.go(approach.x, approach.z)) {
@@ -1139,7 +1151,10 @@ export class SeasonsExpansion {
     const scenery = this.stories ? g.engine.pick(x, y, this.stories.sceneryTargets()) : null;
     if (scenery && this.stories) {
       const stories = this.stories;
-      void this.runActivity("scenery", async () => { await stories.clickScenery(scenery.object); });
+      void this.runActivity("scenery", async () => {
+        await stories.clickScenery(scenery.object);
+        if (this.lodge) await this.greetLodge();
+      });
       return;
     }
     const ground = g.engine.pick(x, y, [town.ground]);
@@ -1317,9 +1332,41 @@ export class SeasonsExpansion {
 
   get inLodge() { return !!this.lodge; }
   get lodgeWorld() { return this.lodge; }
+  lodgeMealActive = false;
+
+  followWinterPlayer() {
+    this.setTownView(false);
+    this.talkView = null;
+    this.g.dialogue.hide();
+    this.g.engine.setLensShift(0);
+    this.g.focus(this.follow(), true);
+  }
+
+  debugEnterLodge() {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1" || !resortBuilt(this.save.stories.winter)) return;
+    return this.runActivity("lodge", () => this.enterLodge(false));
+  }
+
+  debugSlopeRun(kind: SlopeKind, level: SlopeLevel) {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1" || !this.canInteract || !this.stories ||
+      this.lodge || this.valley || !resortBuilt(this.save.stories.winter) || activeSlopeRun()) return false;
+    const stories = this.stories;
+    void this.runActivity("winter-slope", async () => {
+      await winterRun(this.g, this.save, id => stories.resident(id), kind, level);
+    });
+    return !!activeSlopeRun();
+  }
+
+  debugWinterEvening(t: number) {
+    if (new URLSearchParams(window.location.search).get("debug") !== "1" || !this.town || !Number.isFinite(t)) return;
+    const evening = THREE.MathUtils.clamp(t, 0, 1);
+    this.town.winter.setEvening(evening);
+    this.lodge?.setEvening(evening);
+    this.town.weather.setTimeOfDay(evening === 1 ? "night" : evening > 0 ? "goldenHour" : "day");
+  }
 
   /** Build the lodge interior and walk the child in through its door (the town stays, unseen). Open all year. */
-  async enterLodge() {
+  async enterLodge(greet = true) {
     const { g, town } = this;
     if (!town || this.lodge || this.valley) return;
     await g.fadeTo(() => {
@@ -1346,6 +1393,10 @@ export class SeasonsExpansion {
       g.focus(lodge.follow(g.player.position, this.followView), true);
     });
     await g.player.go(this.lodge!.entrance.x, this.lodge!.entrance.z);
+    if (greet) await this.greetLodge();
+  }
+
+  private async greetLodge() {
     const greet = this.stories?.lodgeArrival();
     if (greet) await this.stories?.run(greet.residentId, greet.storyId);
   }
@@ -1370,6 +1421,7 @@ export class SeasonsExpansion {
       g.hud.townBtn.title = "Return by bus";
       g.hud.townBtn.setAttribute("aria-label", "Return by bus");
       g.hud.setPlace("Four Seasons Town", "しきの まち", 0, 0);
+      this.stories?.leaveLodge();
       g.focus(this.follow(), true);
     });
   }
@@ -1377,7 +1429,7 @@ export class SeasonsExpansion {
   private disposeLodge() {
     const lodge = this.lodge;
     if (!lodge) return;
-    this.stories?.leaveLodge();
+    this.lodgeMealActive = false;
     this.releaseValleyGuests();
     this.valleyHold = null;
     this.g.player.root.removeFromParent();
@@ -1414,6 +1466,7 @@ export class SeasonsExpansion {
   }
 
   private clickLodge(x: number, y: number, lodge: LodgeInterior) {
+    if (this.lodgeMealActive) return;
     const { g } = this;
     const star = this.requestAt(x, y);
     const picked = star ? null : g.engine.pick(x, y, this.valleyRoots());
@@ -1468,7 +1521,8 @@ export class SeasonsExpansion {
   private visibleRequests() {
     const all = this.stories?.markerRequests() ?? [];
     const scene = this.valley?.scene ?? this.lodge?.scene ?? this.town?.scene;
-    return all.filter((request) => request.character.root.parent === scene);
+    const winter = winterAvailable(seasonOfMonth(this.save.month), this.save) && !this.save.stories.winter?.done;
+    return all.filter(request => request.character.root.parent === scene && (!winter || request.storyId === "winter"));
   }
 
   private valleyRoots() {
@@ -1796,7 +1850,11 @@ export class SeasonsExpansion {
         }))
       } : null,
       town: this.town?.state() ?? null,
-      place: this.valley ? "valley" as const : "town" as const,
+      place: this.valley ? "valley" as const : this.lodge ? "lodge" as const : "town" as const,
+      slope: activeSlopeRun(),
+      lodge: this.lodge?.state() ?? null,
+      winter: this.town?.winter.state() ?? null,
+      snowman: activeSnowman(),
       valley: this.valley ? { ...this.valley.state(), player: { x: this.g.player.position.x, z: this.g.player.position.z, y: this.g.player.position.y },
         guests: [...this.valleyGuests.keys()].map((c) => c.root.name.replace("seasons-resident-", "")) } : null,
       trail: this.town ? { creek: this.town.trail.creekFlowing, open: this.stories?.valleyOpen() ?? false } : null,

@@ -775,7 +775,7 @@ export class Game {
       modal: !!this.ui.querySelector("dialog[open], [aria-modal=true]:not([hidden]), .modal-veil:not([hidden])"),
       wardrobe: this.wardrobe.button.getAttribute("aria-expanded") === "true",
       map: this.townMap,
-      scripting: this.scripting && !this.atChoice,
+      scripting: this.scripting && !this.atChoice && !this.seasons?.rollingSnowball,
       afterTalk: !!this.afterTalk,
       taroTalk: !!this.taroTalk,
       transition: this.cutaway || this.fade.style.opacity !== "0",

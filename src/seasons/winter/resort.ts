@@ -116,7 +116,10 @@ export class WinterResort implements WinterResortApi {
     const rack = new Parts();
     for (let i = 0; i < 3; i++) sled(rack, -i * .72, 0, -.45, gear[i]);
     sledStart.add(rack.mesh(this.surface));
-    this.targets = { lodgeDoor, liftGate, sledStart };
+    // 2026-12-28 integration: the door sits under the porch roof and is often hidden from the follow camera, so the
+    // whole lodge is the tap target (a child taps the building to go in).
+    house.name = "winter-lodge";
+    this.targets = { lodgeDoor: house, liftGate, sledStart };
     this.sign(postsForSigns, { x: -45.6, z: -18 }, "LIFT", "リフト", 1.6);
     this.sign(postsForSigns, { x: -40.5, z: -18 }, "Map", "ちず", 2.1);
     const courses = { x: -42.5, z: -18 };

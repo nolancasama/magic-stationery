@@ -83,7 +83,33 @@ export function prepared(progress?: StoryProgress): FestivalTask[] {
 /** Lanterns lit so far (story data `lanterns`: indices into LANTERN_SPOTS). */
 export function litLanterns(progress?: StoryProgress): number[] {
   const raw = progress?.data?.lanterns;
-  return Array.isArray(raw) ? [...new Set(raw.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 32))] : [];
+  return Array.isArray(raw) ? [...new Set(raw.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < LANTERN_COUNT))] : [];
+}
+
+export function festivalReady(progress: StoryProgress) {
+  return prepared(progress).length === FESTIVAL_TASKS.length && litLanterns(progress).length === LANTERN_COUNT;
+}
+
+/** A full field reserves the oldest slot until the child accepts a new design. */
+export function snowmanSlots<T>(saved: readonly T[], limit: number, replace: boolean) {
+  if (saved.length < limit) return [...saved];
+  return replace ? saved.slice(1) : null;
+}
+
+export function winterMarker(progress: StoryProgress, inside: boolean) {
+  const stage = winterStage(progress);
+  if (inside) return progress.data?.lodgeVisited || stage !== "lodge" ? null : YUKI;
+  if (stage === "complete" || (stage === "festival" && progress.data?.lighting)) return null;
+  if (stage === "sled") return EMI;
+  if (stage === "lodge") return YUKI;
+  return KAI;
+}
+
+/** The engine registers a start record even before the first visit to winter. */
+export function winterStart(save: { stories: Record<string, StoryProgress | undefined>; creations: Record<string, unknown> }) {
+  const stage = winterStage(save.stories.winter);
+  if (stage === "mountain" && save.creations[WINTER_ART.mountain]) return "snow";
+  return stage === "arrival" ? legacyWinterStart(save) : stage;
 }
 
 /** Spring's residents keep their winter routines through this story while it is available (as in autumn). */

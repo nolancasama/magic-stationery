@@ -238,6 +238,10 @@ export function activeSnowman(): RollState | null {
   return active && { ...active, balls: active.balls.slice() };
 }
 
+export function rollingSnowball() {
+  return active?.phase === "rolling";
+}
+
 function rollHud() {
   const button = (id: string, en: string, ja: string) => h("button", {
     type: "button", "data-test": "snowman-" + id,

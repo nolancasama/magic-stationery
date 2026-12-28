@@ -11,6 +11,7 @@ import { HOUSE_STORY_IDS } from "./ids.ts";
 import { atLeast, springStage } from "./spring/progress.ts";
 import type { Story, StoryContext } from "./types.ts";
 import { summerBorrowedResident } from "./summer/progress.ts";
+import { winterBorrowedResident } from "./winter/progress.ts";
 import { showCompleted } from "../ui/completed.ts";
 
 const RESIDENTS = [
@@ -171,7 +172,13 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
       const previous = lives.get(character);
       const home = lot.home;
       const stage = springStage(ctx.save.stories.spring);
-      const borrowed = summerBorrowedResident(ctx.season, ctx.save, id);
+      const borrowed = summerBorrowedResident(ctx.season, ctx.save, id) || winterBorrowedResident(ctx.season, ctx.save, id);
+      if (home && previous && winterBorrowedResident(ctx.season, ctx.save, id) && lot.phase !== "outside") {
+        abandonMoveIn(lot, character, previous);
+        lot.phase = "outside";
+        character.root.visible = true;
+        character.place(home.idle.x, home.idle.z);
+      }
       if (!home && stage !== "arrivals" && !borrowed) {
         const visible = index < 2 ? stage === "houses" : requesting(ctx, index);
         if (visible && (!previous || !character.root.visible)) {
@@ -251,7 +258,7 @@ export const houseStories: readonly Story[] =HOUSE_STORY_IDS.map((id, index): St
     },
 
     update(ctx, dt) {
-      if (summerBorrowedResident(ctx.season, ctx.save, id)) return;
+      if (summerBorrowedResident(ctx.season, ctx.save, id) || winterBorrowedResident(ctx.season, ctx.save, id)) return;
       const lot = ctx.town.lots.slots[index], home = lot.home;
       if (!home) return;
       const character = ctx.resident(id), life = lives.get(character)!;

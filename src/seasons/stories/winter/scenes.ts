@@ -8,12 +8,41 @@ import type { Character } from "../../../world/characters.ts";
 import { animate, wait } from "../../../world/tween.ts";
 import type { Season } from "../../calendar.ts";
 import { HANAMI_MEADOW, LOTS_V2 } from "../../layout.ts";
-import { RESORT_VIEW } from "../../winter/layout.ts";
+import { RESORT_PARTS } from "../../winter/api.ts";
+import { FIELD_VIEW, LIFT_VIEW, RESORT_VIEW } from "../../winter/layout.ts";
 import { moveTo } from "../spring/world.ts";
 import type { StoryContext } from "../types.ts";
 import { along, card, view, viewOf } from "./cine.ts";
 import { memoryAlbum, seasonMemories } from "./memories.ts";
 import { EMI, REN } from "./progress.ts";
+import type { WinterLife } from "./life.ts";
+
+export async function buildResort(ctx: StoryContext) {
+  const { resort } = ctx.town.winter;
+  await ctx.scene(async camera => {
+    camera.clean(true);
+    camera.set(viewOf(RESORT_VIEW), true);
+    for (const part of RESORT_PARTS) {
+      if (part === "liftBase") camera.set(viewOf(LIFT_VIEW));
+      if (part === "signs") camera.set(viewOf(RESORT_VIEW));
+      await animate(1.1, t => resort.reveal(part, t));
+    }
+    await wait(1.5);
+  });
+}
+
+export async function festivalEvening(ctx: StoryContext, life: WinterLife) {
+  await ctx.scene(async camera => {
+    camera.clean(true);
+    const path = along(camera, [viewOf(RESORT_VIEW), viewOf(FIELD_VIEW), view([-39, 3.5, 5], [-41.5, 1, -2])]);
+    life.gather();
+    await animate(7, t => {
+      path(t);
+      life.evening(t);
+    });
+    await wait(2);
+  });
+}
 
 const ren = `guest:${REN}` as const;
 const emi = `guest:${EMI}` as const;

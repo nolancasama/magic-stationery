@@ -5,7 +5,7 @@ import { HOUSE_STORY_IDS, SEASONS_STORY_IDS as STORY_IDS } from "./stories/ids.t
 import { springStage } from "./stories/spring/progress.ts";
 import { summerStage } from "./stories/summer/progress.ts";
 import { autumnStage } from "./stories/autumn/progress.ts";
-import { winterStage } from "./stories/winter/progress.ts";
+import { LANTERN_COUNT, litLanterns, prepared, winterStage } from "./stories/winter/progress.ts";
 import type { SnowmanDesign } from "./winter/api.ts";
 import { sanitizeSnowmen } from "./winter/snowmanSave.ts";
 import type { StoryProgress } from "./stories/types.ts";
@@ -229,9 +229,23 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
       stories[id].done = stage === "complete";
     }
     if (id === "winter") {
-      const stage = winterStage(stories[id]);
-      stories[id].stage = stage;
-      stories[id].done = stage === "complete";
+      const progress = stories[id];
+      progress.stage = winterStage(progress);
+      progress.done = progress.stage === "complete";
+      const data = progress.data;
+      if (data) {
+        const lanterns = litLanterns(progress);
+        if ("lanterns" in data) data.lanterns = lanterns;
+        if ("prepared" in data) data.prepared = prepared(progress).filter(task => task !== "lanterns" || lanterns.length === LANTERN_COUNT);
+        for (const key of ["kaiAsked", "skisAsked", "canSki", "skied", "lodgeVisited", "lighting", "evening"]) {
+          if (data[key] !== true) delete data[key];
+        }
+        if (progress.stage !== "festival" || lanterns.length === LANTERN_COUNT) delete data.lighting;
+        for (const key of ["runs", "sledRaces"]) {
+          if (!Number.isSafeInteger(data[key]) || Number(data[key]) < 0) delete data[key];
+        }
+        if (typeof data.debugPlacement !== "string" || !data.debugPlacement.startsWith("winter-")) delete data.debugPlacement;
+      }
     }
   }
   return stories;

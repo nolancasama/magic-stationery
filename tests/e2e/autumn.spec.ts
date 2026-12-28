@@ -293,6 +293,15 @@ test("the autumn finale gathers everyone in the valley and completes autumn", as
   await nextLine(page, "Brr! It's cold.");
   await shot(page, "finale-snow");
   await nextLine(page, "Winter is coming!");
+  // 2026-12-28 winter: Ren offers winter (Yes is covered in winter.spec); Not yet keeps autumn's free play.
+  const notYet = byTest(page, "seasons-winter-no");
+  for (let i = 0; i < 6 && !(await notYet.isVisible()); i++) {
+    const next = dialogue(page).locator("[data-test=next]:not(.ghost)");
+    await visible(notYet.or(next).first(), "Ren offers winter");
+    if (await next.isVisible() && !(await notYet.isVisible())) await next.click();
+  }
+  await notYet.click();
+  await nextLine(page, "Tap the calendar to go to winter.");
   await idle(page);
   await expect.poll(() => autumn(page)).toMatchObject({ stage: "complete", done: true });
   expect((await state(page))?.valley?.guests?.length).toBeGreaterThanOrEqual(3);

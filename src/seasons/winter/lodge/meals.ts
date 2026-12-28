@@ -53,23 +53,38 @@ export class LodgeMeals {
   private food?: ReturnType<typeof lodgeFoodModel>;
 
   constructor(private readonly ctx: StoryContext, private readonly lodge: LodgeInterior,
-    private readonly keeperId: string) {}
+    private readonly keeperId: string, private readonly onFinished?: () => void) {}
 
   state() {
     return { heldFood: this.heldFood, bites: this.bites, eating: this.eating,
       seated: !!this.seat && this.ctx.g.player.seated };
   }
 
+  get serving() { return this.ordered || !!this.heldFood || this.eating; }
+
   async order() {
     if (this.disposed || this.ordered || this.heldFood || this.eating) return;
     this.ordered = true;
     try {
       const { ctx } = this;
+      const { player } = ctx.g;
+      if (this.seat) {
+        occupants.delete(this.seat);
+        this.seat = undefined;
+        player.standUp();
+      }
+      const front = this.lodge.counterFront;
+      if (Math.hypot(player.position.x - front.x, player.position.z - front.z) > 0.5) {
+        await walkTo(player, front);
+        if (this.disposed) return;
+        if (Math.hypot(player.position.x - front.x, player.position.z - front.z) > 0.5) player.place(front.x, front.z);
+      }
+      player.faceTo(this.lodge.keeper.x, this.lodge.keeper.z);
       const who = `guest:${this.keeperId}` as const;
       const question = { who, en: "What do you want?", ja: "なにに する？" };
       await ctx.say(who, question.en, question.ja);
       if (this.disposed) return;
-      const answer = await ctx.ask({ kind: "command", options: LODGE_FOODS.map(id => LODGE_MENU[id].phrase),
+      const answer = await ctx.ask({ kind: "choice", options: LODGE_FOODS.map(id => LODGE_MENU[id].phrase),
         question, briefRetry: true });
       const id = LODGE_FOODS.find(food => LODGE_MENU[food].phrase === answer);
       if (!id || this.disposed) return;
@@ -121,6 +136,7 @@ export class LodgeMeals {
       for (const seat of candidates) {
         if (this.disposed) return;
         if (!await walkTo(player, seat.approach) || this.disposed || !free(seat)) continue;
+        if (Math.hypot(player.position.x - seat.approach.x, player.position.z - seat.approach.z) > 0.5) continue;
         sit(player, seat);
         this.seat = seat;
         if (this.tray) this.tray.position.set(0,.78,.62);
@@ -160,9 +176,25 @@ export class LodgeMeals {
       this.food?.steam(0);
       if (this.bites === 1 && !this.saidHot) {
         this.saidHot = true;
-        await this.ctx.ask({ kind: "command", options: ["itsHot"], briefRetry: true });
+        // The Eat button would sit on top of the answer panel: hidden while the child answers.
+        if (this.button) this.button.hidden = true;
+        try {
+          await this.ctx.ask({ kind: "command", options: ["itsHot"], briefRetry: true,
+            question: { who: `guest:${this.keeperId}`, en: "How is it?", ja: "どう？" } });
+        } finally {
+          if (this.button) this.button.hidden = false;
+        }
       }
-      if (this.bites === 3) hud.say("Yum!", "おいしい！");
+      if (this.bites === 3) {
+        if (this.seat) {
+          occupants.delete(this.seat);
+          player.standUp();
+          player.place(this.seat.approach.x, this.seat.approach.z);
+          this.seat = undefined;
+        }
+        hud.say("Yum!", "おいしい！");
+        this.onFinished?.();
+      }
     } finally {
       this.eating = false;
       if (this.button) this.button.disabled = false;

@@ -226,7 +226,10 @@ function exposeHooks(game: Game) {
     forceTimingOutcome: forceNextTimingOutcome,
     ...(params.get("debug") === "1" ? {
       listCheckpoints: () => CHECKPOINTS.map(({ id, season, label, stage, data, month, weather }) => ({ id, season, label, stage, data, month, weather })),
-      jumpToCheckpoint
+      jumpToCheckpoint,
+      debugEnterLodge: () => game.seasons?.debugEnterLodge(),
+      debugSlopeRun: (kind: "ski" | "sled", level: "easy" | "normal" | "hard") => game.seasons?.debugSlopeRun(kind, level),
+      debugWinterEvening: (t: number) => game.seasons?.debugWinterEvening(t)
     } : {}),
     speechAttempts: () => game.asker.speechAttempts(),
     /** Tests: e2e starts with the voice muted (no speechSynthesis calls); a replay test turns it on. */
