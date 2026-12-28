@@ -1,5 +1,33 @@
 # Current State
 
+## Four Seasons winter: ski resort, snow festival, year finale — 2026-12-28 (winter → main)
+User plan, 15 sections (DESIGN_DECISIONS "Plan review: Four Seasons winter" + integration notes). Codex via the router:
+slope runs, snow crafts, lodge, resort scenery, the story; Claude: layout, town/lodge integration, fixes, e2e.
+Still debug-only (`?debug=1` + seasons toggle), save `ms.seasons.v1` (adds `snowmen`).
+- **Handover:** the autumn finale (or Ren later) offers winter (`offerWinter`); Yes plays an autumn→winter lapse
+  to 1 December (bare trees, snow on roofs, residents in the child's autumn scarves); Not yet → calendar.
+- **District** west of town (`seasons/winter/layout.ts`, x -64…-26): the mountain (moved to x -50), a chairlift
+  climbing west to a top station on a modelled shoulder, lodge, rental hut, signs, sled hill, snow field.
+  `town.winter` = `WinterScenery` (`winter/world.ts`).
+- **Story** `stories/winter/` stages arrival → mountain → snow → resort → ski → sled → lodge → festival → finale →
+  complete. Kai (winter visitor) and Yuki (lodge keeper) are new; Emi/Ren/Haru are borrowed. The old January
+  skier (`winter-ski`) is a stub; a finished one folds into the new story (`legacyWinterStart`).
+- **Runs** (`winter/slope/`): cutaway ski (lift ride, easy/normal/hard, gates, bumps, falls forgiven) and sled race
+  (vs Emi and Ren), keys or on-screen Left/Right. **Lodge** (`winter/lodge/`): its own interior scene, open all
+  year (tap the lodge or Yuki), five foods ordered with "What do you want? / I want soup." and eaten.
+- **Festival:** a drawn snow sculpture, a snowman rolled/stacked/decorated (up to 6 kept, autumn scarf offered),
+  eight lanterns tapped; candlelit evening with kamakura and residents' snow figures. **Year finale:** memory album
+  tour, winter → spring, Cal's thanks, "What season do you like?", "Four Seasons Complete!".
+- Debug: 12 winter checkpoints; hooks `debugEnterLodge`, `debugSlopeRun(kind, level)`, `debugWinterEvening(t)`.
+- Verified (MacBook, ANGLE Metal Apple A18 Pro, 1 worker): typecheck; unit 1739; `winter.spec.ts` 7/7 (3.9 min);
+  district evidence `.ai/winter/d4` (34–63 draw calls, ~300k tris; high view 125 calls / 345k tris); e2e frames
+  `.ai/winter-e2e-shots` judged by Claude. Tier 1 (1 worker, 57 min): 123/127; fixed and passing alone: two
+  seasons save round-trips (winter "start" kept on load), the Town View mountain check (now in the winter view);
+  townLife "restored owners go out" passes alone (original town, untouched).
+- Limits / next: play the ski run and the lodge on a real 4 GB Chromebook; the lodge door is under the porch roof
+  (the whole lodge is the tap target); snowman rolling by tap-to-walk only (keys work too); the spring finale's
+  thank-you lists creations by name even if one was skipped in a legacy save.
+
 ## Four Seasons autumn: Waterfall Valley, painted waterfall, harvest, scarves, first snow — 2026-12-28 (main)
 User plan, 9 sections (DESIGN_DECISIONS "Plan review: Four Seasons autumn"). Claude directly (user: no Codex).
 Still debug-only (`?debug=1` + seasons toggle), save `ms.seasons.v1`.
@@ -24,8 +52,7 @@ Still debug-only (`?debug=1` + seasons toggle), save `ms.seasons.v1`.
   settings… Town View" mountain framing passes alone; petShop "released pets…" is the known intermittent. Evidence judged by Claude: `.ai/autumn-e2e6` (welcome, painted Y → two falls, restoration, harvest,
   finale snow, scarves), `.ai/autumn-shots2` (valley views dry/wet, ~350–360k tris, 14–29 calls).
 - Limits / next: play the valley on a real 4 GB Chromebook (it has the most triangles in Four Seasons; thin the far
-  slope trees first if it is slow); the town's dry creek bed reads as a grey ribbon before restoration; winter
-  remains "coming soon" in the calendar.
+  slope trees first if it is slow); the town's dry creek bed reads as a grey ribbon before restoration.
 
 ## Drawn backs, outline eggs, always-🔊, faster sports, World Restored in the place card — 2026-12-22 (main)
 User plan, 5 sections (DESIGN_DECISIONS "Plan review: drawn-object backs, outline eggs, always-🔊…"). Claude directly.

@@ -230,7 +230,9 @@ export function sanitizeStories(raw: unknown): Record<string, StoryProgress> {
     }
     if (id === "winter") {
       const progress = stories[id];
-      progress.stage = winterStage(progress);
+      // The engine creates progress lazily as "start" (read before winter is reachable): keep it, so a reload
+      // returns the same save; the story reads "start" as "arrival" through winterStage.
+      if (progress.stage !== "start") progress.stage = winterStage(progress);
       progress.done = progress.stage === "complete";
       const data = progress.data;
       if (data) {

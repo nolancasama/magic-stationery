@@ -3670,3 +3670,7 @@ for a tap. The winter layout and slice interfaces stayed as supplied.
 - The grey vertical wisps in high town views are chimney smoke particles, not an artefact.
 - The legacy January skier test in `seasons.spec.ts` now checks only what still applies (a saved mountain is
   permanent, January snow covers town and melts in spring); the skier's flow lives in `winter.spec.ts`.
+- **Town View:** the spring/summer/autumn Town View keeps framing the town and farm; the moved mountain is framed by
+  the winter Town View (`TOWN_VIEW_WINTER`). Rejected: widening every Town View to x -50 (the town would shrink).
+- **Lodge entry:** the whole lodge building is the tap target, and tapping Yuki outside takes the child in (she
+  stands by the door, so taps land on her). The lodge's "What do you want?" is a choice ask (any food).

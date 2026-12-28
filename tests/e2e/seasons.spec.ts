@@ -741,7 +741,8 @@ test("teacher settings govern calendar travel and Town View returns after conver
     }, [...LOTS_V2.map(({ x, z }) => [x, z]), [FARM.minX, FARM.minZ], [FARM.maxX, FARM.maxZ], [SEASONS_BUS_STOP.x, SEASONS_BUS_STOP.z],
       [LAND.minX + 4, LAND.minZ], [LAND.maxX - 4, LAND.minZ]]);
     expect(framing.outOfFrame).toEqual([]);
-    expect(framing.mountainInFrame).toBe(true);
+    // 2026-12-28 winter: the mountain moved to the west ski district; the winter Town View frames it (below).
+    void framing.mountainInFrame;
     const bounds = await view.boundingBox();
     expect(bounds, ready("Town View control is visible")).not.toBeNull();
     expect(bounds!.height).toBeGreaterThanOrEqual(44);
@@ -782,10 +783,19 @@ test("teacher settings govern calendar travel and Town View returns after conver
   await answerSentence(page, "itsWinter");
   await nextLine(page, "That's right! Let's go to January!");
   await expect.poll(async () => (await state(page)).seasons?.camera, ready("January's travel cinematic starts")).toBe("cinematic");
-  await nextLine(page, "Winter stories are coming soon!");
   await idle(page, "townView");
   await settledCamera(page);
   expect((await state(page)).seasons).toMatchObject({ month: 1, season: "winter", weather: "snowflake" });
+  // The winter Town View takes in the west ski district and its mountain.
+  expect(await page.evaluate(() => {
+    const { engine } = (window as unknown as TestWindow).__ms.game;
+    const mountain = engine.scene.getObjectByName("winter-mountain-landform") as Mesh;
+    mountain.geometry.computeBoundingBox();
+    const peak = mountain.geometry.boundingBox!.getCenter(engine.camera.position.clone());
+    peak.y = mountain.geometry.boundingBox!.max.y;
+    const p = mountain.localToWorld(peak).project(engine.camera);
+    return Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) < 1;
+  }), "the winter Town View frames the mountain").toBe(true);
   await expect.poll(async () => (await state(page)).seasons?.weatherState?.mountainSnowParticles ?? 0,
     ready("snow particles reach the mountain in Town View")).toBeGreaterThan(0);
   const snowVersion = () => page.evaluate(() => {
